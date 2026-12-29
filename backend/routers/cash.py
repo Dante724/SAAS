@@ -98,7 +98,8 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
                            cash_flow_item_id=None, comment=None, ref_type=None,
                            ref_id=None, employee_id=None, transfer_pair_id=None,
                            fx_rate=None, is_retroactive=False, actual_date=None,
-                           native_amount=False):
+                           native_amount=False, enforce_access=True, allow_overdraw=True,
+                           link_shift=True):
     """Create a transaction and update the account balance in one step.
 
     Documents (orders, invoices, sales, postings, refunds, client/supplier settlements) are
@@ -106,6 +107,14 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
     currency added e.g. 100 GBP-worth of order money as 100 USD, so a document leg must hit a
     base-currency account. Manual entries and transfers (which carry fx_rate) are native already;
     corrections pass native_amount=True because their delta is typed against the account itself.
+
+    H-58: the cashbox's Access tab gates EVERY movement here (a sale, a job payment, a refund —
+    not only the Cash page's own buttons), so unticking Income/Expense on a cashbox really stops
+    money flowing through it. Income vs expense is read off the sign; transfers map to
+    transfer_in/out; a processing fee rides on takings the box already allowed, and a correction
+    is an audited right of its own, so both pass ``enforce_access=False``.
+    H-21: pass ``allow_overdraw=False`` on a withdrawal (a transfer out) to refuse taking a real
+    cashbox below zero — the guard is atomic (see money.add_to_column), never read-then-write.
     """
     # Scope the account to the org so a client-supplied account_id can't corrupt another
     # tenant's balance. An unknown or other shop's account is refused before anything is written
@@ -116,6 +125,12 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
         raise HTTPException(404, "Cashbox not found")
     # Audit SEC-02 / FIN-05: a role limited to some cashboxes can't move money in any other.
     scoping.assert_account_allowed(db, acc.id)
+    # H-58: the Access tab applies to the cashbox, not only to manual Cash-page entries.
+    if enforce_access and txn_type != "fee":
+        if txn_type == "transfer":
+            assert_account_action(acc, "transfer_in" if amount >= 0 else "transfer_out")
+        else:
+            assert_account_action(acc, "income" if amount >= 0 else "expense")
     txn = Transaction(
         org_id=org_id, account_id=account_id, txn_type=txn_type, amount=amount,
         cash_flow_item_id=cash_flow_item_id, comment=comment, ref_type=ref_type,
@@ -132,13 +147,22 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
                                      f"{base}. Take the payment into a {base} account, then transfer "
                                      "between accounts if the money is held in another currency.")
     if acc:
-        from backend.services.money import add_to_column
-        txn.balance_after = q2(await add_to_column(db, acc, "balance", amount))  # A1: running-balance snapshot
+        from backend.services.money import Overdrawn, add_to_column
+        # H-21: a withdrawal (allow_overdraw=False) may not take a real cashbox below zero. Virtual
+        # accounts (online settlement, client-debt holding) can, as before.
+        floor = 0.0 if (not allow_overdraw and not acc.is_virtual and amount < 0) else None
+        try:
+            txn.balance_after = q2(await add_to_column(db, acc, "balance", amount, floor=floor))  # A1: running-balance snapshot
+        except Overdrawn:
+            raise HTTPException(422, f"“{acc.name}” holds only {group_amount(q2(acc.balance or 0))}. "
+                                     "There isn't enough in it for this — top it up or move less.")
         # 144bh: manual cash income/expense on a till feeds the open drawer so the blind-count close
         # agrees with the cashbox balance (sales go via Payment.shift_id). Link only when it's
         # unambiguous: for a location-scoped till, that location's open shift; for a company-wide
         # till, the single org-wide open shift. 2+ candidate drawers → leave unlinked.
-        if txn_type in ("income", "expense"):
+        # A drawer pay-in/out (H-17) passes link_shift=False: the CashDrawerMovement already feeds
+        # that shift's expected cash, so re-linking its books leg would count it twice.
+        if link_shift and txn_type in ("income", "expense"):
             txn.shift_id = await open_drawer_shift(db, org_id, acc)
     # QA low #5: Home and Reports keep the shop's figures for a few seconds; money just moved,
     # so drop them and the next visit shows it.
@@ -190,6 +214,15 @@ def assert_account_action(a: Account, action: str) -> None:
     if action not in account_actions(a):
         raise HTTPException(403, f"\"{a.name}\" doesn't allow {_ACTION_NAMES[action]}. "
                                  "Change it on the cashbox's Access tab.")
+
+
+def assert_account_in_location(a: Account, location_id: Optional[str]) -> None:
+    """H-56: a till payment goes into the cashbox of the current location. A company-wide cashbox
+    (no location) is shared by every branch, but a cashbox tied to another branch can't take this
+    branch's takings (one drawer closes short and the other over)."""
+    if a.location_id and location_id and a.location_id != location_id:
+        raise HTTPException(422, f"“{a.name}” belongs to another branch. Take the payment into this "
+                                 "branch's cashbox or a company-wide one.")
 
 
 async def _sees_everything(db, current: Employee) -> bool:
@@ -568,6 +601,10 @@ async def _correct_transaction(txn_id: str, data: CorrectionIn, db: AsyncSession
         comment=f"Correction: {data.reason.strip()}",
         ref_type=orig.ref_type, ref_id=orig.ref_id, employee_id=current.id,
         native_amount=True,
+        # A correction is its own audited right (can_correct_transactions), not an income/expense
+        # the Access tab gates, and it may reduce a balance (an owner fixing an over-count), so it
+        # isn't held to the overdraw floor either.
+        enforce_access=False,
     )
     corr.reverses_txn_id = orig.id       # link the delta row to the original
     orig.status = "corrected"            # original stays intact, just flagged
@@ -959,9 +996,12 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
             credit = q2(debit / rate)
         fx = rate
 
+    # H-21: a transfer can't take the source cashbox below zero (Orderry blocks moving more than it
+    # holds). Atomic in post_transaction, so two transfers out of the same box can't both pass.
     out = await post_transaction(db, current.org_id, frm.id, "transfer", -debit,
                                  comment=data.comment or "Transfer out", ref_type="manual",
-                                 employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
+                                 employee_id=current.id, transfer_pair_id=pair, fx_rate=fx,
+                                 allow_overdraw=False)
     # The money must come out of a cashbox this role may use (checked above); it may go into any
     # (a cash drop from the till into the safe). The role still can't see the safe's balance.
     with system_posting(db):

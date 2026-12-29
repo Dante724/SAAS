@@ -47,6 +47,24 @@ describe("settings moved out of General", () => {
     expect(onSave).toHaveBeenCalledWith({ default_comment_visibility: "private", default_file_visibility: "public" });
   });
 
+  it("the shop picks what starting another job does, and how many can run", async () => {
+    const u = userEvent.setup();
+    const onSave = vi.fn(async (_p: any) => {});
+    render(<Host Page={JobDefaults} onSave={onSave} initial={{ clock_wo_enabled: true, clock_job_switch: "pause", clock_max_jobs: 2, clock_labour_billing: false }} />);
+    const pick = screen.getByRole("radiogroup", { name: "When someone starts another job" });
+    expect(within(pick).getByRole("radio", { name: /Pause the previous job/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByText("Most jobs at once")).toBeNull();
+    await u.click(within(pick).getByRole("radio", { name: /Run several at once/ }));
+    expect(screen.getByText("Most jobs at once")).toBeInTheDocument();
+    await u.click(saveIn("Job timer"));
+    expect(onSave).toHaveBeenCalledWith({ clock_wo_enabled: true, clock_job_switch: "several", clock_max_jobs: 2, clock_labour_billing: false });
+  });
+
+  it("hides that choice while the job timer is off", () => {
+    render(<Host Page={JobDefaults} onSave={vi.fn()} initial={{ clock_wo_enabled: false }} />);
+    expect(screen.queryByRole("radiogroup", { name: "When someone starts another job" })).toBeNull();
+  });
+
   it("the trade is picked on Industry & assets", async () => {
     const u = userEvent.setup();
     const onSave = vi.fn(async (_p: any) => {});

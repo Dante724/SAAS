@@ -175,7 +175,7 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
                     <td data-col="bonus" className={`py-2.5 px-3 text-right tabular-nums ${amountTone(p.bonuses_total, "gain")}`}>{money(p.bonuses_total)}</td>
                     <td data-col="penalty" className={`py-2.5 px-3 text-right tabular-nums ${amountTone(p.penalties_total, "loss")}`}>{money(p.penalties_total)}</td>
                     <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-ink-primary">{money(p.computed_total)}</td>
-                    <td className="py-1.5 px-3 text-right"><button aria-label="Print payslip" onClick={(e) => { e.stopPropagation(); openAuthedDoc(`/print/payroll-statement/${p.employee_id}`).catch(() => alertDialog("Could not open payslip")); }} title="Print payslip" className="w-8 h-8 inline-grid place-items-center rounded-lg text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="print" c="text-base" /></button></td>
+                    <td className="py-1.5 px-3 text-right"><button aria-label="Print payslip" onClick={(e) => { e.stopPropagation(); openAuthedDoc(`/print/payroll-statement/${p.employee_id}?month=${month}`).catch(() => alertDialog("Could not open payslip")); }} title="Print payslip" className="w-8 h-8 inline-grid place-items-center rounded-lg text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="print" c="text-base" /></button></td>
                   </tr>
                   {isOpen && (
                     <tr className="bg-slate-50/50">

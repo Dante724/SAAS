@@ -1,3 +1,4 @@
+import { clockChanged, startJob } from "../../lib/jobClock";
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
@@ -372,20 +373,22 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     try { await patchOrderHeader(order.id, `/orders/${order.id}/schedule`, { scheduled_for: iso || null }); setD((p) => ({ ...p, scheduled_for: iso })); flash("Rescheduled"); onChanged?.(); }
     catch (e: any) { if (!staleReload(e)) flash(e.message || "That didn't save. Try again."); }
   }
-  // Start the job/labour timer on THIS work order (switch stops any running one first),
+  // Start the job/labour timer on THIS work order (any running one follows the shop's setting),
   // so the top-bar clock shows which job you're on and time is attributed here.
   async function startTimer(lineId?: string) {
     try {
-      await api.post(`/timeclock/start?switch=true`, { order_id: order.id, order_line_id: lineId || null, category: "job" });
-      flash(lineId ? "Timer started on this line" : `Timer started on ${woNum}`);
+      const m = await startJob({ order_id: order.id, order_line_id: lineId || null }, woNum);
+      if (!m) return;
+      flash(m);
       loadLabor();
     } catch (e: any) { flash(e.message || "Could not start timer"); }
   }
   const secHM = (s: number) => { const h = Math.floor((s || 0) / 3600), m = Math.floor(((s || 0) % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; };
   async function stopEntry(empId: string) {
-    const ent = (labor?.entries || []).find((e: any) => e.employee_id === empId && e.running);
-    if (!ent) return;
-    try { await api.post(`/timeclock/entries/${ent.id}/stop`, {}); flash("Timer stopped"); loadLabor(); }
+    // one person can have two lines of this job running
+    const mine = (labor?.entries || []).filter((e: any) => e.employee_id === empId && e.running);
+    if (!mine.length) return;
+    try { for (const e of mine) await api.post(`/timeclock/entries/${e.id}/stop`, {}); flash("Timer stopped"); clockChanged(); loadLabor(); }
     catch (e: any) { flash(e.message || "Couldn't stop timer"); }
   }
   // 144au — job timer rollup for the header pill + Services-tab per-line clock-in.

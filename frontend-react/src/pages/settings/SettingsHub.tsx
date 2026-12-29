@@ -1,3 +1,4 @@
+import { JOB_SWITCH } from "./companySections";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { laborText } from "../../lib/labor";
 import type { RoleFollows, RoleLevels, RoleLimits } from "./TeamSettings";
@@ -1458,6 +1459,7 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
       wage_type: f.wage_type || "fixed", wage_value: Number(f.wage_value) || 0,
       hourly_basis: f.hourly_basis === "attendance" ? "attendance" : "labour",
       track_job_hours: f.track_job_hours !== false, track_attendance: f.track_attendance !== false,
+      clock_job_switch: f.clock_job_switch || null,
       skills: f.skills || [],
     };
     const reactivating = !isNew && emp?.active === false && f.active !== false;
@@ -1563,6 +1565,17 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
             <div className="divide-y divide-slate-100">
               <label className="flex items-center justify-between py-2 cursor-pointer"><span className="text-xs font-semibold text-ink-primary">Work-order / job timer</span>
                 <button type="button" onClick={() => set("track_job_hours", !(f.track_job_hours !== false))} className={`w-10 h-6 rounded-full flex-shrink-0 ${f.track_job_hours !== false ? "bg-primary" : "bg-slate-300"} relative`}><span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${f.track_job_hours !== false ? "left-[18px]" : "left-0.5"}`} /></button></label>
+              {f.track_job_hours !== false && (
+                <div className="flex items-center justify-between gap-3 py-2">
+                  <label htmlFor="st-job-switch" className="text-xs font-semibold text-ink-primary">When they start another job</label>
+                  <span className="w-52 flex-shrink-0">
+                    <TeklySelect id="st-job-switch" value={f.clock_job_switch || ""} onChange={(e) => set("clock_job_switch", e.target.value)} className={`${fld} appearance-none`}>
+                      <option value="">Same as the shop</option>
+                      {JOB_SWITCH.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                    </TeklySelect>
+                  </span>
+                </div>
+              )}
               <label className="flex items-center justify-between py-2 cursor-pointer"><span className="text-xs font-semibold text-ink-primary">Shop attendance clock</span>
                 <button type="button" onClick={() => set("track_attendance", !(f.track_attendance !== false))} className={`w-10 h-6 rounded-full flex-shrink-0 ${f.track_attendance !== false ? "bg-primary" : "bg-slate-300"} relative`}><span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${f.track_attendance !== false ? "left-[18px]" : "left-0.5"}`} /></button></label>
             </div>

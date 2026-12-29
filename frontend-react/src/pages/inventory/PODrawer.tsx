@@ -152,7 +152,10 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     setSendMenu(false); setBusy(true);
     try {
       const r = await api.post<any>(`/inventory/po/${po.id}/send`, { channel });
-      flash(r.logged ? `Sent to supplier by ${channel}` : `Sent by ${channel}. The supplier has no contact details on file.`);
+      // H-16: the server refuses when there's no address, so success always means it went out; never
+      // claim "Sent" otherwise. (`delivered` is the honest flag; `logged` kept for older servers.)
+      if (r.delivered ?? r.logged) flash(`Sent to supplier by ${channel}${r.to ? ` (${r.to})` : ""}`);
+      else fail(`Couldn't send by ${channel} — the supplier has no contact details on file.`);
     } catch (e: any) { fail(e.message || "Couldn't send"); } finally { setBusy(false); }
   }
 

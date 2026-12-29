@@ -1,3 +1,4 @@
+import { startJob } from "../../lib/jobClock";
 import { useEffect, useRef, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
@@ -114,7 +115,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
     catch { flash("Couldn't post the comment. Try again."); }
   }
   async function startTimer(id: string) {
-    try { await api.post(`/timeclock/start?switch=true`, { task_id: id, category: "task" }); flash("Timer started on this task"); }
+    try { const m = await startJob({ task_id: id }, sel?.title || "this task"); if (m) flash(m); }
     catch (e: any) { flash(e.message?.includes("turned off") ? "Work-order timer is off in Settings" : "Couldn't start the timer. Try again."); }
   }
   const selIds = (sel?.assignee_ids && sel.assignee_ids.length ? sel.assignee_ids : (sel?.assigned_to_id ? [sel.assigned_to_id] : []));

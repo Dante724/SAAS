@@ -1,8 +1,9 @@
 """Work-order time clock.
 
 Primary unit is time tracked against a work order (order_id). Non-job time is an
-entry with order_id = null. Exactly one running entry per employee; starting a new
-timer auto-stops the previous (a 'switch'). Stopped entries roll up onto the order
+entry with order_id = null. Starting another job follows the shop's setting (or the
+person's own): pause the previous job (default), run several at once with the time split
+evenly between them, or ask each time. Stopped entries roll up onto the order
 (scheduled vs tracked vs billed) and, once a timesheet is approved, post hourly
 wages into the payroll ledger so the existing payroll run picks them up.
 """
@@ -10,11 +11,11 @@ import logging
 import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, union
+from sqlalchemy import func, or_, select, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -29,6 +30,8 @@ from backend.services.dates import (
     utc_iso,
     utc_to_wall,
 )
+from backend.services.labour import AUTO_STOP_HOURS, load_live, shared_entries, shared_seconds
+from backend.services.labour import entry_seconds as _elapsed_sec
 from backend.services.money import Rate  # NUMERIC input bounds (N3)
 from backend.services.timesheet_rules import OT_DAILY_THRESHOLD_H  # noqa: F401 — re-exported
 from backend.services.timesheet_rules import can_manage as _can_manage
@@ -185,9 +188,15 @@ async def shift_clock_out(db: AsyncSession = Depends(get_db),
         else:
             o.ended_at = o.started_at
             o.hours_worked = 0
+    # Going home stops the job clocks too, and nothing waits to be resumed tomorrow.
+    running = await _all_running(db, current.org_id, current.id)
+    warn = await _stop_and_bill(db, running)
+    await db.execute(update(TimeEntry).where(
+        TimeEntry.org_id == current.org_id, TimeEntry.employee_id == current.id,
+        TimeEntry.paused == True).values(paused=False))  # noqa: E712
     await db.commit()
     await db.refresh(s)
-    return _ser_shift(s, needs_review=capped)
+    return _with_warning({**_ser_shift(s, needs_review=capped), "stopped_timers": len(running)}, warn)
 
 
 @router.get("/shift/history")
@@ -429,6 +438,7 @@ async def roster(db: AsyncSession = Depends(get_db),
     running = (await db.execute(select(TimeEntry).where(
         TimeEntry.org_id == current.org_id, TimeEntry.state == "running",
         TimeEntry.ended_at.is_(None)).order_by(TimeEntry.started_at))).scalars().all()
+    await load_live(db, running)
     order_nos = await _order_nos(db, current.org_id, [e.order_id for e in running])
     timers = []
     for e in running:
@@ -443,7 +453,6 @@ async def roster(db: AsyncSession = Depends(get_db),
             "counts": {"on_shift": len(on_shift), "running_timers": len(timers)}}
 
 
-AUTO_STOP_HOURS = 12          # a timer left running longer than this is force-stopped + flagged
 OT_MULTIPLIER = 1.5
 # How far along a status group is: the next step never goes back a stage. Waiting parts
 # ("pending") is a detour within the work, the same stage as in progress.
@@ -459,13 +468,6 @@ def _rates(emp: Employee) -> tuple[float, float]:
     return float(cost), float(billable)
 
 
-def _elapsed_sec(e: TimeEntry, now: Optional[datetime] = None) -> int:
-    if e.ended_at:
-        return int(e.duration_sec or 0)
-    now = now or now_utc()
-    return max(0, int((now - e.started_at).total_seconds()))
-
-
 def _ser(e: TimeEntry, order_no: Optional[str] = None, emp_name: Optional[str] = None, task_title: Optional[str] = None,
          *, show_pay: bool = True, names: Optional[dict] = None) -> dict:
     sec = _elapsed_sec(e)
@@ -476,6 +478,7 @@ def _ser(e: TimeEntry, order_no: Optional[str] = None, emp_name: Optional[str] =
         "ended_at": utc_iso(e.ended_at),
         "duration_sec": sec, "duration_min": round(sec / 60, 1),
         "running": e.ended_at is None and e.state == "running",
+        "shared": bool(e.shared),        # ran beside another job: the duration is this job's share
         "billable": e.billable, "cost_rate": e.cost_rate, "billable_rate": e.billable_rate,
         "labor_cost": q2(sec / 3600 * (e.cost_rate or 0)),
         "labor_billable": q2(sec / 3600 * (e.billable_rate or 0)) if e.billable else 0.0,
@@ -523,23 +526,85 @@ async def _task_title(db: AsyncSession, task_id: Optional[str]) -> Optional[str]
     return (t.title if t else None)
 
 
-async def _running_for(db: AsyncSession, org_id: str, employee_id: str) -> Optional[TimeEntry]:
-    return (await db.execute(select(TimeEntry).where(
+async def _all_running(db: AsyncSession, org_id: str, employee_id: str) -> list:
+    """The person's running timers, oldest first."""
+    return list((await db.execute(select(TimeEntry).where(
         TimeEntry.org_id == org_id, TimeEntry.employee_id == employee_id,
-        TimeEntry.state == "running", TimeEntry.ended_at.is_(None)))).scalars().first()
+        TimeEntry.state == "running", TimeEntry.ended_at.is_(None))
+        .order_by(TimeEntry.started_at, TimeEntry.id))).scalars().all())
 
 
-async def _stop_all_running(db: AsyncSession, org_id: str, employee_id: str, newest: TimeEntry) -> list:
-    """Stop the person's running timer before a new one starts. A second one left running by a
-    double tap from before LAB-05 is stopped too (at its own start, so its time isn't counted
-    twice), so a switch always leaves exactly one running. Call with the employee row locked."""
-    others = (await db.execute(select(TimeEntry).where(
-        TimeEntry.org_id == org_id, TimeEntry.employee_id == employee_id, TimeEntry.id != newest.id,
-        TimeEntry.state == "running", TimeEntry.ended_at.is_(None)))).scalars().all()
-    await _stop_clipped(db, newest)
-    for o in others:
-        _stop(o, when=o.started_at, needs_review=True)
-    return [newest, *others]
+async def _stop_and_bill(db: AsyncSession, entries, *, pause: bool = False) -> Optional[str]:
+    """Stop these running timers, tell the webhooks and bill the time where the shop does. Every
+    way of stopping a timer here goes through this, so none leaves its time off the bill. Call with
+    the employee row locked. Returns the first billing warning."""
+    warn = None
+    for e in entries:
+        await _stop_clipped(db, e)
+        e.paused = pause and bool(e.order_id or e.task_id)
+        await _maybe_emit_stop(db, e)
+        warn = await _apply_labour_billing(db, e) or warn
+    return warn
+
+
+JOB_SWITCH = ("pause", "several", "ask")
+MAX_JOBS_RANGE = (2, 5)
+PAUSED_FOR = timedelta(hours=24)      # a paused job is offered for a day
+
+
+async def _job_switch(db: AsyncSession, emp: Employee) -> tuple[str, int]:
+    """(what starting another job does, the most jobs at once): the person's own choice, else the shop's."""
+    from backend.models import Organisation
+    row = (await db.execute(select(Organisation.clock_job_switch, Organisation.clock_max_jobs)
+                            .where(Organisation.id == emp.org_id))).first()
+    mode, most = (row[0], row[1]) if row else ("pause", 2)
+    return emp.clock_job_switch or mode or "pause", int(most or 2)
+
+
+def _target(e) -> tuple:
+    return e.order_id, e.order_line_id, e.task_id
+
+
+async def _clock_state(db: AsyncSession, current: Employee) -> dict:
+    """What the clock shows: the running jobs (newest first), the paused ones, and what starting
+    another does. `active` is the newest running one. `day_sec` is the person's time on that job
+    today, so a resumed job carries on from where it was."""
+    from backend.models import Task
+    running = (await _all_running(db, current.org_id, current.id))[::-1]
+    now = now_utc()
+    paused, seen = [], {_target(e) for e in running}
+    rows = (await db.execute(select(TimeEntry).outerjoin(Order, Order.id == TimeEntry.order_id)
+            .outerjoin(Task, Task.id == TimeEntry.task_id).where(
+        TimeEntry.org_id == current.org_id, TimeEntry.employee_id == current.id,
+        TimeEntry.paused == True, TimeEntry.state.in_(("stopped", "approved")),  # noqa: E712
+        TimeEntry.ended_at > now - PAUSED_FOR,
+        or_(TimeEntry.order_id.is_(None), Order.closed_at.is_(None) & (Order.archived == False)),  # noqa: E712
+        or_(TimeEntry.task_id.is_(None), Task.status != "done"))
+        .order_by(TimeEntry.ended_at.desc(), TimeEntry.id))).scalars().all()
+    for e in rows:
+        if _target(e) not in seen:
+            seen.add(_target(e))
+            paused.append(e)
+    shown, day = [*running, *paused], {}
+    if shown:
+        tz = await _emp_tz(db, current.org_id, current.id)
+        ids = [e.id for e in shown]
+        today = (await db.execute(select(TimeEntry).where(
+            TimeEntry.org_id == current.org_id, TimeEntry.employee_id == current.id,
+            TimeEntry.state != "void",
+            or_(TimeEntry.started_at >= day_start_utc(today_in(tz), tz), TimeEntry.id.in_(ids))))).scalars().all()
+        await load_live(db, today)
+        for e in today:
+            day[_target(e)] = day.get(_target(e), 0) + _elapsed_sec(e)
+    nos = await _order_nos(db, current.org_id, [e.order_id for e in shown])
+    titles = {t: await _task_title(db, t) for t in {e.task_id for e in shown if e.task_id}}
+
+    def out(e):
+        return {**_ser(e, nos.get(e.order_id), current.name, titles.get(e.task_id)),
+                "day_sec": day.get(_target(e), 0)}
+    mode, most = await _job_switch(db, current)
+    return {"active": out(running[0]) if running else None, "running": [out(e) for e in running],
+            "paused": [out(e) for e in paused], "when_another": mode, "max_jobs": most}
 
 
 def _stop(e: TimeEntry, when: Optional[datetime] = None, needs_review: bool = False) -> None:
@@ -569,19 +634,49 @@ async def stop_clipped(db: AsyncSession, e: TimeEntry, *, lock: bool = True) -> 
     if lock:
         await _lock_employee(db, e.employee_id)
     when = now_utc()
-    nxt = (await db.execute(select(func.min(TimeEntry.started_at)).where(
+    q = select(func.min(TimeEntry.started_at)).where(
         TimeEntry.org_id == e.org_id, TimeEntry.employee_id == e.employee_id, TimeEntry.id != e.id,
-        TimeEntry.state != "void", TimeEntry.started_at >= e.started_at,
-        TimeEntry.started_at < when))).scalar()
+        TimeEntry.state != "void", TimeEntry.started_at >= e.started_at, TimeEntry.started_at < when)
+    if e.shared:                                   # the jobs it ran beside share the time instead
+        q = q.where(TimeEntry.shared.is_not(True))
+    nxt = (await db.execute(q)).scalar()
     if nxt is not None:
         _stop(e, when=nxt, needs_review=True)
     else:
         _stop(e, when=when)
+    if e.shared:
+        e.duration_sec = shared_seconds(e, await shared_entries(
+            db, e.org_id, [e.employee_id], e.started_at, e.ended_at), when)
 
 
 async def _stop_clipped(db: AsyncSession, e: TimeEntry) -> None:
     """stop_clipped for callers that already hold the employee lock."""
     await stop_clipped(db, e, lock=False)
+
+
+async def _resplit(db: AsyncSession, e: TimeEntry, actor_id: str, lo: datetime, hi: datetime) -> Optional[str]:
+    """After a shared entry was re-timed or voided: work out the even split again for it and the jobs
+    that ran beside it, and bill their new time. `lo`..`hi` covers its old and new times. Refused
+    when one of those jobs' hours are approved, since they are already in pay. Call with the employee
+    row locked and the change flushed."""
+    now, day = now_utc(), timedelta(hours=24)      # no entry is longer than 24 h
+    near = await shared_entries(db, e.org_id, [e.employee_id], lo - day, hi + day)
+    warn = None
+    for o in near:
+        if o.ended_at is None or not (o.started_at < hi and o.ended_at > lo):
+            continue
+        new = shared_seconds(o, near, now)
+        if new == o.duration_sec:
+            continue
+        if o.id != e.id:
+            if o.state == "approved":
+                raise HTTPException(409, "Another job ran at the same time and its hours are approved. "
+                                         "Reopen those hours first.")
+            _audit(db, o, "edit", actor_id, field="duration_sec", old=o.duration_sec, new=new)
+        o.duration_sec = new
+        if o.id != e.id:
+            warn = await _apply_labour_billing(db, o) or warn
+    return warn
 
 
 async def _resolve_order(db: AsyncSession, org_id: str, order_id: Optional[str]) -> Optional[Order]:
@@ -628,6 +723,8 @@ class StartIn(BaseModel):
     note: Optional[str] = None
     gps_lat: Optional[float] = None
     gps_lng: Optional[float] = None
+    # the person's answer when the shop asks each time: pause the running job(s), or keep them going
+    others: Optional[Literal["pause", "keep"]] = None
 
 
 @router.post("/start", status_code=201)
@@ -677,16 +774,37 @@ async def start_timer(
     # LAB-05: lock the employee row first, so a double tap serialises here: the second request
     # waits, then sees the first one's timer (409, or it switches) instead of adding a second one.
     await _lock_employee(db, current.id)
-    running = await _running_for(db, current.org_id, current.id)
-    if running:
-        if not switch:
-            raise HTTPException(409, "You already have a running timer. Stop it or use switch.")
-        await _stop_all_running(db, current.org_id, current.id, running)
-    await _assert_free_now(db, current)
-    cost, billable = _rates(current)
     # billable/paid labour = a job (order) or a task; break/admin/other are unpaid
     is_labour = bool(data.order_id) or bool(task_id) or data.category == "job"
     resolved_category = "job" if data.order_id else ("task" if task_id else data.category)
+    target = ((order.id if order else data.order_id), data.order_line_id, task_id)
+    running = await _all_running(db, current.org_id, current.id)
+    keep, stopped, warn = [], [], None
+    if running:
+        mode, most = await _job_switch(db, current)
+        together = is_labour and data.others != "pause" and (
+            mode == "several" or (mode == "ask" and data.others == "keep"))
+        if not switch and not together:
+            raise HTTPException(409, "You already have a running timer. Stop it or use switch.")
+        same = next((e for e in running if _target(e) == target and any(target)), None)
+        if same:                         # a double tap: that job's timer already runs
+            await load_live(db, [same])
+            return _ser(same, await _order_no(db, same.order_id), current.name)
+        if together:                     # only jobs and tasks run side by side, never a break
+            keep = [e for e in running if e.category in ("job", "task")][-(most - 1):]
+        stopped = [e for e in running if e not in keep]
+        warn = await _stop_and_bill(db, stopped, pause=True)
+        for e in keep:
+            e.shared = True
+    if any(target):                      # picked up again: no longer waiting to be resumed
+        await db.execute(update(TimeEntry).where(
+            TimeEntry.org_id == current.org_id, TimeEntry.employee_id == current.id,
+            TimeEntry.paused == True, TimeEntry.order_id.is_not_distinct_from(target[0]),  # noqa: E712
+            TimeEntry.order_line_id.is_not_distinct_from(target[1]),
+            TimeEntry.task_id.is_not_distinct_from(target[2])).values(paused=False))
+    await _assert_free_now(db, current)
+    cost, billable = _rates(current)
+    names = [await _order_no(db, p.order_id) or await _task_title(db, p.task_id) for p in stopped if p.paused]
     e = TimeEntry(
         org_id=current.org_id, employee_id=current.id, order_id=(order.id if order else data.order_id),
         order_line_id=data.order_line_id,
@@ -695,33 +813,35 @@ async def start_timer(
         category=resolved_category,
         started_at=now_utc(), billable=is_labour,
         cost_rate=cost, billable_rate=billable, note=data.note, source="timer", state="running",
-        gps_lat=getattr(data, "gps_lat", None), gps_lng=getattr(data, "gps_lng", None))
+        shared=bool(keep), gps_lat=data.gps_lat, gps_lng=data.gps_lng)
     db.add(e)
     await db.commit()
     await db.refresh(e)
-    return _ser(e, await _order_no(db, e.order_id), current.name)
+    return _with_warning({**_ser(e, await _order_no(db, e.order_id), current.name),
+                          "paused_jobs": [n for n in names if n]}, warn)
 
 
 @router.post("/stop")
 async def stop_timer(
+    pause: bool = Query(False, description="keep the job ready to resume"),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
     await _lock_employee(db, current.id)
-    running = await _running_for(db, current.org_id, current.id)
+    running = await _all_running(db, current.org_id, current.id)
     if not running:
         raise HTTPException(404, "No running timer")
-    await _stop_clipped(db, running)
-    await _maybe_emit_stop(db, running)
-    warn = await _apply_labour_billing(db, running)   # optional time→labour billing
+    warn = await _stop_and_bill(db, running, pause=pause)   # every one, when several run
+    last = running[-1]
     await db.commit()
-    await db.refresh(running)
-    return _with_warning(_ser(running, await _order_no(db, running.order_id), current.name), warn)
+    await db.refresh(last)
+    return _with_warning(_ser(last, await _order_no(db, last.order_id), current.name), warn)
 
 
 @router.post("/entries/{entry_id}/stop")
 async def stop_entry(
     entry_id: str,
+    pause: bool = Query(False, description="keep the job ready to resume"),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
@@ -738,9 +858,7 @@ async def stop_entry(
     await db.refresh(e)
     if e.ended_at is not None or e.state != "running":
         raise HTTPException(400, "That timer isn't running")
-    await _stop_clipped(db, e)
-    await _maybe_emit_stop(db, e)
-    warn = await _apply_labour_billing(db, e)
+    warn = await _stop_and_bill(db, [e], pause=pause)
     await db.commit()
     await db.refresh(e)
     return _with_warning(_ser(e, await _order_no(db, e.order_id),
@@ -758,27 +876,8 @@ async def switch_timer(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    if not await _clock_enabled(db, current.org_id, "wo"):
-        raise HTTPException(403, "Work-order / job timer is turned off for this company")
-    order = await _scoped_order(db, current, data.order_id)
-    await _lock_employee(db, current.id)          # LAB-05: one switch at a time per person
-    running = await _running_for(db, current.org_id, current.id)
-    if running:
-        for e in await _stop_all_running(db, current.org_id, current.id, running):
-            await _maybe_emit_stop(db, e)
-            await _apply_labour_billing(db, e)    # bill the timer we just stopped
-    await _assert_free_now(db, current)
-    cost, billable = _rates(current)
-    e = TimeEntry(
-        org_id=current.org_id, employee_id=current.id, order_id=data.order_id,
-        location_id=(order.location_id if order else current.location_id),
-        category="job", started_at=now_utc(), billable=True,
-        cost_rate=cost, billable_rate=billable, note=data.note, source="timer", state="running",
-        gps_lat=getattr(data, "gps_lat", None), gps_lng=getattr(data, "gps_lng", None))
-    db.add(e)
-    await db.commit()
-    await db.refresh(e)
-    return _ser(e, await _order_no(db, e.order_id), current.name)
+    """Start this job's timer in place of the running one (older app versions call this)."""
+    return await start_timer(StartIn(order_id=data.order_id, note=data.note), True, db, current)
 
 
 @router.get("/active")
@@ -786,11 +885,7 @@ async def active_timer(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    running = await _running_for(db, current.org_id, current.id)
-    if not running:
-        return {"active": None}
-    return {"active": _ser(running, await _order_no(db, running.order_id), current.name,
-                           await _task_title(db, running.task_id)) if running else None}
+    return await _clock_state(db, current)
 
 
 async def _maybe_emit_stop(db: AsyncSession, e: TimeEntry) -> None:
@@ -925,6 +1020,7 @@ async def list_entries(
     total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
     rows = (await db.execute(q.order_by(TimeEntry.started_at.desc(), TimeEntry.id.desc())
                              .offset(skip).limit(limit))).scalars().all()
+    await load_live(db, rows)
     names = await _emp_map(db, current.org_id)
     oids = {e.order_id for e in rows if e.order_id}
     nos = dict((await db.execute(select(Order.id, Order.order_number).where(
@@ -995,16 +1091,19 @@ async def _lock_employee(db: AsyncSession, employee_id: str) -> None:
 
 
 async def _assert_no_overlap(db: AsyncSession, org_id: str, employee_id: str, start: datetime,
-                             end: datetime, *, exclude_id: Optional[str] = None) -> None:
+                             end: datetime, *, exclude_id: Optional[str] = None, shared: bool = False) -> None:
     """409 when [start, end) overlaps another of this person's entries (a running timer counts up
     to now). Every way of writing time goes through here (manual create, edit, the v1 API), after
-    the employee lock, so two writes can't both pass the check: overlapping hours are paid twice."""
+    the employee lock, so two writes can't both pass the check: overlapping hours are paid twice.
+    A `shared` entry may overlap the person's other shared ones, which split the time (_resplit)."""
     await _lock_employee(db, employee_id)
     q = select(TimeEntry).where(
         TimeEntry.org_id == org_id, TimeEntry.employee_id == employee_id,
         TimeEntry.state != "void", TimeEntry.started_at < end)
     if exclude_id:
         q = q.where(TimeEntry.id != exclude_id)
+    if shared:
+        q = q.where(TimeEntry.shared.is_not(True))
     for o in (await db.execute(q)).scalars().all():
         if start < (o.ended_at or now_utc()):
             raise HTTPException(409, "That overlaps an existing time entry")
@@ -1178,7 +1277,8 @@ async def edit_entry(
     if times_changed and e.ended_at:
         from backend.services.time_review import assert_plausible_span
         assert_plausible_span(e.started_at, e.ended_at)          # owner call D2, as on create
-        await _assert_no_overlap(db, current.org_id, e.employee_id, e.started_at, e.ended_at, exclude_id=e.id)
+        await _assert_no_overlap(db, current.org_id, e.employee_id, e.started_at, e.ended_at,
+                                 exclude_id=e.id, shared=e.shared)
         if e.original_started_at is None:            # PR D: keep the clock's punch from before the first edit
             e.original_started_at, e.original_ended_at = before
         # LAB-04 / PR D: anyone may fix the hours of their own entry (a forgotten clock-out), but it
@@ -1193,8 +1293,12 @@ async def edit_entry(
     if e.needs_review and reviewed:
         _audit(db, e, "edit", current.id, field="needs_review", old=True, new=False)
         _mark_reviewed(e, current)
-    if e.ended_at:
+    split_warn = None
+    if e.ended_at and not e.shared:
         e.duration_sec = int((e.ended_at - e.started_at).total_seconds())
+    elif e.ended_at and times_changed:
+        await db.flush()
+        split_warn = await _resplit(db, e, current.id, min(before[0], e.started_at), max(before[1], e.ended_at))
     if times_changed or reason:
         from backend.services import audit
         await audit.record(db, org_id=current.org_id, actor_id=current.id,
@@ -1204,7 +1308,7 @@ async def edit_entry(
                            diff={"employee_id": e.employee_id, "started_at": e.started_at.isoformat(),
                                  "ended_at": e.ended_at.isoformat() if e.ended_at else None,
                                  "needs_review": e.needs_review})
-    warn = await _apply_labour_billing(db, e)   # reprice the labour line if time changed
+    warn = await _apply_labour_billing(db, e) or split_warn   # reprice the labour line if time changed
     await db.commit()
     await db.refresh(e)
     return _with_warning(_ser(e, await _order_no(db, e.order_id), None), warn)
@@ -1230,7 +1334,11 @@ async def void_entry(
         return {"ok": True}
     _audit(db, e, "void", current.id, field="state", old=e.state, new="void")
     e.state = "void"
+    e.paused = False
     warn = await _apply_labour_billing(db, e, remove=True)   # drop any labour line it created
+    if e.shared:                                 # the jobs it ran beside get their time back
+        await db.flush()
+        warn = await _resplit(db, e, current.id, e.started_at, e.ended_at or now_utc()) or warn
     await db.commit()
     return _with_warning({"ok": True}, warn)
 
@@ -1465,6 +1573,7 @@ async def my_work(
     mine = (await db.execute(select(TimeEntry).where(
         TimeEntry.org_id == current.org_id, TimeEntry.employee_id == current.id,
         TimeEntry.started_at >= week_start))).scalars().all()
+    await load_live(db, mine)
     today_s = week_s = 0
     for e in mine:
         if not is_job_actual(e):
@@ -1473,7 +1582,7 @@ async def my_work(
         week_s += s
         if e.started_at >= day_start:
             today_s += s
-    active = await _running_for(db, current.org_id, current.id)
+    clock = await _clock_state(db, current)
 
     # open service/labour lines assigned to me, with booked + measured actual. Only the tech's
     # own lines on open jobs are read, and the follow-up queries join on that set instead of
@@ -1512,9 +1621,10 @@ async def my_work(
     open_ids = {o.id: o.order_number for o in open_orders}
     # measured actual seconds per line (job time, any tech) via shared helper source
     line_secs: dict = {}
-    for e in (await db.execute(select(TimeEntry).where(
-            TimeEntry.org_id == current.org_id,
-            TimeEntry.order_line_id.in_(my_line_ids)))).scalars().all():
+    timed = (await db.execute(select(TimeEntry).where(
+        TimeEntry.org_id == current.org_id, TimeEntry.order_line_id.in_(my_line_ids)))).scalars().all()
+    await load_live(db, timed)
+    for e in timed:
         if is_job_actual(e):
             line_secs[e.order_line_id] = line_secs.get(e.order_line_id, 0) + entry_seconds(e)
     my_lines = [{
@@ -1596,7 +1706,7 @@ async def my_work(
             })
 
     return {"today_seconds": today_s, "week_seconds": week_s,
-            "active": _ser(active, await _order_no(db, active.order_id), current.name) if active else None,
+            **clock,
             "lines": my_lines, "orders": orders, "orders_total": orders_total}
 
 
@@ -1863,6 +1973,7 @@ async def timesheet(
         TimeEntry.org_id == current.org_id, TimeEntry.employee_id == emp_id,
         TimeEntry.state != "void", TimeEntry.started_at >= start,
         TimeEntry.started_at < end).order_by(TimeEntry.started_at))).scalars().all()
+    await load_live(db, rows)
     total = sum(e.duration_sec for e in rows)
     job = sum(e.duration_sec for e in rows if e.order_id)
     billable = sum(e.duration_sec for e in rows if e.billable)
@@ -1962,6 +2073,7 @@ async def order_time(
     rows = (await db.execute(select(TimeEntry).where(
         TimeEntry.org_id == current.org_id, TimeEntry.order_id == order_id,
         TimeEntry.state != "void").order_by(TimeEntry.started_at))).scalars().all()
+    await load_live(db, rows)
     names = await _emp_map(db, current.org_id)
     sees = await _pay_visible(db, current)
     tracked = sum(_elapsed_sec(e) for e in rows)
