@@ -173,6 +173,16 @@ CATALOG = {
         ("can_view_chats", "See customer chats"),                 # PR E (owner call E6)
         ("can_manage_chats", "Change chat status and mark chats as spam"),
     ],
+    # Tasks upgrade (Dec 2026): tasks themselves need no catalogue code — who may make, change,
+    # complete or delete one is already the creator/assignee/manager rule (tasks_core.check_may_change)
+    # plus can_assign_staff for handing work to others. These three are the genuinely new, sensitive
+    # abilities, all OPT_IN (off until granted) so the default-private note holds and lower roles see
+    # none of the new controls.
+    "Tasks": [
+        ("can_edit_task_recurrence", "Set up repeating tasks"),
+        ("can_delete_others_comments", "Delete other people's task comments"),
+        ("can_make_task_comment_customer_visible", "Make a task comment visible to the customer"),
+    ],
 }
 
 # All valid codes (flat), for validation.
@@ -359,7 +369,9 @@ ROLE_READERS = ("can_manage_roles", "can_manage_employees", "can_view_payroll")
 
 # Codes that were always opt-in (only an explicit True grants them), even for legacy roles.
 OPT_IN = {"can_override_reservation", "can_change_kit_price", "can_use_sense_suggestions", "can_approve_agent_sends",
-          "can_export_gift_card_codes"}
+          "can_export_gift_card_codes",
+          # Tasks upgrade: sensitive, off until granted (default-private note, hidden-not-greyed).
+          "can_edit_task_recurrence", "can_delete_others_comments", "can_make_task_comment_customer_visible"}
 
 
 def role_allows(role, perm_key: str) -> bool:

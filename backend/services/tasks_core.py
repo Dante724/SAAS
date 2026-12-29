@@ -272,6 +272,21 @@ async def check_may_change(db: AsyncSession, current: Employee, t: Task) -> None
         raise HTTPException(403, "Only the person who made this task, its assignees or a manager can change it.")
 
 
+# ── Tasks upgrade: the three new, sensitive abilities (all OPT_IN → off until granted) ─────────
+# Tasks themselves stay open to the creator/assignee/manager rule above; these gate the new
+# repeating-task setup, deleting someone else's comment, and flipping a note to customer-visible.
+async def may_edit_recurrence(db: AsyncSession, current: Employee) -> bool:
+    return await has_perm(db, current, "can_edit_task_recurrence")
+
+
+async def may_delete_others_comments(db: AsyncSession, current: Employee) -> bool:
+    return await has_perm(db, current, "can_delete_others_comments")
+
+
+async def may_make_customer_visible(db: AsyncSession, current: Employee) -> bool:
+    return await has_perm(db, current, "can_make_task_comment_customer_visible")
+
+
 async def load(db: AsyncSession, current: Employee, task_id: str) -> Task:
     """This shop's task, if the caller may see it (task_visibility); 404 otherwise, never 403,
     so a hidden task's existence isn't revealed."""
