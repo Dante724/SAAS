@@ -166,4 +166,45 @@ describe("BulkAdjustModal", () => {
     await waitFor(() => expect(api.postOnce).toHaveBeenCalledTimes(2));
     expect(api.postOnce.mock.calls[1][2]).not.toBe(firstKey);    // fresh attempt, not a replay
   });
+
+  it("#5 a late reload for the location they just left is ignored, not dropped onto the new one", async () => {
+    const { screen, act, fireEvent, waitFor } = await open();
+    await settle(act, pending[0], { p1: 46, p2: 0 });            // Main = 46
+    fireEvent.click(screen.getByRole("button", { name: /add \/ subtract/i }));
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "3" } });
+    api.postOnce.mockImplementationOnce(() => Promise.reject(lost()));   // lost at Main; its reload is slow
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /apply adjustments/i })); });
+    await waitFor(() => expect(pending.length).toBe(2));          // pending[1] = the Main reload, still in flight
+    // switch to Andheri — a fresh load (pending[2]) that settles first
+    fireEvent.change(screen.getByDisplayValue("Main"), { target: { value: "L2" } });
+    await waitFor(() => expect(pending.length).toBe(3));
+    await settle(act, pending[2], { p1: 4, p2: 0 });             // Andheri = 4
+    expect(screen.getByText("4")).toBeTruthy();
+    // now Main's slow reload finally answers with 46 — it must NOT replace Andheri's 4
+    await settle(act, pending[1], { p1: 46, p2: 0 });
+    expect(screen.getByText("4")).toBeTruthy();
+    expect(screen.queryByText("46")).toBeNull();
+  });
+
+  it("#6 after a different number and a working reload, later changes aren't stuck on the old key", async () => {
+    const { screen, act, fireEvent, waitFor, onDone } = await open();
+    await settle(act, pending[0], { p1: 25, p2: 0 });
+    fireEvent.click(screen.getByRole("button", { name: /add \/ subtract/i }));
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "3" } });
+    api.postOnce.mockImplementationOnce(() => Promise.reject(lost()));          // +3 lost
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /apply adjustments/i })); });
+    await waitFor(() => expect(pending.length).toBe(2));
+    await act(async () => { pending[1].reject(new Error("down")); });           // reload fails → unsure holds
+    // type a DIFFERENT number while unsure → same key, different body → 409
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "5" } });
+    api.postOnce.mockImplementationOnce(() => Promise.reject(Object.assign(new Error("Idempotency-Key was used with a different request"), { status: 409 })));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /apply adjustments/i })); });
+    await waitFor(() => expect(pending.length).toBe(3));
+    expect(screen.getByText(/may already have gone through/i)).toBeTruthy();
+    await settle(act, pending[2], { p1: 25, p2: 0 });                           // reload works → clear unsure + new key
+    // a later change now goes through instead of being refused with the same message forever
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "6" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /apply adjustments/i })); });
+    await waitFor(() => expect(onDone).toHaveBeenCalled());                     // not stuck — the save ran
+  });
 });

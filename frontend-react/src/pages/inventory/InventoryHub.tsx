@@ -1546,6 +1546,12 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
   // rows replays that one attempt (adds once) and a DIFFERENT number trips the "different request"
   // guard. A working On-hand reload clears it, since the shown number is then the truth.
   const unsure = useRef(false);
+  // Guards against a late async result: a stock-at reload (or a save's success) that arrives after the
+  // person switched location or closed the drawer must be ignored, so it can't drop another location's
+  // figures onto the screen or clear the wrong attempt. locRef always holds the current location.
+  const locRef = useRef(locId); locRef.current = locId;
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
   // Only the locations this person can actually use — a location they can't reach would just read 0
   // here and refuse the save, so it is left out of the list entirely.
   useEffect(() => { api.get<any>("/staff/locations?reachable=1").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations")); }, []);
@@ -1583,18 +1589,30 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
     }
     if (!rows.length) { setErr("Nothing to adjust. No quantities changed."); return; }
     setBusy(true); setErr(null);
-    const reloadOnHand = () => api.get<any>(`/inventory/stock-at?location_id=${encodeURIComponent(locId)}&part_ids=${items.map((p) => p.id).join(",")}`)
-      .then((r) => { setOnHand(r.levels || {}); return true; }).catch(() => false);
-    try { await api.postOnce("/inventory/parts/bulk-adjust", { location_id: locId, rows }, idem.current); onDone(); }
+    const at = locId;   // the location this attempt is for; a later switch must ignore its late results
+    // A reload that lands after the person switched location (or closed the drawer) must be dropped —
+    // otherwise the old location's figures overwrite the new one's. Returns false when ignored, so the
+    // unsure flag is never cleared by a stale answer.
+    const reloadOnHand = () => api.get<any>(`/inventory/stock-at?location_id=${encodeURIComponent(at)}&part_ids=${items.map((p) => p.id).join(",")}`)
+      .then((r) => { if (!alive.current || locRef.current !== at) return false; setOnHand(r.levels || {}); return true; })
+      .catch(() => false);
+    try {
+      await api.postOnce("/inventory/parts/bulk-adjust", { location_id: at, rows }, idem.current);
+      // Ignore a save that only comes back after a location switch or close — don't yank the drawer shut
+      // on a different location; the adjustment at `at` still went through.
+      if (alive.current && locRef.current === at) onDone(); else setBusy(false);
+    }
     catch (e: any) {
       const m = e?.message || "";
       const st = typeof e?.status === "number" ? e.status : -1;
       if (/idempotency|different request/i.test(m)) {
         // Same key, a DIFFERENT request body (a changed number re-applied while unsure): the earlier
-        // attempt may already have saved. A clear 4xx — behave as before: tell them to check, refresh.
+        // attempt may already have saved. A clear 4xx — tell them to check, and refresh. Once the reload
+        // has shown the truth, stop being unsure and take a fresh key, so the next change isn't refused
+        // with this same message forever; if the reload fails, stay unsure and keep the key.
         setErr("This may already have gone through. Check the stock at this location, then start again if it still needs changing.");
         setBusy(false);
-        reloadOnHand();
+        reloadOnHand().then((ok) => { if (ok) { unsure.current = false; idem.current = idempotencyKey(); } });
       } else if (st === 0 || st >= 500) {
         // No clear answer (lost connection, timeout, 5xx): the server may or may not have saved. Stay
         // UNSURE and keep the key, so re-applying the SAME rows replays the one attempt rather than
