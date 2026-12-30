@@ -276,12 +276,15 @@ async def test_without_the_invoices_tab_payments_are_left_out(client, db):
     db.add(EventFeedItem(org_id=o.org_id, entity_type="order", entity_id=oid, item_type="system",
                          body="Order archived: duplicate (refunded 150)", author_name="System",
                          created_at=datetime.utcnow() + timedelta(hours=2)))
+    db.add(EventFeedItem(org_id=o.org_id, entity_type="order", entity_id=oid, item_type="system",
+                         body="Prepayment 300 to Safe", author_name="System",
+                         created_at=datetime.utcnow() + timedelta(hours=3)))
     await db.commit()
     S = await _as(client, db, H, org_id, **{**ALL_RIGHTS, "can_view_invoices_tab": False})
     data = await _activity(client, S, oid, limit=100)
     assert "payment" not in _kinds(data) and "refund" not in _kinds(data) and data["counts"]["payments"] == 0
     blob = str(data)
-    assert "via cash" not in blob and "Till" not in blob and "refunded" not in blob
+    assert "via cash" not in blob and "Till" not in blob and "refunded" not in blob and "Safe" not in blob
     assert "Order archived: duplicate" in [e["text"] for e in data["items"]]
     # the owner sees the unmatched refund sentence under Payments
     owner = await _activity(client, H, oid, only="payments")

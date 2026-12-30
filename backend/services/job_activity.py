@@ -52,8 +52,8 @@ _SAME_SEND = timedelta(seconds=30)
 # A photo added right after a note by the same person belongs to that note.
 _SAME_NOTE = timedelta(seconds=120)
 
-_PAYMENT_LINES = ("Payment ", "Paid from customer credit", "Card reader payment", "Card reader refund",
-                  "Refund ", "Paid on a cancelled payment link")
+_PAYMENT_LINES = ("Payment ", "Prepayment ", "Paid from customer credit", "Card reader payment",
+                  "Card reader refund", "Refund ", "Paid on a cancelled payment link")
 _PRICE_LINES = ("Amount changed:", "Job total changed by")
 _SEND_LINE = re.compile(r"^(Notification sent \(|(SMS|EMAIL|WHATSAPP) message to customer|"
                         r"Estimate sent to customer|Invoice \S+ sent|Feedback request sent to customer)")
