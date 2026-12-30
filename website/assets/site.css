@@ -1210,7 +1210,7 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
   .hero .tp:last-child .gest { bottom: 5.25rem; }
   .tp:last-child .tp-btn { padding-bottom: 5.5rem; }
 }
-@media (min-width: 1025px) and (max-width: 1279px) { .tp-btn { padding: 1.25rem .75rem; font-size: var(--t-small); } .tp-btn > span { max-width: calc(var(--c) - .875rem); } }
+@media (min-width: 1025px) and (max-width: 1279px) { .hero-4 .hero-body { flex-basis: 38%; padding-inline: 2rem 1.5rem; } .tp { --c: 5.35rem; } .tp-btn { padding: 1.25rem .75rem; font-size: var(--t-small); } .tp-btn > span { max-width: calc(var(--c) - .875rem); } }
 /* Small screens: the same bars stacked under the headline, sliding up and down */
 @media (max-width: 1024px) {
   .hero-4 { flex-direction: column; min-height: 0; }
