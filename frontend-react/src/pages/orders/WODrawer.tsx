@@ -203,7 +203,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
 
   // WO-03: the job's version (updated_at) comes with every load; header saves send it back.
   const reload = () => api.get<Detail>(`/orders/${order.id}`)
-    .then((x) => { rememberOrderVersion(order.id, (x as any)?.updated_at); setD(x); }).catch(loadFailed("the job"));
+    .then((x) => { rememberOrderVersion(order.id, (x as any)?.updated_at); setD(x); return x; }).catch((e) => { loadFailed("the job")(e); return undefined; });
   // A header save refused because someone else saved the job first (409 stale_order): say so, and
   // show their version. Returns true when it handled the error.
   const staleReload = (e: any) => { if (!isStaleOrder(e)) return false; flash(e.message, "warn"); void reload(); return true; };
@@ -462,9 +462,24 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // group or terminal status). Grey the status menu up front instead of refusing after the click.
   const closedForEdit = !!statuses.find((st) => st.key === d.status && (st.status_group === "closed" || st.is_terminal));
   const closedLock = closedForEdit && !can("can_edit_closed_ticket") ? "You can't change a closed job" : undefined;
+  // Checklists follow their own rights, so the job's lock reaches that tab as the reason it can't change.
+  const checklistLock = statuses.find((st) => st.key === d.status)?.locks_edits ? "This status locks the job. Move the job to another status to change its checklists."
+    : closedLock ? "This job is closed. Your role can't change a closed job." : undefined;
+  // The tab's amber dot comes with the job; the list behind the drawer reloads only when it flips.
+  const checklistsChanged = async () => {
+    const was = !!d.checklists_pending;
+    const now = await reload();
+    if (now && !!now.checklists_pending !== was) onChanged?.();
+  };
   // A role without "Edit work orders" sees a view-only drawer: edit controls are hidden, not greyed
   // (Dec 22 rule), and every value reads as plain text. Roles that can edit see no change.
   const viewOnly = !can("can_edit_tickets");
+  // Same rule as the server (orders.py _guard_editable), so nothing looks clickable and is then refused.
+  const closedToMe = (isClosed || closedForEdit) && !can("can_edit_closed_ticket");
+  const statusLock = !!statuses.find((st) => st.key === d.status)?.locks_edits;
+  const linesLock = closedToMe ? "This job is closed. Your role can't change a closed job."
+    : viewOnly ? "Your role can view this job but not change it."
+    : statusLock ? "This status locks the job. Change the status to edit it." : undefined;
   const canOpenClient = !!c.id && can("can_view_client_info");
   const infoHidden = !!(d as any).client_info_hidden || !can("can_view_client_info");
   // What is due on THIS job comes first: the customer's own balance can read "nothing owed" while
@@ -864,7 +879,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 </div>
               </Section>
 
-              <ChecklistRings orderId={order.id} readOnly={viewOnly} onOpen={() => setTab("checklists")} />
+              <ChecklistRings orderId={order.id} readOnly={viewOnly || !!checklistLock || !can("can_create_checklist")} onOpen={() => setTab("checklists")} />
 
               {((d as any).written_off > 0 || !!droppedStatus(statuses as any[], d.status || "")) && (
                 <div role="note" className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 text-xs text-ink-secondary">
@@ -901,11 +916,11 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             <div className="space-y-4">
               <ServicesTab orderId={order.id} locationId={(d as any).location_id} deviceId={d.device?.id} lines={d.lines} total={d.total} tax={d.tax} onFlash={flash} onChanged={reload}
                 labor={labor} onClockIn={viewOnly ? undefined : (lineId) => startTimer(lineId)} isEstimate={isEst} emps={emps}
-                locked={viewOnly || (isClosed && !can("can_edit_closed_ticket"))} />
+                locked={!!linesLock} lockNote={linesLock} recsLocked={closedToMe || statusLock} />
               {(d as any).profit_line && <ProfitLine data={(d as any).profit_line} />}
             </div>
           )}
-          {tab === "checklists" && <ChecklistsTab orderId={order.id} typeId={(d as any).type_id} readOnly={viewOnly} />}
+          {tab === "checklists" && <ChecklistsTab orderId={order.id} typeId={(d as any).type_id} deviceId={d.device?.id} viewOnly={viewOnly} lock={checklistLock} onChanged={checklistsChanged} />}
           {tab === "invoices" && <InvoicesTab askPay={askPay} onAsked={() => setAskPay(false)} onChanged={reload} orderId={order.id} total={d.total} writtenOff={(d as any).written_off || 0} nothingDone={!!(d as any).nothing_done} deposit={(d as any).deposit_amount} currencyCode={(d as any).currency_code} fxRate={(d as any).fx_rate} currencySymbol={(d as any).currency_symbol} onCurrencyChange={(code, rate, symbol) => setD({ ...d, currency_code: code, fx_rate: rate, currency_symbol: symbol } as any)} onFlash={flash} />}
           {/* G3 — one customer conversation: ActivityTab shows the shared thread and its message box */}
           {tab === "activity" && (
@@ -1239,6 +1254,7 @@ export function NotesEditor({ initTech, initConcl, teamNotes, onSave, onPending,
 }
 
 /* ---- Checklist rings ---- */
+const SIMPLE_LIST = "Checklist";
 // A thin progress arc: grey track, the filled share in blue, green once every check is done.
 function ProgressRing({ pct, size = 40, label = true }: { pct: number; size?: number; label?: boolean }) {
   const sw = 3; const r = (size - sw) / 2; const len = 2 * Math.PI * r;
@@ -1256,8 +1272,12 @@ function ProgressRing({ pct, size = 40, label = true }: { pct: number; size?: nu
 }
 function ChecklistRings({ orderId, onOpen, readOnly = false }: { orderId: string; onOpen: () => void; readOnly?: boolean }) {
   const [p, setP] = useState<{ done: number; total: number; name: string }[] | null>(null);
-  useEffect(() => { api.get<any>(`/orders/${orderId}/checklists`).then((r) => {
-    const cls = r.items || r || [];
+  useEffect(() => { Promise.all([
+    api.get<any>(`/orders/${orderId}/checklists`),
+    api.get<any>(`/orders/${orderId}/checklist`).catch(() => null),   // the older simple list
+  ]).then(([r, simple]) => {
+    const cls = [...(r.items || r || [])];
+    if (simple?.items?.length) cls.push({ title: SIMPLE_LIST, items: simple.items });
     // The list endpoint sends a summary (items_done / items_total); older shapes carried done/total or the items.
     setP(cls.map((c: any) => ({ done: c.items_done ?? c.done ?? c.items?.filter((i: any) => i.done).length ?? 0, total: c.items_total ?? c.total ?? c.items?.length ?? 0, name: c.title || c.name || "Checklist" })));
   }).catch(() => setP([])); }, [orderId]);
@@ -1485,7 +1505,7 @@ export function displayName(description: string, kitName?: string | null): strin
   return description.endsWith(suffix) && description.length > suffix.length ? description.slice(0, -suffix.length) : description;
 }
 const lineKindLabel = (l: Line) => LINE_KIND[(l.kind || l.line_type || "").toLowerCase()] || humanize(l.kind || l.line_type) || "Item";
-export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, onFlash, onChanged, labor, onClockIn, isEstimate, emps, locked }: { orderId: string; locationId?: string; deviceId?: string; lines?: Line[]; total?: number; tax?: number; onFlash: (m: string) => void; onChanged?: () => void; labor?: any; onClockIn?: (lineId: string) => void; isEstimate?: boolean; emps?: { id: string; name: string }[]; locked?: boolean }) {
+export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, onFlash, onChanged, labor, onClockIn, isEstimate, emps, locked, lockNote, recsLocked }: { orderId: string; locationId?: string; deviceId?: string; lines?: Line[]; total?: number; tax?: number; onFlash: (m: string) => void; onChanged?: () => void; labor?: any; onClockIn?: (lineId: string) => void; isEstimate?: boolean; emps?: { id: string; name: string }[]; locked?: boolean; lockNote?: string; recsLocked?: boolean }) {
   const { can } = useMe();
   const seePrices = can("can_view_item_prices");   // off: the API leaves line prices out
   const [recsVersion, setRecsVersion] = useState(0);   // bumped when a deferred item becomes a draft
@@ -1642,6 +1662,16 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
     const discTxt = l.discount && !onPlan ? (l.discount_type === "pct" ? `−${l.discount}%` : `−${money(Number(l.discount))}`) : "";
     const amountTxt = [seePrices ? `${qtyN} × ${money(l.unit_price)}` : `Qty ${qtyN}`, seePrices ? discTxt : ""].filter(Boolean).join(" · ");
     const editable = !locked && (l as any).kind !== "membership" && !onPlan;
+    const taggable = !locked && (l as any).kind !== "membership" && !(l as any).bundle_group_id;   // a kit's lines stay with the kit
+    const tagged = jobItems.find((it) => it.id === l.order_item_id);
+    const techName = <>
+      {co.length > 1 ? (
+        <span className="flex -space-x-1.5">{co.map((c) => <span key={c.employee_id} className="rounded-full ring-1 ring-white"><Avatar name={empAvatarName(c.employee_id)} personId={c.employee_id} size={18} /></span>)}</span>
+      ) : (
+        <Avatar name={empAvatarName(l.technician_id)} personId={l.technician_id} size={18} />
+      )}
+      <span className="font-medium text-ink-secondary">{co.length > 1 ? `${co.length} techs · split` : empName(l.technician_id)}</span>
+    </>;
     return (
       <div key={l.id} className={`group/row ${rowGrid} px-4 py-3 min-h-[56px] gap-y-1.5 hover:bg-slate-50/50 transition-colors`}>
         <div className="min-w-0">
@@ -1650,7 +1680,8 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
             {editable ? <span {...clickable(() => setQtyOpen(l.id))} className="cursor-pointer hover:text-ink-primary">{amountTxt}</span> : amountTxt}
             {binsOn && !!l.bins?.length && ` · From ${l.bins.join(", ")}`}
             {onPlan && (l as any).kind !== "membership" && <Badge tone="info" size="sm" className="ml-1.5 gap-1"><M n="workspace_premium" c="text-xs" />{Number(l.discount) >= 100 ? "Covered by plan" : `Plan ${l.discount}% off`}</Badge>}</p>
-          {tagging && (
+          {tagging && !taggable && <p className="text-xs text-ink-secondary">For: {tagged ? itemName(tagged) : "whole job"}</p>}
+          {tagging && taggable && (
             <TeklySelect value={l.order_item_id || ""} onChange={(e) => patchLine(l.id, { order_item_id: e.target.value })} aria-label={`Which item ${l.description || "this line"} is for`}
               className={`mt-1.5 max-w-[240px] ${houseInput}`}>
               <option value="">For: whole job</option>{jobItems.map((it) => <option key={it.id} value={it.id}>For: {itemName(it)}</option>)}
@@ -1699,17 +1730,14 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
           <div className="col-start-1 col-span-4 -mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-secondary">
             {/* #1 assignee chip + #3 any co-techs */}
             <div>
+              {locked ? <span className="flex items-center gap-1.5 h-8">{techName}</span> : (
               <button type="button" data-assign-for={l.id} aria-haspopup="menu" aria-expanded={openPick} onClick={() => { setAssignOpen(openPick ? null : l.id); setSplitOpen(false); setTechQuery(""); }}
                 className="-ml-1 flex items-center gap-1.5 h-8 pl-1 pr-1.5 rounded-lg hover:bg-slate-100">
-                {co.length > 1 ? (
-                  <span className="flex -space-x-1.5">{co.map((c) => <span key={c.employee_id} className="rounded-full ring-1 ring-white"><Avatar name={empAvatarName(c.employee_id)} personId={c.employee_id} size={18} /></span>)}</span>
-                ) : (
-                  <Avatar name={empAvatarName(l.technician_id)} personId={l.technician_id} size={18} />
-                )}
-                <span className="font-medium text-ink-secondary">{co.length > 1 ? `${co.length} techs · split` : empName(l.technician_id)}</span>
+                {techName}
                 <M n="expand_more" c="text-sm text-ink-tertiary" />
               </button>
-              {openPick && (
+              )}
+              {openPick && !locked && (
                 <FloatingMenu anchorSel={`[data-assign-for="${l.id}"]`} onClose={() => setAssignOpen(null)} width={264}>
                   {(() => {
                     const pickTech = (id: string | null) => { patchLine(l.id, { technician_id: id, co_technicians: [] }); setAssignOpen(null); };
@@ -1781,7 +1809,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
               )}
             </div>
             {/* #2 booked vs actual — booked reads as text until clicked; the box opens on demand. */}
-            {bookedEdit === l.id ? (
+            {locked ? booked > 0 && <span className="tabular-nums">Booked {hrs(booked)}</span> : bookedEdit === l.id ? (
               <label className="flex items-center gap-1.5 text-xs text-ink-secondary">Booked
                 <span className="glass-input h-9 w-20 rounded-xl flex items-center pr-2.5 focus-within:ring-2 focus-within:ring-primary/30">
                   <input type="number" min={0} step={0.25} defaultValue={booked || ""} placeholder="0" aria-label={`Booked hours for ${l.description || "this line"}`} autoFocus
@@ -1839,7 +1867,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
             </div>
           </div>
         ) : locked ? (
-          <p className="text-xs text-ink-tertiary">This job is closed. Your role can't change a closed job.</p>
+          <p className="text-xs text-ink-tertiary">{lockNote || "This job can't be changed."}</p>
         ) : custom ? (
           <CustomLineForm orderId={orderId} forItem={tagging ? forItem : ""} kitId={intoKit?.id} onFlash={onFlash} onClose={() => setCustom(false)} onAdded={() => { setCustom(false); setIntoKit(null); onChanged?.(); }} />
         ) : (
@@ -1886,9 +1914,9 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
         </div>
       ))}
 
-      <DeferredWork orderId={orderId} onFlash={onFlash} onChanged={() => { setRecsVersion((v) => v + 1); onChanged?.(); }} />
-      <ServiceDue orderId={orderId} onFlash={onFlash} onChanged={() => { setRecsVersion((v) => v + 1); onChanged?.(); }} />
-      <RecommendationsPanel key={recsVersion} orderId={orderId} items={tagging ? jobItems.map((it) => ({ id: it.id, name: itemName(it) })) : []} onFlash={onFlash} onChanged={onChanged} />
+      {!recsLocked && <DeferredWork orderId={orderId} onFlash={onFlash} onChanged={() => { setRecsVersion((v) => v + 1); onChanged?.(); }} />}
+      {!recsLocked && <ServiceDue orderId={orderId} onFlash={onFlash} onChanged={() => { setRecsVersion((v) => v + 1); onChanged?.(); }} />}
+      <RecommendationsPanel locked={recsLocked} key={recsVersion} orderId={orderId} items={tagging ? jobItems.map((it) => ({ id: it.id, name: itemName(it) })) : []} onFlash={onFlash} onChanged={onChanged} />
 
       <MarginNote orderId={orderId} refreshKey={total} />
       <div className={`${sectionCard} p-4 space-y-2`}>
@@ -1910,21 +1938,27 @@ const ANSWER: Record<string, string> = { pass: "Pass", fail: "Fail", caution: "C
 function answerText(kind: string, v: any): string {
   if (v == null || v === "" || (Array.isArray(v) && !v.length)) return "—";
   if (Array.isArray(v)) return v.join(", ");
+  if (typeof v === "object") return v.name || "—";   // a picked part or service
   if (kind === "check_result" || kind === "yes_no") return ANSWER[String(v)] || String(v);
   if (kind === "checkbox" || typeof v === "boolean") return v ? "Yes" : "No";
   return String(v);
 }
-// readOnly (a role without Edit work orders): the checklists and their answers as plain text.
-function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string; typeId?: string; readOnly?: boolean }) {
+// Without a control the answers show as plain text. lock: why nobody with this role can change them now.
+function ChecklistsTab({ orderId, typeId, deviceId, viewOnly = false, lock, onChanged }: {
+  orderId: string; typeId?: string; deviceId?: string; viewOnly?: boolean; lock?: string; onChanged?: () => void;
+}) {
   const { can } = useMe();
-  // H-44 (owner rule, 22 Dec): hide what the role can't do. Applying and removing a checklist each
-  // match the right the server enforces (can_create_checklist / can_delete_checklist).
-  const mayApply = !readOnly && can("can_create_checklist");
-  const mayRemove = !readOnly && can("can_delete_checklist");
+  // H-44 (owner rule, 22 Dec): hide what the role can't do. Each action matches the right the server
+  // enforces. Filling in needs only its own right, not "Edit work orders".
+  const readOnly = !!lock || !can("can_edit_checklist");
+  const mayApply = !lock && !viewOnly && can("can_create_checklist");
+  const mayRemove = !lock && !viewOnly && can("can_delete_checklist");
+  const [simple, setSimple] = useState<any[]>([]);
   const [cls, setCls] = useState<any[] | null>(null);
   const [templates, setTemplates] = useState<any[]>([]);
   const [pick, setPick] = useState("");
   const [busy, setBusy] = useState(false);
+  const loadSimple = () => api.get<any>(`/orders/${orderId}/checklist`).then((r) => setSimple(r.items || [])).catch(() => setSimple([]));
   const load = () => api.get<any>(`/orders/${orderId}/checklists`).then(async (r) => {
     const heads = r.items || r || [];
     // list endpoint returns a summary only; pull each checklist's items for the cards
@@ -1932,7 +1966,8 @@ function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string;
       api.get<any>(`/orders/${orderId}/checklists/${h.id}`).then((d) => ({ ...h, ...d })).catch(() => h)));
     setCls(full);
   }).catch(() => setCls([]));
-  useEffect(() => { load(); }, [orderId]);
+  useEffect(() => { load(); loadSimple(); }, [orderId]);
+  const refresh = async () => { await load(); onChanged?.(); };
   useEffect(() => {
     const q = typeId ? `?type_id=${typeId}` : "";
     api.get<any>(`/checklist-templates${q}`).then((r) => setTemplates(r.items || [])).catch(() => setTemplates([]));
@@ -1940,12 +1975,16 @@ function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string;
 
   async function apply() {
     if (!pick) return; setBusy(true);
-    try { await api.post(`/orders/${orderId}/checklists`, { template_id: pick }); setPick(""); await load(); }
+    try { await api.post(`/orders/${orderId}/checklists`, { template_id: pick }); setPick(""); await refresh(); }
     catch (e: any) { await alertDialog(e.message || "Could not apply checklist"); }
     finally { setBusy(false); }
   }
   async function fill(cid: string, iid: string, value: any) {
-    try { await api.patch(`/orders/${orderId}/checklists/${cid}/items/${iid}`, { value }); await load(); }
+    try { await api.patch(`/orders/${orderId}/checklists/${cid}/items/${iid}`, { value }); await refresh(); }
+    catch (e: any) { await alertDialog(e.message || "Could not save"); }
+  }
+  async function tick(item: any) {
+    try { await api.patch(`/orders/${orderId}/checklist/${item.id}`, { done: !item.done }); await loadSimple(); onChanged?.(); }
     catch (e: any) { await alertDialog(e.message || "Could not save"); }
   }
   async function attach(cid: string, item: any, files: FileList | null) {
@@ -1958,24 +1997,40 @@ function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string;
         ids.push(r.id);
       }
       await api.patch(`/orders/${orderId}/checklists/${cid}/items/${item.id}`, { file_ids: ids });
-      await load();
+      await refresh();
     } catch (e: any) { await alertDialog(e.message || "Upload failed (file may be too large)"); }
   }
   async function detach(cid: string, item: any, id: string) {
-    try { await api.patch(`/orders/${orderId}/checklists/${cid}/items/${item.id}`, { file_ids: (item.file_ids || []).filter((x: string) => x !== id) }); await load(); }
-    catch { /* ignore */ }
+    try { await api.patch(`/orders/${orderId}/checklists/${cid}/items/${item.id}`, { file_ids: (item.file_ids || []).filter((x: string) => x !== id) }); await refresh(); }
+    catch (e: any) { await alertDialog(e.message || "Could not remove the file"); }
   }
   async function removeCl(cid: string) {
     if (!(await confirmDialog("Remove this checklist from the job? Ticks on it are lost.", { title: "Remove checklist?", danger: true, confirmLabel: "Remove checklist" }))) return;
-    try { await api.del(`/orders/${orderId}/checklists/${cid}`); await load(); } catch { /* ignore */ }
+    try { await api.del(`/orders/${orderId}/checklists/${cid}`); await refresh(); }
+    catch (e: any) { await alertDialog(e.message || "Could not remove the checklist"); }
   }
 
   // Result choices as a soft-tint segmented control: the chosen value takes its own tint.
   const CHECK = [["pass", "Pass", "bg-emerald-50 text-emerald-700 ring-emerald-200"], ["fail", "Fail", "bg-rose-50 text-rose-700 ring-rose-200"], ["caution", "Caution", "bg-amber-50 text-amber-700 ring-amber-200"], ["unknown", "Unknown", "bg-slate-100 text-ink-secondary ring-slate-200"]] as const;
   const segCls = (on: boolean, tone: string) => `px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${on ? `${tone} ring-1 ring-inset shadow-2xs` : "text-ink-secondary hover:text-ink-primary"}`;
 
+  // Pressing the chosen answer again clears it.
+  const choose = (cid: string, i: any, val: string) => fill(cid, i.id, String(i.value) === val ? null : val);
+  // One card's top: ring, name and how many are done.
+  const cardTop = (title: string, items: any[], action?: React.ReactNode) => {
+    const done = items.filter((i) => i.done).length; const pct = items.length ? Math.round((done / items.length) * 100) : 0;
+    return (
+      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+        <div className="flex items-center gap-2.5 min-w-0"><ProgressRing pct={pct} size={28} label={false} /><div className="min-w-0"><h4 className="text-sm font-semibold text-ink-primary truncate">{title}</h4><p className="text-xs text-ink-tertiary tabular-nums">{done} of {items.length} done</p></div></div>
+        <div className="flex items-center gap-2"><span className={`text-xs font-semibold tabular-nums ${pct === 100 ? "text-emerald-700" : "text-ink-tertiary"}`}>{pct}%</span>{action}</div>
+      </div>
+    );
+  };
+  const rowCls = (done: boolean) => `p-2.5 rounded-lg border ${done ? "bg-emerald-50/60 border-emerald-100" : "bg-slate-50 border-slate-200"}`;
+
   return (
     <div className="space-y-5">
+      {lock && (can("can_edit_checklist") || can("can_create_checklist") || can("can_delete_checklist")) && <p className="text-xs text-ink-tertiary">{lock}</p>}
       {/* Apply a template */}
       {mayApply && <Section title="Apply a checklist" icon="fact_check">
         {templates.length ? (
@@ -1994,31 +2049,28 @@ function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string;
       </Section>}
 
       {cls === null && <p className="text-xs text-ink-tertiary">Loading checklists…</p>}
-      {cls?.length === 0 && <EmptyState size="inline" title="No checklists on this job yet." />}
+      {cls?.length === 0 && !simple.length && <EmptyState size="inline" title="No checklists on this job yet." />}
       {cls?.map((c: any) => {
-        const items = c.items || []; const done = items.filter((i: any) => i.done).length; const pct = items.length ? Math.round((done / items.length) * 100) : 0;
+        const items = c.items || [];
         return (
           <div key={c.id} className={`${sectionCard} p-4 space-y-3.5`}>
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-              <div className="flex items-center gap-2.5 min-w-0"><ProgressRing pct={pct} size={28} label={false} /><div className="min-w-0"><h4 className="text-sm font-semibold text-ink-primary truncate">{c.title || c.name || "Checklist"}</h4><p className="text-xs text-ink-tertiary tabular-nums">{done} of {items.length} done</p></div></div>
-              <div className="flex items-center gap-2"><span className={`text-xs font-semibold tabular-nums ${pct === 100 ? "text-emerald-700" : "text-ink-tertiary"}`}>{pct}%</span>{mayRemove && <button aria-label="Remove" onClick={() => removeCl(c.id)} title="Remove" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-sm" /></button>}</div>
-            </div>
+            {cardTop(c.title || c.name || "Checklist", items, mayRemove && <button aria-label="Remove" onClick={() => removeCl(c.id)} title="Remove" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-sm" /></button>)}
             <div className="space-y-2 text-xs font-medium text-ink-primary">
               {items.map((i: any) => {
                 const v = i.value;
                 return (
-                  <div key={i.id} className={`p-2.5 rounded-lg border ${i.done ? "bg-emerald-50/60 border-emerald-100" : "bg-slate-50 border-slate-200"}`}>
+                  <div key={i.id} className={rowCls(i.done)}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5">{i.label}{i.required && <span className="text-rose-500">*</span>}</span>
-                      {readOnly && <span className="text-sm font-semibold text-ink-primary text-right">{answerText(i.field_kind, v)}</span>}
+                      {readOnly && <span className="text-sm font-semibold text-ink-primary text-right">{i.field_kind === "file" && i.file_ids?.length ? "Added" : answerText(i.field_kind, v)}</span>}
                       {!readOnly && i.field_kind === "check_result" && (
                         <div role="group" aria-label={`${i.label} result`} className="inline-flex gap-0.5 p-0.5 rounded-lg bg-white border border-slate-200 flex-shrink-0">{CHECK.map(([val, lbl, tone]) => (
-                          <button key={val} aria-pressed={String(v) === val} onClick={() => fill(c.id, i.id, val)} className={segCls(String(v) === val, tone)}>{lbl}</button>
+                          <button key={val} aria-pressed={String(v) === val} onClick={() => choose(c.id, i, val)} className={segCls(String(v) === val, tone)}>{lbl}</button>
                         ))}</div>
                       )}
                       {!readOnly && i.field_kind === "yes_no" && (
                         <div role="group" aria-label={`${i.label} answer`} className="inline-flex gap-0.5 p-0.5 rounded-lg bg-white border border-slate-200 flex-shrink-0">{[["yes", "Yes"], ["no", "No"]].map(([val, lbl]) => (
-                          <button key={val} aria-pressed={String(v) === val} onClick={() => fill(c.id, i.id, val)} className={segCls(String(v) === val, "bg-primary/10 text-primary ring-primary/30")}>{lbl}</button>
+                          <button key={val} aria-pressed={String(v) === val} onClick={() => choose(c.id, i, val)} className={segCls(String(v) === val, "bg-primary/10 text-primary ring-primary/30")}>{lbl}</button>
                         ))}</div>
                       )}
                     </div>
@@ -2050,6 +2102,17 @@ function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string;
                         })}
                       </div>
                     )}
+                    {!readOnly && i.field_kind === "catalog_pick" && (v ? (
+                      <div className="flex items-center gap-2 mt-2">
+                        <span className="min-w-0 truncate text-sm font-semibold text-ink-primary">{answerText(i.field_kind, v)}</span>
+                        <button type="button" onClick={() => fill(c.id, i.id, null)} aria-label={`Clear ${i.label}`} title="Clear" className="hit44 w-7 h-7 flex-shrink-0 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="close" c="text-sm" /></button>
+                      </div>
+                    ) : (
+                      <div className="mt-2">
+                        <CatalogPicker kits={false} deviceId={deviceId} label={i.label} placeholder="Search parts and services…"
+                          onPick={(p) => fill(c.id, i.id, { kind: p.kind, ref_id: p.ref_id })} />
+                      </div>
+                    ))}
                     {/* Attachments — photos / files / videos (like Orderry) */}
                     {(!readOnly || (i.file_ids || []).length > 0) && <div className="flex flex-wrap items-center gap-3 mt-2 pt-1">
                       {(i.file_ids || []).map((fid: string) => (
@@ -2070,6 +2133,24 @@ function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string;
           </div>
         );
       })}
+      {/* The older simple list, still filled by the phone apps: its required items hold up closing too. */}
+      {simple.length > 0 && (
+        <div className={`${sectionCard} p-4 space-y-3.5`}>
+          {cardTop(SIMPLE_LIST, simple)}
+          <div className="space-y-2 text-xs font-medium text-ink-primary">
+            {simple.map((i) => {
+              const label = <span>{i.label}{i.required && <span className="text-rose-500 ml-1.5">*</span>}</span>;
+              return readOnly ? (
+                <div key={i.id} className={`${rowCls(i.done)} flex items-center justify-between gap-2`}>{label}<span className="text-sm font-semibold text-ink-primary">{i.done ? "Done" : "Not done"}</span></div>
+              ) : (
+                <label key={i.id} className={`${rowCls(i.done)} hit44 flex items-center gap-2.5 cursor-pointer`}>
+                  <input type="checkbox" checked={i.done} onChange={() => tick(i)} className="h-4 w-4 flex-shrink-0 accent-primary" />{label}
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

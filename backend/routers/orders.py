@@ -7,7 +7,7 @@ from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import and_, case, func, or_, select, update
+from sqlalchemy import and_, case, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -4392,26 +4392,102 @@ async def revoke_public_link(
 
 class CreatePoIn(BaseModel):
     supplier_id: str
-    auto_send: bool = False        # mark ordered + notify supplier immediately
+    auto_send: bool = False        # mark ordered + email the supplier
     only_shortfall: bool = True    # only order what's short on stock (else full line qty)
+
+
+def _is_part_line(line) -> bool:
+    """A physical part: a product, or a one-off line typed as a product. A one-off service is stored
+    as labour, and fees, coupons and accepted "other" work as fees."""
+    return line.line_type == "part" and (line.kind or "custom") in ("product", "custom")
 
 
 @router.post("/{order_id}/create-po", status_code=201)
 async def create_po_from_order(
     order_id: str,
     data: CreatePoIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
     """Raise a purchase order for the parts this work order needs but doesn't have
-    in stock. Product lines with no catalog part are turned into real products
-    first (so stock can be tracked), the PO is linked back to this work order, and
-    — with auto_send — it's marked ordered and the supplier is notified."""
-    from backend.models import Part, POLine, PurchaseOrder, Supplier
+    in stock. A part line with no catalog product is linked to the one product it plainly
+    names, else becomes a new product (so stock can be tracked); the PO is linked back to
+    this work order, and with auto_send it's marked ordered and emailed to the supplier.
+    `delivery` says what really happened to the email. A retry with the same Idempotency-Key
+    gets the first answer, so nothing is ordered or emailed twice."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "orders.create_po",
+                          {"order_id": order_id, **data.model_dump(mode="json")},
+                          lambda: _create_po_from_order(order_id, data, db, current))
 
+
+async def _on_order_for_job(db, org_id: str, order_id: str) -> dict:
+    """{product id: units still to come} on open purchase orders raised or earmarked for this job."""
+    from backend.models import POLine, PurchaseOrder
+    out: dict = {}
+    for part_id, ordered, received in (await db.execute(
+            select(POLine.part_id, POLine.qty_ordered, POLine.qty_received)
+            .join(PurchaseOrder, POLine.po_id == PurchaseOrder.id)
+            .where(PurchaseOrder.org_id == org_id, PurchaseOrder.status.in_(("draft", "ordered", "partial")),
+                   func.coalesce(POLine.reserved_order_id, PurchaseOrder.source_order_id) == order_id))).all():
+        out[part_id] = out.get(part_id, 0.0) + max(float(ordered or 0) - float(received or 0), 0.0)
+    return out
+
+
+async def _held_for_job(db, org_id: str, order_id: str) -> dict:
+    """{product id: units} this job holds in stock right now."""
+    from backend.models import StockReservation
+    out: dict = {}
+    for r in (await db.execute(select(StockReservation).where(
+            StockReservation.org_id == org_id, StockReservation.order_id == order_id,
+            StockReservation.released == False))).scalars().all():  # noqa: E712
+        if not (r.expires_at and r.expires_at < now_utc()):
+            out[r.part_id] = out.get(r.part_id, 0.0) + float(r.qty or 0)
+    return out
+
+
+async def _link_part_lines(db, current, order) -> tuple[list, list]:
+    """Give every part line without a catalog product one. Returns (created, linked) as [{id, name}]."""
+    from backend.models import Part
+    from backend.services import product_codes
+    created, linked = [], []
+    todo = [ln for ln in order.lines if _is_part_line(ln) and not ln.ref_id]
+    if todo and db.get_bind().dialect.name == "postgresql":
+        # two jobs naming the same new part at once must end up on one product
+        await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"job-parts:{current.org_id}"})
+    for ln in todo:
+        part = await product_codes.only_match(db, current.org_id, ln.description)
+        if part:
+            linked.append({"id": part.id, "name": part.name})
+        else:
+            if not await has_perm(db, current, "can_create_products"):
+                raise HTTPException(403, f"“{ln.description}” isn't in the catalog yet and your role can't add "
+                                         "products. Ask someone who can, then raise the purchase order.")
+            part = Part(org_id=current.org_id, name=ln.description or "Part",
+                        cost_price=ln.cost_price or 0.0, sell_price=ln.unit_price or 0.0)
+            db.add(part)
+            await db.flush()
+            created.append({"id": part.id, "name": part.name})
+        ln.ref_id, ln.kind = part.id, "product"     # so arrivals and later stock moves find it
+        if not order.is_estimate:
+            ln.pending_stock = ln.qty               # nothing was taken from stock for it yet
+    return created, linked
+
+
+async def _create_po_from_order(order_id: str, data: CreatePoIn, db: AsyncSession, current: Employee):
+    from backend.models import Part, POLine, PurchaseOrder, Supplier
+    from backend.routers.feed import log_system_event
+    from backend.services import stock_rows
+    from backend.services.audit import record as _audit
+
+    if data.auto_send:      # the same right as sending it from the purchase order itself
+        await assert_perm(db, current, "can_create_purchase_orders")
+    # Locked, so a second click (another tab, another person) sees the first one's order.
     order = (await db.execute(
         select(Order).where(Order.id == order_id, Order.org_id == current.org_id)
-        .options(selectinload(Order.lines)))).scalar_one_or_none()
+        .options(selectinload(Order.lines)).with_for_update(of=Order, key_share=True)
+        .execution_options(populate_existing=True))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
     await _guard_order_access(db, current, order)
@@ -4420,37 +4496,35 @@ async def create_po_from_order(
     if not supplier:
         raise HTTPException(404, "Supplier not found")
 
-    needed = []          # (part_id, qty, unit_cost, description)
-    created_parts = []
+    created_parts, linked_parts = await _link_part_lines(db, current, order)
+
+    # Units the job doesn't need to buy: coming, held for it, or free on the shelf. Used up line by line.
+    covered = await _on_order_for_job(db, current.org_id, order_id) if data.only_shortfall else {}
+    held = await _held_for_job(db, current.org_id, order_id) if data.only_shortfall else {}
+    seen: set = set()
+    needed = []          # (part_id, qty, unit_cost)
     for l in order.lines:
-        if l.line_type != "part" or l.kind != "product":
+        if not _is_part_line(l) or not l.ref_id:
             continue
-        # how many are short: prefer the recorded pending_stock; else compute
-        if l.pending_stock and l.pending_stock > 0:
-            short = l.pending_stock
-        elif data.only_shortfall and l.ref_id:
-            from backend.services import stock_rows
-            avail, _held = await stock_rows.totals(db, l.ref_id, order.location_id)
-            short = max(l.qty - max(avail, 0), 0)
+        # What a job line took from stock needs no order; an estimate has taken nothing.
+        want = float((l.qty if order.is_estimate else l.pending_stock) or 0)
+        if data.only_shortfall:
+            if want > 0 and l.ref_id not in seen:
+                seen.add(l.ref_id)
+                try:
+                    shelf = await stock_rows.free(db, l.ref_id, order.location_id)
+                except HTTPException:      # stock this person can't reach is no help to them
+                    shelf = 0.0
+                covered[l.ref_id] = covered.get(l.ref_id, 0.0) + max(shelf + held.get(l.ref_id, 0.0), 0.0)
+            used = min(want, covered.get(l.ref_id, 0.0))
+            covered[l.ref_id] = covered.get(l.ref_id, 0.0) - used
+            short = want - used
         else:
-            short = l.qty
-        if short <= 0:
+            short = want or float(l.qty or 0)
+        if short <= 1e-9:
             continue
-        part_id = l.ref_id
-        if not part_id:
-            # custom product not in the catalog yet — create it so it can be tracked
-            part = Part(org_id=current.org_id, name=l.description or "Part",
-                        cost_price=l.cost_price or 0.0, sell_price=l.unit_price or 0.0)
-            db.add(part)
-            await db.flush()
-            part_id = part.id
-            l.ref_id = part_id            # link the line so future deductions work
-            if not order.is_estimate:
-                l.pending_stock = short   # nothing was taken from stock for it yet: owed on arrival
-            created_parts.append({"id": part.id, "name": part.name})
-        else:
-            part = (await db.execute(select(Part).where(
-                Part.id == part_id, Part.org_id == current.org_id))).scalar_one_or_none()
+        part = (await db.execute(select(Part).where(
+            Part.id == l.ref_id, Part.org_id == current.org_id))).scalar_one_or_none()
         # B6: price the PO line from the PRODUCT's own known cost first (its moving average, then its
         # list cost), and only then the job line's cost — and only if that is above 0. The job line's
         # cost_price is a blend of units already drawn from stock, so it under-prices the units still
@@ -4459,40 +4533,73 @@ async def create_po_from_order(
         # never-priced part with no job cost stays a BLANK line (received at its average on arrival),
         # never 0, so a work order can't raise a purchase order that books stock in free.
         job_cost = float(l.cost_price) if (l.cost_price or 0) > 0 else None
-        needed.append((part_id, short, cost_or_blank(part) or job_cost, l.description))
+        needed.append((l.ref_id, short, cost_or_blank(part) or job_cost))
 
     if not needed:
-        raise HTTPException(400, "Nothing to order — all parts on this work order are in stock")
+        if not linked_parts:
+            raise HTTPException(400, "Nothing to order. The parts on this job are in stock or already on order.")
+        # Keep the link: the part is on the shelf, and the job can now use it from there.
+        names = ", ".join(p["name"] for p in linked_parts)
+        await log_system_event(db, current.org_id, "order", order.id, f"Matched to the catalog: {names}")
+        await db.commit()
+        return {"ok": True, "po_id": None, "po_number": None, "status": None, "supplier": supplier.name,
+                "line_count": 0, "total": 0, "created_parts": [], "linked_parts": linked_parts,
+                "sent": False, "delivery": None, "source_order": order.order_number}
 
-    total = sum(qty * (cost or 0) for _, qty, cost, _ in needed)
+    total = sum(qty * float(cost or 0) for _, qty, cost in needed)
     po = PurchaseOrder(
         supplier_id=supplier.id, location_id=order.location_id,
         org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
-        source_order_id=order.id,
-        status="ordered" if data.auto_send else "draft",
-        total=total, on_credit=True, ordered_at=now_utc() if data.auto_send else None)
+        source_order_id=order.id, status="draft", workflow_status="po_draft",
+        total=total, on_credit=True)
     db.add(po)
     await db.flush()
-    for part_id, qty, cost, _desc in needed:
+    for part_id, qty, cost in needed:
         db.add(POLine(po_id=po.id, part_id=part_id, qty_ordered=qty, unit_cost=cost))
 
-    from backend.routers.feed import log_system_event
-    from backend.services.audit import record as _audit
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.create_po",
                  entity_type="order", entity_id=order.id,
                  diff={"po_number": po.po_number, "supplier": supplier.name, "lines": len(needed)})
     await log_system_event(db, current.org_id, "order", order.id,
                            f"Purchase order {po.po_number} raised ({len(needed)} part(s)) for {supplier.name}")
-    if data.auto_send:
-        # simulate sending the PO to the supplier (real transport wired in integrations)
-        import logging
-        logging.getLogger(__name__).info("PO %s marked sent to supplier %s (%d line(s), simulated)",
-                                         po.po_number, supplier.id, len(needed))
+    delivery = await _place_job_po(db, current, order, po, supplier) if data.auto_send else None
     await db.commit()
     return {"ok": True, "po_id": po.id, "po_number": po.po_number, "status": po.status,
             "supplier": supplier.name, "line_count": len(needed), "total": total,
-            "created_parts": created_parts, "sent": data.auto_send,
+            "created_parts": created_parts, "linked_parts": linked_parts,
+            # `sent` = placed with the supplier (kept for older clients); `delivery` is about the email
+            "sent": po.status == "ordered", "delivery": delivery,
             "source_order": order.order_number}
+
+
+async def _place_job_po(db, current, order, po, supplier) -> dict:
+    """Mark a job's new purchase order ordered, save it, then email the supplier. Over the shop's
+    approval limit it stays a draft waiting for a manager, and nothing is emailed."""
+    from backend.routers.feed import log_system_event
+    from backend.routers.inventory import _guard_po_placement, _po_limit
+    from backend.services.audit import record as _audit
+    from backend.services.supplier_messages import email_po
+    try:
+        await _guard_po_placement(db, current, po)
+    except HTTPException as e:
+        if e.status_code != 403:
+            raise
+        return {"status": "needs_approval", "to": None,
+                "message": "It's over the approval limit, so it's a draft until a manager approves it. "
+                           "Nothing was sent to the supplier."}
+    po.status, po.workflow_status, po.ordered_at = "ordered", "po_ordered", now_utc()
+    limit = await _po_limit(db, current.org_id)
+    if limit and float(po.total or 0) > limit:
+        await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.approve",
+                     entity_type="purchase_order", entity_id=po.id,
+                     diff={"po_number": po.po_number, "total": float(po.total or 0)})
+    await db.commit()       # before the email: a mail failure must not undo the order
+    delivery = await email_po(db, po, supplier, actor_id=current.id)
+    await log_system_event(db, current.org_id, "order", order.id,
+                           f"Purchase order {po.po_number}: " + (
+                               "emailed to the supplier" if delivery["status"] == "sent"
+                               else "marked ordered, not emailed to the supplier"))
+    return delivery
 
 
 # ── 144as — reserve on-hand stock for a work order (a timed hold) ───────────────
@@ -4536,18 +4643,13 @@ async def reserve_stock_for_order(
     hold_days = max(1, min(int(data.hold_days or 7), 180))
 
     # how much is already actively held for this order, per part (don't double-reserve)
-    held: dict[str, float] = {}
-    existing = (await db.execute(select(StockReservation).where(
-        StockReservation.org_id == current.org_id, StockReservation.order_id == order_id,
-        StockReservation.released == False))).scalars().all()  # noqa: E712
+    held = await _held_for_job(db, current.org_id, order_id)
     now = now_utc()
-    for r in existing:
-        if r.expires_at and r.expires_at < now:
-            continue
-        held[r.part_id] = held.get(r.part_id, 0) + (r.qty or 0)
 
     # roll up the quantity each catalog part is needed in, across this order's product lines
     need: dict[str, float] = {}
+    # a part that isn't a catalog product has no stock to hold: named, so the screen can say so
+    not_in_catalog = [l.description for l in order.lines if _is_part_line(l) and not l.ref_id]
     for l in order.lines:
         if l.line_type != "part" or l.kind != "product" or not l.ref_id:
             continue
@@ -4585,7 +4687,8 @@ async def reserve_stock_for_order(
         await log_system_event(db, current.org_id, "order", order_id,
                                f"Reserved {sum(r['qty'] for r in reserved):g} unit(s) of stock for {hold_days} day(s)")
     await db.commit()
-    return {"ok": True, "reserved": reserved, "short": short, "hold_days": hold_days}
+    return {"ok": True, "reserved": reserved, "short": short, "hold_days": hold_days,
+            "not_in_catalog": not_in_catalog}
 
 
 @router.get("/{order_id}/reservations")
@@ -5839,6 +5942,12 @@ async def _guard_editable(db, order, current):
     """Block edits if the order's current status locks edits (e.g. closed). A closed order
     that doesn't lock edits can still only be changed by roles with "Edit the closed ticket"."""
     await assert_perm(db, current, "can_edit_tickets")   # owner 24 Dec 2026: reading a job isn't changing it
+    await _guard_not_closed(db, order, current)
+
+
+async def _guard_not_closed(db, order, current):
+    """The closed-job half of _guard_editable, for parts of a job that have their own edit right
+    (checklists) and don't need "Edit work orders"."""
     st = (await db.execute(select(OrderStatus).where(
         OrderStatus.org_id == current.org_id, OrderStatus.key == order.status,
         OrderStatus.record_type == ("estimate" if order.is_estimate else "work_order")))).scalars().first()

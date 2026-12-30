@@ -97,8 +97,8 @@ describe("WODrawer for a role without Edit work orders", () => {
   });
 });
 
-describe("WODrawer checklists for a role without Edit work orders", () => {
-  beforeEach(() => { denied.codes = new Set(NO_EDIT); });
+describe("WODrawer checklists for a role without Edit work orders or Fill in checklists", () => {
+  beforeEach(() => { denied.codes = new Set([...NO_EDIT, "can_edit_checklist"]); });
   it("shows answers as text with no apply, remove, attach or answer buttons", async () => {
     open();
     await userEvent.click(await screen.findByRole("tab", { name: /Checklists/ }));

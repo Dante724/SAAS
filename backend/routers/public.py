@@ -1112,22 +1112,37 @@ async def _recommend_enabled(db: AsyncSession, org_id: str) -> bool:
     return getattr(org, "oe_allow_recommend", True) if org else True
 
 
+def _public_answer(value) -> Optional[str | list[str]]:
+    """A checklist answer in words only: a picked part or service is just its name."""
+    if isinstance(value, dict):
+        value = value.get("name")
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, list):
+        return [str(v) for v in value if isinstance(v, (str, int, float))]
+    return str(value) if isinstance(value, (str, int, float)) and value != "" else None
+
+
 async def _public_checklist(db: AsyncSession, order: "Order") -> list[dict]:
-    """Build 144dp — client-visible checklist fields only (with their answers).
-    Lets the customer see what was inspected + the result on the track page."""
+    """The checks the shop marked "Customer sees it", once answered. Label, kind and answer only:
+    who ticked it, the template's titles and attached files stay with the shop."""
     import json as _json
-    from backend.models import OrderChecklistItem
-    rows = (await db.execute(select(OrderChecklistItem).where(
-        OrderChecklistItem.order_id == order.id,
-        OrderChecklistItem.client_visible == True,  # noqa: E712
-        OrderChecklistItem.done == True).order_by(OrderChecklistItem.sort_order))).scalars().all()
+    from backend.models import OrderChecklist, OrderChecklistItem
+    rows = (await db.execute(select(OrderChecklistItem)
+        .outerjoin(OrderChecklist, OrderChecklist.id == OrderChecklistItem.checklist_id)
+        .where(OrderChecklistItem.order_id == order.id,
+               OrderChecklistItem.org_id == order.org_id,
+               OrderChecklistItem.client_visible == True,  # noqa: E712
+               OrderChecklistItem.done == True)  # noqa: E712
+        .order_by(OrderChecklist.created_at, OrderChecklist.id, OrderChecklistItem.sort_order))).scalars().all()
     out = []
     for c in rows:
         try:
             v = _json.loads(c.value) if c.value else None
         except Exception:
             v = None
-        out.append({"label": c.label, "field_kind": c.field_kind, "value": v})
+        out.append({"label": c.label, "field_kind": c.field_kind,
+                    "value": None if c.field_kind == "file" else _public_answer(v)})
     return out
 
 

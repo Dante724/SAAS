@@ -1,0 +1,243 @@
+"""Job checklists: the part-or-service answer, clearing an answer, the closed-job lock on every
+changing route, the fill-in right on its own, and what the customer's page may show."""
+import json
+import uuid
+
+import pytest
+from sqlalchemy import select
+
+from backend.models import OrderChecklistItem, OrderStatus
+
+ITEMS = [
+    {"label": "Screen works", "field_kind": "check_result", "client_visible": True},
+    {"label": "Staff only check", "field_kind": "check_result", "client_visible": False},
+    {"label": "Part used", "field_kind": "catalog_pick", "required": True, "client_visible": True},
+    {"label": "Bench note", "field_kind": "textarea", "required": False, "client_visible": False},
+    {"label": "Photo of the back", "field_kind": "file", "required": False, "client_visible": True},
+    {"label": "Accessories", "field_kind": "multiselect", "options": ["Case", "Cable"], "required": False,
+     "client_visible": True},
+]
+
+
+async def _tpl(client, h, items=ITEMS, name="Internal template name", **extra):
+    r = await client.post("/api/checklist-templates", headers=h, json={
+        "name": name, "scope": "all", **extra,
+        "steps": [{"title": "Internal step", "sections": [{"title": "Internal section", "items": items}]}]})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+async def _order(client, h):
+    loc = (await client.get("/api/staff/locations", headers=h)).json()["items"][0]["id"]
+    r = await client.post("/api/orders", json={"location_id": loc, "complaint": "x"}, headers=h)
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+async def _attach(client, h, oid, tid):
+    r = await client.post(f"/api/orders/{oid}/checklists", json={"template_id": tid}, headers=h)
+    assert r.status_code == 201, r.text
+    cid = r.json()["id"]
+    items = (await client.get(f"/api/orders/{oid}/checklists/{cid}", headers=h)).json()["items"]
+    return cid, {i["label"]: i for i in items}
+
+
+async def _fill(client, h, oid, cid, item, body):
+    return await client.patch(f"/api/orders/{oid}/checklists/{cid}/items/{item['id']}", json=body, headers=h)
+
+
+async def _product(client, h, name="Glass back"):
+    r = await client.post("/api/inventory/parts", json={"name": name, "sku": f"S{uuid.uuid4().hex[:6]}",
+                                                        "sell_price": 977}, headers=h)
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+async def _role(client, h, **perms):
+    r = await client.post("/api/settings/rbac/roles", headers=h,
+                          json={"name": f"R-{uuid.uuid4().hex[:4]}", "permissions": perms})
+    assert r.status_code == 201, r.text
+    email = f"tm-{uuid.uuid4().hex[:8]}@t.dev"
+    r = await client.post("/api/staff/employees", headers=h, json={
+        "name": "Tm", "email": email, "password": "pw-test-12345", "role_id": r.json()["id"]})
+    assert r.status_code == 201, r.text
+    tok = await client.post("/api/auth/token", data={"username": email, "password": "pw-test-12345"})
+    return {"Authorization": f"Bearer {tok.json()['access_token']}"}
+
+
+async def _move(client, h, oid, key):
+    return await client.patch(f"/api/orders/{oid}/status", json={"status": key}, headers=h)
+
+
+@pytest.mark.asyncio
+async def test_part_or_service_answer_counts_as_done_and_lets_the_job_close(client, tenant):
+    oid = await _order(client, tenant)
+    cid, items = await _attach(client, tenant, oid, await _tpl(client, tenant, [ITEMS[2]]))
+    pid = await _product(client, tenant)
+    assert (await _move(client, tenant, oid, "done")).status_code == 409
+
+    r = await _fill(client, tenant, oid, cid, items["Part used"],
+                    {"value": {"kind": "product", "ref_id": pid, "name": "typed by the caller", "price": 5}})
+    assert r.status_code == 200, r.text
+    assert r.json()["item"]["value"] == {"kind": "product", "ref_id": pid, "name": "Glass back"}
+    assert r.json()["item"]["done"] is True and r.json()["summary"]["status"] == "completed"
+    order = (await client.get(f"/api/orders/{oid}", headers=tenant)).json()
+    assert order["lines"] == [] and order["checklists_pending"] is False    # an answer, not a job line
+    assert (await _move(client, tenant, oid, "done")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_part_or_service_answer_must_be_in_this_shops_catalogue(client, tenant):
+    oid = await _order(client, tenant)
+    cid, items = await _attach(client, tenant, oid, await _tpl(client, tenant))
+    r = await client.post("/api/auth/register", json={
+        "org_name": "Other", "name": "A", "email": f"o-{uuid.uuid4().hex[:8]}@t.dev", "password": "pw-test-12345"})
+    theirs = await _product(client, {"Authorization": f"Bearer {r.json()['access_token']}"}, "Not yours")
+    for bad in ({"kind": "product", "ref_id": theirs}, {"kind": "bundle", "ref_id": "x"}, {"kind": "service"},
+                {"kind": "product", "ref_id": ["x"]}, "Glass back", ["x"]):
+        r = await _fill(client, tenant, oid, cid, items["Part used"], {"value": bad})
+        assert r.status_code == 422, (bad, r.text)
+
+
+@pytest.mark.asyncio
+async def test_an_answer_can_be_cleared_and_files_alone_keep_it(client, tenant):
+    oid = await _order(client, tenant)
+    cid, items = await _attach(client, tenant, oid, await _tpl(client, tenant, [ITEMS[0]]))
+    it = items["Screen works"]
+    assert (await _fill(client, tenant, oid, cid, it, {"value": "fail"})).json()["summary"]["result"] == "failed"
+    kept = (await _fill(client, tenant, oid, cid, it, {"file_ids": []})).json()["item"]
+    assert kept["value"] == "fail" and kept["done"] is True
+    r = (await _fill(client, tenant, oid, cid, it, {"value": None})).json()
+    assert r["item"]["value"] is None and r["item"]["done"] is False and r["item"]["done_at"] is None
+    assert r["summary"]["status"] == "in_progress" and r["summary"]["result"] is None
+    assert (await client.get(f"/api/orders/{oid}", headers=tenant)).json()["checklists_pending"] is True
+
+
+LISTS = {"can_create_checklist": True, "can_edit_checklist": True, "can_delete_checklist": True}
+
+
+async def _every_change(client, h, oid, tid, cid, item, flat_id):
+    """Each route that changes a checklist, the deletes last."""
+    base = f"/api/orders/{oid}"
+    return {
+        "attach": (await client.post(f"{base}/checklists", json={"template_id": tid}, headers=h)).status_code,
+        "fill": (await _fill(client, h, oid, cid, item, {"value": "pass"})).status_code,
+        "clear": (await _fill(client, h, oid, cid, item, {"value": None})).status_code,
+        "add": (await client.post(f"{base}/checklist", json={"label": "Late", "required": False}, headers=h)).status_code,
+        "tick": (await client.patch(f"{base}/checklist/{flat_id}", json={"done": True}, headers=h)).status_code,
+        "flat remove": (await client.delete(f"{base}/checklist/{flat_id}", headers=h)).status_code,
+        "remove": (await client.delete(f"{base}/checklists/{cid}", headers=h)).status_code,
+    }
+
+
+async def _job_with_both_lists(client, h):
+    oid = await _order(client, h)
+    tid = await _tpl(client, h, [{**ITEMS[0], "required": False}], name=f"T-{uuid.uuid4().hex[:6]}")
+    cid, items = await _attach(client, h, oid, tid)
+    r = await client.post(f"/api/orders/{oid}/checklist", json={"label": "Old", "required": False}, headers=h)
+    return oid, tid, cid, items["Screen works"], r.json()["items"][0]["id"]
+
+
+@pytest.mark.asyncio
+async def test_closed_job_refuses_every_checklist_change_until_reopened(client, tenant):
+    T = await _role(client, tenant, **LISTS, can_edit_closed_ticket=False)
+    job = await _job_with_both_lists(client, tenant)
+    oid = job[0]
+    was = (await client.get(f"/api/orders/{oid}", headers=tenant)).json()["status"]
+    assert (await _move(client, tenant, oid, "done")).status_code == 200
+    got = await _every_change(client, T, *job)
+    assert set(got.values()) == {403}, got
+    r = await _fill(client, T, oid, job[2], job[3], {"value": "pass"})
+    assert "Edit closed work orders" in r.json()["detail"]
+    assert (await client.get(f"/api/orders/{oid}/checklists/{job[2]}", headers=T)).status_code == 200    # still readable
+
+    assert (await _move(client, tenant, oid, was)).status_code == 200
+    got = await _every_change(client, T, *job)
+    assert set(got.values()) <= {200, 201}, got
+
+
+@pytest.mark.asyncio
+async def test_status_that_locks_edits_stops_everyone(client, tenant, db):
+    job = await _job_with_both_lists(client, tenant)
+    key = (await client.get(f"/api/orders/{job[0]}", headers=tenant)).json()["status"]
+    st = (await db.execute(select(OrderStatus).where(
+        OrderStatus.key == key, OrderStatus.record_type == "work_order"))).scalars().first()
+    st.locks_edits = True
+    await db.commit()
+    got = await _every_change(client, tenant, *job)
+    assert set(got.values()) == {409}, got
+
+
+@pytest.mark.asyncio
+async def test_a_status_can_still_attach_its_checklist_on_closing(client, tenant):
+    await _tpl(client, tenant, auto_status_keys=[{"record_type": "work_order", "key": "done"}])
+    T = await _role(client, tenant, can_edit_tickets=True, can_close_tickets=True,
+                    can_edit_closed_ticket=False)
+    oid = await _order(client, tenant)
+    assert (await _move(client, T, oid, "done")).status_code == 200
+    assert len((await client.get(f"/api/orders/{oid}/checklists", headers=tenant)).json()["items"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_fill_in_right_works_on_its_own_and_is_needed(client, tenant):
+    oid = await _order(client, tenant)
+    cid, items = await _attach(client, tenant, oid, await _tpl(client, tenant))
+    only = await _role(client, tenant, can_edit_checklist=True, can_edit_tickets=False,
+                       can_create_checklist=False, can_delete_checklist=False)
+    assert (await _fill(client, only, oid, cid, items["Screen works"], {"value": "pass"})).status_code == 200
+    without = await _role(client, tenant, can_edit_checklist=False)
+    assert (await _fill(client, without, oid, cid, items["Screen works"], {"value": "fail"})).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_customer_page_shows_flagged_answers_and_nothing_else(client, tenant, db):
+    oid = await _order(client, tenant)
+    cid, items = await _attach(client, tenant, oid, await _tpl(client, tenant))
+    pid = await _product(client, tenant)
+    token = (await client.get(f"/api/orders/{oid}", headers=tenant)).json()["public_token"]
+    url = f"/api/public/track/{token}"
+    assert (await client.get(url)).json()["checklist"] == []      # nothing answered yet
+
+    png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    fid = (await client.post("/api/media", json={"data": png, "name": "secret-name.png", "mime": "image/png"},
+                             headers=tenant)).json()["id"]
+    for label, body in {
+        "Screen works": {"value": "pass", "file_ids": [fid]},
+        "Staff only check": {"value": "fail"},
+        "Part used": {"value": {"kind": "product", "ref_id": pid}},
+        "Bench note": {"value": "passcode 4821"},
+        "Photo of the back": {"file_ids": [fid]},
+        "Accessories": {"value": ["Case"]},
+    }.items():
+        assert (await _fill(client, tenant, oid, cid, items[label], body)).status_code == 200, label
+    r = await client.post(f"/api/orders/{oid}/checklist", json={"label": "Old simple item"}, headers=tenant)
+    await client.patch(f"/api/orders/{oid}/checklist/{r.json()['items'][0]['id']}", json={"done": True}, headers=tenant)
+
+    page = await client.get(url)
+    assert page.json()["checklist"] == [
+        {"label": "Screen works", "field_kind": "check_result", "value": "pass"},
+        {"label": "Part used", "field_kind": "catalog_pick", "value": "Glass back"},
+        {"label": "Photo of the back", "field_kind": "file", "value": None},
+        {"label": "Accessories", "field_kind": "multiselect", "value": ["Case"]},
+    ]
+    for hidden in ("Staff only check", "Bench note", "4821", "Old simple item", "Internal", "977",
+                   pid, fid, "secret-name", "done_by"):
+        assert hidden not in page.text, hidden
+
+    # an answer stored in an odd shape gives up its name at most
+    row = (await db.execute(select(OrderChecklistItem).where(
+        OrderChecklistItem.id == items["Part used"]["id"]))).scalar_one()
+    row.value = json.dumps({"name": "Glass back", "cost_price": 31337, "staff": "Priya"})
+    await db.commit()
+    page = await client.get(url)
+    assert "31337" not in page.text and "Priya" not in page.text
+
+
+@pytest.mark.asyncio
+async def test_customer_page_never_shows_another_jobs_checks(client, tenant):
+    tid = await _tpl(client, tenant)
+    a, b = await _order(client, tenant), await _order(client, tenant)
+    cid, items = await _attach(client, tenant, a, tid)
+    await _fill(client, tenant, a, cid, items["Screen works"], {"value": "pass"})
+    token = (await client.get(f"/api/orders/{b}", headers=tenant)).json()["public_token"]
+    assert (await client.get(f"/api/public/track/{token}")).json()["checklist"] == []
