@@ -92,8 +92,10 @@ export function eventLine(e: ActivityEntry, money: Money): string {
     case "payment":
     case "refund": {
       if (e.amount == null) return e.text || "";
-      const what = e.kind === "refund" ? "Refund" : e.prepayment ? "Deposit" : "Payment";
-      return `${what} ${money(e.amount)}${e.method ? `, ${words(e.method)}` : ""}${e.voided ? ", cancelled" : ""}`;
+      // The same words as the Billing tab. "refund" as a method only says no cash drawer was open.
+      const what = e.kind === "refund" ? "Payout" : e.prepayment ? "Prepayment" : "Payment";
+      const how = e.method && e.method !== "refund" ? `, ${words(e.method)}` : "";
+      return `${what} ${money(e.amount)}${how}${e.voided ? ", cancelled" : ""}${e.text ? `. ${e.text}` : ""}`;
     }
     default:
       return e.text || "";

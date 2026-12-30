@@ -477,8 +477,8 @@ function JobActivity({ orderId, refreshKey, layout, onChanged }: Props) {
   if (tab) {
     return (
       <section aria-label="Activity" className="pb-6 pt-5">
-        {/* Reaches the screen's edges: the tab around it is padded 16px. */}
-        <div className={ours ? "side-panel-turn -mx-4 -mt-5 border-b border-hairline px-4 pt-5" : undefined}>{top}</div>
+        {/* Reaches the screen's edges: the tab around it is padded 28px, 16px on a phone. */}
+        <div className={ours ? "side-panel-turn -mx-7 -mt-5 border-b border-hairline px-7 pt-5 max-sm:-mx-4 max-sm:px-4" : undefined}>{top}</div>
         {body}
         {filterMenu}
       </section>

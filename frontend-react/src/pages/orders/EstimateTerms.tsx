@@ -62,7 +62,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
   }
 
   return (
-    <div className="px-4 sm:px-6 pb-2.5 -mt-0.5 bg-white border-b border-slate-200/70 flex-shrink-0 space-y-2">
+    <div className="px-4 sm:px-7 pb-4 bg-white flex-shrink-0 space-y-2">
       {d.estimate_decline_reason && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-start gap-2">
           <M n="thumb_down" c="text-sm mt-px" />
