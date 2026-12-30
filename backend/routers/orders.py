@@ -7167,6 +7167,41 @@ async def order_thread_post(
     return await post_customer_message(db, current, order_id, data.body, data.channel)
 
 
+@router.get("/{order_id}/activity")
+async def order_activity(
+    order_id: str,
+    limit: int = Query(30, ge=1, le=100),
+    cursor: Optional[str] = Query(None, max_length=400),
+    only: Optional[str] = Query(None, max_length=20),   # messages | notes | status | payments | files
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Everything that happened on a job as one list, newest first, for whoever may open the job.
+    Each entry is checked against the caller's rights (services/job_activity). Reading changes
+    nothing: the unread customer-message count is cleared by POST .../activity/read."""
+    from backend.services import job_activity, scoping
+    order = await scoping.require_order(db, current, order_id)
+    return await job_activity.read(db, current, order, limit=limit, cursor=cursor, group=only)
+
+
+@router.post("/{order_id}/activity/read")
+async def order_activity_read(
+    order_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_view_chats")),
+):
+    """The caller has looked at the customer's messages on this job: clear its unread count."""
+    from backend.services import scoping
+    order = await scoping.require_order(db, current, order_id)
+    cleared = int(order.client_msg_unread or 0)
+    if cleared:
+        # Only the count: `updated_at` is the job's save version and must not move here.
+        await db.execute(update(Order).where(Order.id == order.id, Order.org_id == current.org_id)
+                         .values(client_msg_unread=0, updated_at=Order.updated_at))
+        await db.commit()
+    return {"ok": True, "cleared": cleared}
+
+
 async def post_customer_message(db, current, order_id: str, body: str, channel: Optional[str] = None) -> dict:
     """The one "message the customer" path (flow check G3), used by the job's conversation box
     (/thread) and the activity reply box (/customer-reply). Saves the message where the
