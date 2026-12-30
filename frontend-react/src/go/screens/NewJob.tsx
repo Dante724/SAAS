@@ -1,4 +1,4 @@
-// New job / New estimate — one screen, no wizard. Everything is optional, so a walk-in is one tap.
+// New job / New estimate — one screen, no wizard. The customer is asked for when the job type needs one.
 // Customer search (or "Add 'Maria 0412…'" inline) → their devices as chips → problem → the counter
 // details (job type and the shop's own check-in questions, priority, promised-by date, a quote and
 // a deposit) → photos → who's on it. On a tablet the form sits beside a live summary with the
@@ -62,6 +62,9 @@ export default function NewJob() {
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [taken, setTaken] = useState<{ id: string; message: string } | null>(null);   // the typed number is an item on file
   const [asksItem, setAsksItem] = useState(true);
+  const [needsCustomer, setNeedsCustomer] = useState(false);   // this job type's form, as the web form reads it
+  const [customerGap, setCustomerGap] = useState(false);
+  const customerRef = useRef<HTMLElement>(null);
   const [newDevice, setNewDevice] = useState<NewDevice | null>(null);
   const [condition, setCondition] = useState("");
   // problem, counter details, photos, who
@@ -99,6 +102,7 @@ export default function NewJob() {
       const t = r.items || [];
       setTypes(t);
       setTypeId((cur) => cur ?? (t.find((x) => x.is_default) || t[0])?.id ?? null);
+          if (!t.length) setNeedsCustomer(true);     // no job types, so no form that says otherwise
     }).catch(() => setTypes([]));
     api.get<{ terms: string; shop: string }>("/mobile/dropoff-terms").then(setTerms).catch(() => setTerms(null));
   }, []);
@@ -109,6 +113,8 @@ export default function NewJob() {
         setFields(intakeFieldsFrom(r.items || []));
         const it = (r.items || []).find((i) => i.kind === "system" && i.key === "asset");
         setAsksItem(!it || !!it.visible);
+        const c = (r.items || []).find((i) => i.kind === "system" && i.key === "client");
+        setNeedsCustomer(!!c?.visible && !!c?.required);
       }).catch(() => setFields([]));
   }, [typeId]);
 
@@ -130,7 +136,7 @@ export default function NewJob() {
   }, [staff, me?.id, mayAssign]);
 
   function pickClient(c: Client) {
-    setClient(c); setResults([]); setQ("");
+    setClient(c); setResults([]); setQ(""); setCustomerGap(false);
     const devs = c.devices || [];
     setDeviceId(devs.length === 1 ? devs[0].id : null);
     setNewDevice(devs.length ? null : { brand: "", model: "", serial: "", imei: "" });
@@ -163,6 +169,13 @@ export default function NewJob() {
   async function create() {
     if (busy) return;
     if (!navigator.onLine) { toast({ title: "You're offline", body: "Creating a job needs a connection so it gets its number.", tone: "warn" }); return; }
+    if (needsCustomer && !client) {
+      setCustomerGap(true);
+      customerRef.current?.scrollIntoView?.({ block: "center" });
+      customerRef.current?.querySelector("input")?.focus({ preventScroll: true });
+      toast({ title: adding ? "Finish adding the customer" : "Choose a customer first", body: adding ? "Tap Add customer, or go back and search." : "Search by name or phone, or add a new one.", tone: "warn" });
+      return;
+    }
     const gaps = missingFields(fields, values);
     setMissing(new Set(gaps));
     if (gaps.length) { toast({ title: "A few check-in questions are needed", body: gaps.join(", "), tone: "warn" }); return; }
@@ -263,8 +276,8 @@ export default function NewJob() {
         </div>
       )}
 
-      <section className="mb-5">
-        <Label>Customer</Label>
+      <section className="mb-5" ref={customerRef}>
+        <Label>Customer{needsCustomer && <span className="text-rose-600"><span aria-hidden> *</span><span className="sr-only"> required</span></span>}</Label>
         {client ? (
           <Card className="p-3 flex items-center gap-3">
             <div className="min-w-0 flex-1 pl-1"><p className="font-semibold text-ink-primary truncate">{client.name}</p>{client.phone && <p className="text-go-sub text-ink-secondary">{client.phone}</p>}</div>
@@ -301,7 +314,8 @@ export default function NewJob() {
                 )}
               </Card>
             )}
-            <p className="mt-2 px-1 text-go-sub text-ink-tertiary">Leave empty to add the customer later.</p>
+            {customerGap && needsCustomer ? <p role="alert" className="mt-2 px-1 text-go-sub text-rose-700">Choose a customer first, or add a new one.</p>
+              : !needsCustomer && <p className="mt-2 px-1 text-go-sub text-ink-tertiary">Leave empty to add the customer later.</p>}
           </>
         )}
       </section>
