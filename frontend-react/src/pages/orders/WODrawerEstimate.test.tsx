@@ -22,6 +22,7 @@ beforeEach(() => {
       if (url.endsWith("/public-link")) { order = { ...order, status: "est_sent", estimate_shared_revision: 1 }; return reply({ token: "tk", path: "/track/tk" }); }
       return reply({ ok: true, order_id: "e1" });
     }
+    if (url.includes("/documents/render/e1/")) { order = { ...order, status: "est_sent", estimate_shared_revision: 1 }; return reply({ html: "<p>Approve online</p>" }); }
     if (url.includes("/statuses")) return reply({ items: statuses });
     if (url.includes("/documents/templates")) return reply({ items: [{ id: "t1", name: "Work order receipt", doc_type: "work_order", is_default: true }, { id: "t2", name: "Estimate", doc_type: "estimate", is_default: true }] });
     if (/\/orders\/e1$/.test(url)) return reply(order);
@@ -65,9 +66,11 @@ describe("an open estimate", () => {
     expect(await screen.findByText("The customer can approve it from their tracking link.")).toBeInTheDocument();
   });
 
-  it("prints as an estimate", async () => {
-    await show();
-    expect(await screen.findByRole("button", { name: "Print estimate" })).toBeInTheDocument();
+  it("prints as an estimate, and shows that the customer can answer the printed one", async () => {
+    const u = await show(); await screen.findByText(DRAFT);
+    await u.click(await screen.findByRole("button", { name: "Print estimate" }));
+    expect(await screen.findByText("The customer can approve it from their tracking link.")).toBeInTheDocument();
+    expect(screen.queryByText(DRAFT)).toBeNull();
   });
 
   it.each([

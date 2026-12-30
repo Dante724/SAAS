@@ -43,7 +43,7 @@ export function pickDefault(fitting: Tpl[], last: string | null, all: Tpl[], ite
   return wo ? wo.id : STICKER;
 }
 
-export default function PrintMenu({ orderId, status, canInvoices = true, onSticker, onItemised, itemisedType = "work_order", autoPrint, onError }: {
+export default function PrintMenu({ orderId, status, canInvoices = true, onSticker, onItemised, itemisedType = "work_order", autoPrint, onPrinted, onError }: {
   orderId: string;
   status?: string | null;
   /** "View invoices": without it the menu offers no invoice templates. */
@@ -55,6 +55,8 @@ export default function PrintMenu({ orderId, status, canInvoices = true, onStick
   itemisedType?: "work_order" | "estimate";
   /** Show what prints by itself when a job closes, as ticks; `canChange` lets this person change them. */
   autoPrint?: { canChange: boolean };
+  /** After one of the job's own documents printed. */
+  onPrinted?: () => void | Promise<void>;
   onError: (msg: string) => void;
 }) {
   const [fitting, setFitting] = useState<Tpl[]>([]);
@@ -145,6 +147,7 @@ export default function PrintMenu({ orderId, status, canInvoices = true, onStick
         : `/documents/render/${encodeURIComponent(orderId)}/${encodeURIComponent(id)}`;
       const r = await api.get<{ html: string }>(url);
       printHtmlInFrame(r.html);
+      if (!id.startsWith(INV)) await onPrinted?.();
     } catch (e: any) {
       onError(e?.message || "Couldn't prepare that document");
     } finally { setBusy(false); }

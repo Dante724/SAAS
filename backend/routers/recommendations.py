@@ -255,8 +255,17 @@ async def publish_recommendation(
         r.published_at = now_utc()
         delivery = await _tell_customer(db, current, order_id, 1)
         await db.commit()
+        await _shared(db, current, order_id, delivery)
         await db.refresh(r)
     return {**serialize_rec(r), "delivery": delivery}
+
+
+async def _shared(db, current, order_id: str, delivery: dict) -> None:
+    """The message carried the link: on an estimate the customer now has it."""
+    if delivery["status"] == "sent":
+        from backend.services.customer_messages import track_link
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, track_link(await _order(db, current.org_id, order_id)))
 
 
 async def _tell_customer(db, current, order_id: str, n: int) -> dict:
@@ -294,6 +303,8 @@ async def publish_all(
         r.published_at = now
     delivery = await _tell_customer(db, current, order_id, len(rows)) if rows else None
     await db.commit()
+    if delivery:
+        await _shared(db, current, order_id, delivery)
     return {"published": len(rows), "delivery": delivery}
 
 

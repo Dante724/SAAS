@@ -291,7 +291,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // I6 — send the estimate (tracking link, plus the PDF by email). The server says whether it
   // really went out; we show that sentence, never a blanket "sent".
   // Not the customer's to answer yet: a draft nobody shared, or a new version since they were given one.
-  // Sending it, or copying its link, shares it.
+  // Sending it, copying its link or printing it shares it.
   const estStatus = statuses.find((st) => st.key === d.status) as any;
   const estOpen = isEst && !(d as any).estimate_approved_at && !(d as any).estimate_decline_reason;
   const estShared: number | null = (d as any).estimate_shared_revision ?? null;
@@ -299,6 +299,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const estDraft = estNewer || (estOpen && estShared === null
     && !!estStatus && ["new", "in_progress"].includes(estStatus.status_group || "") && !estStatus.shows_accept);
   const [estBusy, setEstBusy] = useState<"" | "send" | "convert" | "revise">("");
+  // Printed with its link, an estimate is shared too: a draft moves to Sent.
+  const estPrinted = estOpen ? async () => { await reload(); onChanged?.(); } : undefined;
   async function sendEstimate(way?: SendWay) {
     setEstBusy("send");
     try {
@@ -463,6 +465,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       if (!tpl) { flash("Add a work order template first (Settings → Documents)"); return; }
       const r = await api.get<any>(`/documents/render/${order.id}/${tpl.id}?itemised=true`);
       if (r?.html) printHtmlInFrame(r.html);
+      await estPrinted?.();
     } catch (e: any) { flash(e.message || "Could not print the itemised copy"); }
   }
 
@@ -769,6 +772,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={can("can_view_invoices")} onSticker={printWO}
               onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={isEst ? "estimate" : "work_order"}
+              onPrinted={estPrinted}
               autoPrint={isEst ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />
             {!viewOnly && <button onClick={() => setSigOpen(true)} className={btnSecondary}><M n="draw" c="text-sm" />{d.signature ? "Sign again" : "Customer signature"}</button>}
           </div>
@@ -965,6 +969,7 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readO
   bare?: boolean;       // under a field's own label: no line above it
 }) {
   const [shown, setShown] = useState<string | null>(null);
+  const [unreadable, setUnreadable] = useState(false);   // saved, but the server can't open it
   const [earlier, setEarlier] = useState<{ code: string; label?: string | null; job?: string | null }[]>([]);
   const [editing, setEditing] = useState(false);
   const [val, setVal] = useState("");
@@ -972,7 +977,7 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readO
   useEffect(() => { setShown(null); setEditing(false); }, [assetId]);
   async function reveal() {
     setBusy(true);
-    try { const r = await api.get<{ passcode: string | null; earlier?: typeof earlier }>(`/assets/${assetId}/passcode`); setShown(r?.passcode ?? ""); setEarlier(r?.earlier || []); }
+    try { const r = await api.get<{ passcode: string | null; unreadable?: boolean; earlier?: typeof earlier }>(`/assets/${assetId}/passcode`); setUnreadable(!!r?.unreadable); setShown(r?.passcode ?? ""); setEarlier(r?.earlier || []); }
     catch (e: any) { onFlash(e.message || "Couldn't show the passcode", "warn"); }
     finally { setBusy(false); }
   }
@@ -1001,7 +1006,7 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readO
       ) : hasPasscode ? (
         <div className="flex items-center gap-2">
           <M n="lock" c="text-sm" />
-          <span>Passcode <span className="font-mono text-ink-secondary">{shown !== null ? (shown || "(empty)") : "••••"}</span></span>
+          <span>Passcode <span className="font-mono text-ink-secondary">{shown === null ? "••••" : unreadable ? "" : shown || "(empty)"}</span>{shown !== null && unreadable && "is saved but can't be read right now"}</span>
           {shown === null
             ? <button type="button" disabled={busy} onClick={reveal} className={link}>Show</button>
             : <button type="button" onClick={() => setShown(null)} className={link}>Hide</button>}

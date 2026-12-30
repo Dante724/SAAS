@@ -190,6 +190,13 @@ class NewCustomerIn(BaseModel):
     phone: Optional[str] = Field(None, max_length=40)
     email: Optional[str] = Field(None, max_length=254)
 
+    @field_validator("name")
+    @classmethod
+    def _named(cls, v):
+        if not v.strip():
+            raise ValueError("Enter the customer's name")
+        return v.strip()
+
 
 class OrderIn(BaseModel):
     client_id: Optional[str] = None
@@ -1669,7 +1676,7 @@ async def _add_new_customer(data: OrderIn, db: AsyncSession, current: Employee) 
     from backend.routers.clients import ClientIn, add_client
     await assert_perm(db, current, "can_create_clients")
     try:
-        client = await add_client(ClientIn(name=data.new_client.name.strip(), phone=data.new_client.phone,
+        client = await add_client(ClientIn(name=data.new_client.name, phone=data.new_client.phone,
                                            email=data.new_client.email, client_type="person"), db, current)
     except HTTPException as e:
         detail = e.detail if isinstance(e.detail, dict) else {"message": str(e.detail)}
@@ -4168,7 +4175,8 @@ async def _notify_order_customer(order_id: str, data: NotifyIn, db: AsyncSession
            "delivery": delivery, "message_id": log.id,
            "error": (err.error or err.last_error) if err and status != "sent" else None}
     if out["ok"]:
-        await _shared_in_message(db, current, o, data.body)
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, data.body, order_id=o.id)
     return out
 
 
@@ -4237,11 +4245,10 @@ async def send_estimate(
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", o.id, f"Estimate sent to customer: {delivery['message']}")
     ok = delivery["status"] == "sent"
-    if ok:
-        mark_shared(o)
     await db.commit()
     if ok:
-        await _move_to_sent(db, current, o)
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, body)
     return {"ok": ok, "delivery": delivery}
 
 
@@ -4255,19 +4262,14 @@ def mark_shared(order: Order) -> None:
 async def _move_to_sent(db, current, order: Order) -> None:
     """A shared draft becomes Sent. Its own step after the sharing is saved: when the shop's status
     rules say no, the customer can still answer and only the status stays as it was."""
+    from backend.routers.public import _already_decided
+    if await _already_decided(db, order):
+        return
     if sent := await _sent_status(db, order):
         try:
             await _apply_status_change(db, current, order, sent)
         except HTTPException:
             await db.rollback()
-
-
-async def _shared_in_message(db, current, order: Order, body: str) -> None:
-    """A message staff wrote themselves counts as sharing the estimate when its link is in it."""
-    if order.is_estimate and order.public_token and f"/track/{order.public_token}" in (body or ""):
-        mark_shared(order)
-        await db.commit()
-        await _move_to_sent(db, current, order)
 
 
 async def _sent_status(db, order) -> Optional[str]:
@@ -5718,21 +5720,24 @@ async def save_custom_data(
         CustomField.entity_type == "order"))).scalars().all() if order.type_id else []
     was = order.custom_data or {}
     cur = dict(was)
-    for f in fields:
-        if f.field_type == "header" or f.field_key not in data.custom_data:
-            continue
-        if f.lock_after_create and cur.get(f.field_key) not in (None, "", []):
-            continue
-        cur[f.field_key] = data.custom_data[f.field_key]
-    # Only a code typed now goes to the item: the form sends every field back, and an old code it
-    # merely carries along must never replace the one the item has. The daily sweep moves that one.
     code_fields = await locked_codes.code_fields(db, current.org_id, order.type_id)
-    codes = {k: cur[k] for k in code_fields if k in cur and cur[k] != was.get(k)}
-    if codes and order.device_id:
+    dev = None
+    if order.device_id and any(k in data.custom_data for k in code_fields):
         from backend.models import Device
         dev = (await db.execute(select(Device).where(
             Device.id == order.device_id, Device.org_id == current.org_id).with_for_update(key_share=True)
             .execution_options(populate_existing=True))).scalar_one_or_none()
+    on_item = locked_codes.has_code(dev)       # a passcode field is filled in by the item's code
+    for f in fields:
+        if f.field_type == "header" or f.field_key not in data.custom_data:
+            continue
+        if f.lock_after_create and (cur.get(f.field_key) not in (None, "", []) or (on_item and f.field_key in code_fields)):
+            continue
+        cur[f.field_key] = data.custom_data[f.field_key]
+    # Only a code typed now goes to the item: the form sends every field back, and an old code it
+    # merely carries along must never replace the one the item has. The daily sweep moves that one.
+    codes = {k: cur[k] for k in code_fields if k in cur and cur[k] != was.get(k)}
+    if codes and dev is not None:
         kept = locked_codes.lock_new(dev, codes, code_fields, job=order.order_number)
         cur = {k: v for k, v in cur.items() if k not in codes or k in kept}
     order.custom_data = cur
@@ -7539,7 +7544,8 @@ async def post_customer_message(db, current, order_id: str, body: str, channel: 
     out = {"id": c.id, "from": "staff", "who": current.name, "body": c.body,
            "at": c.created_at.isoformat(), "delivery": delivery}
     if delivery["status"] == "sent":
-        await _shared_in_message(db, current, order, body)
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, body, order_id=order.id)
     return out
 
 

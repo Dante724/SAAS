@@ -548,6 +548,9 @@ async def send_campaign(
     c.status = "sent"
     c.recipients = sent
     c.sent_at = now_utc()
+    if sent:
+        from backend.services.estimate_sharing import given
+        await given(db, current.org_id, c.body, how="The customer got this estimate's link in a campaign")
     await db.commit()
     return {"ok": True, "recipients": sent, "channel": c.channel, "segment": c.segment,
             "error": capped}   # set when the cap stopped the campaign part-way: `recipients` got it

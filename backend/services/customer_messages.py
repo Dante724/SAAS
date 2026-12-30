@@ -184,6 +184,9 @@ async def send_to_customer(db: AsyncSession, *, org_id: str, client: Optional[Cl
                            order_id=order_id, client_id=client_id, recipient=recipient, subject=subject,
                            body=body, status="sent" if status == "sent" else "failed",
                            error=None if status == "sent" else (error or "No provider set up")))
+    if status == "sent":
+        from backend.services.estimate_sharing import given
+        await given(db, org_id, body, order_id=order_id)
     return {"status": status, "channel": ch,
             "message": delivery_message(status, ch, saved=saved, error=error, client=client)}
 

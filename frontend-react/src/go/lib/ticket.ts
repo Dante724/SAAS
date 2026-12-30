@@ -19,7 +19,7 @@ export async function printTicket(orderId: string): Promise<void> {
   if (!t) throw new Error("No work-order document is set up. Add one in Settings → Document templates.");
   const v = await api.post<{ html: string }>("/documents/print-view", {
     body_html: t.body_html, doc_type: t.doc_type, order_id: orderId, page_size: t.page_size || "a4",
-    page_w_mm: t.page_w_mm ?? null, page_h_mm: t.page_h_mm ?? null, margin_mm: t.margin_mm ?? null, font_family: t.font_family || "Inter",
+    page_w_mm: t.page_w_mm ?? null, page_h_mm: t.page_h_mm ?? null, margin_mm: t.margin_mm ?? null, font_family: t.font_family || "Inter", printed: true,
   });
   printHtmlInFrame(v.html);
 }
