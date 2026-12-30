@@ -176,6 +176,23 @@ def contact_masker(known: list):
     return mask
 
 
+def as_taken(payments) -> list[tuple[Payment, float]]:
+    """Each payment as it was taken, with its amount. Putting money on an invoice can split one
+    payment into rows on different invoices; to staff it is still the one payment."""
+    groups: dict = {}
+    out: list = []
+    for p in payments:
+        key = (p.kind, p.method, p.account_id, p.received_by_id, p.reference, p.provider_ref, p.paid_at)
+        same = groups.get(key)
+        if p.kind != "refund" and p.paid_at and not p.voided_at and same and p.invoice_id not in same["on"]:
+            same["on"].add(p.invoice_id)
+            out[same["at"]] = (out[same["at"]][0], round(out[same["at"]][1] + float(p.amount or 0), 2))
+            continue
+        groups[key] = {"at": len(out), "on": {p.invoice_id}}
+        out.append((p, float(p.amount or 0)))
+    return out
+
+
 def payment_note(p: Payment, reasons: dict) -> Optional[str]:
     """What staff wrote with the money: a payout's reason, or the comment on a prepayment they took
     (one paid online keeps the provider's reference there instead)."""
@@ -410,12 +427,12 @@ def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of
                                       "to": s.to_status, "to_name": status(s.to_status)}))
 
     paid: list = []
-    for p in rows["payments"]:
+    for p, taken in as_taken(rows["payments"]):
         paid.append(p)
         entries.append(_entry("payment", p.id, "refund" if p.kind == "refund" else "payment", p.paid_at,
                               who=names.get(p.received_by_id), by="staff" if p.received_by_id else "auto",
                               text=payment_note(p, rows["reasons"]),
-                              amount=abs(float(p.amount or 0)), method=p.method,
+                              amount=abs(taken), method=p.method,
                               prepayment=p.kind == "prepayment", voided=p.voided_at is not None))
 
     creator = None

@@ -1545,7 +1545,7 @@ async def list_order_invoices(
         Payment.order_id == order_id, Payment.org_id == current.org_id))).scalars().all()
     from backend.models import Refund
     from backend.services.batching import names_by_id
-    from backend.services.job_activity import payment_note
+    from backend.services.job_activity import as_taken, payment_note
     boxes = {a.id: a for a in (await db.execute(select(Account).where(
         Account.org_id == current.org_id, Account.id.in_({p.account_id for p in pays if p.account_id})))).scalars()}
     who = await names_by_id(db, Employee.id, Employee.name, [p.received_by_id for p in pays],
@@ -1561,13 +1561,13 @@ async def list_order_invoices(
         "billed_lines": {line_id: inv.invoice_number for line_id, inv in billed.items()},
         "invoices": [{"id": i.id, "invoice_number": i.invoice_number, "total": i.total,
                       "amount_paid": i.amount_paid, "status": i.status} for i in invs],
-        "payments": [{"id": p.id, "kind": p.kind, "amount": p.amount,
+        "payments": [{"id": p.id, "kind": p.kind, "amount": taken,
                       # money back is stored as "refund" when no drawer was open: name how it went out
                       "method": getattr(boxes.get(p.account_id), "payment_option", None) or p.method
                       if p.method == "refund" else p.method,
                       "account": getattr(boxes.get(p.account_id), "name", None), "by": who.get(p.received_by_id),
                       "comment": payment_note(p, why),
-                      "paid_at": p.paid_at.isoformat() if p.paid_at else None} for p in pays],
+                      "paid_at": p.paid_at.isoformat() if p.paid_at else None} for p, taken in as_taken(pays)],
     }
 
 

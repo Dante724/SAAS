@@ -228,3 +228,19 @@ async def test_the_job_says_what_is_paid_and_which_lines_are_invoiced(client, te
     assert r.status_code == 201, r.text
     got = (await client.get(f"/api/cash/orders/{other}/invoices", headers=tenant)).json()
     assert (got["whole"], got["billed_lines"]) == (r.json()["invoice_number"], {})
+
+
+async def test_a_prepayment_split_over_an_invoice_is_still_one_payment(client, tenant):
+    """Billing part of a job puts only part of the prepayment on that invoice. Staff took one payment."""
+    till = await _acct(client, tenant, "Till")
+    oid = await _job(client, tenant, price=100)
+    r = await client.post(f"/api/orders/{oid}/lines", headers=tenant,
+                          json={"kind": "custom", "description": "Clean", "qty": 1, "unit_price": 50})
+    assert r.status_code in (200, 201), r.text
+    await _prepay(client, tenant, oid, till, 80, comment="First part")
+    line = next(row for row in (await client.get(f"/api/orders/{oid}", headers=tenant)).json()["lines"] if row["total"] == 50)
+    r = await client.post(f"/api/cash/orders/{oid}/invoices", json={"line_ids": [line["id"]]}, headers=tenant)
+    assert r.status_code == 201, r.text
+    assert [(p["kind"], p["amount"], p["comment"]) for p in await _money(client, tenant, oid)] == [("prepayment", 80, "First part")]
+    acts = (await client.get(f"/api/orders/{oid}/activity?only=payments", headers=tenant)).json()["items"]
+    assert [a["amount"] for a in acts] == [80]
