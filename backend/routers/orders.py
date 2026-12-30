@@ -2232,9 +2232,21 @@ async def get_order(
                 ln.pop(k, None)
     if not await has_perm(db, current, "can_view_client_info"):
         _hide_client_contact(data)
-    from backend.services.order_money import balance_due as _job_due
-    data["job_due"] = (await _job_due(db, order) if not order.is_estimate
-                       and await has_perm(db, current, "can_view_item_prices") else None)
+    # Comments and status notes: the same rights as the job's Activity.
+    from backend.services import job_activity
+    _notes = [(f"log{n}", "note", s["note"], True) for n, s in enumerate(data["status_logs"])]
+    rights, seen = await job_activity.screen(db, current, order, _notes + [
+        (c["id"], "staff_reply" if c["visible_to_client"] else "note", c["body"], True) for c in data["comments"]])
+    data["comments"] = [c | {"body": seen[c["id"]]} for c in data["comments"] if c["id"] in seen]
+    for n, s in enumerate(data["status_logs"]):
+        s["note"] = seen[f"log{n}"]
+    if not rights.chats:
+        data["client_msg_unread"] = 0     # no badge for messages this role can't open
+    from backend.services.order_money import balance_due as _job_due, net_paid as _net_paid
+    see_money = await has_perm(db, current, "can_view_item_prices")
+    data["job_due"] = await _job_due(db, order) if see_money and not order.is_estimate else None
+    # What the customer has paid on this job, less what went back: the line under the Billing tab.
+    data["job_paid"] = await _net_paid(db, order.id) if see_money else None
     # P2-13: the closed job's profit line, for people who may see profit and what it's made of
     # (parts cost is a purchase price). Anyone else never receives it.
     if (order.closed_at is not None and await has_perm(db, current, "can_see_profit")
@@ -7508,10 +7520,15 @@ async def order_thread(
               "who": e.author_name or ("Customer" if e.item_type == "client_message" else "Staff"),
               "body": e.body, "at": e.created_at.isoformat()} for e in evs]
     msgs.sort(key=lambda m: m["at"])
-    if order.client_msg_unread:
+    # Same rights as the job's Activity: a role that can't see customer messages gets none, and
+    # opening this doesn't mark them read.
+    from backend.services import job_activity
+    rights, seen = await job_activity.screen(db, current, order, [
+        (m["id"], "client_message" if m["from"] == "customer" else "staff_reply", m["body"], True) for m in msgs])
+    if rights.chats and order.client_msg_unread:
         order.client_msg_unread = 0
         await db.commit()
-    return {"items": msgs}
+    return {"items": [m | {"body": seen[m["id"]]} for m in msgs if m["id"] in seen]}
 
 
 @router.post("/{order_id}/thread", status_code=201)

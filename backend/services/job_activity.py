@@ -32,6 +32,7 @@ from backend.models import (
     OrderStatusLog,
     Organisation,
     Payment,
+    Refund,
 )
 from backend.services.auth import has_perm
 from backend.services.dates import utc_iso
@@ -175,6 +176,16 @@ def contact_masker(known: list):
     return mask
 
 
+def payment_note(p: Payment, reasons: dict) -> Optional[str]:
+    """What staff wrote with the money: a payout's reason, or the comment on a prepayment they took
+    (one paid online keeps the provider's reference there instead)."""
+    if p.kind == "refund":
+        return reasons.get(p.refund_id)
+    if p.kind == "prepayment" and p.received_by_id and p.reference != "Prepayment":
+        return p.reference
+    return None
+
+
 def encode_cursor(at: datetime, entry_id: str) -> str:
     return base64.urlsafe_b64encode(json.dumps([at.isoformat(), entry_id]).encode()).decode()
 
@@ -267,7 +278,11 @@ async def _load(db, order: Order) -> dict:
                                AuditLog.entity_id == oid,
                                AuditLog.action.in_(["order.assign", "order.create"]))
         .order_by(desc(AuditLog.created_at)).limit(SOURCE_CAP))).scalars().all()
+    refund_ids = {p.refund_id for p in payments if p.refund_id}
+    reasons = {} if not refund_ids else {i: (reason or "").strip() or None for i, reason in (await db.execute(
+        select(Refund.id, Refund.reason).where(Refund.org_id == org, Refund.id.in_(refund_ids)))).all()}
     return {"feed": feed, "comments": comments, "notes": notes, "logs": logs, "payments": payments,
+            "reasons": reasons,
             "sent": sent, "audit": audit, "chats": chats}
 
 
@@ -399,6 +414,7 @@ def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of
         paid.append(p)
         entries.append(_entry("payment", p.id, "refund" if p.kind == "refund" else "payment", p.paid_at,
                               who=names.get(p.received_by_id), by="staff" if p.received_by_id else "auto",
+                              text=payment_note(p, rows["reasons"]),
                               amount=abs(float(p.amount or 0)), method=p.method,
                               prepayment=p.kind == "prepayment", voided=p.voided_at is not None))
 
@@ -579,6 +595,48 @@ def _public(e: dict) -> dict:
     return {k: v for k, v in e.items() if not k.startswith("_")}
 
 
+async def _maskers(db, order: Order, rights: Rights, org, client, payments) -> tuple:
+    """How this job's text is cleaned for a role: its own amounts, and its customer's own contacts."""
+    amounts = [order.total, order.labour_total, order.parts_total, getattr(order, "prepayment_total", 0),
+               getattr(order, "deposit_amount", 0), *(p.amount for p in payments)]
+    if not rights.prices:
+        for unit_price, total, discount in (await db.execute(select(
+                OrderLine.unit_price, OrderLine.total, OrderLine.discount).where(OrderLine.order_id == order.id))).all():
+            amounts += [unit_price, total, discount]
+    return (money_masker(org.currency if org else None, amounts),
+            contact_masker([client.phone, client.email] if client else []))
+
+
+_ROW_KIND = {"client_message": "message_in", "staff_reply": "message_out"}
+
+
+async def screen(db, viewer, order: Order, rows: list) -> tuple[Rights, dict]:
+    """The older job endpoints (timeline, conversation, the job's comments) follow the same rights
+    as the activity list. ``rows`` is (id, item type, text, written by a person); the answer keeps
+    the ids this role may see, each with its cleaned text."""
+    rights = await rights_for(db, viewer)
+    if rights.chats and rights.contact and rights.prices and rights.money:
+        return rights, {row_id: text for row_id, _kind, text, _person in rows}
+    org = (await db.execute(select(Organisation).where(Organisation.id == order.org_id))).scalar_one_or_none()
+    client = (await db.execute(select(Client).where(
+        Client.id == order.client_id, Client.org_id == order.org_id))).scalar_one_or_none() if order.client_id else None
+    payments = (await db.execute(select(Payment).where(
+        Payment.org_id == order.org_id, Payment.order_id == order.id))).scalars().all()
+    entries = []
+    for row_id, kind, text, person in rows:
+        body = (text or "").strip()
+        as_kind = _ROW_KIND.get(kind) or ("note" if person or kind not in ("system", "status") else "event")
+        extra = {}
+        if as_kind == "event" and body.startswith(_PAYMENT_LINES):
+            as_kind = "payment"
+        elif as_kind == "event" and body.startswith(_PRICE_LINES):
+            extra["_needs_prices"] = True
+        entries.append(_entry("row", row_id, as_kind, order.created_at, text=text, _row=row_id,
+                              by="staff" if person else "auto", **extra))
+    shown = _allowed(entries, rights, *await _maskers(db, order, rights, org, client, payments))
+    return rights, {e["_row"]: e["text"] for e in shown}
+
+
 async def read(db, viewer, order: Order, *, limit: int = PAGE_DEFAULT, cursor: Optional[str] = None,
                group: Optional[str] = None) -> dict:
     from backend.services.job_customer import _finished, changed_at, feed_texts
@@ -596,14 +654,7 @@ async def read(db, viewer, order: Order, *, limit: int = PAGE_DEFAULT, cursor: O
     entries = _build(order, rows, names, await _status_names(db, order),
                      await feed_texts(db, order.org_id, [item for item, _ in rows["feed"]]),
                      client.name if client else None)
-    amounts = [order.total, order.labour_total, order.parts_total, getattr(order, "prepayment_total", 0),
-               getattr(order, "deposit_amount", 0), *(p.amount for p in rows["payments"])]
-    if not rights.prices:
-        for unit_price, total, discount in (await db.execute(select(
-                OrderLine.unit_price, OrderLine.total, OrderLine.discount).where(OrderLine.order_id == order.id))).all():
-            amounts += [unit_price, total, discount]
-    entries = _allowed(entries, rights, money_masker(org.currency if org else None, amounts),
-                       contact_masker([client.phone, client.email] if client else []))
+    entries = _allowed(entries, rights, *await _maskers(db, order, rights, org, client, rows["payments"]))
     entries.sort(key=lambda e: (e["_at"], e["id"]), reverse=True)
 
     counts = {g: sum(1 for e in entries if _in_group(e, g)) for g in GROUPS}

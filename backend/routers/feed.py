@@ -140,14 +140,23 @@ async def list_feed(
         .limit(_paging.clamp(limit))
     )
     rows = result.all()
-    # 144ba: opening a work-order feed clears its unread customer-message badge
-    if entity_type == "order":
-        o = (await db.execute(select(Order).where(Order.id == entity_id, Order.org_id == current.org_id))).scalar_one_or_none()
-        if o is not None and (getattr(o, "client_msg_unread", 0) or 0):
-            o.client_msg_unread = 0
-            await db.commit()
     from backend.services.job_customer import feed_texts
     texts = await feed_texts(db, current.org_id, [i for i, _ in rows])
+    if entity_type == "order":
+        o = (await db.execute(select(Order).where(Order.id == entity_id, Order.org_id == current.org_id))).scalar_one_or_none()
+        if o is None:
+            return {"items": []}
+        # Same rights as the job's Activity: what this role may not read is left out.
+        from backend.services import job_activity
+        rights, seen = await job_activity.screen(db, current, o, [
+            (i.id, i.item_type, texts.get(i.id, i.body), bool(i.author_id)) for i, _ in rows])
+        # 144ba: opening a work-order feed clears its unread customer-message badge
+        if rights.chats and (o.client_msg_unread or 0):
+            o.client_msg_unread = 0
+            await db.commit()
+        return {"items": [_serialize(i, bool(inline)) | {"body": seen[i.id]}
+                          | ({"media_name": None} if i.id in texts else {})
+                          for i, inline in rows if i.id in seen]}
     return {"items": [_serialize(i, bool(inline)) | ({"body": texts[i.id], "media_name": None} if i.id in texts else {})
                       for i, inline in rows]}
 
