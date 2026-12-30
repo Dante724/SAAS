@@ -451,3 +451,18 @@ def test_contact_masker():
     assert mask(f"Sent to {PHONE}") == f"Sent to {job_activity.NUMBER_HIDDEN}"
     assert mask("Mail a@b.co or ring (020) 7946-0958") == f"Mail {job_activity.EMAIL_HIDDEN} or ring {job_activity.NUMBER_HIDDEN}"
     assert mask("Booked 2026-12-29 14:00, WO-00003, serial SN12345") == "Booked 2026-12-29 14:00, WO-00003, serial SN12345"
+
+
+async def test_waiting_starts_over_with_a_new_customer(client, tenant, db):
+    oid = await _job(client, tenant)
+    await _customer_says(db, oid, "Yes, please go ahead.")
+    assert (await _activity(client, tenant, oid))["waiting"]["text"] == "Yes, please go ahead."
+    r = await client.post("/api/clients", json={"name": "Rohan Mehta", "phone": "+91-9000000001"}, headers=tenant)
+    r = await client.post(f"/api/orders/{oid}/customer", json={"client_id": r.json()["id"]}, headers=tenant)
+    assert r.status_code == 200, r.text
+    a = await _activity(client, tenant, oid)
+    assert a["waiting"] is None and a["customer"]["first_name"] == "Rohan"
+    assert "Customer changed from Ananya Iyer to Rohan Mehta" in [e["text"] for e in a["items"]]
+    assert "Yes, please go ahead." in [e["text"] for e in a["items"]]      # the history itself stays
+    await _customer_says(db, oid, "Is it ready?")
+    assert (await _activity(client, tenant, oid))["waiting"]["text"] == "Is it ready?"

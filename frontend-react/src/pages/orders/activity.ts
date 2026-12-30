@@ -125,9 +125,11 @@ export function foldRuns(entries: ActivityEntry[]): Run[] {
   return out;
 }
 
-/** The closed line of a fold: its two oldest changes, then how many more. */
+/** The closed line of a fold: its two oldest changes, then how many more. Automatic messages that
+    didn't go out are named only when there's nothing else to name. */
 export function foldSummary(entries: ActivityEntry[], money: Money): string {
-  const oldestFirst = [...entries].reverse();
+  const byAge = [...entries].reverse();
+  const oldestFirst = [...byAge.filter((e) => e.kind !== "notification"), ...byAge.filter((e) => e.kind === "notification")].slice(0, 2);
   // The reason an automatic message wasn't sent is in the open list; the closed line stays short.
   const [a, b] = oldestFirst.map((e) => (e.kind === "notification" ? eventLine({ ...e, delivery: { status: "skipped" } }, money) : eventLine(e, money)));
   const more = entries.length - 2;

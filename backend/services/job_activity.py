@@ -244,7 +244,7 @@ async def _status_names(db, order: Order) -> dict:
     return names
 
 
-def _build(order: Order, rows: dict, names: dict, status_names: dict) -> list:
+def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of_customer: dict) -> list:
     """Every entry, with duplicates of one action folded into the row that holds its details."""
     from backend.routers.chats import MOVED_NOTE_LABEL, MOVED_NOTE_PREFIX
     entries: list = []
@@ -328,7 +328,8 @@ def _build(order: Order, rows: dict, names: dict, status_names: dict) -> list:
     created_line = False
     last_note = None
     for item, inline in sorted(rows["feed"], key=lambda r: r[0].created_at):
-        at, body, kind = item.created_at, (item.body or "").strip(), item.item_type
+        at, kind = item.created_at, item.item_type
+        body = changes_of_customer.get(item.id) or (item.body or "").strip()
         author = item.author_name if item.author_name and item.author_name != "System" else None
         if kind == "client_message":
             entries.append(_entry("feed", item.id, "message_in", at, who=item.author_name or "Customer",
@@ -444,9 +445,11 @@ def _in_group(e: dict, group: str) -> bool:
     return _group(e) == group
 
 
-def _waiting(entries: list) -> Optional[dict]:
-    """Who the last word is with: the newest message to or from the customer decides."""
-    last = next((e for e in entries if e["kind"] in ("message_in", "message_out")), None)
+def _waiting(entries: list, since: Optional[datetime]) -> Optional[dict]:
+    """Who the last word is with: the newest message to or from the customer decides. Messages from
+    before ``since`` were with the customer this job had earlier."""
+    last = next((e for e in entries if e["kind"] in ("message_in", "message_out")
+                 and (since is None or e["_at"] > since)), None)
     if last is None:
         return None
     delivery = last.get("delivery") or {}
@@ -463,13 +466,15 @@ def _public(e: dict) -> dict:
 
 async def read(db, viewer, order: Order, *, limit: int = PAGE_DEFAULT, cursor: Optional[str] = None,
                group: Optional[str] = None) -> dict:
+    from backend.services.job_customer import changed_at, feed_texts
     if group and group not in GROUPS:
         raise HTTPException(422, "Unknown activity filter")
     after = decode_cursor(cursor) if cursor else None
     rights = await rights_for(db, viewer)
     rows = await _load(db, order)
     names = await _names(db, order.org_id, rows)
-    entries = _build(order, rows, names, await _status_names(db, order))
+    entries = _build(order, rows, names, await _status_names(db, order),
+                     await feed_texts(db, order.org_id, [item for item, _ in rows["feed"]]))
 
     org = (await db.execute(select(Organisation).where(Organisation.id == order.org_id))).scalar_one_or_none()
     client = None
@@ -487,7 +492,7 @@ async def read(db, viewer, order: Order, *, limit: int = PAGE_DEFAULT, cursor: O
     entries.sort(key=lambda e: (e["_at"], e["id"]), reverse=True)
 
     counts = {g: sum(1 for e in entries if _in_group(e, g)) for g in GROUPS}
-    waiting = _waiting(entries) if rights.chats else None
+    waiting = _waiting(entries, await changed_at(db, order.id)) if rights.chats else None
     listed = [e for e in entries if _in_group(e, group)] if group else entries
     if after is not None:
         listed = [e for e in listed if (e["_at"], e["id"]) < after]

@@ -44,6 +44,14 @@ describe("changes", () => {
     ];
     expect(foldSummary(list, money)).toBe("Work order created, technician Priya Patel, 1 more change");
   });
+  it("names changes to the job before automatic messages that didn't go out", () => {
+    const list = [
+      e("4", "assignment", "2026-12-29T03:44:00Z", { person: "Priya Patel", role: "technician" }),
+      e("3", "notification", "2026-12-29T03:43:00Z", { delivery: { status: "skipped", reason: "Customer has no email on file" } }),
+      e("2", "created", "2026-12-29T03:42:00Z", { text: "Work order created" }),
+    ];
+    expect(foldSummary(list, money)).toBe("Work order created, technician Priya Patel, 1 more change");
+  });
 });
 
 describe("days", () => {
