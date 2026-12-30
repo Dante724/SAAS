@@ -17,6 +17,21 @@ import { fmtServerTime } from "../lib/serverTime";
 
 type Line = { id?: string; total?: number; group?: string | null; label: string; qty?: number; kind?: string; line_type?: string; amount: number; item?: string | null };
 
+type Check = { label: string; field_kind: string; value?: string | string[] | null };
+const CHECK_WORDS: Record<string, string> = { pass: "Pass", fail: "Fail", caution: "Caution", unknown: "Unknown", yes: "Yes", no: "No" };
+const CHECK_TONE: Record<string, string> = { pass: "font-semibold text-emerald-700", fail: "font-semibold text-rose-600", caution: "font-semibold text-amber-700" };
+
+// One answer as the customer reads it. A photo or file stays with the shop, so it only says it was added.
+export function checkWords({ field_kind, value }: Check): string {
+  if (field_kind === "file") return "Added";
+  if (Array.isArray(value)) return value.join(", ") || "Done";
+  if (!value) return "Done";
+  if (field_kind === "date" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(`${value}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  }
+  return ["check_result", "yes_no"].includes(field_kind) ? CHECK_WORDS[value] || value : value;
+}
+
 // Several items per job: recommendations grouped item by item (job's item order), whole job last.
 function byItem(recs: Rec[]): { item: string | null; recs: Rec[] }[] {
   const out: { item: string | null; recs: Rec[] }[] = [];
@@ -54,6 +69,7 @@ export type Track = {
   total_converted?: number; fx_rate?: number; currency_symbol?: string; currency_code?: string;
   lines?: Line[]; recommendations?: Rec[]; updates?: Update[]; timeline?: TL[];
   custom_fields?: { label: string; value: string }[];   // fields the shop set to show on the portal
+  checklist?: Check[];   // the checks the shop marked "Customer sees it", once answered
   invoice?: any; has_signature?: boolean; allow_messages?: boolean; messages_until?: string | null; can_new_request?: boolean; allow_recommend?: boolean;
   // 144ix — branding + pickup + review
   logo_data?: string | null; brand_color?: string | null; website?: string | null;
@@ -597,6 +613,21 @@ export function TrackView({ d, updatedAt, api, extrasApi, reload, onResponded, t
               <div className="mt-3 flex justify-end gap-10 text-title font-semibold text-ink-primary"><span>Total</span><span className="tabular-nums">{skippedSum ? money(total, sym) : fmtDoc(d)}</span></div>
               {allSkipped && <div className="mt-1.5 text-right text-sm text-rose-600">Keep at least one item, or decline the estimate.</div>}
               <div className="mt-1.5 flex justify-end"><PaidNote paid={d.amount_paid} balance={d.balance_due} paidInFull={d.paid_in_full} sym={sym} /></div>
+            </section>
+          )}
+
+          {/* what the shop checked, read only */}
+          {(d.checklist || []).length > 0 && (
+            <section className={sec}>
+              <H2>What we checked</H2>
+              <dl>
+                {d.checklist!.map((c, i) => (
+                  <div key={i} className="flex flex-wrap justify-between gap-x-6 gap-y-0.5 border-b border-slate-100 py-3 first:pt-0 last:border-b-0">
+                    <dt className="min-w-0 break-words text-base text-ink-primary">{c.label}</dt>
+                    <dd className={`min-w-0 whitespace-pre-line break-words text-base ${(c.field_kind === "check_result" && CHECK_TONE[String(c.value)]) || "text-ink-secondary"}`}>{checkWords(c)}</dd>
+                  </div>
+                ))}
+              </dl>
             </section>
           )}
 
