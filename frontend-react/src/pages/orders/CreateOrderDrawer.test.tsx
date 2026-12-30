@@ -103,6 +103,18 @@ describe("the customer rule", () => {
   });
 });
 
+describe("the date", () => {
+  it("is called what the open job calls it, in the message too", async () => {
+    layout = { items: [sys("client"), ...REST.filter((i: any) => i.key !== "scheduled_for"), sys("scheduled_for", { label: "Booked for", required: true, require: "intake" })] };
+    const { u } = show(); await screen.findByText("Optional", { selector: "h3 *" }); await generate(u);
+    expect(screen.getAllByText("Booked for").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Scheduled for")).toBeNull();
+    await create(u);
+    expect(screen.getByRole("alert")).toHaveTextContent("Fill in Booked for");
+    expect(bodies).toHaveLength(0);
+  });
+});
+
 describe("someone new", () => {
   const typeNew = async (u: U) => {
     await u.type(find(), "5550199"); await u.click(await screen.findByRole("option", { name: /Add a customer with 5550199/ }));

@@ -459,3 +459,22 @@ async def test_history_follows_the_role(client, tenant, db):
 
 async def test_another_shops_customer_is_not_found(client, tenant):
     assert (await client.get("/api/clients/nope/job-history", headers=tenant)).status_code == 404
+
+
+@pytest.mark.parametrize("name", ["", "   ", "\t\n"])
+async def test_a_new_customer_needs_a_real_name(client, tenant, db, name):
+    tid = await _type(client, tenant)
+    before = len(await _names(client, tenant))
+    r = await client.post("/api/orders", json={"type_id": tid, "new_client": {"name": name, "phone": "+14165550177"}}, headers=tenant)
+    assert r.status_code == 422, r.text
+    assert len(await _names(client, tenant)) == before
+
+
+async def test_the_form_calls_the_date_what_the_open_job_calls_it(client, tenant):
+    tid = await _type(client, tenant)
+    layout = await _layout(client, tenant, tid)
+    assert next(i["label"] for i in layout["items"] if i["ref"] == "sys:scheduled_for") == "Booked for"
+    items = [{"ref": i["ref"], "visible": i["visible"], "required": "intake" if i["ref"] == "sys:scheduled_for" else i["require"]} for i in layout["items"]]
+    assert (await client.put("/api/forms/layout", json={"form": "order", "type_id": tid, "items": items}, headers=tenant)).status_code == 200
+    r = await client.post("/api/orders", json={"type_id": tid, "client_id": await _person(client, tenant)}, headers=tenant)
+    assert r.status_code == 422 and r.json()["detail"] == "Fill in Booked for first."

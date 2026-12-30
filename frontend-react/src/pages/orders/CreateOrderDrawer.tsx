@@ -411,8 +411,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     assignee: <Cell key="assignee" name="assignee" className={HALF} label="Technician" mark={mark("assignee")} htmlFor="job-technician">
       {select("job-technician", assigneeId, setAssigneeId, <><option value="">Unassigned</option>{emps.filter((e) => e.in_assignees !== false).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</>, !assigneeId)}</Cell>,
     scheduled_for: [
-      <Cell key="scheduled_for" name="scheduled_for" className={HALF} label="Scheduled for" mark={mark("scheduled_for")}>
-        <DateField mode="datetime" value={scheduled} onChange={setScheduled} label="Scheduled for" /></Cell>,
+      <Cell key="scheduled_for" name="scheduled_for" className={HALF} label="Booked for" mark={mark("scheduled_for")}>
+        <DateField mode="datetime" value={scheduled} onChange={setScheduled} label="Booked for" /></Cell>,
       <Cell key="duration" name="duration" className={HALF} label="Duration">
         <div role="group" aria-label="Duration" className="flex items-center gap-2 text-sm text-ink-tertiary">
           <span className="w-16"><input type="number" inputMode="numeric" min={0} max={8} aria-label="Hours" value={Math.floor(duration / 60)} onChange={(e) => setDuration(Math.max(0, Number(e.target.value) * 60 + (duration % 60)))} className={INPUT} /></span>h
