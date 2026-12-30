@@ -175,12 +175,20 @@ async def lock_feedback(db: AsyncSession, org_id: str) -> None:
                      .values(system=FeedbackSettings.system).execution_options(synchronize_session=False))
 
 
+async def of_current_customer(db: AsyncSession, order_id: str) -> list:
+    """Conditions leaving out what an earlier customer of this job rated."""
+    from backend.services.job_customer import changed_at
+    since = await changed_at(db, order_id)
+    return [Feedback.created_at > since] if since else []
+
+
 async def already_rated(db: AsyncSession, order_id: Optional[str]) -> bool:
-    """Once per job: any submitted rating for this order, from either route."""
+    """Once per job and customer: any submitted rating for this order, from either route."""
     if not order_id:
         return False
     return (await db.execute(select(Feedback.id).where(
-        Feedback.order_id == order_id, Feedback.submitted_at.isnot(None)).limit(1))).first() is not None
+        Feedback.order_id == order_id, Feedback.submitted_at.isnot(None),
+        *await of_current_customer(db, order_id)).limit(1))).first() is not None
 
 
 def _band_message(system: str, rating: int, bands: dict) -> str:

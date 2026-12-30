@@ -666,6 +666,16 @@ async def _hold_or_skip(db: AsyncSession, org_id: str, log, now: datetime) -> bo
             log.error = (f"Job left status {log.expect_status!r} before this was sent"
                          + (f" (now {cur!r})" if cur else " (job no longer on file)"))[:500]
             return True
+    # The job went to another customer after this was written: it's no longer theirs to get.
+    if log.scope == "client" and log.client_id and log.order_id:
+        from backend.services.job_customer import CHANGED, changed_at
+        now_for = (await db.execute(select(Order.client_id).where(
+            Order.id == log.order_id, Order.org_id == org_id))).scalar_one_or_none()
+        if now_for and now_for != log.client_id:
+            since = await changed_at(db, log.order_id)
+            if since and log.created_at <= since:
+                log.status, log.error, log.claimed_at = "skipped", CHANGED, None
+                return True
     # Consent is checked again at send time: a customer who replied STOP after this
     # message was queued must not receive it.
     if log.client_id:

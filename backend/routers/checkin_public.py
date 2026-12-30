@@ -172,7 +172,9 @@ async def checkin_status(status_token: str, db: AsyncSession = Depends(get_db)):
     track = None
     if c.converted_order_id:
         o = (await db.execute(select(Order).where(Order.id == c.converted_order_id))).scalar_one_or_none()
-        token = getattr(o, "public_token", None) if o else None
+        from backend.services.job_customer import changed_at
+        moved = await changed_at(db, o.id) if o else None      # the job is somebody else's now
+        token = getattr(o, "public_token", None) if o and not moved else None
         track = f"/track/{token}" if token else None
     asset = " ".join(str(x) for x in [(c.decoded or {}).get("model_year") or (c.answers or {}).get("year"),
                                        (c.answers or {}).get("make") or (c.answers or {}).get("brand")

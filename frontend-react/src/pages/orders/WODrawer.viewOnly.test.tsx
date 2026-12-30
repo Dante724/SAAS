@@ -88,9 +88,11 @@ describe("WODrawer for a role without Edit work orders", () => {
     open();
     await screen.findByText("Dana Fox");
     expect(screen.queryByRole("button", { name: "Details" })).not.toBeInTheDocument();
-    const card = screen.getByText("Dana Fox").closest(".rounded-2xl") as HTMLElement;
-    expect(card).not.toHaveAttribute("role", "button");
-    expect(card.querySelector('[data-icon="open_in_new"]')).toBeNull();
+    // The customer card: the name is plain text, with no way to open the contact, change it or search.
+    const card = screen.getByRole("region", { name: "Customer" });
+    expect(within(card).getByText("Dana Fox").closest("button")).toBeNull();
+    expect(within(card).queryAllByRole("button")).toHaveLength(0);
+    expect(within(card).queryByRole("combobox")).toBeNull();
     expect(screen.getAllByText("Apple iPhone 13").length).toBeGreaterThan(0);
   });
 });

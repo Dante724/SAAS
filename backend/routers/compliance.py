@@ -4,7 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -308,10 +308,34 @@ async def _erase_media(db, org_id: str, client_id: str) -> None:
             blob_ids.add(f.media_blob_id)
         f.media_data, f.media_blob_id, f.media_name = None, None, None
         f.body = "[erased]"
-    if order_ids:
+    # A job that has since gone to another customer: only what dates from this person's time on it.
+    from backend.services.job_customer import past_customer_periods
+    for oid, since, until in await past_customer_periods(db, org_id, client_id):
+        theirs = (await db.execute(select(EventFeedItem).where(
+            EventFeedItem.org_id == org_id, EventFeedItem.entity_type == "order", EventFeedItem.entity_id == oid,
+            EventFeedItem.item_type.in_(("photo", "signature", "file", "client_message")),
+            EventFeedItem.created_at <= until, *([EventFeedItem.created_at > since] if since else [])))).scalars().all()
+        for f in theirs:
+            if f.media_blob_id:
+                blob_ids.add(f.media_blob_id)
+            f.media_data, f.media_blob_id, f.media_name, f.author_name = None, None, None, None
+            f.body = "[erased]"
         await db.execute(update(DocumentSignature).where(
-            DocumentSignature.org_id == org_id, DocumentSignature.order_id.in_(order_ids))
+            DocumentSignature.org_id == org_id, DocumentSignature.order_id == oid,
+            DocumentSignature.signed_at <= until, *([DocumentSignature.signed_at > since] if since else []))
             .values(signature_png=None, signer_name=None, signer_ip=None, user_agent=None))
+    if order_ids:
+        # An earlier customer's signed approval on the same job is theirs, not this person's.
+        from backend.services.job_customer import FEED_ITEM
+        changed = (select(func.max(EventFeedItem.created_at)).where(
+            EventFeedItem.entity_type == "order", EventFeedItem.entity_id == DocumentSignature.order_id,
+            EventFeedItem.item_type == FEED_ITEM, EventFeedItem.media_name.notlike(">%"))
+            .correlate(DocumentSignature).scalar_subquery())
+        await db.execute(update(DocumentSignature).where(
+            DocumentSignature.org_id == org_id, DocumentSignature.order_id.in_(order_ids),
+            or_(changed.is_(None), DocumentSignature.signed_at > changed))
+            .values(signature_png=None, signer_name=None, signer_ip=None, user_agent=None)
+            .execution_options(synchronize_session=False))
         # PERF-06: a recommendation photo is a "media:<id>" reference to a stored blob
         refs = (await db.execute(select(Recommendation.media_data).where(
             Recommendation.org_id == org_id, Recommendation.order_id.in_(order_ids),

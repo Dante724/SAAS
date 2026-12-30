@@ -1,3 +1,4 @@
+import { NO_CUSTOMER } from "../../lib/noCustomer";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { M } from "../../components/Shell";
 import { Order } from "./types";
@@ -233,7 +234,7 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
             <span className="font-medium tabular-nums text-xs text-primary truncate">{o.order_number || o.id?.slice(0, 6)}</span>
             {showTime && <span className="text-xs font-semibold text-ink-tertiary flex-shrink-0">{hhmm(o.scheduled_for)}</span>}
           </div>
-          {!compact && <div className="text-xs font-semibold text-ink-primary truncate">{o.client_name || "Walk-in"}</div>}
+          {!compact && <div className="text-xs font-semibold text-ink-primary truncate">{o.client_name || NO_CUSTOMER}</div>}
           <div className={`flex flex-wrap items-center justify-between gap-1 ${compact ? "" : "mt-1"}`}>
             {statusPill(o.status, stOf(o), true)}
             {!compact && o.assigned_to_name && <span className="text-xs text-ink-tertiary truncate">{o.assigned_to_name}</span>}
@@ -369,7 +370,7 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
                                 <span className="font-medium tabular-nums text-xs truncate">{o.order_number || o.id?.slice(0, 6)}</span>
                                 <span className="text-xs font-semibold flex-shrink-0">{hhmm(o.scheduled_for)}</span>
                               </div>
-                              {h > SLOT_H * 0.8 && <div className="text-xs font-semibold truncate">{o.client_name || "Walk-in"}</div>}
+                              {h > SLOT_H * 0.8 && <div className="text-xs font-semibold truncate">{o.client_name || NO_CUSTOMER}</div>}
                               {h > SLOT_H * 1.2 && (
                                 <div className="flex items-center gap-1 mt-0.5">
                                   <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${t.dotCls}`} style={t.dotStyle} />

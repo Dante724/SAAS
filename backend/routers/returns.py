@@ -608,6 +608,13 @@ async def delete_refund(
         .options(selectinload(Order.lines)))).scalar_one_or_none() if refund.order_id else None
     if order is not None and order.archived:
         raise HTTPException(409, "This refund was made when the order was archived. Restore the order instead.")
+    if order is not None:
+        # Undoing it would count the earlier customer's money as paid on someone else's job.
+        from backend.services.job_customer import changed_at
+        since = await changed_at(db, order.id)
+        if since and refund.created_at and refund.created_at <= since:
+            raise HTTPException(409, "This refund went to the customer this job had before. It can't be deleted now "
+                                     "that the job is someone else's.")
     # DB-11: the refund's own Payment rows (by refund id), which are voided below, not deleted
     from backend.services.invoice_money import refund_rows, void_refund_payment
     pays = await refund_rows(db, refund, await _refund_payment(db, refund))

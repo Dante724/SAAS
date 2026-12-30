@@ -15,8 +15,8 @@ const lbl = "block font-semibold text-ink-secondary mb-1";
 const field = "glass-input h-9 w-full px-3 rounded-xl text-ink-primary text-xs";
 
 /* noun: "customer" when adding the person a job or sale is for; "contact" from the Contacts list. */
-export default function NewClientDrawer({ prefillName, onClose, onCreated, noun = "customer" }: { prefillName?: string; onClose: () => void; onCreated: (c: NewClient) => void; noun?: "customer" | "contact" }) {
-  const [f, setF] = useState<any>({ name: prefillName || "", client_type: "person", loyalty_tier: "standard" });
+export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmail, onClose, onCreated, noun = "customer" }: { prefillName?: string; prefillPhone?: string; prefillEmail?: string; onClose: () => void; onCreated: (c: NewClient) => void; noun?: "customer" | "contact" }) {
+  const [f, setF] = useState<any>({ name: prefillName || "", phone: prefillPhone || "", email: prefillEmail || "", client_type: "person", loyalty_tier: "standard" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const set = (k: string, v: any) => setF((s: any) => ({ ...s, [k]: v }));

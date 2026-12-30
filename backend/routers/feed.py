@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/feed", tags=["event-feed"])
 
 VALID_ENTITIES = {"order", "client", "lead"}
 VALID_ITEMS = {"comment", "photo", "signature", "file"}
-PROTECTED_ITEMS = {"system", "status", "signature", "client_message"}
+PROTECTED_ITEMS = {"system", "status", "signature", "client_message", "customer"}
 # The size ceiling is media.max_bytes() (MEDIA_MAX_BYTES) on every backend (PERF-22): it used to
 # be 8M base64 characters (~6 MB) here on the db backend and 8 MB of bytes on the others.
 
@@ -146,7 +146,10 @@ async def list_feed(
         if o is not None and (getattr(o, "client_msg_unread", 0) or 0):
             o.client_msg_unread = 0
             await db.commit()
-    return {"items": [_serialize(i, bool(inline)) for i, inline in rows]}
+    from backend.services.job_customer import feed_texts
+    texts = await feed_texts(db, current.org_id, [i for i, _ in rows])
+    return {"items": [_serialize(i, bool(inline)) | ({"body": texts[i.id], "media_name": None} if i.id in texts else {})
+                      for i, inline in rows]}
 
 
 @router.get("/item/{item_id}/media")

@@ -64,6 +64,7 @@ export default {
       fontSize: {
         // Web app steps between Tailwind's own (xs 12, sm 14, base 16, xl 20, 2xl 24).
         "2xs": ["11px", { lineHeight: "16px" }],
+        label: ["13px", { lineHeight: "20px" }],   // field labels and bylines on the work order
         md: ["15px", { lineHeight: "22px" }],
         title: ["17px", { lineHeight: "24px" }],
         display: ["28px", { lineHeight: "34px" }],

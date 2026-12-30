@@ -5,6 +5,7 @@
 // Create button, and the customer can sign the drop-off terms before the ticket is printed.
 // Creating is online only with an Idempotency-Key, so a retried tap can't make two jobs; photos,
 // the deposit and the signature follow once the job exists and never block it.
+import { NO_CUSTOMER } from "../../lib/noCustomer";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, UserPlus, X } from "lucide-react";
@@ -300,7 +301,7 @@ export default function NewJob() {
                 )}
               </Card>
             )}
-            <p className="mt-2 px-1 text-go-sub text-ink-tertiary">Leave empty for a walk-in.</p>
+            <p className="mt-2 px-1 text-go-sub text-ink-tertiary">Leave empty to add the customer later.</p>
           </>
         )}
       </section>
@@ -471,7 +472,7 @@ export default function NewJob() {
           <aside className="sticky top-14 space-y-3" aria-label="Summary">
             <Card className="p-4 space-y-2.5 text-go-body">
               <p className="text-go-sub font-semibold text-ink-tertiary">Booking in</p>
-              <Row k="Customer" v={client?.name || "Walk-in"} />
+              <Row k="Customer" v={client?.name || NO_CUSTOMER} />
               <Row k="Device" v={deviceId ? deviceLabel((client?.devices || []).find((d) => d.id === deviceId) || { id: "" }) : newDevice && (newDevice.brand || newDevice.model) ? `${newDevice.brand} ${newDevice.model}`.trim() : "—"} />
               <Row k="Problem" v={complaint.trim() || "—"} />
               {types.length > 1 && <Row k="Type" v={types.find((t) => t.id === typeId)?.name || "—"} />}
