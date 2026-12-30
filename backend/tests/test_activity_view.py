@@ -39,8 +39,14 @@ async def _teammate(client, H, role_id, name="Viewer"):
     return r.json()["id"], {"Authorization": f"Bearer {tok.json()['access_token']}"}
 
 
+# A wage that can never show up inside a timestamp: seconds stop at 59, so "...:87.65" is impossible.
+# (The old 31.5 failed at random whenever an export timestamp read like 09:36:31.5...)
+WAGE = 87.65
+WAGE_TXT = "87.65"
+
+
 async def _wage_change(client, H, emp_id):
-    r = await client.patch(f"/api/staff/employees/{emp_id}", json={"wage_type": "hourly", "wage_value": 31.5},
+    r = await client.patch(f"/api/staff/employees/{emp_id}", json={"wage_type": "hourly", "wage_value": WAGE},
                            headers=H)
     assert r.status_code == 200, r.text
 
@@ -70,15 +76,15 @@ async def test_pay_hidden_without_the_right(client, db):
     for i in rows:
         assert i["pay_hidden"] is True and "pay details hidden" in i["summary"]
         blob = json.dumps([i["before"], i["after"], i["diff"]])
-        assert "31.5" not in blob and '"hidden": true' in blob
+        assert WAGE_TXT not in blob and '"hidden": true' in blob
     siem = (await client.get("/api/siem/audit.ndjson", headers=V)).text
-    assert "31.5" not in siem and '"pay_hidden":true' in siem
+    assert WAGE_TXT not in siem and '"pay_hidden":true' in siem
 
     r = await client.get("/api/compliance/audit?entity_type=employee", headers=P)
     rows = _wage_rows(r.json()["items"])
     assert rows and all(not i["pay_hidden"] for i in rows)
-    assert any("31.5" in json.dumps([i["before"], i["after"], i["diff"]]) for i in rows)
-    assert "31.5" in (await client.get("/api/siem/audit.ndjson", headers=P)).text
+    assert any(WAGE_TXT in json.dumps([i["before"], i["after"], i["diff"]]) for i in rows)
+    assert WAGE_TXT in (await client.get("/api/siem/audit.ndjson", headers=P)).text
     # the owner sees pay
     r = await client.get("/api/compliance/audit?entity_type=employee", headers=H)
     assert all(not i["pay_hidden"] for i in r.json()["items"])

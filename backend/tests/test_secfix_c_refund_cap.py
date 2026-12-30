@@ -217,7 +217,7 @@ async def test_sale_returns_need_the_refund_right(client, db):
     H, org, loc = await C.shop(client)
     till = await C.account(client, H, "Till")
     rid = await C.role(db, org, "Desk", can_create_sales=True, can_sell_services=True, can_create_returns=True,
-                       can_refund_cash=False)
+                       can_refund_cash=False, can_take_payments=True)   # QA 17 Dec 2026: money in needs it
     S, _ = await C.staff(client, H, rid, location_id=loc)
     s = (await client.post("/api/sales", json={"account_id": till, "lines": [
         {"kind": "service", "description": "Svc", "qty": 1, "unit_price": 10}]}, headers=S)).json()

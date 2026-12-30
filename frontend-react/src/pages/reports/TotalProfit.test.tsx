@@ -73,7 +73,10 @@ describe("TotalProfit", () => {
     await screen.findByTestId("profit-card-other");
     const cards = ["jobs", "dropped", "sales", "other"].map((k) => parse(within(screen.getByTestId(`profit-card-${k}`)).getByTestId("card-amount").textContent || ""));
     expect(cards.reduce((a, c) => a + c, 0)).toBe(680);
-    expect(screen.getByText(/Your role can't see costs, so profit is hidden/)).toBeInTheDocument();
+    // no profit figures and no permission note (like Orderry)
+    expect(screen.queryByTestId("profit-total")).toBeNull();
+    expect(screen.queryByText(/Your role can't see costs/)).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Profit" })).toBeNull();
   });
 
   it("hides the card when nothing reconciles", async () => {

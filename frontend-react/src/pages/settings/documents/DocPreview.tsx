@@ -117,7 +117,7 @@ export default function DocPreview({ post, source, kind, page, font, refresh, on
   const srcDoc = rendered == null ? "" : `<!doctype html><html><head><meta charset="utf-8"><style>
     html,body{margin:0;background:#fff}
     body{padding:${page.pad}px;width:${page.w}px;box-sizing:border-box;font-family:${font},Arial,sans-serif;color:#111;font-size:13px;line-height:1.5}
-    table{border-collapse:collapse}img{max-width:100%}*{box-sizing:border-box}
+    table{border-collapse:collapse}img,svg{max-width:100%}svg{height:auto}*{box-sizing:border-box}
     [data-tk-i]{cursor:pointer;transition:outline-color .1s;outline:1px dashed transparent;outline-offset:3px}
     [data-tk-i]:hover{outline-color:#93b4e6}
     .tk-picked{outline:2px solid #0059ba !important}
@@ -157,7 +157,7 @@ export default function DocPreview({ post, source, kind, page, font, refresh, on
               <PopBtn label="Bigger" onClick={() => act({ type: "size", i, step: 1 })}><Plus size={14} /></PopBtn>
               <button type="button" aria-label="Close" onClick={() => setPop(null)} className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:bg-slate-100"><X size={13} /></button>
             </div>
-            {blocked && <p className="px-2 pb-1 text-2xs text-ink-tertiary max-w-xs">{blocked}</p>}
+            {blocked && <p className="px-2 pb-1 text-xs text-ink-tertiary max-w-xs">{blocked}</p>}
           </div>
         )}
       </div>

@@ -54,4 +54,12 @@ describe("adding and adjusting lines", () => {
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(calls.find((c) => c.m === "PATCH")?.body).toEqual({ discount: 10, discount_type: "pct" }));
   });
+
+  it("a decimal comma in the discount is a decimal mark: '12,5' sends 12.5 %, not 125", async () => {
+    render(<ServicesTab orderId="o1" lines={[line] as any} total={2} onFlash={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "Change quantity or discount for Thermal Paste" }));
+    await userEvent.type(await screen.findByRole("textbox", { name: "Discount percent" }), "12,5");
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(calls.find((c) => c.m === "PATCH")?.body).toEqual({ discount: 12.5, discount_type: "pct" }));
+  });
 });

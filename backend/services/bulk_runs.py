@@ -200,9 +200,10 @@ _NOUN = {"order": ("work order", "work orders"), "service": ("service", "service
          "asset": ("asset", "assets")}
 
 
-def title(run) -> str:
+def title(run, count: int | None = None) -> str:
+    """count: the jobs changed, when the run never wrote its total (it stopped midway)."""
     one, many = _NOUN.get(run.entity_type, (run.entity_type, run.entity_type + "s"))
-    n = run.done_count or 0
+    n = (run.done_count if count is None else count) or 0
     things = f"{n} {one if n == 1 else many}"
     label = run.label or run.value or ("nobody" if run.action == "assign" else "")
     tpl = _TITLES.get(run.action, run.action.replace("_", " ").capitalize() + " on {n}")

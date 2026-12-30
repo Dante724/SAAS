@@ -6,6 +6,7 @@ import Switch from "../../components/Switch";
 import { SettingRow, NumField } from "../../components/SettingRow";
 import { loadFailed } from "../../lib/notice";
 import { laborText } from "../../lib/labor";
+import { money } from "../orders/types";
 
 /* Settings › Public pages — the three pages customers see (booking, job tracking, estimate
    approval), one brand colour for all of them, and a live phone preview. Same
@@ -24,11 +25,10 @@ const inp = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
 
 // A settings card. Defined here (not inside the page) so typing in it doesn't remount it.
 // `control` is the card's own on/off switch, shown beside the title.
-function Card({ icon, title, hint, control, children, onEnter }: { icon: string; title: string; hint?: string; control?: ReactNode; children?: ReactNode; onEnter?: () => void }) {
+function Card({ title, hint, control, children, onEnter }: { title: string; hint?: string; control?: ReactNode; children?: ReactNode; onEnter?: () => void }) {
   return (
     <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card" onMouseEnter={onEnter}>
       <div className="flex items-start gap-3 px-5 pt-4 pb-3">
-        <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n={icon} c="text-lg" /></span>
         <div className="min-w-0 flex-1"><h3 className="text-sm font-semibold text-ink-primary">{title}</h3>{hint && <p className="text-xs text-ink-tertiary">{hint}</p>}</div>
         {control && <div className="flex-shrink-0 pt-0.5">{control}</div>}
       </div>
@@ -52,7 +52,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
     api.get<any>("/statuses?record_type=estimate").then((r) => setEst(r.items || [])).catch(loadFailed("statuses"));
     api.get<any>("/statuses?record_type=work_order").then((r) => setWo(r.items || [])).catch(loadFailed("statuses"));
   }, []);
-  if (!cfg) return <div className="max-w-3xl text-xs text-ink-tertiary">Loading…</div>;
+  if (!cfg) return <div className="text-xs text-ink-tertiary">Loading…</div>;
 
   const url = `${location.origin}/book/${cfg.slug}`;
   const accent = cfg.page_color || "#3b6fe0";
@@ -105,7 +105,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
     const acc = prefix === "oe" ? "oe_estimate_accept_status" : "oe_wo_accept_status";
     const dec = prefix === "oe" ? "oe_estimate_decline_status" : "oe_wo_decline_status";
     return (
-      <Card icon={prefix === "oe" ? "request_quote" : "assignment_late"} title={`Customers approve ${noun}s`} hint={`Adds Approve and Decline buttons to the ${noun} link.`}
+      <Card title={`Customers approve ${noun}s`} hint={`Adds Approve and Decline buttons to the ${noun} link.`}
         onEnter={() => setPage("estimate")} control={bigSwitch(on, `Customers approve ${noun}s`)}>
         {cfg[on] && (
           <div className="space-y-4">
@@ -132,7 +132,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
     : <span className="w-8 h-8 rounded-lg grid place-items-center text-xs font-semibold text-white" style={{ background: accent }}>{name.slice(0, 1).toUpperCase()}</span>;
 
   return (
-    <div className="max-w-5xl pb-10">
+    <div>
       {toast && <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-clay-drawer z-[70]">{toast}</div>}
       <div className="mb-5">
         <h2 className="text-base font-semibold text-ink-primary">Customer pages</h2>
@@ -142,7 +142,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
 
       <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">
         <div className="space-y-5 min-w-0">
-          <Card icon="auto_awesome" title="Your brand on every page" hint="Name and logo come from General. Pick the colour for buttons and highlights.">
+          <Card title="Your brand on every page" hint="Name and logo come from General. Pick the colour for buttons and highlights.">
             <div className="flex items-center gap-2 flex-wrap">
               {ACCENTS.map((c) => (
                 <button key={c} type="button" onClick={() => save({ page_color: c })} aria-label={`Colour ${c}`}
@@ -159,7 +159,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
             </div>
           </Card>
 
-          <Card icon="calendar_month" title="Online booking" hint="Customers pick a time and tell you what's wrong." onEnter={() => setPage("booking")}
+          <Card title="Online booking" hint="Customers pick a time and tell you what's wrong." onEnter={() => setPage("booking")}
             control={bigSwitch("appointment_enabled", "Online booking")}>
             <div className={cfg.appointment_enabled ? "" : "opacity-60"}>
               <div className="flex items-center gap-2 mb-4">
@@ -192,7 +192,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
             </div>
           </Card>
 
-          <Card icon="visibility" title="Repair tracking page" hint="Every job gets a private link the customer can open any time." onEnter={() => setPage("tracking")}>
+          <Card title="Repair tracking page" hint="Every job gets a private link the customer can open any time." onEnter={() => setPage("tracking")}>
             {sw("oe_allow_messages", "Customers can message you", "Each status can allow or block it too (Statuses).", "tracking")}
             {cfg.oe_allow_messages !== false && (
               <div className="py-3 border-t border-slate-100" onBlur={() => save({ oe_msg_days_after_close: Number(cfg.oe_msg_days_after_close) || 0 })}>
@@ -210,7 +210,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
           {approval("oe", est, "estimate")}
           {approval("oe_wo", wo, "work order")}
 
-          <Card icon="draw" title="Drop-off terms" hint="What the customer reads and signs on the tablet when they leave an item (Tekly Go). Leave empty to use the standard wording.">
+          <Card title="Drop-off terms" hint="What the customer reads and signs on the tablet when they leave an item (Tekly Go). Leave empty to use the standard wording.">
             <textarea value={cfg.dropoff_terms ?? ""} maxLength={4000} rows={4} aria-label="Drop-off terms"
               onChange={(e) => setCfg({ ...cfg, dropoff_terms: e.target.value })}
               onBlur={() => save({ dropoff_terms: (cfg.dropoff_terms || "").trim() })}
@@ -228,7 +228,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
             ))}
           </div>
           <div className="rounded-[34px] border-[7px] border-slate-800 bg-white overflow-hidden mx-auto w-[260px] shadow-clay-card">
-            <div className="h-[470px] overflow-hidden flex flex-col text-[11px]">
+            <div className="h-[470px] overflow-hidden flex flex-col text-xs">
               <div className="flex items-center gap-2 px-3 py-3 border-b border-slate-100">
                 {logoEl(!!cfg.page_show_logo)}<span className="font-semibold text-ink-primary truncate">{name}</span>
               </div>
@@ -247,11 +247,11 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
                       ))}
                     </div>
                     {cfg.book_show_employee_step && (
-                      <div className="flex flex-wrap gap-1.5">{["Any", ...(cfg.public_employee_name === "first" ? ["Priya", "Amit"] : cfg.public_employee_name === "first_initial" ? ["Priya S.", "Amit R."] : cfg.public_employee_name === "custom" ? ["Priya S.", "Amit (lead tech)"] : ["Priya Shah", "Amit Rao"])].map((p, i) => <span key={p} className="px-2.5 py-1 rounded-full border text-[11px]" style={i === 0 ? { borderColor: accent, color: accent } : { borderColor: "#e2e8f0" }}>{p}</span>)}</div>
+                      <div className="flex flex-wrap gap-1.5">{["Any", ...(cfg.public_employee_name === "first" ? ["Priya", "Amit"] : cfg.public_employee_name === "first_initial" ? ["Priya S.", "Amit R."] : cfg.public_employee_name === "custom" ? ["Priya S.", "Amit (lead tech)"] : ["Priya Shah", "Amit Rao"])].map((p, i) => <span key={p} className="px-2.5 py-1 rounded-full border text-xs" style={i === 0 ? { borderColor: accent, color: accent } : { borderColor: "#e2e8f0" }}>{p}</span>)}</div>
                     )}
                     <div className="grid grid-cols-4 gap-1.5">
                       {["9:00", "9:30", "10:00", "10:30", "11:00", "1:00", "1:30", "2:00"].map((t, i) => (
-                        <span key={t} className="text-center rounded-lg py-1.5 border text-[11px]" style={i === 2 ? { background: accent, color: "#fff", borderColor: accent } : { borderColor: "#e2e8f0" }}>{t}</span>
+                        <span key={t} className="text-center rounded-lg py-1.5 border text-xs" style={i === 2 ? { background: accent, color: "#fff", borderColor: accent } : { borderColor: "#e2e8f0" }}>{t}</span>
                       ))}
                     </div>
                     <div className="rounded-xl py-2.5 text-center text-white font-semibold" style={{ background: accent }}>Book 10:00</div>
@@ -261,7 +261,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
 
               {page === "tracking" && (
                 <div className="p-3 space-y-3 flex-1">
-                  <div><div className="text-[11px] text-ink-tertiary">iPhone 14 · WO-1042</div><div className="text-sm font-semibold text-ink-primary">In repair</div></div>
+                  <div><div className="text-xs text-ink-tertiary">iPhone 14 · WO-1042</div><div className="text-sm font-semibold text-ink-primary">In repair</div></div>
                   <div className="flex items-center gap-1">{[0, 1, 2, 3].map((i) => <div key={i} className="flex-1 h-1.5 rounded-full" style={{ background: i <= 1 ? accent : "#e2e8f0" }} />)}</div>
                   {cfg.oe_show_scheduled && <div className="text-ink-secondary">Ready by Fri, Oct 18</div>}
                   {cfg.oe_allow_recommend && (
@@ -281,9 +281,9 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
                 <div className="p-3 space-y-3 flex-1">
                   <div className="text-sm font-semibold text-ink-primary">Estimate EST-208</div>
                   <div className="space-y-1 text-ink-secondary">
-                    <div className="flex justify-between"><span>Screen replacement</span><span>$189.00</span></div>
-                    <div className="flex justify-between"><span>{laborText("Labour")}</span><span>$40.00</span></div>
-                    <div className="flex justify-between font-semibold text-ink-primary pt-1 border-t border-dashed border-slate-200"><span>Total</span><span>$229.00</span></div>
+                    <div className="flex justify-between"><span>Screen replacement</span><span>{money(189)}</span></div>
+                    <div className="flex justify-between"><span>{laborText("Labour")}</span><span>{money(40)}</span></div>
+                    <div className="flex justify-between font-semibold text-ink-primary pt-1 border-t border-dashed border-slate-200"><span>Total</span><span>{money(229)}</span></div>
                   </div>
                   {cfg.oe_allow_approval ? (<>
                     {cfg.oe_estimate_require_signature && <div className="h-12 rounded-xl border border-dashed border-slate-300 grid place-items-center text-ink-tertiary">Sign here</div>}
@@ -296,7 +296,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
               )}
             </div>
           </div>
-          <p className="text-[11px] text-ink-tertiary text-center mt-2">Sample job and customer.</p>
+          <p className="text-xs text-ink-tertiary text-center mt-2">Sample job and customer.</p>
         </aside>
       </div>
     </div>

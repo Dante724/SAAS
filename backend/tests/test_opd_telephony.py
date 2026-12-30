@@ -385,12 +385,12 @@ async def test_unknown_caller_becomes_tagged_contact_with_manager(client, tenant
     await enable_contacts(client, tenant, tag_ids=[tag["id"]])
     await post_signed(client, f"/api/comms/twilio/voice?org_id={org}", inbound(frm="+14155550100"))
     c = (await db.execute(select(Client).where(Client.org_id == org))).scalar_one()
-    assert c.name == "+1 (415) 555-0100" and c.source == "call" and c.phone == "+14155550100"
+    assert c.name == "+1 (415) 555-0100" and c.created_from == "call" and c.source is None and c.phone == "+14155550100"
     tags = (await db.execute(select(Taggable).where(Taggable.entity_id == c.id))).scalars().all()
     assert [t.tag_id for t in tags] == [tag["id"]]
     # the contact shows where it came from
     detail = (await client.get(f"/api/clients/{c.id}", headers=tenant)).json()
-    assert detail["source"] == "call"
+    assert detail["created_from"] == "call"
 
 
 @pytest.mark.asyncio

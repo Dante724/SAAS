@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { NAV, CATS, SEC_CAT, SEC_KW, searchSections } from "./settingsRegistry";
+import { NAV, CATS, SEC_CAT, SEC_KW, searchSections, sectionLock, SETTINGS_AREA_PERMS } from "./settingsRegistry";
 
 const catIds = new Set(CATS.map((c) => c.id));
 
@@ -63,5 +63,32 @@ describe("integrations that aren't real yet stay hidden", () => {
   it("E-commerce isn't in the nav or search without the beta flag", () => {
     expect(NAV.some((n) => n.id === "ecommerce")).toBe(false);
     expect(searchSections("shopify")).toEqual([]);
+  });
+});
+
+// PR 316 review: each section needs its own permission; a section the role can't use is greyed
+// with the reason, never hidden.
+describe("settings section permissions", () => {
+  const only = (code: string) => (c?: string) => !c || c === code;
+  it("checklist templates alone opens Checklists, and nothing else", () => {
+    const can = only("can_manage_checklist_templates");
+    expect(sectionLock("checklists", can)).toBeNull();
+    expect(sectionLock("general", can)).toBe("Needs the \u201cManage company settings\u201d permission. Ask the owner to add it to your role.");
+  });
+  it("Team opens for employees, roles or payroll; its reason names them", () => {
+    expect(sectionLock("team", only("can_manage_roles"))).toBeNull();
+    expect(sectionLock("team", only("can_manage_employees"))).toBeNull();
+    expect(sectionLock("team", only("can_manage_settings"))).toBe("Needs the \u201cManage employees\u201d, \u201cManage roles and permissions\u201d or \u201cManage payroll runs and schedules\u201d permission. Ask the owner to add it to your role.");
+  });
+  it("card readers alone opens Integrations", () => {
+    expect(sectionLock("integrations", only("can_manage_terminals"))).toBeNull();
+  });
+  it("company settings still opens every other section", () => {
+    const can = only("can_manage_settings");
+    for (const n of NAV) if (!["team", "checklists", "memberships"].includes(n.id)) expect(sectionLock(n.id, can), n.id).toBeNull();
+  });
+  it("the area list has every code a section uses", () => {
+    for (const code of ["can_manage_settings", "can_manage_checklist_templates", "can_manage_employees", "can_manage_roles", "can_manage_terminals", "can_manage_membership_plans"])
+      expect(SETTINGS_AREA_PERMS).toContain(code);
   });
 });

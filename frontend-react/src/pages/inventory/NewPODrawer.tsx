@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import DateField from "../../components/DateField";
@@ -142,25 +143,20 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   }
 
   const fld = "glass-input rounded-xl px-3 py-2 text-xs w-full";
-  const lbl = "block text-[11px] font-semibold text-ink-tertiary mb-1";
+  const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 50 }}>
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div className="relative h-full w-full max-w-[640px] bg-raised shadow-clay-card flex flex-col border-l border-slate-200/90">
-        <div className="px-6 pt-5 pb-3 border-b border-slate-100 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 text-primary grid place-items-center"><M n="receipt_long" c="text-xl" /></div>
-            <h2 className="text-base font-semibold text-ink-primary">New purchase order</h2>
-          </div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+    <Drawer title="New purchase order" label="New purchase order" onClose={onClose}
+      footer={<>
+          <button onClick={() => save(false)} disabled={busy} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />{busy ? "Creating…" : "Create and order"}</button>
+          <button onClick={() => save(true)} disabled={busy} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">Save as draft</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+          <span className="ml-auto text-sm font-semibold text-ink-primary tabular-nums">Total {money(total)}</span>
+      </>}>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <div className="flex items-center justify-between mb-1"><label className={lbl} style={{ margin: 0 }}>Supplier *</label>
-                <button type="button" onClick={() => setNewSup((v) => !v)} className="text-[11px] font-semibold text-primary hover:underline">{newSup ? "Cancel" : "+ New"}</button></div>
+                <button type="button" onClick={() => setNewSup((v) => !v)} className="text-xs font-semibold text-primary hover:underline">{newSup ? "Cancel" : "+ New"}</button></div>
               {newSup ? (
                 <div className="flex gap-1.5">
                   <input autoFocus value={supName} onChange={(e) => setSupName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addSupplier(); }} placeholder="Supplier name" className={fld} />
@@ -226,14 +222,14 @@ export default function NewPODrawer({ products, onClose, onCreated }:
 
           {sheet && (
             <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3 space-y-2">
-              <p className="text-[11px] font-semibold text-primary flex items-center gap-1"><M n="tune" c="text-sm" />{sheet.name}: {sheet.grid.length} rows — check the columns{supplierId ? " (remembered for this supplier)" : ""}</p>
+              <p className="text-xs font-semibold text-primary flex items-center gap-1"><M n="tune" c="text-sm" />{sheet.name}: {sheet.grid.length} rows — check the columns{supplierId ? " (remembered for this supplier)" : ""}</p>
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {sheet.headers.map((h, c) => (
                   <div key={h} className="shrink-0 w-32">
                     <TeklySelect aria-label={`Field for ${h}`} value={sheet.map[c]} onChange={(e) => remapSheet(c, e.target.value as PasteField)} className="glass-input rounded-lg px-2 py-1.5 text-xs w-full">
                       {FIELD_ORDER.map((f) => <option key={f} value={f}>{FIELD_LABELS[f]}</option>)}
                     </TeklySelect>
-                    <div className="text-[11px] text-ink-tertiary mt-1 px-1 truncate" title={h}>{h}</div>
+                    <div className="text-xs text-ink-tertiary mt-1 px-1 truncate" title={h}>{h}</div>
                   </div>
                 ))}
               </div>
@@ -249,15 +245,6 @@ export default function NewPODrawer({ products, onClose, onCreated }:
             </div>
           )}
           {err && <div className="text-xs text-rose-600 font-semibold">{err}</div>}
-        </div>
-
-        <div className="px-6 py-3 border-t border-slate-100 flex items-center gap-2">
-          <button onClick={() => save(false)} disabled={busy} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />{busy ? "Creating…" : "Create and order"}</button>
-          <button onClick={() => save(true)} disabled={busy} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">Save as draft</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          <span className="ml-auto text-sm font-semibold text-ink-primary tabular-nums">Total {money(total)}</span>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

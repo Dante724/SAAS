@@ -3,7 +3,7 @@
 // was built in the browser, skipping the export right and the owner alert). Without the right the
 // button is greyed with the reason (owner rule: grey, don't hide).
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import type { ReactNode } from "react";
@@ -51,6 +51,15 @@ async function selectAll() {
 }
 
 describe("Contacts › bulk actions", () => {
+  it("right-click on a selected row offers the same actions, without what the role can't do", async () => {
+    perms.deny = new Set(["can_delete_clients"]);
+    await selectAll();
+    fireEvent.contextMenu(screen.getAllByText("Ada").at(-1)!.closest("tr")!);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getAllByRole("button").map((b) => b.textContent)).toEqual(["Print", "Export", "Clear selection"]);
+    await userEvent.click(within(menu).getByRole("button", { name: "Clear selection" }));
+    expect(screen.queryByText("3 selected")).toBeNull();
+  });
   it("bulk delete is a single request", async () => {
     const bar = await selectAll();
     await userEvent.click(within(bar).getByRole("button", { name: /Delete/ }));
@@ -78,24 +87,23 @@ describe("Contacts › bulk actions", () => {
     expect(post).toMatchObject({ method: "POST", body: { ids: ["a", "b", "c"] } });
   });
 
-  it("export and delete are greyed with the reason without the rights", async () => {
+  it("export, merge and delete are hidden without the rights", async () => {
     perms.deny = new Set(["can_export_clients", "can_delete_clients"]);
     const bar = await selectAll();
-    const exp = within(bar).getByRole("button", { name: /Export/ });
-    const del = within(bar).getByRole("button", { name: /Delete/ });
-    expect(exp).toBeDisabled();
-    expect(exp).toHaveAttribute("title", expect.stringContaining("Export the client list"));
-    expect(del).toBeDisabled();
-    expect(del).toHaveAttribute("title", expect.stringContaining("Delete and merge clients"));
-    // the reason is also visible on the page, not only in a tooltip
-    const note = screen.getByTestId("clients-bulk-denied");
-    expect(note.textContent).toBe("Export needs the “Export the client list” permission; Merge and Delete need the “Delete and merge clients” permission. Ask the owner to add them to your role.");
-    expect(exp).toHaveTextContent(/^Export$/);   // same word as the stock bar, not "Export CSV"
+    expect(within(bar).queryByRole("button", { name: /Export/ })).toBeNull();
+    expect(within(bar).queryByRole("button", { name: /Merge/ })).toBeNull();
+    expect(within(bar).queryByRole("button", { name: /Delete/ })).toBeNull();
+    expect(within(bar).getByRole("button", { name: /Print/ })).toBeEnabled();
+    expect(screen.queryByText(/permission/i)).toBeNull();
   });
 
-  it("no lock note when the role has both permissions", async () => {
-    await selectAll();
-    expect(screen.queryByTestId("clients-bulk-denied")).toBeNull();
+  it("export, merge and delete show and work for a role with both rights", async () => {
+    const bar = await selectAll();
+    const exp = within(bar).getByRole("button", { name: /Export/ });
+    expect(exp).toBeEnabled();
+    expect(exp).toHaveTextContent(/^Export$/);   // same word as the stock bar, not "Export CSV"
+    expect(within(bar).getByRole("button", { name: /Merge/ })).toBeEnabled();
+    expect(within(bar).getByRole("button", { name: /Delete/ })).toBeEnabled();
   });
 });
 

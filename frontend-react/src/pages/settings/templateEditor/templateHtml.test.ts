@@ -14,7 +14,8 @@ describe("placeholders", () => {
     expect(placeholders(html)).toEqual(["{Client Name}", "{#if Paid}", "{Order Total}", "{#else}", "{/if}", "{{component: Footer}}"]);
   });
   it("labels chips in plain words", () => {
-    expect(chipLabel("{Client Name}")).toBe("Client Name");
+    expect(chipLabel("{Client Name}")).toBe("Customer Name");
+    expect(chipLabel("{Product Client Warranty}")).toBe("Product Customer Warranty");
     expect(chipLabel("{#if Paid}")).toBe("if Paid");
     expect(chipLabel("{/unless}")).toBe("end unless");
     expect(chipLabel("{{component: Footer}}")).toBe("component: Footer");

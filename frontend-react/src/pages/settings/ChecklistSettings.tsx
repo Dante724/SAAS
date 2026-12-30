@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { M } from "../../components/Shell";
+import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
 import { alertDialog, confirmDialog } from "../../lib/dialog";
 import { loadFailed } from "../../lib/notice";
@@ -118,7 +119,7 @@ export function ChecklistList({ templates, onOpen, onNew, onChanged, onFlash }: 
   }
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className="space-y-4">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Checklists</h2>
         <p className="text-xs text-ink-tertiary">Steps your team works through on a job. Customers see the checks you choose on their tracking page.</p>
@@ -135,7 +136,6 @@ export function ChecklistList({ templates, onOpen, onNew, onChanged, onFlash }: 
             {STARTERS.map((s) => (
               <button key={s.name} onClick={() => onNew({ name: s.name, scope: "all", steps: s.steps })}
                 className="text-left rounded-xl border border-slate-200 p-4 hover:border-primary/40 hover:bg-slate-50 transition-colors">
-                <span className="w-9 h-9 rounded-lg bg-primary/10 text-primary grid place-items-center mb-2.5"><M n={s.icon} c="text-lg" /></span>
                 <div className="text-sm font-medium text-ink-primary">{s.name}</div>
                 <div className="text-xs text-ink-tertiary">{s.blurb}</div>
                 <div className="text-xs text-ink-secondary mt-2">{s.steps.reduce((n, st) => n + st.items.length, 0)} checks in {s.steps.length} {s.steps.length === 1 ? "step" : "steps"}</div>
@@ -151,15 +151,14 @@ export function ChecklistList({ templates, onOpen, onNew, onChanged, onFlash }: 
             const c = counts(t);
             return (
               <div key={t.id} {...clickable(() => onOpen(t))} className="group relative flex items-center gap-3 px-3 py-3 rounded-xl cursor-pointer hover:bg-slate-50 transition-colors">
-                <span className="w-10 h-10 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="fact_check" c="text-lg" /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium text-ink-primary truncate">{t.name}</span>
                   <span className="block text-xs text-ink-tertiary truncate">{c.checks} {c.checks === 1 ? "check" : "checks"} in {c.steps} {c.steps === 1 ? "step" : "steps"} · {appliesTo(t)}</span>
                 </span>
                 <span className="ml-auto flex items-center gap-1.5 flex-shrink-0">
-                  {(t.auto_status_keys || []).length > 0 && <span title="Attaches itself when a job reaches a chosen status" className="inline-flex items-center h-6 px-2 rounded-md bg-primary/10 text-[11px] font-medium text-primary">Adds itself</span>}
-                  {c.visible > 0 && <span title={`${c.visible} shown to the customer`} className="hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-md bg-slate-100 text-[11px] text-ink-secondary"><M n="visibility" c="text-[13px]" />{c.visible}</span>}
-                  {c.required > 0 && <span title={`${c.required} must be filled in`} className="hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-md bg-slate-100 text-[11px] text-ink-secondary"><M n="priority_high" c="text-[13px]" />{c.required}</span>}
+                  {(t.auto_status_keys || []).length > 0 && <span title="Attaches itself when a job reaches a chosen status" className="inline-flex items-center h-6 px-2 rounded-md bg-primary/10 text-xs font-medium text-primary">Adds itself</span>}
+                  {c.visible > 0 && <span title={`${c.visible} shown to the customer`} className="hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="visibility" c="text-sm" />{c.visible}</span>}
+                  {c.required > 0 && <span title={`${c.required} must be filled in`} className="hidden sm:inline-flex items-center gap-1 h-6 px-2 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="priority_high" c="text-sm" />{c.required}</span>}
                   <button aria-label={`More actions for ${t.name}`} onClick={(e) => { e.stopPropagation(); setMenu(menu === t.id ? null : t.id); }}
                     className="w-8 h-8 rounded-lg grid place-items-center text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"><M n="more_horiz" c="text-base" /></button>
                 </span>
@@ -198,10 +197,6 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
     Promise.all((["work_order", "estimate"] as const).map((rt) => api.get<any>(`/statuses?record_type=${rt}`).then((r) => (r.items || r || []).filter((s: any) => s.active !== false)).catch(() => [])))
       .then(([wo, est]) => setStatuses({ work_order: wo, estimate: est }));
   }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const upStep = (si: number, patch: Partial<Step>) => setSteps((s) => s.map((st, i) => (i === si ? { ...st, ...patch } : st)));
   const upItem = (si: number, ii: number, patch: Partial<Item>) => setSteps((s) => s.map((st, i) => (i !== si ? st : { ...st, items: st.items.map((it, j) => (j === ii ? { ...it, ...patch } : it)) })));
@@ -231,18 +226,15 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
 
   const Toggle = ({ on, onClick, icon, label }: { on: boolean; onClick: () => void; icon: string; label: string }) => (
     <button type="button" onClick={onClick} aria-pressed={on}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${on ? "bg-primary/10 text-primary border-primary/30" : "border-slate-200 text-ink-tertiary hover:text-ink-secondary hover:border-slate-300"}`}>
-      <M n={icon} c="text-[13px]" />{label}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${on ? "bg-primary/10 text-primary border-primary/30" : "border-slate-200 text-ink-tertiary hover:text-ink-secondary hover:border-slate-300"}`}>
+      <M n={icon} c="text-sm" />{label}
     </button>
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={onClose} />
-      <div role="dialog" aria-label={isEdit ? `Edit ${name}` : "New checklist"} className="relative w-[600px] max-w-full bg-white h-full shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.28s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
+    <Drawer size="md" flush label={isEdit ? `Edit ${name}` : "New checklist"} onClose={onClose}
+      header={
         <div className="flex items-center gap-3 px-5 pt-5 pb-3">
-          <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary grid place-items-center flex-shrink-0"><M n="fact_check" c="text-lg" /></span>
           <div className="flex-1 min-w-0">
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Checklist name, like Intake check" autoFocus={!isEdit} aria-label="Checklist name"
               className="w-full text-lg font-semibold text-ink-primary bg-transparent outline-none placeholder:text-ink-tertiary placeholder:font-normal border-b border-transparent focus:border-slate-200 py-0.5" />
@@ -250,8 +242,12 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
           </div>
           <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary flex-shrink-0"><M n="close" c="text-base" /></button>
         </div>
-
-        <div className="flex-1 overflow-y-auto px-5 pb-6 space-y-5">
+      }
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isEdit ? "Save" : "Create checklist"}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
+        <div className="px-5 pb-6 space-y-5">
           <div>
             <div className="text-xs font-semibold text-ink-secondary mb-1.5">Use on</div>
             <div className="inline-flex rounded-xl bg-slate-100 p-1">
@@ -266,7 +262,7 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
                 {types.map((t) => { const on = typeIds.includes(t.id); return (
                   <button key={t.id} type="button" onClick={() => setTypeIds((s) => (on ? s.filter((x) => x !== t.id) : [...s, t.id]))} aria-pressed={on}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border transition-colors ${on ? "bg-white border-primary/40 text-ink-primary shadow-sm" : "border-dashed border-slate-300 text-ink-tertiary hover:text-ink-secondary"}`}>
-                    <Dot color={t.color} />{t.name}{on && <M n="check" c="text-[13px] text-primary -mr-0.5" />}
+                    <Dot color={t.color} />{t.name}{on && <M n="check" c="text-sm text-primary -mr-0.5" />}
                   </button>
                 ); })}
               </div>
@@ -296,12 +292,12 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
                   return (
                     <div key={ii} className={`group rounded-xl transition-colors ${isOpen ? "bg-slate-50 ring-1 ring-slate-200" : "hover:bg-slate-50"}`}>
                       <div className="flex items-center gap-2.5 px-2 py-1.5">
-                        <span className="w-7 h-7 rounded-lg bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0" title={k.label}><M n={k.icon} c="text-[15px]" /></span>
+                        <span className="flex-shrink-0 inline-flex" title={k.label}><M n={k.icon} c="text-[16px] text-ink-tertiary" /></span>
                         <input value={it.label} onChange={(e) => upItem(si, ii, { label: e.target.value })} placeholder="What to check, like Screen works" aria-label="Check name"
                           className="flex-1 min-w-0 text-sm text-ink-primary bg-transparent outline-none py-1" />
                         {it.required && <span className="text-rose-500 text-xs" title="Must be filled in">*</span>}
                         {it.client_visible && <span title="Shown to the customer"><M n="visibility" c="text-[14px] text-ink-tertiary" /></span>}
-                        <span className="text-[11px] text-ink-tertiary whitespace-nowrap hidden sm:inline">{k.label}</span>
+                        <span className="text-xs text-ink-tertiary whitespace-nowrap hidden sm:inline">{k.label}</span>
                         <span className="flex items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                           <button aria-label="Move check up" disabled={ii === 0} onClick={() => moveItem(si, ii, -1)} className="w-6 h-6 grid place-items-center text-ink-tertiary hover:text-primary disabled:opacity-20"><M n="expand_less" c="text-sm" /></button>
                           <button aria-label="Move check down" disabled={ii === st.items.length - 1} onClick={() => moveItem(si, ii, 1)} className="w-6 h-6 grid place-items-center text-ink-tertiary hover:text-primary disabled:opacity-20"><M n="expand_more" c="text-sm" /></button>
@@ -315,8 +311,8 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
                           <div className="flex flex-wrap gap-1.5">
                             {KINDS.map((x) => (
                               <button key={x.k} type="button" onClick={() => upItem(si, ii, { field_kind: x.k })} aria-pressed={it.field_kind === x.k}
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] border transition-colors ${it.field_kind === x.k ? "bg-white border-primary/40 text-ink-primary shadow-sm font-semibold" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
-                                <M n={x.icon} c="text-[13px]" />{x.label}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition-colors ${it.field_kind === x.k ? "bg-white border-primary/40 text-ink-primary shadow-sm font-semibold" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
+                                <M n={x.icon} c="text-sm" />{x.label}
                               </button>
                             ))}
                           </div>
@@ -343,13 +339,7 @@ export function ChecklistEditor({ tpl, onClose, onSaved }: { tpl: any | null; on
           <button onClick={() => setSteps((s) => [...s, { title: `Step ${s.length + 1}`, items: [blank()] }])}
             className="w-full py-3 rounded-2xl border border-dashed border-slate-300 text-xs font-semibold text-ink-secondary hover:bg-slate-50 hover:border-slate-400 inline-flex items-center justify-center gap-1.5"><M n="add" c="text-sm" />Add step</button>
         </div>
-
-        <div className="px-5 py-4 border-t border-slate-100 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : isEdit ? "Save" : "Create checklist"}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -379,7 +369,7 @@ export function AutoAttachPicker({ value, onChange, statuses }: {
             {statuses[rt].map((s: any) => { const on = has(rt, s.key); return (
               <button key={s.key} type="button" onClick={() => flip(rt, s.key)} aria-pressed={on}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border transition-colors ${on ? "bg-white border-primary/40 text-ink-primary shadow-sm" : "border-dashed border-slate-300 text-ink-tertiary hover:text-ink-secondary"}`}>
-                <Dot color={s.color} />{s.name}{on && <M n="check" c="text-[13px] text-primary -mr-0.5" />}
+                <Dot color={s.color} />{s.name}{on && <M n="check" c="text-sm text-primary -mr-0.5" />}
               </button>
             ); })}
           </div>

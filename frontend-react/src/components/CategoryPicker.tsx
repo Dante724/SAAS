@@ -57,10 +57,10 @@ export default function CategoryPicker({ entity, value, onChange, placeholder = 
               className="glass-input w-full px-2.5 py-1.5 rounded-lg text-xs" />
           </div>
           <div className="py-1">
-            <button type="button" onClick={() => { onChange(null); setOpen(false); }} className={`w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 ${!value ? "text-primary font-bold" : "text-ink-tertiary"}`}>Uncategorized</button>
+            <button type="button" onClick={() => { onChange(null); setOpen(false); }} className={`w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 ${!value ? "text-primary font-semibold" : "text-ink-tertiary"}`}>Uncategorized</button>
             {shown.map((f) => (
               <button type="button" key={f.id} onClick={() => { onChange(f.id); setOpen(false); }} style={{ paddingLeft: 12 + f.depth * 14 }}
-                className={`w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 truncate ${f.id === value ? "text-primary font-bold" : "text-ink-secondary"}`}>{f.name}</button>
+                className={`w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 truncate ${f.id === value ? "text-primary font-semibold" : "text-ink-secondary"}`}>{f.name}</button>
             ))}
             {term && !exact && (
               <button type="button" onClick={create} disabled={busy} className="w-full text-left px-3 py-2 text-xs font-semibold text-primary hover:bg-primary/5 flex items-center gap-1.5 border-t border-slate-100">
@@ -68,7 +68,7 @@ export default function CategoryPicker({ entity, value, onChange, placeholder = 
               </button>
             )}
             {shown.length === 0 && !term && <div className="px-3 py-2 text-xs text-ink-tertiary">No categories yet — type a name to add one.</div>}
-            {err && <div className="mx-2 my-1 px-2 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px]">{err}</div>}
+            {err && <div className="mx-2 my-1 px-2 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">{err}</div>}
           </div>
         </div>
       )}

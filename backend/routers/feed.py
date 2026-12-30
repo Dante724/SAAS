@@ -107,11 +107,12 @@ async def _verify_entity(db: AsyncSession, org_id: str, entity_type: str, entity
 
 
 async def log_system_event(db: AsyncSession, org_id: str, entity_type: str,
-                           entity_id: str, message: str):
-    """Helper other routers can call to auto-log status changes etc."""
+                           entity_id: str, message: str, *, by=None):
+    """Helper other routers can call to auto-log status changes etc. `by`: the employee who did
+    it, named on the entry (else "System")."""
     db.add(EventFeedItem(
         org_id=org_id, entity_type=entity_type, entity_id=entity_id,
-        item_type="system", body=message, author_name="System",
+        item_type="system", body=message, author_name=(getattr(by, "name", None) or "System"),
     ))
 
 

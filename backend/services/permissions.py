@@ -10,7 +10,7 @@ before (see make_explicit), so existing roles don't change.
 # module -> [(code, label), ...]. Codes are stable; labels are for the UI.
 CATALOG = {
     "General": [
-        ("can_make_client_payments", "Make payments due to client's balance"),
+        ("can_make_client_payments", "Make payments from the customer's balance"),
         ("can_view_purchase_price", "View the purchase price of products"),
         ("can_set_discount", "Give discounts (jobs, the till, coupons)"),
         ("can_set_discount_type", "Set the discount type"),
@@ -25,19 +25,20 @@ CATALOG = {
         ("can_view_own_compensation", "View their own compensation"),
     ],
     "Workflows": [
-        ("can_create_tickets", "Create tickets"),
+        ("can_create_tickets", "Create work orders"),
+        ("can_edit_tickets", "Edit work orders"),                 # owner 24 Dec 2026 (EDIT_FOLLOWS)
         ("can_view_leads", "See inquiries"),                      # PR E (owner call E6)
         ("can_view_comeback_alerts", "See repeat-visit (comeback) alerts on work orders"),
         ("can_create_estimates", "Create estimates"),
-        ("can_transfer_tickets", "Transfer tickets"),
-        ("can_delete_tickets", "Delete tickets"),
+        ("can_transfer_tickets", "Transfer work orders"),
+        ("can_delete_tickets", "Delete work orders"),
         ("can_assign_staff", "Assign managers and technicians"),
         ("can_create_clients", "Create and edit contacts (incl. from outbound calls)"),
-        ("can_view_client_info", "View the client info"),
+        ("can_view_client_info", "View the contact info"),
         ("can_view_asset_info", "View the asset info"),
         ("can_view_item_prices", "View prices of labors, services, products"),
         ("can_view_invoices_tab", "View the Invoices and payments tab"),
-        ("can_edit_closed_ticket", "Edit the closed ticket"),
+        ("can_edit_closed_ticket", "Edit closed work orders"),
         ("can_manage_shared_filters", "Create, edit and delete shared filters"),
         ("can_add_custom_service", "Add custom services outside Catalog"),
         ("can_add_custom_product", "Add custom products outside Catalog"),
@@ -50,7 +51,7 @@ CATALOG = {
         ("can_change_kit_price", "Change a fixed kit price on a job"),
         ("can_print_itemised_copy", "Print an itemised copy for the customer"),
         ("can_close_tickets", "Finish (close) jobs"),
-        ("can_take_payments", "Take payments on jobs (cash, card, pay link)"),
+        ("can_take_payments", "Take payments at the till and on jobs (cash, card, pay link)"),
         ("can_use_sense_suggestions", "See Tekly Sense suggestions on jobs"),
         ("can_approve_agent_sends", "Approve automatic customer messages (Tekly Sense)"),
     ],
@@ -126,8 +127,11 @@ CATALOG = {
     ],
     "Payroll": [
         ("can_view_payroll", "View payroll calculation"),
+        # QA 21 Dec 2026 (H1): this sat under Administration, so switching the Payroll group off
+        # in the role editor left it on.
+        ("can_manage_payroll", "Manage payroll runs and schedules"),
         ("can_view_own_payroll", "See their own earnings (My earnings)"),
-        ("can_accrue_payroll", "Accrue payroll"),
+        ("can_accrue_payroll", "Confirm pay"),
         # PR D: confirm hand-logged time ("Requests") and approve timesheets. Never your own.
         ("can_approve_time", "Approve staff hours"),
         ("can_create_penalties", "Create penalties"),
@@ -150,17 +154,16 @@ CATALOG = {
     # (rbac._validate rejected them), plus reports/client-data codes.
     "Reports & data": [
         ("can_view_reports", "Run and export reports (incl. custom reports)"),
-        ("can_export_clients", "Export the client list"),
-        ("can_delete_clients", "Delete and merge clients"),
+        ("can_export_clients", "Export the contact list"),
+        ("can_delete_clients", "Delete and merge contacts"),
         ("can_export_whole_shop", "Export all shop data"),        # PR E enforces it (al1a1 stored it)
     ],
     "Administration": [
         ("can_view_finance", "Use finance: invoices, payments, cash shifts"),
-        ("can_manage_payroll", "Manage payroll runs and schedules"),
         ("can_manage_staff", "Manage staff schedules and resources"),
         ("can_delete_orders", "Delete and archive work orders"),
         ("can_recommend", "Create recommendations on work orders"),
-        ("can_publish_recommend", "Send recommendations to clients"),
+        ("can_publish_recommend", "Send recommendations to customers"),
         ("can_approve_rec_for_customer", "Approve recommendations on the customer's behalf (by phone)"),
         ("can_reply_customer", "Reply to customers from the inbox"),
     ],
@@ -248,6 +251,14 @@ VIEW_FOLLOWS: dict[str, tuple[str, ...]] = {
     "can_view_leads": ("can_create_tickets",),
 }
 
+# Owner 24 Dec 2026: "Edit work orders". Before it, any role that could open a job could change it.
+# A role with no value yet keeps editing if it does any job work today (it would have needed to);
+# a role with none of these (payroll only, say) can read jobs but not change them.
+EDIT_FOLLOWS: dict[str, tuple[str, ...]] = {
+    "can_edit_tickets": ("can_create_tickets", "can_close_tickets", "can_assign_staff", "can_add_services",
+                         "can_add_products", "can_edit_closed_ticket", "can_transfer_tickets"),
+}
+
 # Every catalogue code is enforced somewhere; tests/test_permission_catalog.py keeps it that way.
 
 def permission_errors(perms) -> list:
@@ -303,6 +314,9 @@ _NOT_FOR_STAFF = {
     "can_refund_cash": False, "can_refund_cashless": False, "can_override_fx_rate": False,
     "can_make_client_payments": False,
     "can_take_payments": False, "can_create_payment_links": False,
+    # QA 18 Dec 2026: the job's Invoices and payments tab showed money controls while its
+    # invoice list refused them (the seeded technician role already hid it). New roles only.
+    "can_view_invoices_tab": False,
 }
 TEMPLATES = {
     "Full access": {"can_use_sense_suggestions": True, "can_approve_agent_sends": True},   # nothing denied
@@ -355,6 +369,8 @@ def role_allows(role, perm_key: str) -> bool:
     if perm_key in VIEW_FOLLOWS and perm_key not in perms:
         # e1a1: a role with no value yet reads what it could already see
         return any(role_allows(role, c) for c in VIEW_FOLLOWS[perm_key])
+    if perm_key in EDIT_FOLLOWS and perm_key not in perms:
+        return any(role_allows(role, c) for c in EDIT_FOLLOWS[perm_key])
     if getattr(role, "perms_explicit", False) or perm_key in OPT_IN:
         return perms.get(perm_key) is True
     return perms.get(perm_key) is not False
@@ -439,6 +455,11 @@ def new_role_permissions(template: str | None = None, overrides: dict | None = N
     for code, like in (FOLLOWS | LATER_FOLLOWS).items():
         if code in ALL_CODES and code not in fixed:
             perms[code] = bool(like) and all(perms.get(c) is True for c in like)
+    # Like FOLLOWS: "Edit work orders" (24 Dec 2026), when not sent, follows the job rights, so an
+    # API client making a desk or bench role from a few codes still gets one that can work jobs.
+    for code, any_of in EDIT_FOLLOWS.items():
+        if code not in fixed and not template:
+            perms[code] = any(perms.get(c) is True for c in any_of)
     return perms
 
 

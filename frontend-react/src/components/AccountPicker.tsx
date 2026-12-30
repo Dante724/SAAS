@@ -14,7 +14,7 @@ import TeklySelect from "./TeklySelect";
 import { api } from "../api/client";
 import { useMe } from "../context/Me";
 
-export type PayAccount = { id: string; name?: string; payment_option?: string; location_id?: string | null; is_company?: boolean };
+export type PayAccount = { id: string; name?: string; payment_option?: string; location_id?: string | null; is_company?: boolean; currency_code?: string | null };
 export type PaymentOption = "cash" | "card" | "cashless";
 
 /** Accounts that take this payment option (or any of several, e.g. card + cashless on mobile). */
@@ -71,18 +71,18 @@ export default function AccountPicker({ accounts, paymentOption, locationId, val
 
   if (variant === "pills") {
     return (
-      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Account">
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Cashbox">
         {fitting.map((a) => (
           <button key={a.id} type="button" role="radio" aria-checked={value === a.id} onClick={() => onChange(a.id)}
-            className={`min-h-[2.75rem] px-4 rounded-full border font-medium ${value === a.id ? "border-primary bg-blue-50 text-primary" : "border-slate-200 bg-white text-ink-primary"}`}>{a.name || "Account"}</button>
+            className={`min-h-[2.75rem] px-4 rounded-lg border font-medium ${value === a.id ? "border-primary bg-blue-50 text-primary" : "border-slate-200 bg-white text-ink-primary"}`}>{a.name || "Cashbox"}</button>
         ))}
       </div>
     );
   }
   return (
-    <TeklySelect id={id} aria-label={id ? undefined : "Account"} value={value} onChange={(e) => onChange(e.target.value)}
+    <TeklySelect id={id} aria-label={id ? undefined : "Cashbox"} value={value} onChange={(e) => onChange(e.target.value)}
       className={selectClassName || "glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl"}>
-      {fitting.map((a) => <option key={a.id} value={a.id}>{a.name || "Account"}</option>)}
+      {fitting.map((a) => <option key={a.id} value={a.id}>{a.name || "Cashbox"}</option>)}
     </TeklySelect>
   );
 }
@@ -129,7 +129,7 @@ export function SetUpCashbox({ option, locationId, onCreated }: { option: Paymen
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); create(); } }}
           className="glass-input flex-1 min-w-0 py-2 px-3 text-xs font-semibold rounded-xl" />
         <button type="button" onClick={create} disabled={busy}
-          className="shrink-0 px-3 py-2 rounded-xl bg-primary text-white text-xs font-bold disabled:opacity-60">{busy ? "Setting up…" : "Set up a cashbox"}</button>
+          className="shrink-0 px-3 py-2 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Setting up…" : "Set up a cashbox"}</button>
       </div>
       {err && <p className="text-xs text-rose-600">{err}</p>}
     </div>

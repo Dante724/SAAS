@@ -21,7 +21,13 @@ omit = ["backend/tests/*", "backend/migrations/*"]
 branch = true
 # SQLAlchemy asyncio runs every ORM call inside a greenlet; without this the trace stops at the
 # first `await db...` and the ratchet under-counts every DB handler (council Q1: cash.py 32% -> 48% on the same tests).
-concurrency = ["greenlet", "thread"]
+# NOT "thread" as well: with both, coverage calls greenlet.getcurrent() in every thread, so each
+# short-lived thread (aiosqlite workers, asyncio.to_thread workers) gets greenlet thread state.
+# When such a thread exits, greenlet tears that state down on the main thread (a pending call) and
+# under coverage's tracer that teardown can spin forever at 100% CPU: the random 600s CI freezes of
+# the SQLite shards (main thread "in" weakref.py remove). Cost: code run only in worker threads
+# (to_thread helpers) is not measured. See backend/tests/test_coverage_config.py.
+concurrency = ["greenlet"]
 
 [tool.coverage.report]
 # RATCHET: fail_under is set at the measured level. Raise it as coverage improves; never lower it.

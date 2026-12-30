@@ -44,7 +44,7 @@ describe("BillingPage", () => {
     expect(within(solo).getByText("150 new jobs a month")).toBeInTheDocument();
     expect(within(solo).getByText("Tekly Go phone app for techs")).toBeInTheDocument();
     expect(within(shop).getByText("$69")).toBeInTheDocument();
-    expect(within(shop).getByText("Most popular")).toBeInTheDocument();
+    expect(within(shop).queryByText("Most popular")).toBeNull();   // one tag per plan (design audit 22 Dec 2026)
     expect(within(shop).getByText("Fits your shop")).toBeInTheDocument();
     expect(within(shop).getByText("Everything in Solo")).toBeInTheDocument();
     expect(within(shop).getByText("Multiple locations")).toBeInTheDocument();
@@ -55,6 +55,14 @@ describe("BillingPage", () => {
     expect(within(pro).getByText(/then \$79 for each extra one/)).toBeInTheDocument();
     expect(within(pro).getByText("Payroll and commissions")).toBeInTheDocument();
     expect(screen.queryByText("Manage billing")).not.toBeInTheDocument();
+  });
+
+  it("reads like a settings page, not a pricing template: plain trial line, no bar, no ticks", async () => {
+    setup(info());
+    const plan = await screen.findByRole("region", { name: "Current plan" });
+    expect(plan.className).not.toMatch(/emerald/);            // no green banner
+    expect(plan.querySelector(".bg-emerald-500")).toBeNull(); // no trial progress bar
+    expect(document.querySelectorAll(".text-emerald-600").length).toBe(0); // no green ticks
   });
 
   it("yearly billing is ten months and starts Checkout for it", async () => {

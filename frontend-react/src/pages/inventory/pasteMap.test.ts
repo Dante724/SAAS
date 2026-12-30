@@ -73,3 +73,27 @@ describe("pasteMap file upload + serials", () => {
     expect(gridToRows([["A", "1"]], ["code", "qty"])[0]).not.toHaveProperty("serials");
   });
 });
+
+describe("pasteMap numbers: thousands in money columns only", () => {
+  it("toNum: a single '.' + three digits is thousands for money, a decimal for anything else", async () => {
+    const { toNum } = await import("./pasteMap");
+    expect(toNum("1.500", true)).toBe(1500);
+    expect(toNum("1.500.000", true)).toBe(1500000);
+    expect(toNum("1.500,25", true)).toBe(1500.25);
+    expect(toNum("1,500.25", true)).toBe(1500.25);
+    expect(toNum("12,50", true)).toBe(12.5);
+    expect(toNum("12.50", true)).toBe(12.5);
+    expect(toNum("12.5", true)).toBe(12.5);
+    expect(toNum("1,500", true)).toBe(1500);
+    expect(toNum("$1.299", true)).toBe(1299);
+    // quantities / percentages: unchanged
+    expect(toNum("1.500")).toBe(1.5);
+    expect(toNum("12,5")).toBe(12.5);
+  });
+
+  it("gridToRows: cost '1.500' is 1500, qty '1.500' stays 1.5", async () => {
+    const { gridToRows } = await import("./pasteMap");
+    const rows = gridToRows([["SKU-1", "Screen", "1.500", "1.500"]], ["code", "name", "qty", "cost"]);
+    expect(rows[0]).toMatchObject({ qty: 1.5, purchase_price: 1500 });
+  });
+});

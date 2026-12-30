@@ -1,4 +1,5 @@
 import asyncio
+import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends
@@ -24,12 +25,64 @@ router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 # Short per-org cache for the dashboard tiles: every reports visit (and every tab) used to
 # re-run all of these aggregates. Shop-wide numbers, the same for everyone allowed to see
-# them, so a few seconds of staleness is harmless (no invalidation: up to _DASH_TTL_S stale).
+# them, so a few seconds of staleness is harmless. Recording money drops the shop's entries
+# (bust_dash, QA low #5), so Home and Reports show a payment at once instead of up to
+# _DASH_TTL_S later.
 # With REDIS_URL set the entry lives in Redis (`dash:{org_id}`), shared by every worker;
 # without Redis, or while it is unreachable, the bounded in-process dict below is used and
 # the request never fails because of the cache.
 _DASH_TTL_S = 30
 _dash_cache: dict = {}   # org_id -> (expires_at, payload)
+
+
+def _dash_org(key) -> Optional[str]:
+    """The shop an in-process entry belongs to: the org id, or the 2nd item of a tuple key."""
+    return key if isinstance(key, str) else (key[1] if isinstance(key, tuple) and len(key) > 1 else None)
+
+
+async def _dash_gen_key(r, oid: str, redis_key: str) -> str:
+    """The Redis key under the shop's current generation: bust_dash bumps `dashgen:{oid}`, so
+    every older entry of the shop is never read again (and expires on its own)."""
+    gen = await r.get(f"dashgen:{oid}")
+    if isinstance(gen, bytes):
+        gen = gen.decode()
+    return f"{redis_key}:g{gen}" if gen else redis_key
+
+
+async def bust_dash(oid: str) -> None:
+    """Drop a shop's cached dashboard figures (Reports tiles, Home): called when money is
+    recorded. Never fails the caller."""
+    for k in [k for k in list(_dash_cache) if _dash_org(k) == oid]:
+        _dash_cache.pop(k, None)
+    from backend.services import ratelimit
+    r = await ratelimit.get_aredis()
+    if r is not None:
+        try:
+            await r.incr(f"dashgen:{oid}")
+        except Exception:   # noqa: BLE001 — Redis down: its entries lapse within _DASH_TTL_S
+            ratelimit.aredis_failed()
+
+
+def bust_dash_after_commit(db, oid: str) -> None:
+    """Clear the shop's figures again once this session commits: a dashboard read between the
+    money being posted and the commit would otherwise store the old figures for the whole TTL."""
+    from sqlalchemy import event
+    s = db.sync_session
+    pending = s.info.setdefault("dash_bust", set())
+    if not pending:
+        def _after_commit(sess):
+            oids = sess.info.pop("dash_bust", set())
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            for o in oids:
+                for k in [k for k in list(_dash_cache) if _dash_org(k) == o]:
+                    _dash_cache.pop(k, None)
+                if loop is not None:
+                    loop.create_task(bust_dash(o))      # Redis: bump the shop's generation
+        event.listen(s, "after_commit", _after_commit, once=True)
+    pending.add(oid)
 
 
 async def _dash_get(oid: str, *, key=None, redis_key=None):
@@ -40,7 +93,7 @@ async def _dash_get(oid: str, *, key=None, redis_key=None):
     r = await ratelimit.get_aredis()
     if r is not None:
         try:
-            raw = await r.get(redis_key or f"dash:{oid}")
+            raw = await r.get(await _dash_gen_key(r, oid, redis_key or f"dash:{oid}"))
             return json.loads(raw) if raw else None
         except Exception:   # noqa: BLE001 — Redis down or bad entry: fall back in-process
             ratelimit.aredis_failed()
@@ -56,7 +109,7 @@ async def _dash_put(oid: str, out: dict, *, key=None, redis_key=None, ttl: int =
     r = await ratelimit.get_aredis()
     if r is not None:
         try:
-            await r.set(redis_key or f"dash:{oid}", json_dumps(out), ex=ttl)
+            await r.set(await _dash_gen_key(r, oid, redis_key or f"dash:{oid}"), json_dumps(out), ex=ttl)
             return
         except Exception:   # noqa: BLE001 — fall back in-process
             ratelimit.aredis_failed()
@@ -344,7 +397,7 @@ async def _rep_work_orders_created(db, org, df, dt, **kw):
     rows = (await db.execute(_q
         .options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.created_at.desc()))).scalars().all()
-    cols = ["Order #", "Created", "Client", "Status", "Technician", "Total"]
+    cols = ["Order #", "Created", "Customer", "Status", "Technician", "Total"]
     data = [[o.order_number, _local(o.created_at, kw),
              o.client.name if o.client else "—", o.status,
              o.assigned_to.name if o.assigned_to else "—", q2(o.total or 0)] for o in rows]
@@ -359,7 +412,7 @@ async def _rep_work_orders_closed(db, org, df, dt, **kw):
     rows = (await db.execute(_q
         .options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.closed_at.desc()))).scalars().all()
-    cols = ["Order #", "Closed", "Client", "Technician", "Total"]
+    cols = ["Order #", "Closed", "Customer", "Technician", "Total"]
     data = [[o.order_number, _local(o.closed_at, kw),
              o.client.name if o.client else "—",
              o.assigned_to.name if o.assigned_to else "—", q2(o.total or 0)] for o in rows]
@@ -388,7 +441,7 @@ async def _rep_lead_source_revenue(db, org, df, dt, **kw):
                  money_rules.money_in_payment()).group_by(src))
     paid = dict((await db.execute(pq)).all())
     keys = sorted(set(new_clients) | set(orders) | set(paid), key=lambda k: -float(paid.get(k, 0) or 0))
-    cols = ["Lead source", "New clients", "Work orders", "Order value", "Paid", "Avg paid / new client"]
+    cols = ["Lead source", "New customers", "Work orders", "Order value", "Paid", "Avg paid / new customer"]
     data = []
     for k in keys:
         n_new = new_clients.get(k, 0)
@@ -422,7 +475,7 @@ async def _rep_dropped_jobs(db, org, df, dt, **kw):
     """Dropped jobs: one row per job dropped in the period — what was paid, what was
     written off, and the profit after costs, tax and commission (services/profit)."""
     from backend.services.profit import closed_jobs_query, dropped_keys, job_figures
-    cols = ["Job #", "Dropped", "Client", "Technician", "Type", "Status", "Reason", "Job total",
+    cols = ["Job #", "Dropped", "Customer", "Technician", "Type", "Status", "Reason", "Job total",
             "Paid and kept (incl. tax)", "Written off", "Tax", "Parts cost", "Labour cost", "Commission", "Profit"]
     dropped = await dropped_keys(db, org)
     if kw.get("status"):
@@ -457,8 +510,10 @@ async def _earned_with_profit(db, org, df, dt, kw):
     report uses; dropped jobs left out) with their services/profit.job_figures. Same jobs and
     figures as Job profitability."""
     from backend.services.profit import job_figures
-    q = await money_rules.earned_jobs_query(db, org, df, dt, kw.get("location_id"))
-    orders = (await db.execute(q)).scalars().all()
+    # the columns these reports print (whole Order rows cost ~10x as much to load)
+    q = await money_rules.earned_jobs_query(db, org, df, dt, kw.get("location_id"), cols=(
+        Order.id, Order.order_number, Order.closed_at, Order.client_id, Order.type_id))
+    orders = (await db.execute(q)).all()
     if not orders:
         return [], {}
     return orders, await job_figures(db, org, q.with_only_columns(Order.id))
@@ -467,7 +522,7 @@ async def _earned_with_profit(db, org, df, dt, kw):
 async def _rep_lost_money_jobs(db, org, df, dt, **kw):
     """Jobs that lost money: earned in the period, profit below zero, biggest loss first."""
     from backend.models import WorkOrderType
-    cols = ["Order #", "Closed", "Client", "Type", "Price", "Parts cost", "Labour cost", "Commission", "Profit"]
+    cols = ["Order #", "Closed", "Customer", "Type", "Price", "Parts cost", "Labour cost", "Commission", "Profit"]
     orders, figs = await _earned_with_profit(db, org, df, dt, kw)
     losers = [o for o in orders if figs[o.id]["profit"] < 0]
     if not losers:
@@ -519,11 +574,11 @@ async def _rep_wo_profit(db, org, df, dt, **kw):
     # Dropped jobs earned nothing to profit from: they're listed on the Dropped jobs report, and
     # what they kept counts in Total profit (main 28989ec6; test_dropped_jobs).
     dropped = await money_rules.dropped_keys(db, org)
-    _q = _loc_filter(select(Order).where(
+    _q = _loc_filter(select(Order.id, Order.order_number).where(
         Order.org_id == org, Order.is_estimate == False, Order.archived == False,  # noqa: E712
         Order.created_at >= df, Order.created_at <= dt,
         *([Order.status.notin_(dropped)] if dropped else [])), kw)
-    orders = (await db.execute(_q.order_by(Order.created_at.desc()))).scalars().all()
+    orders = (await db.execute(_q.order_by(Order.created_at.desc()))).all()
     figs = await job_figures(db, org, _q.with_only_columns(Order.id))   # sums in SQL, no id list
     cols = ["Order #", "Revenue", "Cost", "Gross profit", "Markup %"]
     data = []
@@ -691,6 +746,35 @@ async def _rep_sold_products(db, org, df, dt, **kw):
     return cols, _profit_rows(await _line_sales(db, org, df, dt, "product", kw.get("location_id")))
 
 
+async def _home_rates(db, org) -> tuple:
+    """(home currency code, {code: Decimal rate}) from the shop's currency registry, the source
+    Finance › Overview's "Cash and bank now" uses (Currency.rate = home money per 1 unit)."""
+    from decimal import Decimal
+    from backend.models import Currency
+    from backend.routers.currencies import _base
+    base = ((await _base(db, org))["code"] or "").upper()
+    rates = {(c.code or "").upper(): Decimal(str(c.rate)) for c in (await db.execute(select(Currency).where(
+        Currency.org_id == org, Currency.active == True))).scalars().all() if c.rate}  # noqa: E712
+    return base, rates
+
+
+def _to_home(amount, code: Optional[str], base: str, rates: dict):
+    """An amount in `code` as home money (Decimal), or None when there is no rate for it: such an
+    amount is shown apart, never added to home money 1:1."""
+    from decimal import Decimal
+    code = (code or "").upper()
+    if not code or code == base:
+        return Decimal(str(amount or 0))
+    if code in rates:
+        return Decimal(str(amount or 0)) * rates[code]
+    return None
+
+
+def _no_rate(amount, code: str) -> str:
+    """A foreign amount that can't be converted, as text so a report never sums it."""
+    return f"{(code or '').upper()} {q2(amount):,.2f} (no exchange rate)"
+
+
 async def _rep_cash_flow(db, org, df, dt, **kw):
     """Cash flow statement — income vs expense by cash-flow item. A deleted transaction (a voided
     sale's takings, a deleted refund's payout) is struck through and left out, as in the account.
@@ -699,22 +783,41 @@ async def _rep_cash_flow(db, org, df, dt, **kw):
     expense."""
     from backend.services.scoping import scope_accounts
     # SEC-02 (re-review N3): a cashbox-restricted role sees only its own cashboxes' movements
+    # QA 12-13 bug 22: grouped by the account's currency too. A foreign till's movements are
+    # converted with the stored rate; with no rate they get their own row, the amount as text in
+    # its own currency, so the report's total never adds them in 1:1.
     groups = (await db.execute(scope_accounts(
         select(Transaction.cash_flow_item_id, Transaction.txn_type, Transaction.ref_type,
-               func.sum(Transaction.amount)).where(
+               Account.currency_code, func.sum(Transaction.amount))
+        .join(Account, Account.id == Transaction.account_id).where(
             Transaction.org_id == org, func.coalesce(Transaction.status, "active") != "deleted",
             Transaction.actual_date >= df, Transaction.actual_date <= dt)
-        .group_by(Transaction.cash_flow_item_id, Transaction.txn_type, Transaction.ref_type),
+        .group_by(Transaction.cash_flow_item_id, Transaction.txn_type, Transaction.ref_type,
+                  Account.currency_code),
         db, Transaction.account_id))).all()
     items = dict((await db.execute(select(CashFlowItem.id, CashFlowItem.name).where(
         CashFlowItem.org_id == org))).all())
-    agg = {}
-    for item_id, txn_type, ref_type, amount in groups:
+    base, rates = await _home_rates(db, org)
+    agg, apart, converted = {}, {}, False
+    for item_id, txn_type, ref_type, code, amount in groups:
         kind = "refund" if txn_type == "expense" and ref_type in money_rules.CUSTOMER_REF_TYPES else txn_type
         name = items.get(item_id, kind)
-        agg[name] = agg.get(name, 0) + float(amount or 0)
-    cols = ["Cash flow item", "Net amount"]
+        home = _to_home(amount, code, base, rates)
+        if home is None:
+            k = (name, (code or "").upper())
+            apart[k] = apart.get(k, 0) + float(amount or 0)
+        else:
+            agg[name] = agg.get(name, 0) + float(home)
+            converted = converted or bool(code and code.upper() != base)
     data = [[k, q2(v)] for k, v in sorted(agg.items(), key=lambda x: -x[1])]
+    cols = ["Cash flow item", "Net amount"]
+    if apart:
+        cols = cols + ["Not converted"]
+        data = [r + [""] for r in data]
+        data += [[name, "", _no_rate(v, code)] for (name, code), v in sorted(apart.items())]
+    if converted:
+        # the stored rate is today's: a past movement isn't at the rate of its own day
+        data.append(["Note: amounts in other currencies use the current exchange rate"] + [""] * (len(cols) - 1))
     return cols, data
 
 
@@ -723,8 +826,18 @@ async def _rep_total_money(db, org, df, dt, **kw):
     from backend.services.scoping import scope_accounts
     accts = (await db.execute(scope_accounts(select(Account).where(
         Account.org_id == org, Account.active == True), db, Account.id))).scalars().all()  # noqa: E712
-    cols = ["Account", "Type", "Balance"]
-    data = [[a.name, a.payment_option, q2(a.balance)] for a in accts]
+    # QA 12-13 bug 22: Balance is home money, so the report's total adds like with like. A foreign
+    # till is converted with its stored rate and also shown in its own currency (as text); with no
+    # rate its Balance is left blank and it is named apart, never summed 1:1.
+    base, rates = await _home_rates(db, org)
+    cols = ["Account", "Type", "Balance", "In its own currency"]
+    data = []
+    for a in accts:
+        code = (a.currency_code or "").upper()
+        home = _to_home(a.balance, code, base, rates)
+        own = "" if not code or code == base else (
+            _no_rate(a.balance, code) if home is None else f"{code} {q2(a.balance):,.2f}")
+        data.append([a.name, a.payment_option, "" if home is None else q2(home), own])
     return cols, data
 
 
@@ -810,11 +923,32 @@ async def _rep_stock_levels(db, org, df, dt, **kw):
     return cols, data
 
 
+def _activity_conds(org, kw) -> list:
+    """Re-check 24 Dec 2026: the activity log shows only what its reader may open (the jobs of their
+    branches and of their own work, their contacts, and inquiries only with "See inquiries")."""
+    from sqlalchemy import and_, or_
+
+    from backend.models import Client, Lead
+    from backend.services import scoping
+    scope, may_leads = kw.get("access"), kw.get("may_leads", True)
+    if scope is None or scope.full:
+        return [] if may_leads else [EventFeedItem.entity_type != "lead"]
+    E = EventFeedItem
+    allowed = [and_(E.entity_type == "order", E.entity_id.in_(scoping.visible_orders_subq(scope, org))),
+               and_(E.entity_type == "client", E.entity_id.in_(
+                   select(Client.id).where(Client.org_id == org, *scoping.client_conds(scope))))]
+    if may_leads:
+        allowed.append(and_(E.entity_type == "lead", E.entity_id.in_(
+            select(Lead.id).where(Lead.org_id == org, *scoping.lead_conds(scope)))))
+    return [or_(*allowed)]
+
+
 async def _rep_activity_log(db, org, df, dt, **kw):
     # Text only: the row's photo or file never leaves the database for this report (PERF-05).
     rows = (await db.execute(select(
         EventFeedItem.created_at, EventFeedItem.entity_type, EventFeedItem.body).where(
-        EventFeedItem.org_id == org, EventFeedItem.created_at >= df, EventFeedItem.created_at <= dt)
+        EventFeedItem.org_id == org, EventFeedItem.created_at >= df, EventFeedItem.created_at <= dt,
+        *_activity_conds(org, kw))
         .order_by(EventFeedItem.created_at.desc()).limit(500))).all()
     cols = ["When", "Entity", "Event"]
     data = [[_local(r.created_at, kw), r.entity_type or "—", r.body or ""] for r in rows]
@@ -1370,6 +1504,11 @@ async def _builder_kw(db, current, report_key: str, location_id, role_id, employ
     # SEC-04: inventory reports cover only the warehouses the caller reaches
     kw = {"location_id": location_id, "reach": await warehouses.reach(db, current),
           **(filters.kw if filters else {})}
+    if report_key == "activity_log":
+        from backend.services import scoping
+        from backend.services.auth import has_perm
+        kw.update(access=await scoping.scope_for(db, current),
+                  may_leads=await has_perm(db, current, "can_view_leads"))
     if report_key in PAYROLL_REPORTS:
         from backend.services.payroll_views import assert_payroll_scope, payroll_scope_ids
         if employee_id:
@@ -1420,11 +1559,18 @@ REPORTS = {
 }
 
 
+# Reports that still run and export (their links keep working) but live on another screen, not in
+# the Reports list: the activity log is the "All changes" part of the menu's Activity log page.
+NOT_IN_CATALOG = {"activity_log"}
+
+
 @router.get("/catalog")
 async def report_catalog(current: Employee = Depends(get_current_employee)):
     """List available reports grouped by tab."""
     tabs = {}
     for key, (tab, title, _) in REPORTS.items():
+        if key in NOT_IN_CATALOG:
+            continue
         tabs.setdefault(tab, []).append({"key": key, "title": title})
     return {"tabs": [{"name": t, "reports": r} for t, r in tabs.items()]}
 
@@ -1577,31 +1723,63 @@ async def company_dashboard(
     they are kept for HOME_DASHBOARD_CACHE_S seconds (Redis when set, so every worker shares
     them); what money a caller may see is decided per request, after the cache."""
     from backend.config import settings
+    from backend.services import scoping
     oid = current.org_id
     location_id = await _scoped_location(db, current, location_id)
+    # QA 21 Dec 2026 (M3): a role that sees only its own jobs (or not every status) counts only the
+    # jobs its work-order list shows, and its "by assignee" holds no one else's workload. Those
+    # figures are that person's, so they are kept under their own key.
+    jobs_scope = await scoping.scope_for(db, current)
+    job_conds = scoping.order_conds(jobs_scope) if (jobs_scope.own_orders or jobs_scope.hidden_statuses) else []
+    who = f":{current.id}" if job_conds else ""
     ttl = int(getattr(settings, "HOME_DASHBOARD_CACHE_S", 0) or 0)
-    ckey, rkey = ("home", oid, location_id or ""), f"home:{oid}:{location_id or ''}"
+    ckey, rkey = ("home", oid, location_id or "", who), f"home:{oid}:{location_id or ''}{who}"
     out = await _dash_get(oid, key=ckey, redis_key=rkey) if ttl > 0 else None
     if out is None:
-        out = await _company_figures(db, oid, location_id)
+        out = await _company_figures(db, oid, location_id, job_conds)
         if ttl > 0:
             await _dash_put(oid, out, key=ckey, redis_key=rkey, ttl=ttl)
 
     # Money on Home follows the role: balances need "see balance", takings and amounts owed
-    # need finance access. Counts stay visible to everyone.
-    from backend.services.auth import has_perm
-    see_bal = await has_perm(db, current, "can_view_balance")
-    see_fin = await has_perm(db, current, "can_view_finance")
-    hide = {"today": ("revenue", "paid", "refunds", "cash_collected", "net_sales") if not see_fin else (),
-            "kpis": (("receivables", "outstanding", "ar", "ap") if not see_fin else ())
-                    + (("total_money", "cash", "cashless") if not see_bal else ()),
+    # need finance access. Counts stay visible to everyone (the work-order list has no right).
+    # Owner 2026-12-18: a tile's figure is also sent only to someone who may open the page the
+    # tile links to — Sales today opens Reports (can_view_reports), To collect opens Invoices
+    # (can_view_invoices), In your accounts opens Finance (can_view_finance).
+    may = await _perm_set(db, current, ("can_view_finance", "can_view_balance", "can_view_reports",
+                                        "can_view_invoices"))
+    see_fin = may["can_view_finance"]
+    see_bal = see_fin and may["can_view_balance"]
+    see_sales = see_fin and may["can_view_reports"]
+    see_owed = see_fin and may["can_view_invoices"]
+    hide = {"today": (("paid", "refunds", "cash_collected") if not see_fin else ())
+                     + (("revenue", "net_sales") if not see_sales else ()),
+            "kpis": (("ar", "ap") if not see_fin else ())
+                    + (("receivables", "outstanding") if not see_owed else ())
+                    + (("total_money", "cash", "cashless", "unconverted") if not see_bal else ()),
             "monthly": ("revenue", "paid", "cash_collected", "net_sales", "avg_work_order") if not see_fin else ()}
     return {k: ({f: (None if f in hide.get(k, ()) else v) for f, v in val.items()} if isinstance(val, dict) else val)
             for k, val in out.items()}
 
 
-async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
-    """Home's figures for the whole shop (or one branch), before any role hides money."""
+async def _perm_set(db, current: Employee, codes: tuple) -> dict:
+    """has_perm for several codes at once: the owner check and the role are read once, not per
+    code (Home's statement budget, PERF-07). Same rule as services/auth.has_perm."""
+    from backend.services.auth import is_shop_owner
+    if getattr(current, "api_key_id", None) and not getattr(current, "id", None):
+        return dict.fromkeys(codes, False)
+    if await is_shop_owner(db, current):
+        return dict.fromkeys(codes, True)
+    if not current.role_id:
+        return dict.fromkeys(codes, False)
+    from backend.models import Role
+    from backend.services.permissions import role_allows
+    role = (await db.execute(select(Role).where(Role.id == current.role_id))).scalar_one_or_none()
+    return {c: bool(role) and role_allows(role, c) for c in codes}
+
+
+async def _company_figures(db, oid: str, location_id: Optional[str], job_conds: list = ()) -> dict:
+    """Home's figures for the whole shop (or one branch), before any role hides money.
+    `job_conds` narrows the job counts to the jobs the caller's role may see (scoping.order_conds)."""
     from backend.models import Account, OrderStatus
     now = now_utc()
     tz = await shop_tzname(db, oid)   # today/this month start on the shop's clock, not UTC's
@@ -1618,6 +1796,7 @@ async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
     scope = [Order.org_id == oid, Order.is_estimate == False]  # noqa: E712
     if location_id:
         scope.append(Order.location_id == location_id)
+    scope.extend(job_conds)
     statuses = (await db.execute(select(OrderStatus).where(OrderStatus.org_id == oid, OrderStatus.record_type == "work_order"))).scalars().all()
     grp = {s.key: s.status_group for s in statuses}
     closed_groups = {"closed", "dropped"}
@@ -1660,15 +1839,33 @@ async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
     _allowed = session_allowed_accounts(db)   # SEC-02 (re-review N3): only this role's cashboxes
     if _allowed is not None:
         acct.append(Account.id.in_(sorted(_allowed)))
-    cash_bal, cashless_bal, ar, ap = (float(x or 0) for x in (await db.execute(select(
-        select(func.coalesce(func.sum(Account.balance), 0)).where(
-            *acct, Account.payment_option == "cash").scalar_subquery(),
-        select(func.coalesce(func.sum(Account.balance), 0)).where(
-            *acct, func.coalesce(Account.payment_option, "") != "cash").scalar_subquery(),
-        select(func.coalesce(func.sum(Client.balance), 0)).where(
-            Client.org_id == oid, Client.balance > 0).scalar_subquery(),
-        select(func.coalesce(func.sum(Supplier.balance), 0)).where(
-            Supplier.org_id == oid, Supplier.balance > 0).scalar_subquery()))).one())
+    ar_q = select(func.coalesce(func.sum(Client.balance), 0)).where(
+        Client.org_id == oid, Client.balance > 0).scalar_subquery()
+    ap_q = select(func.coalesce(func.sum(Supplier.balance), 0)).where(
+        Supplier.org_id == oid, Supplier.balance > 0).scalar_subquery()
+    # QA 12-13 bug 22: tills summed per currency in the database (A/R and A/P ride along in the same
+    # statement), then each foreign currency converted with its stored rate; one with no rate is
+    # listed apart (`unconverted`), never added 1:1. The registry is read only if a till has a
+    # currency of its own.
+    groups = (await db.execute(
+        select(Account.payment_option, Account.currency_code,
+               func.coalesce(func.sum(Account.balance), 0), ar_q, ap_q).where(*acct)
+        .group_by(Account.payment_option, Account.currency_code))).all()
+    if groups:
+        ar, ap = float(groups[0][3] or 0), float(groups[0][4] or 0)
+    else:
+        ar, ap = (float(x or 0) for x in (await db.execute(select(ar_q, ap_q))).one())
+    base, rates = (await _home_rates(db, oid)) if any(g[1] for g in groups) else ("", {})
+    cash_bal = cashless_bal = 0.0
+    unconverted: dict = {}
+    for option, code, total, _ar, _ap in groups:
+        home = _to_home(total, code, base, rates)
+        if home is None:
+            unconverted[code.upper()] = unconverted.get(code.upper(), 0.0) + float(total or 0)
+        elif option == "cash":
+            cash_bal += float(home)
+        else:
+            cashless_bal += float(home)
 
     # status mix (open orders only, by group)
     mix = {}
@@ -1720,6 +1917,8 @@ async def _company_figures(db, oid: str, location_id: Optional[str]) -> dict:
             "ar": q2(float(ar)), "ap": q2(float(ap)),
             "total_money": q2(cash_bal + cashless_bal),
             "cash": q2(cash_bal), "cashless": q2(cashless_bal),
+            # foreign tills with no exchange rate, in their own currency, left out of the figures above
+            "unconverted": [{"code": c, "amount": q2(v)} for c, v in sorted(unconverted.items())],
         },
         "status_mix": [{"group": g, "count": c} for g, c in mix.items()],
         "by_assignee": assignee_rows,
@@ -1779,6 +1978,12 @@ def _allowed_location_ids(role):
     return {i for i in ids if isinstance(i, str) and i} if isinstance(ids, list) else set()
 
 
+def job_number_key(number):
+    """Sort key for job numbers: digit runs compared as numbers, so WO-9 comes before WO-10 when a
+    numbering pattern isn't zero-padded."""
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", number or "")]
+
+
 @router.get("/job-profitability")
 async def job_profitability(
     from_: Optional[str] = None,
@@ -1811,8 +2016,11 @@ async def job_profitability(
 
     # jobs earned in the window — closed, or first billed on an invoice staff sent: the date rule
     # net sales uses (services/revenue). Dropped jobs are left out here (see Total profit).
-    earned = await money_rules.earned_jobs_query(db, oid, start, end, location_id, allowed_locations=allow)
-    orders = (await db.execute(earned)).scalars().all()
+    # only the columns the rows print (whole Order rows cost ~10x as much to load)
+    earned = await money_rules.earned_jobs_query(
+        db, oid, start, end, location_id, allowed_locations=allow,
+        cols=(Order.id, Order.order_number, Order.client_id, Order.location_id))
+    orders = (await db.execute(earned)).all()
     if not orders:
         return {"rows": [], "by_location": [], "totals": {
             "revenue": 0, "tax": 0, "parts_cost": 0, "labour_cost": 0, "commission": 0, "margin": 0,
@@ -1822,10 +2030,10 @@ async def job_profitability(
     # client + location names
     cids = {o.client_id for o in orders if o.client_id}
     lids = {o.location_id for o in orders if o.location_id}
-    cname = {c.id: c.name for c in (await db.execute(
-        select(Client).where(Client.id.in_(cids), Client.org_id == oid))).scalars().all()} if cids else {}
-    lname = {loc.id: loc.name for loc in (await db.execute(
-        select(Location).where(Location.id.in_(lids), Location.org_id == oid))).scalars().all()} if lids else {}
+    cname = dict((await db.execute(
+        select(Client.id, Client.name).where(Client.id.in_(cids), Client.org_id == oid))).all()) if cids else {}
+    lname = dict((await db.execute(
+        select(Location.id, Location.name).where(Location.id.in_(lids), Location.org_id == oid))).all()) if lids else {}
 
     keys = ("revenue", "tax", "parts_cost", "labour_cost", "commission", "margin")
     rows = []
@@ -1850,6 +2058,8 @@ async def job_profitability(
             tot[k] = q2(tot[k] + vals[k])
             la[k] = q2(la[k] + vals[k])
 
+    # equal margins (or revenues, below) in job-number order: the jobs come from SQL in no set order
+    rows.sort(key=lambda r: (job_number_key(r["order_number"]), r["order_id"]))
     rows.sort(key=lambda r: r["margin"], reverse=True)
     by_location = [{**la, "margin_pct": round(la["margin"] / la["revenue"] * 100, 1) if la["revenue"] else 0.0}
                    for la in loc_agg.values()]
@@ -2035,10 +2245,21 @@ async def home_feed(
     ).scalar() or 0
 
     items = []
+    # Re-check 24 Dec 2026: an item links to a page; someone who can't open that page doesn't get it
+    # (a payroll-only role was sent to Inquiries). Same rights as the menu (frontend NAV_PERM).
+    # The role is already loaded (Home's statement budget): the owner check runs only if it says no.
+    from backend.services.auth import is_shop_owner
+    from backend.services.permissions import role_allows
+    need = {"unpaid": "can_view_invoices", "inquiries": "can_view_leads"}
+    denied = {c for c in set(need.values()) if role is not None and not role_allows(role, c)}
+    if denied and await is_shop_owner(db, current):
+        denied = set()
 
     def add(key, kind, icon, n, title, to):
         if sources is not None and key not in sources:
             return  # owner turned this signal off for this role
+        if need.get(key) in denied:
+            return
         if n and n > 0:
             items.append({"key": key, "kind": kind, "icon": icon, "count": int(n), "title": title, "to": to})
 

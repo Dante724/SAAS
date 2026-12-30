@@ -5,6 +5,7 @@ import { money } from "../orders/types";
 import { api } from "../../api/client";
 import { deliveryText, deliveryTone, type Delivery, type Tone } from "../../lib/delivery";
 import { buttonClass } from "../../components/Button";
+import SharedDrawer from "../../components/Drawer";
 import { fmtDay } from "../../lib/serverTime";
 
 /* Shared bits for the billing drawers (invoice view, record payment, credit notes). */
@@ -43,7 +44,7 @@ export const isVoid = (s?: string) => ["cancelled", "canceled", "void", "voided"
 // Money in the org currency, always with cents (the shared money() formatter, sign in front).
 export function cash(n?: number | null) {
   const v = Number(n || 0);
-  return `${v < 0 ? "−" : ""}${money(Math.abs(v), undefined, true)}`;
+  return `${v < 0 ? "−" : ""}${money(Math.abs(v))}`;
 }
 
 // Mirrors services/money.d2: round half-up to the cent.
@@ -77,7 +78,7 @@ const STATUS_HUE: Record<string, string> = {
 };
 export function StatusPill({ status, label }: { status?: string; label: string }) {
   const hue = STATUS_HUE[status || ""] || "#64748b";
-  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{label}</span>;
+  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap" style={{ background: tint(hue), color: hueText(hue) }}>{label}</span>;
 }
 
 /* "⋮" menu for the extra actions on a row or in a drawer footer. Items render only while it
@@ -122,7 +123,7 @@ export function MoreMenu({ items, label = "More actions", className = "", align 
             <button key={i.label} role="menuitem" type="button" disabled={i.disabled} title={i.title} onClick={() => { setPos(null); i.onClick(); }}
               className={`w-full flex ${i.note ? "items-start" : "items-center"} gap-2.5 px-2.5 py-2 rounded-lg text-left text-sm whitespace-nowrap disabled:text-ink-disabled disabled:cursor-not-allowed disabled:hover:bg-transparent ${i.danger ? "text-rose-700 hover:bg-rose-50" : "text-ink-primary hover:bg-slate-50"}`}>
               {i.icon && <M n={i.icon} c={`text-base ${i.disabled ? "text-ink-disabled" : i.danger ? "" : "text-ink-tertiary"}`} />}
-              {i.note ? <span>{i.label}<span className="block text-2xs font-normal leading-snug text-ink-tertiary mt-0.5">{i.note}</span></span> : i.label}
+              {i.note ? <span>{i.label}<span className="block text-xs font-normal leading-snug text-ink-tertiary mt-0.5">{i.note}</span></span> : i.label}
             </button>
           ))}
         </div>
@@ -131,24 +132,14 @@ export function MoreMenu({ items, label = "More actions", className = "", align 
   );
 }
 
-/* Right-hand drawer used by every billing panel. `z` lets a drawer open on top of another.
-   The footer's main button comes first, on the left. */
+/* Right-hand drawer used by every billing panel: a thin wrapper over the shared Drawer, kept so
+   the billing screens can keep passing a pixel `width` (snapped to the nearest shared size).
+   `z` lets a drawer open on top of another. The footer's main button comes first, on the left. */
 export function Drawer({ title, sub, onClose, children, footer, z = 50, width = 560, label }: {
   title: ReactNode; sub?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; z?: number; width?: number; label: string;
 }) {
-  return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: z }} role="dialog" aria-modal="true" aria-label={label}>
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative max-w-full bg-white h-full shadow-drawer flex flex-col" style={{ width }}>
-        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200">
-          <div className="min-w-0"><h2 className="text-base font-semibold text-ink-primary truncate">{title}</h2>{sub && <div className="text-xs text-ink-tertiary mt-0.5">{sub}</div>}</div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 flex-shrink-0 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">{children}</div>
-        {footer && <div className="px-5 py-4 border-t border-slate-200 flex flex-wrap items-center justify-start gap-2">{footer}</div>}
-      </div>
-    </div>
-  );
+  const size = width <= 500 ? "sm" : width <= 700 ? "md" : "lg";
+  return <SharedDrawer title={title} sub={sub} label={label} onClose={onClose} footer={footer} z={z} size={size}>{children}</SharedDrawer>;
 }
 
 // Kept as names for the ~14 billing screens that import them; they are the shared Button looks.

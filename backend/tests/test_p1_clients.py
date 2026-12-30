@@ -298,7 +298,7 @@ async def test_export_selected_requires_can_export_clients(client, shop):
 
 
 async def test_export_selected_only_in_scope_rows_and_ignores_other_org_ids(client, shop):
-    h, emp = await shop["staff"]({"can_export_clients": True}, contact_scope="own")
+    h, emp = await shop["staff"]({"can_export_clients": True, "can_view_client_info": True}, contact_scope="own")
     mine = await shop["new_client"]("Mine", manager_id=emp.id)
     theirs = await shop["new_client"]("Theirs")
     await shop["new_client"]("Not selected", manager_id=emp.id)
@@ -312,7 +312,7 @@ async def test_export_selected_only_in_scope_rows_and_ignores_other_org_ids(clie
 
 
 async def test_export_selected_alerts_owner_and_logs(client, shop, db):
-    h, emp = await shop["staff"]({"can_export_clients": True}, name="Sam")
+    h, emp = await shop["staff"]({"can_export_clients": True, "can_view_client_info": True}, name="Sam")
     emp_id = emp.id
     a = await shop["new_client"]("One")
     b = await shop["new_client"]("Two")
@@ -356,10 +356,15 @@ async def _source_of(db, cid):
 
 
 async def test_converting_a_phone_inquiry_copies_its_source_to_the_new_client(client, tenant, db):
-    lid = await _lead(client, tenant, source="phone")
+    # P3-06: the inquiry's marketing source is copied; the channel (phone) is how they reached the
+    # shop, not where they heard of it, so a phone inquiry with no source leaves the client blank.
+    lid = await _lead(client, tenant, source="phone", marketing={"source": "Google Maps"})
     r = await client.post(f"/api/leads/{lid}/convert", headers=tenant)
     assert r.status_code == 200, r.text
-    assert await _source_of(db, r.json()["client_id"]) == "phone"
+    assert await _source_of(db, r.json()["client_id"]) == "Google Maps"
+    bare = await client.post(f"/api/leads/{await _lead(client, tenant, phone='+15550199', source='phone')}/convert",
+                             headers=tenant)
+    assert await _source_of(db, bare.json()["client_id"]) is None
 
 
 async def test_conversion_fills_a_blank_source_on_an_existing_client(client, tenant, shop, db):
@@ -367,7 +372,7 @@ async def test_conversion_fills_a_blank_source_on_an_existing_client(client, ten
     lid = await _lead(client, tenant, source="instagram", client_id=cid)
     r = await client.post(f"/api/leads/{lid}/convert", headers=tenant)
     assert r.status_code == 200 and r.json()["client_id"] == cid
-    assert await _source_of(db, cid) == "instagram"
+    assert await _source_of(db, cid) == "Instagram"     # the channel that says where: the list's value
 
 
 async def test_conversion_never_overwrites_an_existing_client_source(client, tenant, shop, db):

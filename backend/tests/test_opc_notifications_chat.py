@@ -63,7 +63,7 @@ def test_format_money_keeps_cents_and_uses_the_symbol():
     assert format_money(229.5, "$", "USD") == "$229.50"
     assert format_money(1234567.891, "€", "EUR") == "€1,234,567.89"
     assert format_money(1500, "¥", "JPY") == "¥1,500"           # zero-decimal currency
-    assert format_money(5, "AED", "AED") == "AED 5.00"
+    assert format_money(5, "AED", "AED") == "AED 5"              # whole amounts: no .00 (22 Dec)
 
 
 async def test_total_in_a_sent_message_uses_org_currency_with_decimals(client, tenant, db):
@@ -142,7 +142,7 @@ async def test_new_variables_render_in_a_rule_send(client, tenant, db):
                                                           NotificationLog.template_id == tpl.id)
                             .execution_options(populate_existing=True))).scalars().first()
     assert log.body.startswith("Hi Sam Rivera (+15550100). Born 14 March, age ")
-    assert "Due $150.00 of $150.00." in log.body
+    assert "Due $150 of $150." in log.body
     assert "Booked Fri 30 Oct, 10:00." in log.body
     # a link went out (one link row, only its hash kept); the history copy hides the live token
     from backend.models import ClientPortalLink
@@ -220,7 +220,18 @@ async def _status(client, H, tid):
     raise AssertionError("thread not listed")
 
 
-async def test_status_follows_messages_and_a_new_message_reopens(client, tenant):
+@pytest.fixture
+def delivered(monkeypatch):
+    """These tests are about the chat's status, not delivery: a reply that reached the customer.
+    (With no provider set up a reply is stored as not delivered and is not a reply: QA 12-13 bug 18.)"""
+    from backend.routers import chats
+
+    async def sent(db, org_id, t, body):
+        return {"status": "sent"}, False
+    monkeypatch.setattr(chats, "_transport", sent)
+
+
+async def test_status_follows_messages_and_a_new_message_reopens(client, tenant, delivered):
     t = await _thread(client, tenant)
     assert t["status"] == "new"
     tid = t["id"]
@@ -252,7 +263,7 @@ async def test_failed_send_is_not_a_reply(client, tenant, monkeypatch):
     assert r["status"] == "failed" and r["thread_status"] == "new"
 
 
-async def test_status_filter_and_counts(client, tenant):
+async def test_status_filter_and_counts(client, tenant, delivered):
     a = (await _thread(client, tenant, phone="+15559100"))["id"]
     b = (await _thread(client, tenant, phone="+15559101"))["id"]
     await client.post(f"/api/chats/threads/{b}/send", json={"body": "hi"}, headers=tenant)
@@ -265,7 +276,7 @@ async def test_status_filter_and_counts(client, tenant):
                                headers=tenant)).status_code == 422
 
 
-async def test_replied_threads_auto_complete_after_24h(client, tenant, db):
+async def test_replied_threads_auto_complete_after_24h(client, tenant, db, delivered):
     old = (await _thread(client, tenant, phone="+15559200"))["id"]
     fresh = (await _thread(client, tenant, phone="+15559201"))["id"]
     waiting = (await _thread(client, tenant, phone="+15559202"))["id"]

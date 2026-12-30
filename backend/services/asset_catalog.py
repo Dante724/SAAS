@@ -57,9 +57,14 @@ async def canonical(db, org_id: str, template_key: Optional[str], brand: Optiona
             AssetBrand.org_id == org_id, AssetBrand.template_key == tk,
             AssetBrand.asset_group_id.is_(None), func.lower(AssetBrand.name) == _key(brand)))).scalars().first()
         if not here:
-            here = AssetBrand(org_id=org_id, template_key=tk, asset_group_id=None, name=brand, is_system=False)
-            db.add(here)
-            await db.flush()
+            # Two of a new shop's first jobs can learn the same brand at once: insert-if-missing,
+            # then read back whichever row won, instead of failing on the unique index.
+            from backend.db.database import insert_ignore
+            await insert_ignore(db, AssetBrand, org_id=org_id, template_key=tk, asset_group_id=None,
+                                name=brand, is_system=False)
+            here = (await db.execute(select(AssetBrand).where(
+                AssetBrand.org_id == org_id, AssetBrand.template_key == tk,
+                AssetBrand.asset_group_id.is_(None), AssetBrand.name == brand))).scalars().first()
         row = here
 
     if model:
@@ -73,9 +78,9 @@ async def canonical(db, org_id: str, template_key: Optional[str], brand: Optiona
         else:
             model = _builtin_models(brand).get(_key(model), model)
             if learn and row is not None:
-                db.add(AssetModel(org_id=org_id, template_key=row.template_key, brand_id=row.id,
-                                  name=model, is_system=False))
-                await db.flush()
+                from backend.db.database import insert_ignore  # the same race as the brand's
+                await insert_ignore(db, AssetModel, org_id=org_id, template_key=row.template_key,
+                                    brand_id=row.id, name=model, is_system=False)
     return brand, model
 
 

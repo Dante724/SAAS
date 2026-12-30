@@ -1,4 +1,5 @@
 // Pure helpers for the New job screen (unit-tested).
+import { parseMoneyInput } from "../../lib/moneyInput";
 
 /** "Maria 0412 345 678" → { name: "Maria", phone: "0412 345 678" }. A phone is a run with 6+ digits. */
 export function splitNamePhone(text: string): { name: string; phone: string } {
@@ -97,3 +98,11 @@ export function missingFields(fields: IntakeField[], values: Record<string, unkn
 }
 
 export const quoteTotal = (lines: QuoteLine[]) => lines.reduce((s, l) => s + l.qty * l.unit_price, 0);
+
+/** The deposit field: blank is no deposit; an amount that can't be read exactly is refused (ok: false)
+ *  so the job isn't created with a different deposit, or none, without anyone noticing. */
+export function readDeposit(raw: string): { amount: number; ok: boolean } {
+  if (!raw.trim()) return { amount: 0, ok: true };
+  const n = parseMoneyInput(raw);
+  return n === null ? { amount: 0, ok: false } : { amount: n, ok: true };
+}

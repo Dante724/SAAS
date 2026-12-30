@@ -25,12 +25,13 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("ChatsHub team notes", () => {
-  it("shows a team note as an internal yellow entry with a lock and the author", async () => {
+  it("shows a team note as an internal entry with a lock, an amber label and the author", async () => {
     render(<ChatsHub />);
     const note = await screen.findByTestId("team-note");
     expect(note).toHaveTextContent("Team note · Kim");
     expect(note).toHaveTextContent("Customer is VIP, call before 5pm");
-    expect(note.className).toContain("bg-amber-50");
+    // marked internal by the lock and the amber "Team note" label, not by a yellow box
+    expect(screen.getByText("Team note · Kim").parentElement!.className).toContain("text-amber-700");
     expect(note.querySelector('[data-icon="lock"]')).not.toBeNull();
     // the customer's message is still a plain bubble, not a note
     expect(screen.getByText("Is it ready?").closest('[data-testid="team-note"]')).toBeNull();

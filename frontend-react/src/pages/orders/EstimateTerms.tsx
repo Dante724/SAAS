@@ -4,6 +4,8 @@ import { M } from "../../components/Shell";
 import DateField from "../../components/DateField";
 import { promptDialog } from "../../lib/dialog";
 import { money } from "./types";
+import { parseMoneyInput } from "../../lib/moneyInput";
+import { useMe } from "../../context/Me";
 
 // E5 — an estimate's terms and history: valid until, the deposit asked for at approval, the
 // customer's decline reason, and earlier versions (revisions).
@@ -39,6 +41,8 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
   orderId: string; d: EstimateInfo; onChanged: () => void; onFlash: (m: string, tone?: "warn") => void;
 }) {
   const { items } = useRevisions(orderId, d.estimate_revision);
+  // QA 18 Dec 2026: asking for a deposit is money on the job; the server wants "Take payments".
+  const mayPay = useMe().can("can_take_payments");
   const [showHist, setShowHist] = useState(false);
   const [dep, setDep] = useState(String(d.deposit_amount || ""));
   useEffect(() => { setDep(d.deposit_amount ? String(d.deposit_amount) : ""); }, [d.deposit_amount]);
@@ -50,8 +54,8 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
     catch (e: any) { onFlash(e.message || "Couldn't save the date", "warn"); }
   }
   async function saveDeposit() {
-    const n = Number(dep || 0);
-    if (!Number.isFinite(n) || n < 0) { onFlash("Enter an amount", "warn"); return; }
+    const n = dep.trim() ? parseMoneyInput(dep) : 0;   // "12,50" is 12.5, not 1250
+    if (n === null) { onFlash("Enter the deposit as an amount, like 50.00", "warn"); return; }
     if (n === (d.deposit_amount || 0)) return;
     try { const r = await api.patch<{ deposit_amount: number }>(`/orders/${orderId}/deposit`, { amount: n }); onFlash(r.deposit_amount > 0 ? `Deposit at approval: ${money(r.deposit_amount)}` : "No deposit asked"); onChanged(); }
     catch (e: any) { onFlash(e.message || "Couldn't save the deposit", "warn"); }
@@ -69,14 +73,17 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
         <label className="flex items-center gap-2">
           <span className="font-medium text-ink-secondary">Valid until</span>
           <span className="w-[150px]"><DateField mode="date" value={d.estimate_valid_until || ""} onChange={(v) => setValid(v)} /></span>
-          {expired && <span className="text-[11px] font-semibold text-rose-600">Expired</span>}
+          {expired && <span className="text-xs font-semibold text-rose-600">Expired</span>}
         </label>
-        <label className="flex items-center gap-2">
-          <span className="font-medium text-ink-secondary">Deposit at approval</span>
-          <input value={dep} onChange={(e) => setDep(e.target.value.replace(/[^0-9.]/g, ""))} onBlur={saveDeposit}
-            onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-            inputMode="decimal" placeholder="None" aria-label="Deposit at approval" className="glass-input w-24 py-1.5 px-2 text-xs rounded-lg tabular-nums" />
-        </label>
+        {mayPay && (
+          <label className="flex items-center gap-2">
+            <span className="font-medium text-ink-secondary">Deposit at approval</span>
+            <input value={dep} onChange={(e) => setDep(e.target.value.replace(/[^\d.,\s]/g, ""))} onBlur={saveDeposit}
+              onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+              inputMode="decimal" placeholder="None" aria-label="Deposit at approval"
+              className="glass-input w-24 py-1.5 px-2 text-xs rounded-lg tabular-nums" />
+          </label>
+        )}
         <button type="button" onClick={() => setShowHist((v) => !v)} disabled={!items.length}
           className="flex items-center gap-1 text-ink-secondary hover:text-ink-primary disabled:opacity-60 disabled:hover:text-ink-secondary">
           <M n="history" c="text-sm" />Revision {d.estimate_revision || 1}{items.length ? ` · ${items.length} earlier` : ""}
@@ -90,7 +97,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
                 <span className="font-semibold text-ink-primary">Revision {r.revision}</span>
                 {r.total != null && <span className="tabular-nums text-ink-primary">{money(r.total)}</span>}
-                {r.decision && <span className={`text-[11px] font-semibold ${r.decision === "approved" ? "text-emerald-700" : "text-rose-600"}`}>{DECISION[r.decision] || r.decision}</span>}
+                {r.decision && <span className={`text-xs font-semibold ${r.decision === "approved" ? "text-emerald-700" : "text-rose-600"}`}>{DECISION[r.decision] || r.decision}</span>}
                 <span className="text-ink-tertiary">{fmtDay(r.created_at)}{r.created_by_name ? ` · ${r.created_by_name}` : ""}</span>
               </div>
               {r.note && <div className="mt-0.5 text-ink-secondary">Why it was revised: {r.note}</div>}

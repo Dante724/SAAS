@@ -49,7 +49,7 @@ async def _job(client, H, loc_id, lines):
 
 # ── B2: a new shop can't take its first payment ────────────────────────────────────────────────
 async def test_b2_new_shop_has_cash_drawer_and_card_and_takes_first_payment(client, db):
-    """Reviewers: paying a brand-new shop's first job returned 400 "Select a cashbox/account"."""
+    """Reviewers: paying a brand-new shop's first job returned 400 "Select a cashbox/account" (now "Select a cashbox")."""
     H, org_id = await _signup(client, country="US")
     accts = (await client.get("/api/cash/accounts", headers=H)).json()["items"]
     by_option = {a["payment_option"]: a for a in accts}
@@ -208,9 +208,9 @@ async def test_b4_invoice_pdf_is_a_usable_tax_invoice(client, db, monkeypatch):
     assert "1 High St, London" in seen["header_lines"]
     assert ("VAT no.", "GB123456789") in seen["meta"]
     totals = {row[2]: row[3] for row in seen["totals"]}
-    assert totals["Total"] == "£120.00"
-    assert totals["VAT 20% (included)"] == "£20.00"
-    assert seen["rows"][0][3] == "£120.00"
+    assert totals["Total"] == "£120"
+    assert totals["VAT 20% (included)"] == "£20"
+    assert seen["rows"][0][3] == "£120"
     assert seen["tz"] == "Europe/London"
 
 
@@ -225,8 +225,8 @@ async def test_b4_imposed_tax_pdf_lists_lines_before_tax(client, db, monkeypatch
     monkeypatch.setattr(printing, "render_document", lambda **kw: seen.update(kw) or b"%PDF")
     await client.get(f"/api/print/invoices/{inv.id}", headers=H)
     totals = [(row[2], row[3]) for row in seen["totals"]]
-    assert totals == [("Subtotal", "$100.00"), ("GST 5%", "$5.00"), ("Total", "$105.00")]
-    assert seen["rows"][0][3] == "$100.00"
+    assert totals == [("Subtotal", "$100"), ("GST 5%", "$5"), ("Total", "$105")]
+    assert seen["rows"][0][3] == "$100"
 
 
 # ── B6: every location runs on UTC ─────────────────────────────────────────────────────────────

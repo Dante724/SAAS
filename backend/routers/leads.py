@@ -166,6 +166,9 @@ async def set_missed(data: MissedIn, db: AsyncSession = Depends(get_db),
 
 
 # ── Inquiries ────────────────────────────────────────────────────────────────
+from backend.routers.marketing import MarketingIn  # noqa: E402
+
+
 class LeadIn(BaseModel):
     name: str = Field(..., max_length=200)
     phone: Optional[str] = Field(None, max_length=40)
@@ -181,6 +184,7 @@ class LeadIn(BaseModel):
     serial: Optional[str] = Field(None, max_length=100)
     custom_data: Optional[dict] = None
     idempotency_key: Optional[str] = Field(None, max_length=64)
+    marketing: Optional[MarketingIn] = None   # P3-06: where they heard of the shop
 
 
 @router.post("", status_code=201)

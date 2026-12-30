@@ -1,12 +1,14 @@
 import SkeletonRows from "../../components/SkeletonRows";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
+import Dialog from "../../components/Dialog";
+import Drawer from "../../components/Drawer";
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
 import EmptyState, { TableEmpty } from "../../components/EmptyState";
 import ScanStockPanel from "../../components/ScanStockPanel";
-import { api, downloadAuthed, idempotencyKey, openAuthedDoc } from "../../api/client";
+import { api, downloadAuthed, getLocationScope, idempotencyKey, openAuthedDoc } from "../../api/client";
 import { missingBarcodesMessage } from "../../lib/barcodes";
 import { shrinkImageFile } from "../../lib/files";
 import { Product, Supplier, PO, Service, Bundle, Asset, currencySymbol, money } from "./types";
@@ -21,6 +23,8 @@ import { NOT_DRAFT_REASON, isDraftPO, notDraftNote, poMergeBlock } from "./poMer
 import BinsPanel from "./BinsPanel";
 import BinScanField, { ScannedBin } from "../../components/BinScanField";
 import StocktakeDrawer from "./StocktakeDrawer";
+import SupplierReturnModal from "./SupplierReturnModal";
+import TransferDrawer, { TRANSFER_STATUS } from "./TransferDrawer";
 import AssetDrawer from "../orders/AssetDrawer";
 import { useTerminology, assetNoun } from "../../lib/useTerminology";
 import { assetStatusTone } from "./statusTone";
@@ -37,14 +41,16 @@ import { type BlockedItem, keptMessage, splitBlocked, writeOffPrompt } from "./a
 import { printHtmlInFrame } from "../../lib/safeHtml";
 import { MoreMenu, inputCls } from "../invoices/billing";
 import { humanize } from "../../lib/humanize";
+import { unitMarginPct } from "../../lib/margin";
 import { fmtDay, fmtServerTime } from "../../lib/serverTime";
-import { productGlyph } from "../sales/SalesPOS";
 import { RowMenu } from "../company/CompanyHub";
 import { loadFailed } from "../../lib/notice";
 import { clickableRow } from "../../lib/clickable";
-import { theadRowClass } from "../../components/Table";
+import { TableCount, theadRowClass, useClientSort } from "../../components/Table";
+import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
+import SelectionMenu, { useSelectionMenu } from "../../components/SelectionMenu";
 import LockNote from "../../components/LockNote";
-import { needsPermission, needsPermissions, needsPermissionShort, permName } from "../../components/permissionText";
+import { type ReorderRow, blockedReason, draftCount, orderable, jobsReason, lowReason, makeDraftLabel, onOrderNote, rowSupplier } from "./reorderList";
 
 type Tab = "stock" | "devices" | "services" | "bundles" | "purchase-orders"
   | "postings" | "reservations" | "conversions" | "transfers" | "stock-takes" | "write-offs" | "returns" | "bins";
@@ -54,27 +60,26 @@ const TABS: { id: Tab; label: string; count?: string }[] = [
   { id: "purchase-orders", label: "Purchase orders" }, { id: "postings", label: "Stock postings" },
   { id: "reservations", label: "Reservations" }, { id: "bins", label: "Bins" }, { id: "conversions", label: "Conversions" },
   { id: "transfers", label: "Transfers" }, { id: "stock-takes", label: "Stock takes" },
-  { id: "write-offs", label: "Write-offs" }, { id: "returns", label: "Returns" },
+  { id: "write-offs", label: "Write-offs" }, { id: "returns", label: "Return to supplier" },
 ];
 
 // A set filter reads as active in the primary tint; an unset one stays neutral.
-const filterSel = (on: boolean) => `h-8 px-3 text-xs font-semibold rounded-lg border cursor-pointer ${on ? "bg-primary/10 text-primary border-primary/30" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`;
+const filterSel = (on: boolean) => `h-9 px-3 text-xs font-semibold rounded-lg border cursor-pointer ${on ? "bg-primary/10 text-primary border-primary/30" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`;
 
 // A raw API value ("partially_received", "IN") as sentence-case words ("Partially received").
 const sentence = (s?: string | null) => { const h = humanize(s).toLowerCase(); return h ? h[0].toUpperCase() + h.slice(1) : ""; };
 // A date for a history row: a bare shop date as-is, a timestamp in the viewer's clock.
 const dayOf = (v?: string | null) => (!v ? "" : v.length <= 10 ? fmtDay(v) : fmtServerTime(v, { month: "short", day: "numeric", year: "numeric" }));
 // Bulk-bar buttons: compact ghost buttons; Archive reads as danger without shouting.
-const EXPORT_PRODUCTS = "Export products", DELETE_PRODUCTS = "Delete products", MANAGE_INVENTORY = "Manage inventory";
-const MERGE_PRODUCTS = "Merge duplicate products", CREATE_POS = "Create purchase orders";
 // Greyed, they look like every other disabled button (Button.tsx): neutral grey, not faded pink.
 const bulkBtn = buttonClass("secondary", "sm", "gap-1");
 const bulkDanger = buttonClass("danger", "sm", "gap-1");
 
-// Margin as a percentage: ink when healthy, red only when the part sells below cost.
-export function marginOf(p: Pick<Product, "margin_pct" | "sell_price" | "cost_price">): number | null {
+// Margin as a percentage: ink when healthy, red only when the part sells below cost. The server's
+// figure when it sent one; else the same rule worked out here (lib/margin).
+export function marginOf(p: Pick<Product, "margin_pct" | "sell_price" | "cost_price" | "avg_cost">): number | null {
   if (p.margin_pct != null) return p.margin_pct;
-  return (p.sell_price || 0) > 0 && p.cost_price != null ? Math.round((((p.sell_price || 0) - (p.cost_price || 0)) / (p.sell_price || 1)) * 100) : null;
+  return unitMarginPct(p.sell_price, p.avg_cost, p.cost_price);
 }
 
 // Exception-only stock status: healthy rows show a plain number (returns null),
@@ -84,7 +89,7 @@ export function marginOf(p: Pick<Product, "margin_pct" | "sell_price" | "cost_pr
 export function StockLoadError({ onRetry }: { onRetry: () => void }) {
   return (
     <div role="alert" className="flex flex-col items-center text-center gap-3 max-w-sm mx-auto">
-      <div className="w-11 h-11 rounded-full bg-slate-100 text-ink-tertiary flex items-center justify-center"><M n="cloud_off" c="text-2xl" /></div>
+      <M n="cloud_off" c="text-2xl text-ink-tertiary" />
       <div><div className="font-semibold text-ink-primary text-sm">Couldn't load your stock</div><div className="text-ink-tertiary mt-0.5">Your products are safe. Check your connection and try again.</div></div>
       <button onClick={onRetry} className={`${ghostBtn} mt-1`}><M n="refresh" c="text-sm" />Try again</button>
     </div>
@@ -102,7 +107,7 @@ const AUDIT_EMPTY: Record<string, { why: string; action?: string }> = {
   transfers: { why: "Move stock between locations to keep each branch supplied. Every move is listed here." },
   "stock-takes": { why: "Count what is on the shelf and see the difference from what your stock says, product by product." },
   "write-offs": { why: "Record damaged, lost or expired products so your stock and costs stay accurate." },
-  returns: { why: "Log a product a customer brings back, or one you send back to a supplier, and the stock follows." },
+  returns: { why: "Send faulty or unwanted stock back to a supplier: it leaves the warehouse and the supplier credits you or refunds you. Customer returns are made on the sale." },
 };
 function AuditEmpty({ tab, title, sub, onStart }: { tab: string; title: string; sub: string; onStart?: () => void }) {
   const e = AUDIT_EMPTY[tab];
@@ -191,6 +196,7 @@ export default function InventoryHub() {
   const [poBusy, setPoBusy] = useState(false);
   const [action, setAction] = useState<null | { kind: "transfer" | "stocktake" | "write-off" | "return" | "conversion" }>(null);
   const [stk, setStk] = useState<null | { id?: string }>(null);
+  const [transferOpen, setTransferOpen] = useState<string | null>(null);   // a transfer's detail: Send / Receive
   const [conv, setConv] = useState(false);
   const [stockMenu, setStockMenu] = useState(false);
   const [navMore, setNavMore] = useState(false);   // Phase 2: overflow menu for secondary tabs
@@ -280,6 +286,7 @@ export default function InventoryHub() {
     if (tab === "services" && !services) loadServices();
     if (tab === "bundles" && !bundles) api.get<{ items: Bundle[] }>("/bundles").then((r) => setBundles(r.items || [])).catch(() => setBundles([]));
     if (tab === "purchase-orders" && !pos) { api.get<{ items: PO[] }>("/inventory/po").then((r) => setPos(r.items || [])).catch(() => setPos([])); api.get<{ items: Supplier[] }>("/suppliers").then((r) => setSuppliers(r.items || [])).catch(loadFailed("suppliers")); }
+    if (tab === "returns" && !suppliers.length) api.get<{ items: Supplier[] }>("/suppliers").then((r) => setSuppliers(r.items || [])).catch(loadFailed("suppliers"));   // names in the list
     if (AUDIT[tab] && auditRows[tab] === undefined) {
       const url = AUDIT_URL[tab];
       if (url) api.get<any>(url).then((r) => setAuditRows((s) => ({ ...s, [tab]: r.items || r || [] }))).catch(() => setAuditRows((s) => ({ ...s, [tab]: [] })));
@@ -287,21 +294,21 @@ export default function InventoryHub() {
     }
   }, [tab]);
 
-  const AUDIT: Record<string, { icon: string; title: string; sub: string }> = {
-    postings: { icon: "receipt_long", title: "Stock postings", sub: "Every delivery received, count and stock correction, newest first." },
-    reservations: { icon: "bookmark_added", title: "Reservations", sub: "Products set aside for open jobs and booked appointments." },
-    conversions: { icon: "sync_alt", title: "Conversions", sub: "Devices turned into stock products, and products turned back into devices." },
-    transfers: { icon: "swap_horiz", title: "Transfers", sub: "Stock moved between locations." },
-    "stock-takes": { icon: "fact_check", title: "Stock takes", sub: "Shelf counts, and the differences they corrected." },
-    "write-offs": { icon: "delete_sweep", title: "Write-offs", sub: "Damaged, lost or expired stock removed from inventory." },
-    returns: { icon: "assignment_return", title: "Returns", sub: "Products customers brought back, and products sent back to suppliers." },
+  const AUDIT: Record<string, { title: string; sub: string }> = {
+    postings: { title: "Stock postings", sub: "Every delivery received, count and stock correction, newest first." },
+    reservations: { title: "Reservations", sub: "Products set aside for open jobs and booked appointments." },
+    conversions: { title: "Conversions", sub: "Devices turned into stock products, and products turned back into devices." },
+    transfers: { title: "Transfers", sub: "Stock moved between locations." },
+    "stock-takes": { title: "Stock takes", sub: "Shelf counts, and the differences they corrected." },
+    "write-offs": { title: "Write-offs", sub: "Damaged, lost or expired stock removed from inventory." },
+    returns: { title: "Return to supplier", sub: "Stock sent back to suppliers, and how each was settled. Customer returns are made on the sale." },
   };
   // The first step for a history tab whose header has no button of its own.
-  const AUDIT_START: Record<string, (() => void) | undefined> = { postings: () => setPostingOpen(true) };
+  const AUDIT_START: Record<string, (() => void) | undefined> = { postings: can("can_manage_inventory") ? () => setPostingOpen(true) : undefined };
   const AUDIT_URL: Record<string, string> = {
     postings: "/inventory/movements", reservations: "/inventory/reservations",
     conversions: "/conversions", transfers: "/transfers",
-    "stock-takes": "/stocktake", "write-offs": "/stock-docs/write-offs", returns: "/returns",
+    "stock-takes": "/stocktake", "write-offs": "/stock-docs/write-offs", returns: "/stock-docs/returns",
   };
   const av = (o: any, keys: string[], fb = "") => { for (const k of keys) { const v = o?.[k]; if (v !== undefined && v !== null && v !== "") return typeof v === "number" ? String(v) : String(v); } return fb; };
   const dt = (o: any, keys: string[]) => { for (const k of keys) { if (o?.[k]) return dayOf(String(o[k])) || ""; } return ""; };
@@ -310,12 +317,13 @@ export default function InventoryHub() {
     postings: [["Date", (r) => dt(r, ["created_at", "date", "posted_at"])], ["Product", (r) => av(r, ["part_name", "part", "product_name"])], ["Type", (r) => lab(r, ["movement_type", "type", "kind"])], ["Qty", (r) => av(r, ["qty", "quantity", "delta"])], ["Note", (r) => av(r, ["note", "reason", "comment"])]],
     reservations: [["Product", (r) => av(r, ["part_name", "part", "product_name"])], ["Qty", (r) => av(r, ["qty", "quantity"])], ["Order", (r) => av(r, ["order_number", "order_id"])], ["Status", (r) => lab(r, ["status", "state"])]],
     conversions: [["Date", (r) => dt(r, ["created_at", "date"])], ["From", (r) => av(r, ["from_name", "source_name", "source", "from"])], ["To", (r) => av(r, ["to_name", "target_name", "target", "to"])], ["Direction", (r) => lab(r, ["direction", "type", "kind"])]],
-    transfers: [["Date", (r) => dt(r, ["created_at", "date"])], ["From", (r) => av(r, ["from_location_name", "from_location", "source"])], ["To", (r) => av(r, ["to_location_name", "to_location", "dest"])], ["Items", (r) => av(r, ["item_count", "lines_count"], String((r?.lines || r?.items || []).length || 0))], ["Status", (r) => lab(r, ["status", "state"])]],
+    transfers: [["Date", (r) => dt(r, ["created_at", "date"])], ["From", (r) => av(r, ["from_location_name", "from_location", "source"])], ["To", (r) => av(r, ["to_location_name", "to_location", "dest"])], ["Items", (r) => av(r, ["item_count", "lines_count"], String((r?.lines || r?.items || []).length || 0))], ["Status", (r) => TRANSFER_STATUS[r?.status] || lab(r, ["status", "state"])]],
     "stock-takes": [["Date", (r) => dt(r, ["created_at", "date", "started_at"])], ["Location", (r) => av(r, ["location_name", "warehouse_name", "warehouse"])],
       ["Covers", (r) => [r?.bin_code ? `Bin ${r.bin_code}` : r?.by_bin ? "Bin by bin" : "Whole location", r?.category_name, r?.blind ? "blind" : null].filter(Boolean).join(" · ")],
       ["Status", (r) => (r?.status === "posted" ? "Posted" : r?.status === "in_progress" ? "Draft" : lab(r, ["status", "state"]))], ["Counted", (r) => `${r?.counted ?? 0} / ${r?.lines ?? 0}`]],
     "write-offs": [["Date", (r) => dt(r, ["created_at", "date"])], ["Product", (r) => av(r, ["part_name", "part", "product_name"])], ["Qty", (r) => av(r, ["qty", "quantity"])], ["Reason", (r) => av(r, ["reason", "note"])]],
-    returns: [["Date", (r) => dt(r, ["created_at", "date"])], ["Order", (r) => av(r, ["order_number", "order_id"])], ["Client", (r) => av(r, ["client_name", "client"])], ["Amount", (r) => money(r?.amount ?? r?.refund_total ?? r?.total)], ["Status", (r) => lab(r, ["status", "state"])]],
+    returns: [["Date", (r) => dt(r, ["created_at", "date"])], ["Number", (r) => av(r, ["number"])], ["Supplier", (r) => supName[r?.supplier_id || ""] || ""],
+      ["Settlement", (r) => (r?.settlement === "cash" ? "Refunded" : "Credited to balance")], ["Amount", (r) => money(r?.total)]],
   };
 
   const AUDIT_NUM = new Set(["Qty", "Amount", "Items", "Counted"]);   // right-aligned numeric columns
@@ -329,6 +337,7 @@ export default function InventoryHub() {
   // shownProducts (below); these handlers read it at call-time so order is fine.
   function pToggle(id: string) { const n = new Set(psel); n.has(id) ? n.delete(id) : n.add(id); setPsel(n); }
   function pToggleAll() { const ids = shownProducts.map((p) => p.id); setPsel(ids.every((id) => psel.has(id)) ? new Set() : new Set(ids)); }
+  const pMenu = useSelectionMenu(), aMenu = useSelectionMenu();
   function pClear() { setPsel(new Set()); }
   // P2-06: merge the picked draft POs into the oldest one (one transaction on the server)
   async function mergePOs(chosen: PO[]) {
@@ -401,24 +410,19 @@ export default function InventoryHub() {
   }
   const canExportProducts = can("can_export_products"), canArchiveProducts = can("can_delete_products");
   const canMergeProducts = can("can_merge_products"), canCreatePOs = can("can_create_purchase_orders");
-  // Stock postings and write-offs need "Manage inventory" on the server. Without it the menu item
-  // is greyed, with the reason as a visible line under it (and the full sentence on hover).
+  // Owner rule (22 Dec 2026, like Orderry): what a role can't do is left out, not greyed.
+  // Stock postings, write-offs, the reorder lists and every bulk action but Print labels need
+  // "Manage inventory" on the server (/catalog/products/bulk, /inventory/parts/bulk-adjust,
+  // barcodes/generate-missing); Export, Archive and Merge need their own permission too.
+  // So do New product (/catalog/products), Scan to stock (/inventory/scan-adjust), New purchase
+  // order (/inventory/po), transfers, returns to supplier and stock takes; New conversion needs
+  // "Convert an asset into a product" (/conversions/asset-to-product).
   const canManageInventory = can("can_manage_inventory");
-  const noManage = canManageInventory ? undefined : needsPermission(MANAGE_INVENTORY);
-  // The products bulk bar: every action but Print labels goes through routes that need "Manage
-  // inventory" (/catalog/products/bulk, /inventory/parts/bulk-adjust, barcodes/generate-missing);
-  // Export and Archive need their own permission too. One note under the bar names what's missing.
-  const bulkLocks = [
-    ...(canManageInventory ? [] : [{ name: MANAGE_INVENTORY, what: ["Adjust qty", "Adjust price", "Add barcodes", "Archive"] }]),
-    ...(canExportProducts ? [] : [{ name: EXPORT_PRODUCTS, what: ["Export"] }]),
-    ...(canArchiveProducts ? [] : [{ name: DELETE_PRODUCTS, what: ["Archive"] }]),
-    ...(canMergeProducts ? [] : [{ name: MERGE_PRODUCTS, what: ["Merge"] }]),
-  ];
-  const stockItem = (icon: string, label: string, open: () => void) => (
-    <button onClick={() => { setStockMenu(false); open(); }} disabled={!canManageInventory} title={canManageInventory ? undefined : needsPermission(MANAGE_INVENTORY)}
-      className={`w-full flex ${canManageInventory ? "items-center" : "items-start"} gap-2 px-3 py-2 text-left hover:bg-slate-50 text-ink-secondary disabled:text-ink-disabled disabled:cursor-not-allowed disabled:hover:bg-transparent`}>
+  const stockItem = (icon: string, label: string, open: () => void) => canManageInventory && (
+    <button onClick={() => { setStockMenu(false); open(); }}
+      className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-slate-50 text-ink-secondary">
       <M n={icon} c="text-sm" />
-      <span>{label}{!canManageInventory && <span className="block text-2xs font-normal leading-snug text-ink-tertiary mt-0.5">{needsPermissionShort(MANAGE_INVENTORY)}</span>}</span>
+      <span>{label}</span>
     </button>
   );
 
@@ -426,7 +430,7 @@ export default function InventoryHub() {
     <button onClick={() => setDrawer({ kind })} className={primaryBtn}><M n="add" c="text-sm" />{label}</button>
   );
   const searchBar = (ph: string, value?: string, onChange?: (v: string) => void) => (
-    <div className="relative flex-1 min-w-[240px] max-w-md"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={value} onChange={onChange ? (e) => onChange(e.target.value) : undefined} aria-label={ph.replace(/…$/, "")} className={`${inputCls} pl-9 text-ink-primary`} placeholder={ph} /></div>
+    <div className="relative flex-1 min-w-[240px] max-w-md"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={value} onChange={onChange ? (e) => onChange(e.target.value) : undefined} aria-label={ph.replace(/…$/, "")} className={`${inputCls} h-9 py-0 pl-9 text-ink-primary`} placeholder={ph} /></div>
   );
 
   // Client-side stock filter (data already loaded) — search + availability wired; warehouse/category left static (no resolved names loaded).
@@ -448,13 +452,15 @@ export default function InventoryHub() {
   // A searched part that exists but is hidden by the availability filter (e.g. an MPN with no stock
   // yet) used to look like "no such part"; the empty state offers to show those matches instead.
   const hiddenByAvail = pq.trim() && avail !== "all" ? searchMatches.length - shownProducts.length : 0;
-  const stockCols = cfg.enable_reservations ? 10 : 9;  // SKU folded into Product cell (Phase 3)
   const pAllSel = shownProducts.length > 0 && shownProducts.every((p) => psel.has(p.id));
   // Numbered pagination (50/page). Reset to page 1 when the filtered set changes, and
   // clamp if the current page falls off the end (e.g. after an archive/delete).
   useEffect(() => { setPPage(1); }, [pq, avail, cat, wh]);
   const pPages = Math.max(1, Math.ceil(shownProducts.length / PAGE_SIZE));
-  const pageProducts = shownProducts.slice((Math.min(pPage, pPages) - 1) * PAGE_SIZE, Math.min(pPage, pPages) * PAGE_SIZE);
+  const pSort = useClientSort<Product>({ field: "name", dir: "asc" });
+  const sortedProducts = pSort.sorted(shownProducts, (p, field) =>
+    field === "category" ? catName[p.category_id || ""] : field === "margin" ? marginOf(p) : field === "cost_price" ? (p.avg_cost || p.cost_price) : p[field as keyof Product]);
+  const pageProducts = sortedProducts.slice((Math.min(pPage, pPages) - 1) * PAGE_SIZE, Math.min(pPage, pPages) * PAGE_SIZE);
   const pageAssets = assets || [];
   // PO + audit tables share secPage (only one of these tabs renders at a time).
   // PO search: number, supplier or status.
@@ -466,6 +472,45 @@ export default function InventoryHub() {
   const auditAll: any[] = auditRows[tab] || [];
   const auditPages = Math.max(1, Math.ceil(auditAll.length / PAGE_SIZE));
   const pageAudit = auditAll.slice((Math.min(secPage, auditPages) - 1) * PAGE_SIZE, Math.min(secPage, auditPages) * PAGE_SIZE);
+
+
+  const stockColDefs: ColumnDef<Product>[] = [
+    { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={pAllSel} onChange={pToggleAll} />, width: 48, resizable: false, draggable: false,
+      render: (p) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={psel.has(p.id)} onChange={() => pToggle(p.id)} /></span> },
+    { key: "name", label: "Product", sortField: "name", width: 260, render: (p) => {
+      const codes = [p.sku || p.code, p.mpn ? `MPN ${p.mpn}` : "", p.barcode].filter(Boolean).join(" · ");
+      return (
+        <div className="flex items-center gap-3">
+          {p.image_data && <img src={p.image_data} alt="" className="w-8 h-8 rounded-lg object-cover border border-slate-200 flex-shrink-0" />}
+          <div className="min-w-0"><span className="font-semibold text-ink-primary block truncate">{p.name}</span><span className="text-xs text-ink-tertiary block truncate">{codes && <span className="font-mono">{codes}</span>}{codes && p.brand ? " · " : ""}{p.brand}</span></div>
+        </div>
+      );
+    } },
+    { key: "category", label: "Category", sortField: "category", width: 140, render: (p) => p.category_id ? <span className="text-ink-secondary font-medium">{catName[p.category_id] || ""}</span> : <span className="text-ink-tertiary">Uncategorized</span> },
+    { key: "unit", label: "Unit", width: 80, render: (p) => <span className="text-ink-tertiary">{p.uom || "pcs"}</span> },
+    { key: "cost", label: "Cost", sortField: "cost_price", num: true, width: 110, render: (p) => <span className="text-ink-secondary">{money(p.avg_cost || p.cost_price)}</span> },
+    { key: "sell", label: "Sell price", sortField: "sell_price", num: true, width: 120, render: (p) => <span className="font-semibold text-ink-primary">{money(p.sell_price)}</span> },
+    { key: "margin", label: "Margin", sortField: "margin", num: true, width: 90, render: (p) => { const m = marginOf(p); return <span data-testid="margin" className={m == null ? "text-ink-tertiary" : m < 0 ? "text-rose-600 font-semibold" : "text-ink-secondary"}>{m != null ? `${m < 0 ? "−" : ""}${Math.abs(m)}%` : ""}</span>; } },
+    { key: "stock", label: "In stock", sortField: "qty_available", num: true, width: 120, render: (p) => { const pill = stockPill(p); return pill ? <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${pill.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${pill.dot}`} />{pill.label}</span> : <span className="font-semibold text-ink-primary">{p.qty_available ?? 0}</span>; } },
+    ...(cfg.enable_reservations ? [{ key: "reserved", label: "Reserved", sortField: "qty_reserved", num: true, width: 100, render: (p: Product) => p.qty_reserved ? <span className="font-semibold text-amber-700">{p.qty_reserved}</span> : <span className="text-ink-tertiary">—</span> }] : []),
+    { key: "actions", label: <span className="sr-only">Actions</span>, width: 56, resizable: false, draggable: false, render: (p) => <span onClick={(e) => e.stopPropagation()}><RowMenu label={`More actions for ${p.name}`} items={[
+      { label: "Open", icon: "edit", onClick: () => setDrawer({ kind: "product", id: p.id }) },
+      ...(canManageInventory ? [{ label: "Adjust quantity", icon: "tune", onClick: () => { setPsel(new Set([p.id])); setBulkAdj(true); } }] : []),
+      { label: "Print label", icon: "print", onClick: () => { setPsel(new Set([p.id])); openLabelDlg("product"); } },
+    ]} /></span> },
+  ];
+  const pColPrefs = useColumnPrefs("inventory-stock", stockColDefs);
+
+  const assetColDefs: ColumnDef<Asset>[] = [
+    { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={!!assets?.length && assets.every((a) => asel.has(a.id))} onChange={(e) => setAsel((s) => { const n = new Set(s); (assets || []).forEach((a) => (e.target.checked ? n.add(a.id) : n.delete(a.id))); return n; })} />, width: 48, resizable: false, draggable: false,
+      render: (a) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={asel.has(a.id)} onChange={() => aToggle(a.id)} /></span> },
+    { key: "device", label: "Device / Model", sortField: "model", width: 240, render: (a) => <><div className="font-semibold text-ink-primary">{[a.brand, a.model].filter(Boolean).join(" ") || a.asset_type || assetNoun(a, term)}</div><span className="text-xs text-ink-tertiary font-normal block">{a.asset_type && a.asset_type !== "Device" ? a.asset_type : assetNoun(a, term)}</span></> },
+    { key: "serial", label: "Serial / VIN / IMEI", sortField: "imei", width: 180, render: (a) => <span className="font-mono text-xs text-ink-secondary">{a.imei || a.serial || a.vin || a.hin || ""}</span> },
+    { key: "owner", label: "Ownership", width: 120, render: (a) => <span className="px-2 py-0.5 rounded text-xs font-semibold border bg-slate-50 text-ink-secondary border-slate-200">{a.owner_type === "company" ? "Company" : "Customer"}</span> },
+    { key: "status", label: "Status", width: 130, render: (a) => { const tone = assetStatusTone(a.asset_status); return <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${tone.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} />{tone.label}</span>; } },
+  ];
+  const aSort = useClientSort<Asset>({ field: "model", dir: "asc" });
+  const aColPrefs = useColumnPrefs("inventory-assets", assetColDefs);
 
   return (
     <Shell title="Inventory">
@@ -483,7 +528,7 @@ export default function InventoryHub() {
             const cnt = t.id === "stock" ? products?.length : t.id === "services" ? services?.length : undefined;
             return (
               <button key={t.id} onClick={() => setTab(t.id)} className={`pb-3 whitespace-nowrap flex items-center gap-2 border-b-2 transition-colors ${tab === t.id ? "text-primary font-semibold border-primary" : "text-ink-secondary hover:text-ink-primary border-transparent"}`}>
-                {tabLabel(t)}{cnt != null && <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-semibold ${tab === t.id ? "bg-blue-100 text-primary" : "bg-slate-100 text-ink-secondary"}`}>{cnt}</span>}
+                {tabLabel(t)}{cnt != null && <span className={`px-1.5 py-0.5 rounded-full text-xs font-semibold ${tab === t.id ? "bg-blue-100 text-primary" : "bg-slate-100 text-ink-secondary"}`}>{cnt}</span>}
               </button>
             );
           };
@@ -498,7 +543,7 @@ export default function InventoryHub() {
                   </button>
                   {navMore && (<>
                     <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setNavMore(false)} />
-                    {/* A rich menu (icon, name, one line on what it holds) that opens under More; the tabs never move. */}
+                    {/* A rich menu (name, one line on what it holds) that opens under More; the tabs never move. */}
                     <div role="menu" className="absolute left-0 top-full mt-1 w-[24rem] max-w-[calc(100vw-2rem)] bg-white rounded-2xl border border-slate-200/90 shadow-drawer ring-1 ring-black/[0.02] z-40 p-1.5">
                       <p className="px-3 pt-2 pb-1.5 text-xs font-semibold text-ink-tertiary">Stock records</p>
                       {overflowTabs.map((t) => {
@@ -507,12 +552,9 @@ export default function InventoryHub() {
                         return (
                           <button key={t.id} role="menuitem" onClick={() => { setTab(t.id); setNavMore(false); }}
                             className={`group w-full flex items-start gap-3 px-3 py-2 rounded-xl text-left transition-colors ${on ? "bg-primary/[0.06]" : "hover:bg-slate-50"}`}>
-                            <span className={`mt-0.5 w-8 h-8 shrink-0 rounded-lg grid place-items-center border transition-colors ${on ? "bg-white border-primary/20 text-primary" : "bg-slate-50 border-slate-200/80 text-ink-tertiary group-hover:text-ink-secondary group-hover:bg-white"}`}>
-                              <M n={meta?.icon || "inventory_2"} c="text-base" />
-                            </span>
                             <span className="min-w-0 flex-1">
                               <span className={`block text-xs font-semibold ${on ? "text-primary" : "text-ink-primary"}`}>{tabLabel(t)}</span>
-                              {meta?.sub && <span className="block text-2xs font-normal leading-snug text-ink-tertiary mt-0.5">{meta.sub}</span>}
+                              {meta?.sub && <span className="block text-xs font-normal leading-snug text-ink-tertiary mt-0.5">{meta.sub}</span>}
                             </span>
                             <M n="check" c={`text-sm mt-1 text-primary ${on ? "" : "invisible"}`} />
                           </button>
@@ -531,8 +573,8 @@ export default function InventoryHub() {
         {/* STOCK */}
         {tab === "stock" && (<>
           <div className="flex items-center gap-3 mb-5 flex-wrap">
-            {newBtn("New product", "product")}
-            <button onClick={() => setScanStock(true)} className={ghostBtn}><M n="qr_code_scanner" c="text-sm text-ink-tertiary" />Scan to stock</button>
+            {canManageInventory && newBtn("New product", "product")}
+            {canManageInventory && <button onClick={() => setScanStock(true)} className={ghostBtn}><M n="qr_code_scanner" c="text-sm text-ink-tertiary" />Scan to stock</button>}
             <div className="relative">
               <button onClick={() => setStockMenu((o) => !o)} aria-expanded={stockMenu} className={ghostBtn}><span>Actions</span><M n="expand_more" c="text-sm" /></button>
               {stockMenu && (
@@ -540,10 +582,10 @@ export default function InventoryHub() {
                   <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setStockMenu(false)} />
                   <div className="absolute left-0 mt-1 w-56 bg-white rounded-xl border border-slate-200 shadow-drawer z-40 py-1.5 text-xs">
                     <button onClick={() => { setStockMenu(false); setToOrderOpen(true); }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="assignment_late" c="text-sm" />Products to order for jobs</button>
-                    <button onClick={() => { setStockMenu(false); setReorderOpen(true); }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="sync_alt" c="text-sm" />Reorder list</button>
+                    {canManageInventory && <button onClick={() => { setStockMenu(false); setReorderOpen(true); }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="sync_alt" c="text-sm" />Reorder list</button>}
                     {stockItem("add", "New stock posting", () => setPostingOpen(true))}
                     <button onClick={() => { setStockMenu(false); if (products?.length) { setPsel(new Set(products.map((p) => p.id))); } }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="filter_list" c="text-sm" />Bulk edit filtered</button>
-                    <button onClick={() => { setStockMenu(false); pAddBarcodes(false); }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="barcode" c="text-sm" />Add missing barcodes</button>
+                    {canManageInventory && <button onClick={() => { setStockMenu(false); pAddBarcodes(false); }} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-slate-50 text-ink-secondary"><M n="barcode" c="text-sm" />Add missing barcodes</button>}
                     {stockItem("delete_sweep", "Write off damaged stock", () => setAction({ kind: "write-off" }))}
                   </div>
                 </>
@@ -562,21 +604,21 @@ export default function InventoryHub() {
                 {cats.map((c) => <option key={c.id} value={c.id}>{`${"  ".repeat(c.depth)}${c.name}`}</option>)}
               </TeklySelect>
               {(cat || wh || avail !== "in") && (
-                <button onClick={() => { setCat(""); setWh(""); setAvail("in"); }} className="h-8 px-2.5 text-xs font-semibold rounded-lg text-primary hover:bg-primary/10 flex items-center gap-1"><M n="filter_alt_off" c="text-sm" />Clear <span className="px-1.5 rounded-full bg-primary/15 text-[11px] tabular-nums">{(cat ? 1 : 0) + (wh ? 1 : 0) + (avail !== "in" ? 1 : 0)}</span></button>
+                <button onClick={() => { setCat(""); setWh(""); setAvail("in"); }} className="h-9 px-2.5 text-xs font-semibold rounded-lg text-primary hover:bg-primary/10 flex items-center gap-1"><M n="filter_alt_off" c="text-sm" />Clear <span className="px-1.5 rounded-lg bg-primary/15 text-xs tabular-nums">{(cat ? 1 : 0) + (wh ? 1 : 0) + (avail !== "in" ? 1 : 0)}</span></button>
               )}
               {searchBar("Search name, SKU, barcode…", pq, setPq)}
             </div>
           </div>
           {/* Phase 2 — saved views: quick switch between named filter combos (reuses availability/category/warehouse) */}
           <div className="flex items-center gap-2 mb-4 flex-wrap text-xs">
-            <button onClick={() => { setAvail("all"); setCat(""); setWh(""); }} className={`px-3 py-1.5 rounded-full border font-semibold ${avail === "all" && !cat && !wh ? "bg-primary/10 text-primary border-primary/40" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>All stock</button>
+            <button onClick={() => { setAvail("all"); setCat(""); setWh(""); }} className={`h-8 px-3 rounded-lg border font-semibold ${avail === "all" && !cat && !wh ? "bg-primary/10 text-primary border-primary/40" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>All stock</button>
             {savedViews.map((v) => (
               <span key={v.name} className={`group inline-flex items-center rounded-full border font-semibold ${viewActive(v) ? "bg-primary/10 text-primary border-primary/40" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>
                 <button onClick={() => applyView(v)} className="pl-3 pr-1.5 py-1.5">{v.name}</button>
                 <button aria-label="Delete view" onClick={() => deleteView(v.name)} title="Delete view" className="pr-2 pl-0.5 py-1.5 text-ink-tertiary hover:text-rose-600"><M n="close" c="text-xs" /></button>
               </span>
             ))}
-            <button onClick={saveCurrentView} className="px-2.5 py-1.5 rounded-full border border-dashed border-slate-300 text-ink-tertiary hover:text-primary hover:border-primary/40 font-semibold flex items-center gap-1"><M n="bookmark_add" c="text-sm" />Save view</button>
+            <button onClick={saveCurrentView} className="h-8 px-2.5 rounded-lg border border-dashed border-slate-300 text-ink-tertiary hover:text-primary hover:border-primary/40 font-semibold flex items-center gap-1"><M n="bookmark_add" c="text-sm" />Save view</button>
             <div className="ml-auto inline-flex items-center gap-0.5 bg-white border border-slate-200 rounded-lg p-0.5" title="Row density">
               <button aria-label="Comfortable" onClick={() => setDens("comfortable")} className={`p-1.5 rounded-md ${density === "comfortable" ? "bg-primary/10 text-primary" : "text-ink-tertiary hover:text-ink-secondary"}`} title="Comfortable"><M n="density_medium" c="text-base" /></button>
               <button aria-label="Compact" onClick={() => setDens("compact")} className={`p-1.5 rounded-md ${density === "compact" ? "bg-primary/10 text-primary" : "text-ink-tertiary hover:text-ink-secondary"}`} title="Compact"><M n="density_small" c="text-base" /></button>
@@ -589,108 +631,81 @@ export default function InventoryHub() {
               <button aria-label="Close" onClick={() => setMergedMsg(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
             </div>
           )}
+          <SelectionMenu menu={pMenu} count={psel.size} onClear={pClear} items={[
+            { label: "Print labels", icon: "print", onClick: () => openLabelDlg("product") },
+            ...(canManageInventory ? [{ label: "Adjust qty", icon: "tune", onClick: () => setBulkAdj(true) }, { label: "Adjust price", icon: "percent", onClick: pMarkup }] : []),
+            ...(canMergeProducts && psel.size > 1 && psel.size <= 10 ? [{ label: "Merge", icon: "merge", onClick: () => setMergeOpen(true) }] : []),
+            ...(canExportProducts ? [{ label: "Export", icon: "download", onClick: pExport }] : []),
+            ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true) }, { label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }) }] : []),
+            ...(canArchiveProducts && canManageInventory ? [{ label: "Archive", icon: "archive", onClick: pDelete, danger: true }] : []),
+          ]} />
           {psel.size > 0 && (
             <div className="bg-primary/5 rounded-xl border border-primary/30 px-4 py-2.5 mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold">
               <span className="text-primary mr-1">{psel.size} selected</span>
               <button onClick={() => openLabelDlg("product")} disabled={pBusy} className={bulkBtn}><M n="print" c="text-sm" />Print labels</button>
-              <button onClick={() => setBulkAdj(true)} disabled={pBusy || !canManageInventory} title={noManage} className={bulkBtn}><M n="tune" c="text-sm" />Adjust qty</button>
-              <button onClick={pMarkup} disabled={pBusy || !canManageInventory} title={noManage} className={bulkBtn}><M n="percent" c="text-sm" />Adjust price</button>
-              <button onClick={() => setMergeOpen(true)} disabled={pBusy || psel.size < 2 || psel.size > 10 || !canMergeProducts}
-                title={!canMergeProducts ? needsPermission(MERGE_PRODUCTS) : psel.size < 2 ? "Select two or more products to merge them" : psel.size > 10 ? "Merge up to 10 products at once" : "Merge duplicates into one product"}
-                className={bulkBtn}><M n="merge" c="text-sm" />Merge</button>
-              <MoreMenu align="start" label="More bulk actions" items={[
-                { label: "Export", icon: "download", onClick: pExport, disabled: pBusy || !canExportProducts, title: canExportProducts ? undefined : needsPermission(EXPORT_PRODUCTS), note: canExportProducts ? undefined : needsPermissionShort(EXPORT_PRODUCTS) },
-                { label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy || !canManageInventory, title: noManage, note: canManageInventory ? undefined : needsPermissionShort(MANAGE_INVENTORY) },
-              ]} />
-              <button onClick={pDelete} disabled={pBusy || !canArchiveProducts || !canManageInventory} title={!canManageInventory ? noManage : canArchiveProducts ? undefined : needsPermission(DELETE_PRODUCTS)} className={bulkDanger}><M n="archive" c="text-sm" />Archive</button>
+              {canManageInventory && <button onClick={() => setBulkAdj(true)} disabled={pBusy} className={bulkBtn}><M n="tune" c="text-sm" />Adjust qty</button>}
+              {canManageInventory && <button onClick={pMarkup} disabled={pBusy} className={bulkBtn}><M n="percent" c="text-sm" />Adjust price</button>}
+              {canMergeProducts && <button onClick={() => setMergeOpen(true)} disabled={pBusy || psel.size < 2 || psel.size > 10}
+                title={psel.size < 2 ? "Select two or more products to merge them" : psel.size > 10 ? "Merge up to 10 products at once" : "Merge duplicates into one product"}
+                className={bulkBtn}><M n="merge" c="text-sm" />Merge</button>}
+              {(canExportProducts || canManageInventory) && <MoreMenu align="start" label="More bulk actions" items={[
+                ...(canExportProducts ? [{ label: "Export", icon: "download", onClick: pExport, disabled: pBusy }] : []),
+                ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy }, { label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }), disabled: pBusy }] : []),
+              ]} />}
+              {canArchiveProducts && canManageInventory && <button onClick={pDelete} disabled={pBusy} className={bulkDanger}><M n="archive" c="text-sm" />Archive</button>}
               <div className="flex-1" />
               <button aria-label="Clear selection" onClick={pClear} className="px-2 py-1.5 rounded-lg hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>
             </div>
           )}
-          {psel.size > 0 && bulkLocks.length > 0 && (
-            <LockNote testId="products-bulk-denied" className="mb-4">{needsPermissions(bulkLocks)}</LockNote>
-          )}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
-            <div className="overflow-x-auto">
-            <table data-density={density} className="w-full min-w-[880px] text-left border-collapse">
-              <thead><tr className={theadRowClass}>
-                <th className="py-3.5 pl-5 pr-2 w-10"><input type="checkbox" aria-label="Select all" checked={pAllSel} onChange={pToggleAll} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></th>
-                <th className="py-3.5 px-3">Product</th><th className="py-3.5 px-3">Category</th><th className="py-3.5 px-3">Unit</th>
-                <th className="py-3.5 px-3 text-right">Cost</th><th className="py-3.5 px-3 text-right">Sell price</th><th className="py-3.5 px-3 text-right">Margin</th><th className="py-3.5 px-3 text-right">In stock</th>{cfg.enable_reservations && <th className="py-3.5 px-3 text-right">Reserved</th>}<th className="py-3.5 pr-5 pl-2 w-12"><span className="sr-only">Actions</span></th>
-              </tr></thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {/* 144bu — table-body skeleton (chrome stays real; geometry matches rows → no layout shift) */}
-                {!products && Array.from({ length: 6 }).map((_, i) => (
-                  <tr key={`sk-${i}`}>
-                    <td className="py-3.5 pl-5 pr-2"><span className="sk block w-4 h-4 rounded" /></td>
-                    <td className="py-3.5 px-3"><div className="flex items-center gap-3"><span className="sk block w-8 h-8 rounded-lg" /><div className="space-y-1.5"><span className="sk block h-3 w-32" /><span className="sk block h-2.5 w-20" /></div></div></td>
-                    <td className="py-3.5 px-3"><span className="sk block h-3 w-16" /></td>
-                    <td className="py-3.5 px-3"><span className="sk block h-3 w-10" /></td>
-                    <td className="py-3.5 px-3"><span className="sk block h-3 w-14 ml-auto" /></td>
-                    <td className="py-3.5 px-3"><span className="sk block h-3 w-14 ml-auto" /></td>
-                    <td className="py-3.5 px-3"><span className="sk block h-3 w-10 ml-auto" /></td>
-                    <td className="py-3.5 px-3"><span className="sk block h-5 w-16 rounded-full ml-auto" /></td>
-                    {cfg.enable_reservations && <td className="py-3.5 px-3"><span className="sk block h-3 w-8 ml-auto" /></td>}
-                    <td className="py-3.5 pr-5 pl-2" />
-                  </tr>
-                ))}
-                {products && productsFailed && (
-                  <tr><td colSpan={stockCols} className="py-14 px-5"><StockLoadError onRetry={loadProducts} /></td></tr>
-                )}
-                {products && !productsFailed && shownProducts.length === 0 && (
-                  <tr><td colSpan={stockCols} className="p-0">
-                    {products.length === 0 ? (
-                      <EmptyState size="section" icon={<M n="inventory_2" c="text-lg" />} title="No stock yet"
-                        body="Add your first product, or paste a stock sheet to bring your inventory in."
-                        action={<div className="flex gap-2">
-                          <button onClick={() => setDrawer({ kind: "product" })} className={primaryBtn}><M n="add" c="text-sm" />New product</button>
-                          <button onClick={() => setPostingOpen(true)} className={ghostBtn}><M n="content_paste" c="text-sm" />New stock posting</button>
-                        </div>} />
+            <DataTable<Product>
+              columns={pColPrefs.columns}
+              columnWidths={pColPrefs.columnWidths}
+              onResize={pColPrefs.onResize}
+              onReorder={pColPrefs.onReorder}
+              allColumns={pColPrefs.allColumns}
+              hidden={pColPrefs.hidden}
+              onToggleColumn={pColPrefs.toggleColumn}
+              rows={pageProducts}
+              rowKey={(p) => p.id}
+              sort={pSort.sort}
+              onSort={pSort.onSort}
+              loading={!products}
+              error={productsFailed ? <div className="py-14 px-5"><StockLoadError onRetry={loadProducts} /></div> : undefined}
+              onRowClick={(p) => setDrawer({ kind: "product", id: p.id })}
+              onRowContextMenu={(p, e) => { if (psel.has(p.id) && !pBusy) pMenu.openAt(e); }}
+              rowClassName={(p) => psel.has(p.id) ? "bg-primary/5" : ""}
+              tableAttrs={{ "data-density": density }}
+              emptyState={products?.length === 0 ? (
+                  canManageInventory ? (
+                    <EmptyState size="section" icon={<M n="inventory_2" c="text-lg" />} title="No stock yet"
+                      body="Add your first product, or paste a stock sheet to bring your inventory in."
+                      action={<div className="flex gap-2">
+                        <button onClick={() => setDrawer({ kind: "product" })} className={primaryBtn}><M n="add" c="text-sm" />New product</button>
+                        <button onClick={() => setPostingOpen(true)} className={ghostBtn}><M n="content_paste" c="text-sm" />New stock posting</button>
+                      </div>} />
+                  ) : (
+                    <EmptyState size="section" icon={<M n="inventory_2" c="text-lg" />} title="No stock yet"
+                      body="Products and how many are in stock show here once they're added." />
+                  )
+                ) : (
+                  <div className="py-14 px-5"><div className="flex flex-col items-center text-center gap-3 max-w-sm mx-auto">
+                    <M n="search_off" c="text-2xl text-ink-tertiary" />
+                    {hiddenByAvail > 0 ? (
+                      <>
+                        <div><div className="font-semibold text-ink-primary text-sm">{hiddenByAvail === 1 ? "1 product matches, but it isn't shown" : `${hiddenByAvail} products match, but they aren't shown`}</div><div className="text-ink-tertiary mt-0.5">The availability filter is set to {AVAIL_LABEL[avail].toLowerCase()}.</div></div>
+                        <button onClick={() => setAvail("all")} className={`${primaryBtn} mt-1`}><M n="visibility" c="text-sm" />Show all matches</button>
+                      </>
                     ) : (
-                      <div className="py-14 px-5"><div className="flex flex-col items-center text-center gap-3 max-w-sm mx-auto">
-                        <div className="w-11 h-11 rounded-full bg-slate-100 text-ink-tertiary flex items-center justify-center"><M n="search_off" c="text-2xl" /></div>
-                        {hiddenByAvail > 0 ? (
-                          <>
-                            <div><div className="font-semibold text-ink-primary text-sm">{hiddenByAvail === 1 ? "1 product matches, but it isn't shown" : `${hiddenByAvail} products match, but they aren't shown`}</div><div className="text-ink-tertiary mt-0.5">The availability filter is set to {AVAIL_LABEL[avail].toLowerCase()}.</div></div>
-                            <button onClick={() => setAvail("all")} className={`${primaryBtn} mt-1`}><M n="visibility" c="text-sm" />Show all matches</button>
-                          </>
-                        ) : (
-                          <>
-                            <div className="font-semibold text-ink-primary text-sm">No products match these filters</div>
-                            <button onClick={() => { setAvail("in"); setCat(""); setWh(""); setPq(""); }} className={`${ghostBtn} mt-1`}><M n="filter_alt_off" c="text-sm" />Clear filters</button>
-                          </>
-                        )}
-                      </div></div>
+                      <>
+                        <div className="font-semibold text-ink-primary text-sm">No products match these filters</div>
+                        <button onClick={() => { setAvail("in"); setCat(""); setWh(""); setPq(""); }} className={`${ghostBtn} mt-1`}><M n="filter_alt_off" c="text-sm" />Clear filters</button>
+                      </>
                     )}
-                  </td></tr>
+                  </div></div>
                 )}
-                {pageProducts.map((p) => {
-                  const pill = stockPill(p); const m = marginOf(p);
-                  return (
-                    <tr key={p.id} {...clickableRow(() => setDrawer({ kind: "product", id: p.id }))} className={`hover:bg-slate-50 transition-colors cursor-pointer group ${psel.has(p.id) ? "bg-primary/5" : ""}`}>
-                      <td className="py-3.5 pl-5 pr-2" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={psel.has(p.id)} onChange={() => pToggle(p.id)} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></td>
-                      <td className="py-3.5 px-3"><div className="flex items-center gap-3">
-                        {p.image_data ? <img src={p.image_data} alt="" className="w-8 h-8 rounded-lg object-cover border border-slate-200 flex-shrink-0" /> : <span data-testid="product-glyph" className="w-8 h-8 rounded-lg bg-slate-100 text-ink-tertiary flex items-center justify-center flex-shrink-0"><M n={productGlyph(p.name, p.brand)} c="text-sm" /></span>}
-                        <div className="min-w-0"><span className="font-semibold text-ink-primary block truncate">{p.name}</span><span className="text-[11px] text-ink-tertiary block truncate">{(() => { const codes = [p.sku || p.code, p.mpn ? `MPN ${p.mpn}` : "", p.barcode].filter(Boolean).join(" · "); return codes || p.brand ? <>{codes && <span className="font-mono">{codes}</span>}{codes && p.brand ? " · " : ""}{p.brand}</> : null; })()}</span></div>
-                      </div></td>
-                      <td className="py-3.5 px-3 text-ink-secondary font-medium">{p.category_id ? (catName[p.category_id] || "") : <span className="text-ink-tertiary">Uncategorized</span>}</td>
-                      <td className="py-3.5 px-3 text-ink-tertiary">{p.uom || "pcs"}</td>
-                      <td className="py-3.5 px-3 tabular-nums text-ink-secondary text-right">{money(p.avg_cost || p.cost_price)}</td>
-                      <td className="py-3.5 px-3 tabular-nums font-semibold text-ink-primary text-right">{money(p.sell_price)}</td>
-                      <td data-testid="margin" className={`py-3.5 px-3 tabular-nums text-right ${m == null ? "text-ink-tertiary" : m < 0 ? "text-rose-600 font-semibold" : "text-ink-secondary"}`}>{m != null ? `${m < 0 ? "−" : ""}${Math.abs(m)}%` : ""}</td>
-                      <td className="py-3.5 px-3 text-right tabular-nums">{pill ? <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${pill.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${pill.dot}`} />{pill.label}</span> : <span className="font-semibold tabular-nums text-ink-primary">{p.qty_available ?? 0}</span>}</td>
-                      {cfg.enable_reservations && <td className="py-3.5 px-3 text-right font-semibold tabular-nums text-ink-secondary">{p.qty_reserved ? <span className="text-amber-700">{p.qty_reserved}</span> : <span className="text-ink-tertiary font-normal">—</span>}</td>}
-                      <td className="py-3.5 pr-5 pl-2 text-right" onClick={(e) => e.stopPropagation()}><RowMenu label={`More actions for ${p.name}`} items={[
-                        { label: "Open", icon: "edit", onClick: () => setDrawer({ kind: "product", id: p.id }) },
-                        { label: "Adjust quantity", icon: "tune", onClick: () => { setPsel(new Set([p.id])); setBulkAdj(true); } },
-                        { label: "Print label", icon: "print", onClick: () => { setPsel(new Set([p.id])); openLabelDlg("product"); } },
-                      ]} /></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            </div>
+            />
+            {products && !productsFailed && <TableCount total={shownProducts.length} noun="products in stock" />}
             <Pager total={shownProducts.length} page={Math.min(pPage, pPages)} pageSize={PAGE_SIZE} onPage={setPPage} noun="products in stock" />
           </div>
         </>)}
@@ -700,11 +715,12 @@ export default function InventoryHub() {
           <div className="flex items-center gap-3 mb-5 flex-wrap">
             <button onClick={() => setAssetCreate(true)} className={primaryBtn}><M n="add" c="text-sm" />Add {term.asset}</button>
             <AssetStateTabs value={aState} onChange={setAState} counts={ap.extra?.counts} />
-            <TeklySelect value={aOwner} onChange={(e) => setAOwner(e.target.value as "" | "company" | "client")} aria-label="Ownership" className={`${inputCls} w-auto h-8 py-0 text-xs font-semibold`}>
-              <option value="">Ownership: all</option><option value="company">Company-owned</option><option value="client">Client-owned</option>
+            <TeklySelect value={aOwner} onChange={(e) => setAOwner(e.target.value as "" | "company" | "client")} aria-label="Ownership" className={`${filterSel(!!aOwner)} shrink-0`}>
+              <option value="">Ownership: All</option><option value="company">Company-owned</option><option value="client">Customer-owned</option>
             </TeklySelect>
-            {searchBar("Search serial, VIN, IMEI, plate, client…", aq, setAq)}
+            {searchBar("Search serial, VIN, IMEI, plate, customer…", aq, setAq)}
           </div>
+          <SelectionMenu menu={aMenu} count={asel.size} onClear={() => setAsel(new Set())} items={[{ label: "Print labels", icon: "print", onClick: () => openLabelDlg("asset") }]} />
           {asel.size > 0 && (
             <div className="bg-primary/5 rounded-xl border border-primary/30 px-4 py-2.5 mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold">
               <span className="text-primary mr-1">{asel.size} selected</span>
@@ -714,27 +730,25 @@ export default function InventoryHub() {
             </div>
           )}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
-            <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left border-collapse">
-              <thead><tr className={theadRowClass}>
-                <th className="py-3.5 pl-5 pr-2 w-10"><input type="checkbox" aria-label="Select all" checked={!!assets?.length && assets.every((a) => asel.has(a.id))} onChange={(e) => setAsel((s) => { const n = new Set(s); (assets || []).forEach((a) => (e.target.checked ? n.add(a.id) : n.delete(a.id))); return n; })} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></th>
-                <th className="py-3.5 px-3">Device / Model</th><th className="py-3.5 px-3">Serial / VIN / IMEI</th><th className="py-3.5 px-3">Ownership</th><th className="py-3.5 pl-3 pr-5">Status</th>
-              </tr></thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {!assets && <SkeletonRows cols={5} />}
-                {assets?.length === 0 && <tr><td colSpan={5} className="py-6 px-5 text-ink-tertiary">{daq ? `Nothing matches “${daq}”.` : aState === "written_off" ? `No written-off ${term.assets.toLowerCase()}.` : `No ${term.assets.toLowerCase()} registered.`}</td></tr>}
-                {pageAssets.map((a) => (
-                  <tr key={a.id} className="hover:bg-blue-50/30 transition-colors cursor-pointer" {...clickableRow(() => setAssetOpen(a.id))}>
-                    <td className="py-3.5 pl-5 pr-2" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={asel.has(a.id)} onChange={() => aToggle(a.id)} className="w-4 h-4 rounded border-slate-300 text-primary cursor-pointer accent-primary" /></td>
-                    <td className="py-3.5 px-3"><div className="font-semibold text-ink-primary">{[a.brand, a.model].filter(Boolean).join(" ") || a.asset_type || assetNoun(a, term)}</div><span className="text-[11px] text-ink-tertiary font-normal block">{a.asset_type && a.asset_type !== "Device" ? a.asset_type : assetNoun(a, term)}</span></td>
-                    <td className="py-3.5 px-3 font-mono text-[11px] text-ink-secondary">{a.imei || a.serial || a.vin || a.hin || ""}</td>
-                    <td className="py-3.5 px-3"><span className="px-2 py-0.5 rounded text-[11px] font-semibold border bg-slate-50 text-ink-secondary border-slate-200">{a.owner_type === "company" ? "Company" : "Client"}</span></td>
-                    <td className="py-3.5 pl-3 pr-5">{(() => { const tone = assetStatusTone(a.asset_status); return <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${tone.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} />{tone.label}</span>; })()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            </div>
+            <DataTable<Asset>
+              columns={aColPrefs.columns}
+              columnWidths={aColPrefs.columnWidths}
+              onResize={aColPrefs.onResize}
+              onReorder={aColPrefs.onReorder}
+              allColumns={aColPrefs.allColumns}
+              hidden={aColPrefs.hidden}
+              onToggleColumn={aColPrefs.toggleColumn}
+              rows={aSort.sorted(pageAssets, (row, field) => row[field as keyof Asset])}
+              rowKey={(a) => a.id}
+              sort={aSort.sort}
+              onSort={aSort.onSort}
+              loading={!assets}
+              onRowClick={(a) => setAssetOpen(a.id)}
+              onRowContextMenu={(a, e) => { if (asel.has(a.id)) aMenu.openAt(e); }}
+              rowClassName={(a) => asel.has(a.id) ? "bg-primary/5" : ""}
+              emptyState={<div className="py-6 px-5 text-ink-tertiary">{daq ? `Nothing matches “${daq}”.` : aState === "written_off" ? `No written-off ${term.assets.toLowerCase()}.` : `No ${term.assets.toLowerCase()} registered.`}</div>}
+            />
+            {assets && <TableCount total={ap.total} noun="devices & assets" />}
             <Pager total={ap.total} page={ap.page} pageSize={ap.pageSize} onPage={ap.setPage} noun="devices & assets" />
           </div>
         </>)}
@@ -743,10 +757,10 @@ export default function InventoryHub() {
 
         {/* PURCHASE ORDERS */}
         {tab === "purchase-orders" && (<>
-          <div className="flex items-center gap-3 mb-5 flex-wrap"><button onClick={() => setNewPo(true)} className={primaryBtn}><M n="add" c="text-sm" />New purchase order</button><button onClick={() => setReorderOpen(true)} className={ghostBtn} title="Suggest POs for products below minimum stock"><M n="sync_alt" c="text-sm text-ink-tertiary" />Reorder suggestions</button><button onClick={() => setCockpitOpen(true)} className={ghostBtn} title="What needs attention: overdue, arriving, recost, invoices, low stock"><M n="target" c="text-sm text-ink-tertiary" />Cockpit</button>{searchBar("Search purchase orders, supplier, PO#…", poQ, (v) => { setPoQ(v); setSecPage(1); })}</div>
-          {posel.size > 0 && (() => {
+          <div className="flex items-center gap-3 mb-5 flex-wrap">{canManageInventory && <button onClick={() => setNewPo(true)} className={primaryBtn}><M n="add" c="text-sm" />New purchase order</button>}{canManageInventory && <button onClick={() => setReorderOpen(true)} className={ghostBtn} title="Suggest POs for products below minimum stock"><M n="sync_alt" c="text-sm text-ink-tertiary" />Reorder suggestions</button>}<button onClick={() => setCockpitOpen(true)} className={ghostBtn} title="What needs attention: overdue, arriving, recost, invoices, low stock"><M n="target" c="text-sm text-ink-tertiary" />Cockpit</button>{searchBar("Search purchase orders, supplier, PO#…", poQ, (v) => { setPoQ(v); setSecPage(1); })}</div>
+          {canCreatePOs && posel.size > 0 && (() => {
             const chosen = (pos || []).filter((po) => posel.has(po.id));
-            const why = !canCreatePOs ? needsPermission(CREATE_POS) : poMergeBlock(chosen);
+            const why = poMergeBlock(chosen);
             return (<>
               <div className="bg-primary/5 rounded-xl border border-primary/30 px-4 py-2.5 mb-4 flex flex-wrap items-center gap-2 text-xs font-semibold" data-testid="po-merge-bar">
                 <span className="text-primary mr-1">{posel.size} selected</span>
@@ -761,29 +775,29 @@ export default function InventoryHub() {
             <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-left border-collapse">
               <thead><tr className={theadRowClass}>
-                <th className="py-3.5 pl-5 pr-1 w-8"><span className="sr-only">Select draft POs to merge</span></th>
-                <th className="py-3.5 pl-2 px-3">PO number</th><th className="py-3.5 px-3">Supplier</th><th className="py-3.5 px-3">Expected</th><th className="py-3.5 px-3 text-right">Total ({currencySymbol()})</th><th className="py-3.5 px-3 text-center">Status</th><th className="py-3.5 pr-5 pl-2 w-12"><span className="sr-only">Print</span></th>
+                {canCreatePOs && <th className="py-3.5 pl-5 pr-1 w-8"><span className="sr-only">Select draft POs to merge</span></th>}
+                <th className={`py-3.5 ${canCreatePOs ? "pl-2" : "pl-5"} px-3`}>PO number</th><th className="py-3.5 px-3">Supplier</th><th className="py-3.5 px-3">Expected</th><th className="py-3.5 px-3 text-right">Total ({currencySymbol()})</th><th className="py-3.5 px-3 text-center">Status</th><th className="py-3.5 pr-5 pl-2 w-12"><span className="sr-only">Print</span></th>
               </tr></thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {!pos && <SkeletonRows cols={7} />}
-                {pos?.length === 0 && <TableEmpty cols={7} icon={<M n="local_shipping" c="text-lg" />} title="No purchase orders yet." />}
-                {!!pos?.length && shownPos.length === 0 && <tr><td colSpan={7} className="py-6 px-5 text-ink-tertiary">No purchase orders match "{poQ.trim()}".</td></tr>}
+                {!pos && <SkeletonRows cols={canCreatePOs ? 7 : 6} />}
+                {pos?.length === 0 && <TableEmpty cols={canCreatePOs ? 7 : 6} icon={<M n="local_shipping" c="text-lg" />} title="No purchase orders yet." />}
+                {!!pos?.length && shownPos.length === 0 && <tr><td colSpan={canCreatePOs ? 7 : 6} className="py-6 px-5 text-ink-tertiary">No purchase orders match "{poQ.trim()}".</td></tr>}
                 {pagePos.map((po) => {
                   const st = (po.status || "draft").toLowerCase();
                   const cls = st === "received" ? "bg-emerald-50 text-emerald-700 border-emerald-200/60" : st === "partial" || st === "ordered" ? "bg-amber-50 text-amber-700 border-amber-200/60" : "bg-slate-100 text-slate-600 border-slate-200";
                   return (
                     <tr key={po.id} {...clickableRow(() => setPoOpen(po.id))} className={`hover:bg-slate-50 transition-colors cursor-pointer ${posel.has(po.id) ? "bg-primary/5" : ""}`}>
-                      <td className="py-3.5 pl-5 pr-1" onClick={(e) => e.stopPropagation()}>
+                      {canCreatePOs && <td className="py-3.5 pl-5 pr-1" onClick={(e) => e.stopPropagation()}>
                         <input type="checkbox" aria-label={`Select ${po.po_number || "PO"} to merge`} checked={posel.has(po.id)} disabled={!isDraftPO(po)}
                           title={isDraftPO(po) ? undefined : NOT_DRAFT_REASON}
                           onChange={() => setPosel((s) => { const n = new Set(s); n.has(po.id) ? n.delete(po.id) : n.add(po.id); return n; })}
                           className="w-4 h-4 rounded border-slate-300 accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-40" />
-                      </td>
-                      <td className="py-3.5 pl-2 px-3 font-mono font-semibold text-primary">{po.po_number || po.id}{notDraftNote(po, posel.size > 0) && <span className="block font-sans font-normal text-2xs leading-snug text-ink-tertiary" data-testid="po-not-draft">{notDraftNote(po, posel.size > 0)}</span>}</td>
+                      </td>}
+                      <td className={`py-3.5 ${canCreatePOs ? "pl-2" : "pl-5"} px-3 font-mono font-semibold text-primary`}>{po.po_number || po.id}{notDraftNote(po, posel.size > 0) && <span className="block font-sans font-normal text-xs leading-snug text-ink-tertiary" data-testid="po-not-draft">{notDraftNote(po, posel.size > 0)}</span>}</td>
                       <td className="py-3.5 px-3 font-semibold text-ink-primary">{supName[po.supplier_id || ""] || <span className="text-ink-tertiary font-normal">—</span>}</td>
                       <td className="py-3.5 px-3 text-ink-secondary">{po.expected_at ? fmtDay(po.expected_at) : <span className="text-ink-tertiary">—</span>}</td>
                       <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-ink-primary">{money(po.total)}</td>
-                      <td className="py-3.5 px-3 text-center"><span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold border ${cls}`}>{sentence(st)}</span></td>
+                      <td className="py-3.5 px-3 text-center"><span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border ${cls}`}>{sentence(st)}</span></td>
                       <td className="py-3.5 pr-5 pl-2 text-right" onClick={(e) => e.stopPropagation()}><button aria-label="Print / PDF" onClick={() => openAuthedDoc(`/print/purchase-order/${po.id}`).catch(() => alertDialog("Couldn't open the PO PDF. Try again."))} title="Print / PDF" className="p-1.5 rounded-lg text-ink-tertiary hover:text-primary hover:bg-slate-100 align-middle"><M n="print" c="text-sm" /></button></td>
                     </tr>
                   );
@@ -800,11 +814,11 @@ export default function InventoryHub() {
           <>
             <div className="mb-4 flex flex-col items-start gap-3">
               <div><h3 className="text-sm font-semibold text-ink-primary">{AUDIT[tab].title}</h3><p className="text-xs text-ink-tertiary">{AUDIT[tab].sub}</p></div>
-              {tab === "transfers" && <button onClick={() => setAction({ kind: "transfer" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New transfer</button>}
-              {tab === "write-offs" && <button onClick={() => setAction({ kind: "write-off" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New write-off</button>}
-              {tab === "returns" && <button onClick={() => setAction({ kind: "return" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New return</button>}
-              {tab === "conversions" && <button onClick={() => setConv(true)} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New conversion</button>}
-              {tab === "stock-takes" && <button onClick={() => setStk({})} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New stock take</button>}
+              {tab === "transfers" && canManageInventory && <button onClick={() => setAction({ kind: "transfer" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New transfer</button>}
+              {tab === "write-offs" && canManageInventory && <button onClick={() => setAction({ kind: "write-off" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New write-off</button>}
+              {tab === "returns" && canManageInventory && <button onClick={() => setAction({ kind: "return" })} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New return to supplier</button>}
+              {tab === "conversions" && can("can_convert_asset_to_product") && <button onClick={() => setConv(true)} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New conversion</button>}
+              {tab === "stock-takes" && canManageInventory && <button onClick={() => setStk({})} className={`${primaryBtn} whitespace-nowrap`}><M n="add" c="text-sm" />New stock take</button>}
             </div>
             <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
               <div className="overflow-x-auto">
@@ -816,7 +830,7 @@ export default function InventoryHub() {
                   {auditRows[tab] == null && <SkeletonRows cols={8} />}
                   {auditRows[tab]?.length === 0 && <tr><td colSpan={8} className="py-12 px-4"><AuditEmpty tab={tab} title={AUDIT[tab].title} sub={AUDIT[tab].sub} onStart={AUDIT_START[tab]} /></td></tr>}
                   {pageAudit.map((row: any, i: number) => (
-                    <tr key={row?.id || i} {...clickableRow(tab === "stock-takes" && row?.id ? () => setStk({ id: row.id }) : undefined)} className={`hover:bg-blue-50/30 ${tab === "stock-takes" ? "cursor-pointer" : ""}`}>
+                    <tr key={row?.id || i} {...clickableRow(row?.id && tab === "stock-takes" ? () => setStk({ id: row.id }) : row?.id && tab === "transfers" ? () => setTransferOpen(row.id) : undefined)} className={`hover:bg-blue-50/30 ${tab === "stock-takes" || tab === "transfers" ? "cursor-pointer" : ""}`}>
                       {(AUDIT_COLS[tab] || []).map(([h, fn], j) => <td key={h} className={`py-2.5 px-4 ${j === 0 ? "font-semibold text-ink-primary" : ""} ${AUDIT_NUM.has(h) ? "text-right tabular-nums" : ""}`}>{fn(row)}</td>)}
                     </tr>
                   ))}
@@ -832,33 +846,42 @@ export default function InventoryHub() {
       </div>
 
       {labelDlg && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-primary/40" role="presentation" onClick={() => setLabelDlg(false)}>
-          <div className="bg-white rounded-2xl shadow-drawer w-[380px] max-w-full p-5" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-3"><h3 className="text-base font-semibold text-ink-primary">Print labels</h3><button aria-label="Close" onClick={() => setLabelDlg(false)} className="w-7 h-7 rounded-lg hover:bg-slate-100 grid place-items-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
+        <Dialog title="Print labels" onClose={() => setLabelDlg(false)} size="sm" z={50}
+          footer={<>
+            <button onClick={printLabels} disabled={!labelTplId} className={buttonClass("primary", "md")}><M n="print" c="text-[15px]" /> Print {labelSelCount * labelCopies} label{labelSelCount * labelCopies === 1 ? "" : "s"}</button>
+            <button onClick={() => setLabelDlg(false)} className={buttonClass("secondary", "md")}>Cancel</button>
+          </>}>
+          <div>
             <p className="text-xs text-ink-tertiary mb-3">{labelSelCount} {labelMode === "asset" ? "asset" : "product"}{labelSelCount === 1 ? "" : "s"} selected. Each prints at the template's exact label size.</p>
-            <label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Label template</label>
+            <label className="block text-xs font-semibold text-ink-tertiary mb-1">Label template</label>
             <TeklySelect value={labelTplId} onChange={(e) => setLabelTplId(e.target.value)} className="w-full glass-input rounded-xl px-3 py-2 text-xs mb-3">
               {labelTpls.length === 0 && <option value="">No label templates. Create one in Settings.</option>}
               {labelTpls.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </TeklySelect>
-            <label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Copies each</label>
-            <input type="number" min={1} max={500} value={labelCopies} onChange={(e) => setLabelCopies(Math.max(1, +e.target.value || 1))} className="w-full glass-input rounded-xl px-3 py-2 text-xs mb-4" />
-            {labelErr && <div role="alert" className="mb-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{labelErr}</div>}
-            <div className="flex items-center gap-2">
-              <button onClick={printLabels} disabled={!labelTplId} className={buttonClass("primary", "md")}><M n="print" c="text-[15px]" /> Print {labelSelCount * labelCopies} label{labelSelCount * labelCopies === 1 ? "" : "s"}</button>
-              <button onClick={() => setLabelDlg(false)} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50">Cancel</button>
-            </div>
+            <label className="block text-xs font-semibold text-ink-tertiary mb-1">Copies each</label>
+            <input type="number" min={1} max={500} value={labelCopies} onChange={(e) => setLabelCopies(Math.max(1, +e.target.value || 1))} className="w-full glass-input rounded-xl px-3 py-2 text-xs" />
+            {labelErr && <div role="alert" className="mt-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{labelErr}</div>}
           </div>
-        </div>
+        </Dialog>
       )}
       {newPo && <NewPODrawer products={products || []} onClose={() => setNewPo(false)} onCreated={() => { setNewPo(false); api.get<{ items: PO[] }>("/inventory/po").then((r) => setPos(r.items || [])).catch(loadFailed("purchase orders")); }} />}
       {poOpen && <PODrawer poId={poOpen} onClose={() => setPoOpen(null)} onChanged={() => { api.get<{ items: PO[] }>("/inventory/po").then((r) => setPos(r.items || [])).catch(loadFailed("purchase orders")); loadProducts(); }} />}
       {drawer && <InventoryDrawer kind={drawer.kind} id={drawer.id} initial={drawer.initial} onClose={() => setDrawer(null)} onSaved={() => { if (drawer.kind === "product") loadProducts(); if (drawer.kind === "service") loadServices(); }} />}
       {assetOpen && <AssetDrawer assetId={assetOpen} onClose={() => { setAssetOpen(null); ap.reload(); }} />}
       {assetCreate && <AssetDrawer onClose={() => setAssetCreate(false)} onSaved={() => ap.reload()} />}
-      {action && <ActionModal kind={action.kind} products={products || []} preselected={[...psel]}
+      {action?.kind === "return" && <SupplierReturnModal products={products || []} preselected={[...psel]} onClose={() => setAction(null)}
+        onDone={() => { setAction(null); pClear(); loadProducts(); api.get<any>("/stock-docs/returns").then((r) => setAuditRows((s) => ({ ...s, returns: r.items || [] }))).catch(() => setAuditRows((s) => ({ ...s, returns: undefined as any }))); setTab("returns"); }} />}
+      {action && action.kind !== "return" && <ActionModal kind={action.kind} products={products || []} preselected={[...psel]}
         onClose={() => setAction(null)}
-        onDone={() => { setAction(null); pClear(); setAuditRows((s) => ({ ...s, transfers: undefined as any, "write-offs": undefined as any, returns: undefined as any })); loadProducts(); setTab(action.kind === "transfer" ? "transfers" : action.kind === "return" ? "returns" : "write-offs"); }} />}
+        onDone={() => {
+          const next: Tab = action.kind === "transfer" ? "transfers" : action.kind === "return" ? "returns" : "write-offs";
+          setAction(null); pClear(); setAuditRows((s) => ({ ...s, transfers: undefined as any, "write-offs": undefined as any, returns: undefined as any })); loadProducts();
+          // already on that tab: the tab effect won't run again, so load its list here (else it sits on the skeleton)
+          if (next === tab && AUDIT_URL[next]) api.get<any>(AUDIT_URL[next]).then((r) => setAuditRows((s) => ({ ...s, [next]: r.items || r || [] }))).catch(() => setAuditRows((s) => ({ ...s, [next]: [] })));
+          setTab(next);
+        }} />}
+      {transferOpen && <TransferDrawer id={transferOpen} onClose={() => setTransferOpen(null)}
+        onChanged={() => { api.get<any>("/transfers").then((r) => setAuditRows((s) => ({ ...s, transfers: r.items || [] }))).catch(() => { /* the list keeps what it had */ }); loadProducts(); }} />}
       {stk && <StocktakeDrawer id={stk.id} products={products || []}
         onClose={() => setStk(null)}
         onDone={() => { setStk(null); setAuditRows((s) => ({ ...s, "stock-takes": undefined as any })); loadProducts(); setTab("stock-takes"); }} />}
@@ -868,7 +891,7 @@ export default function InventoryHub() {
         onClose={() => setMergeOpen(false)}
         onMerged={(name, n) => { setMergeOpen(false); pClear(); loadProducts(); setMergedMsg(`Merged ${n} product${n === 1 ? "" : "s"} into ${name}.`); }} />}
       {reorderOpen && <ReorderModal onClose={() => setReorderOpen(false)} onCreated={() => { setReorderOpen(false); setPos(null); setTab("purchase-orders"); }} />}
-      {cockpitOpen && <PurchasingCockpit onClose={() => setCockpitOpen(false)} onOpenPO={(id) => { setCockpitOpen(false); setPoOpen(id); }} onReorder={() => { setCockpitOpen(false); setReorderOpen(true); }} />}
+      {cockpitOpen && <PurchasingCockpit onClose={() => setCockpitOpen(false)} onOpenPO={(id) => { setCockpitOpen(false); setPoOpen(id); }} onReorder={canManageInventory ? () => { setCockpitOpen(false); setReorderOpen(true); } : undefined} />}
       {postingOpen && <PostingModal products={products || []} onClose={() => setPostingOpen(false)} onDone={() => { setPostingOpen(false); loadProducts(); setAuditRows((s) => ({ ...s, postings: undefined as any })); setTab("postings"); }} />}
       {bulkAdj && <BulkAdjustModal items={(products || []).filter((p) => psel.has(p.id))} onClose={() => setBulkAdj(false)} onDone={() => { setBulkAdj(false); pClear(); loadProducts(); }} />}
       {toOrderOpen && <PartsToOrderModal onClose={() => setToOrderOpen(false)} onCreated={() => { setToOrderOpen(false); setPos(null); setTab("purchase-orders"); }} />}
@@ -895,7 +918,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
     }).catch(() => setLocations([]));
   }, []);
 
-  const title = kind === "transfer" ? "New stock transfer" : kind === "return" ? "New client return" : "New write-off";
+  const title = kind === "transfer" ? "New stock transfer" : "New write-off";
   const setLine = (i: number, k: string, v: any) => setLines(lines.map((l, j) => j === i ? { ...l, [k]: v } : l));
   const addLine = () => setLines([...lines, { part_id: "", qty: 1 }]);
   const rmLine = (i: number) => setLines(lines.filter((_, j) => j !== i));
@@ -914,8 +937,6 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
       if (kind === "transfer") {
         if (fromLoc === toLoc) { setErr("Source and destination must differ."); setBusy(false); return; }
         await api.post("/transfers", { from_location_id: fromLoc, to_location_id: toLoc, note, lines: body });
-      } else if (kind === "return") {
-        await api.postOnce("/returns", { reason, lines: body.map((l: any) => ({ ...l, restock: true })) }, saveKey.current);   // a double click restocks once
       } else {
         // a write-off document takes one line per serialized unit, naming it
         const out: any[] = [];
@@ -928,42 +949,36 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
             out.push({ part_id: l.part_id, qty: 1, serialized_item_id: u.id });
           }
         }
-        await api.post("/stock-docs/write-offs", { location_id: fromLoc, reason, note, lines: out });
+        await api.postOnce("/stock-docs/write-offs", { location_id: fromLoc, reason, note, lines: out }, saveKey.current);   // a retry writes off once
       }
       onDone();
     } catch (e: any) { setErr(e.message || "Could not save"); setBusy(false); }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[520px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h2 className="text-base font-semibold text-ink-primary">{title}</h2>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer title={title} label={title} onClose={onClose}
+      footer={<>
+          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : title.replace("New ", "Create ")}</button>
+          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {kind === "transfer" ? (
             <div className="grid grid-cols-2 gap-3">
-              <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">From location</label>
+              <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">From location</label>
                 <TeklySelect value={fromLoc} onChange={(e) => setFromLoc(e.target.value)} className="w-full glass-input rounded-xl px-3 py-2 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
-              <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">To location</label>
+              <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">To location</label>
                 <TeklySelect value={toLoc} onChange={(e) => setToLoc(e.target.value)} className="w-full glass-input rounded-xl px-3 py-2 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             </div>
-          ) : kind === "return" ? (
-            <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Reason</label>
-              <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Faulty / wrong item / changed mind" className="w-full glass-input rounded-xl px-3 py-2 text-xs" /></div>
           ) : (
             <div className="grid grid-cols-2 gap-3">
-              <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Location</label>
+              <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Location</label>
                 <TeklySelect value={fromLoc} onChange={(e) => setFromLoc(e.target.value)} className="w-full glass-input rounded-xl px-3 py-2 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
-              <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Reason</label>
+              <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Reason</label>
                 <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Damaged / lost / expired" className="w-full glass-input rounded-xl px-3 py-2 text-xs" /></div>
             </div>
           )}
           <div>
-            <div className="flex items-center justify-between mb-1"><label className="text-[11px] font-semibold text-ink-tertiary ">Lines</label>
+            <div className="flex items-center justify-between mb-1"><label className="text-xs font-semibold text-ink-tertiary ">Lines</label>
               <button onClick={addLine} className="text-primary text-xs font-semibold flex items-center gap-1"><M n="add" c="text-sm" />Add line</button></div>
             <div className="space-y-2">
               {lines.map((l, i) => (
@@ -978,7 +993,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
                 </div>
                 {l.part_id && isSerialized(l.part_id) && (
                   <UnitSerials partId={l.part_id} need={Math.max(0, Math.floor(l.qty))} value={l.serials || []}
-                    status={kind === "return" ? "sold" : "in_stock"}
+                    status="in_stock"
                     label={products.find((p) => p.id === l.part_id)?.name || "this product"}
                     onChange={(v) => setLine(i, "serials", v)} />
                 )}
@@ -986,15 +1001,9 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
               ))}
             </div>
           </div>
-          <div><label className="block text-[11px] font-semibold text-ink-tertiary mb-1">Note</label>
+          <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Note</label>
             <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="w-full glass-input rounded-xl px-3 py-2 text-xs" /></div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
-          <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : title.replace("New ", "Create ")}</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1030,13 +1039,12 @@ function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () 
     } catch (e: any) { setErr(e.message || "Could not convert"); setBusy(false); }
   }
   const fld = "w-full glass-input rounded-xl px-3 py-2 text-xs";
-  const lbl = "block text-[11px] font-semibold text-ink-tertiary mb-1";
+  const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[520px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200"><h2 className="text-base font-semibold text-ink-primary">Convert asset → product</h2><button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer title="Convert asset → product" label="Convert asset → product" onClose={onClose}
+      footer={<>
+        <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Converting…" : "Convert"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           <div><label className={lbl}>Asset to convert</label>
             <TeklySelect value={deviceId} onChange={(e) => setDeviceId(e.target.value)} className={fld}><option value="">Select {term.asset.toLowerCase()}…</option>{assets.map((a) => <option key={a.id} value={a.id}>{[a.brand, a.model].filter(Boolean).join(" ") || term.asset}{a.serial ? ` · ${a.serial}` : ""}</option>)}</TeklySelect></div>
@@ -1052,26 +1060,62 @@ function ConversionModal({ onClose, onDone }: { onClose: () => void; onDone: () 
           <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={stockUnit} onChange={(e) => setStockUnit(e.target.checked)} className="accent-primary" />Also create a stock unit at a location</label>
           {stockUnit && <div><label className={lbl}>Location</label><TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={fld}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>}
           <div><label className={lbl}>Note</label><textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={fld} /></div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2"><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Converting…" : "Convert"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
 /* ── Reorder suggestions — min-stock list + velocity forecast → one-click draft POs ── */
 export const NO_SUPPLIER_REASON = "No default supplier. Set one on the product to reorder it here.";
-// F19: both lists need "Manage inventory". Without it the panel stays, and its table says why.
+// F19: both lists need "Manage inventory", so the hub only offers this panel to roles that have it.
+// If the server still refuses (403), the table says there's nothing to show and no button is offered.
 export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCreated?: () => void }) {
+  const { me, can } = useMe();
   const [mode, setMode] = useState<"forecast" | "min">("forecast");
-  const [items, setItems] = useState<any[] | null>(null);       // min-stock list
+  const [items, setItems] = useState<ReorderRow[] | null>(null);   // the reorder list, for one branch (P3-10)
+  const [locs, setLocs] = useState<{ id: string; name: string }[] | null>(null);
+  const [loc, setLoc] = useState("");
+  const [lsel, setLsel] = useState<Record<string, boolean>>({});
+  const [picked, setPicked] = useState<Record<string, string>>({});   // supplier picked for a row with none
+  const [suppliers, setSuppliers] = useState<{ id: string; name: string }[]>([]);
+  const [listErr, setListErr] = useState("");
+  const [listMsg, setListMsg] = useState("");
+  const canPO = can("can_create_purchase_orders");
+  const listReq = useRef(0);                     // only the latest branch's answer is shown
+  const draftKey = useRef(idempotencyKey());     // one key per "Make draft" until it goes through
   const [fc, setFc] = useState<any[] | null>(null);              // velocity forecast
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [denied, setDenied] = useState(false);
   const onErr = (set: (v: any[]) => void) => (e: any) => { if (e?.status === 403) setDenied(true); set([]); };
-  useEffect(() => { api.get<any>("/inventory/reorder-list").then((r) => setItems(r.items || [])).catch(onErr(setItems)); }, []);
+  useEffect(() => {
+    api.get<any>("/staff/locations").then((r) => {
+      const its = r.items || r || []; setLocs(its);
+      // the branch picked in the header, else this person's own branch, else the first
+      const want = [getLocationScope(), me?.location_id].find((id) => id && its.some((l: any) => l.id === id));
+      setLoc(want || its[0]?.id || "");
+    }).catch(() => setLocs([]));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  function loadList() {
+    if (locs == null) return;
+    const req = ++listReq.current;
+    setItems(null); setLsel({}); setListErr("");
+    api.get<any>(`/inventory/reorder-list${loc ? `?location_id=${encodeURIComponent(loc)}` : ""}`).then((r) => {
+      if (req !== listReq.current) return;      // a branch switched since: drop the old answer
+      const its: ReorderRow[] = r.items || []; setItems(its);
+      setLsel(Object.fromEntries(its.map((i) => [i.id, orderable(i) && !!i.supplier_id])));
+      if (its.some((i) => !i.supplier_id) && !suppliers.length)
+        api.get<any>("/inventory/suppliers").then((s) => setSuppliers(s.items || [])).catch(loadFailed("the suppliers"));
+    }).catch((e: any) => {
+      if (req !== listReq.current) return;
+      // the right is missing: the table says so; a branch out of reach: say which (the server's words)
+      const branch = /don't have access to stock at/.test(e?.message || "");
+      if (e?.status === 403 && !branch) setDenied(true);
+      else setListErr(e?.message || "Couldn't load the reorder list. Try again.");
+      setItems([]);
+    });
+  }
+  useEffect(loadList, [locs, loc]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     api.get<any>("/inventory/reorder-forecast").then((r) => {
       const its = r.items || []; setFc(its);
@@ -1082,6 +1126,26 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
   const chosen = (fc || []).filter((i) => sel[i.part_id] && i.supplier_id);
   const noSupplier = (fc || []).filter((i) => !i.supplier_id).length;
   const poCount = chosen.length;   // every chosen row has a supplier (P2-06)
+  const listRows = items || [];
+  const drafts = draftCount(listRows, lsel, picked);
+  const chosenLines = listRows.filter((r) => lsel[r.id] && orderable(r) && rowSupplier(r, picked));
+  async function makeDrafts() {
+    setBusy(true); setListMsg("");
+    try {
+      const r = await api.postOnce<any>("/inventory/reorder-list/draft-pos", {
+        location_id: loc,
+        items: chosenLines.map((i) => ({ part_id: i.id, qty: i.suggested_qty, ...(i.supplier_id ? {} : { supplier_id: picked[i.id] }) })),
+      }, draftKey.current);
+      draftKey.current = idempotencyKey();
+      const made = (r.created || []).map((c: any) => c.po_number);
+      const parts = [made.length ? `Made ${made.join(", ")} as draft${made.length === 1 ? "" : "s"}. Nothing was sent.` : "No new drafts."];
+      if ((r.already_on_draft || []).length) parts.push(`${r.already_on_draft.length} already on a draft.`);
+      if ((r.needs_supplier || []).length) parts.push(`${r.needs_supplier.length} need a supplier.`);
+      setListMsg(parts.join(" "));
+      setPicked({});
+      loadList();
+    } catch (e: any) { setListMsg(e.message || "Could not make the draft."); } finally { setBusy(false); }
+  }
   async function createPOs() {
     setBusy(true); setMsg("");
     try {
@@ -1094,28 +1158,73 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
     } catch (e: any) { setMsg(e.message || "Could not create POs"); } finally { setBusy(false); }
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[560px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200"><h2 className="text-base font-semibold text-ink-primary">Reorder</h2><button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-        <div className="px-5 pt-3 flex gap-1.5">
+    <Drawer title="Reorder" label="Reorder" onClose={onClose} flush
+      tabs={<div className="pt-3 flex gap-1.5">
           {(["forecast", "min"] as const).map((m) => (
-            <button key={m} onClick={() => setMode(m)} className={`px-3 py-1 rounded-lg text-xs ${mode === m ? "bg-blue-50 text-primary font-semibold" : "text-ink-secondary hover:text-ink-primary font-semibold"}`}>{m === "forecast" ? "Velocity forecast" : "Min-stock list"}</button>
+            <button key={m} onClick={() => setMode(m)} className={`px-3 py-1 rounded-lg text-xs ${mode === m ? "bg-blue-50 text-primary font-semibold" : "text-ink-secondary hover:text-ink-primary font-semibold"}`}>{m === "forecast" ? "Velocity forecast" : "Reorder list"}</button>
           ))}
-        </div>
-        <div data-testid="reorder-body" className="flex-1 overflow-y-auto p-5">
+      </div>}
+      footer={<>
+          <div className="flex gap-2">
+            {mode === "min" && canPO && !denied && <button onClick={makeDrafts} disabled={busy || !loc || drafts === 0} className={buttonClass("primary", "md")}>{busy ? "Making…" : makeDraftLabel(drafts)}</button>}
+            {mode === "forecast" && canPO && !denied && <button onClick={createPOs} disabled={busy || chosen.length === 0} className={buttonClass("primary", "md")}>{busy ? "Creating…" : poCount ? `Create draft POs (${poCount})` : "Create draft POs"}</button>}
+            <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button>
+          </div>
+          <span data-testid="reorder-msg" className="ml-auto text-xs text-ink-tertiary text-right">{mode === "min" ? (listMsg || (canPO && !denied ? "Drafts are never sent. You send them from the purchase order." : "")) : msg || (mode === "forecast" && noSupplier ? `${noSupplier} greyed out: no default supplier yet.` : "")}</span>
+      </>}>
+        <div data-testid="reorder-body" className="p-5">
           {mode === "min" ? (
             <>
-              <p className="text-xs text-ink-tertiary mb-3">Products at or below their minimum stock. Suggested qty brings each back to 2× min.</p>
+              {locs && locs.length > 1 && (
+                <div className="flex items-center gap-2 mb-3">
+                  <label htmlFor="reorder-branch" className="text-xs text-ink-secondary">Branch</label>
+                  <TeklySelect id="reorder-branch" aria-label="Branch" value={loc} onChange={(e) => { setLoc(e.target.value); setListMsg(""); setPicked({}); }} className={filterSel(false)}>
+                    {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                  </TeklySelect>
+                </div>
+              )}
+              <p className="text-xs text-ink-tertiary mb-3">Parts that jobs are waiting for, and products at or below their minimum stock. What's already on order is taken off.</p>
+              {listErr && <LockNote className="mb-3" testId="reorder-branch-denied">{listErr}</LockNote>}
               <table className="w-full text-xs">
-                <thead><tr className={theadRowClass}><th className="text-left py-2">Product</th><th className="text-right py-2">Available</th><th className="text-right py-2">Min</th><th className="text-right py-2">Suggested</th></tr></thead>
+                <thead><tr className={theadRowClass}>{canPO && <th className="py-2 w-6"></th>}<th className="text-left py-2">Product</th><th className="text-right py-2 pl-3">Available</th><th className="text-right py-2 pl-4">Buy</th><th className="text-left py-2 pl-4">Supplier</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
-                  {denied && <tr data-testid="reorder-denied"><td colSpan={4} className="py-6 text-center text-ink-secondary"><span className="inline-flex items-center gap-1.5"><M n="lock" c="text-sm text-ink-tertiary" />Suggestions appear here once you have {permName(MANAGE_INVENTORY)}.</span></td></tr>}
-                  {items == null && <SkeletonRows cols={4} />}
-                  {items?.length === 0 && !denied && <tr><td colSpan={4} className="py-6 text-center text-ink-tertiary">Nothing to reorder. Everything is above its minimum.</td></tr>}
-                  {items?.map((p) => (
-                    <tr key={p.id}><td className="py-2 font-semibold text-ink-primary">{p.name}{p.sku ? ` · ${p.sku}` : ""}</td><td className="py-2 text-right">{p.available}</td><td className="py-2 text-right text-ink-tertiary">{p.min_stock}</td><td className="py-2 text-right font-semibold text-primary">{p.suggested_qty}</td></tr>
-                  ))}
+                  {denied && <tr data-testid="reorder-denied"><td colSpan={5} className="py-6 text-center text-ink-tertiary">Your role doesn't see reorder suggestions.</td></tr>}
+                  {items == null && <SkeletonRows cols={5} />}
+                  {items?.length === 0 && !denied && !listErr && <tr><td colSpan={5} className="py-6 text-center text-ink-tertiary">Nothing to reorder. No job is waiting for a part and everything is above its minimum.</td></tr>}
+                  {items?.map((p) => {
+                    const sup = rowSupplier(p, picked);
+                    const none = !orderable(p);
+                    const why = blockedReason(p, picked);
+                    const coming = onOrderNote(p);
+                    return (
+                      <tr key={p.id} data-testid="reorder-row" className={none ? "text-ink-tertiary" : ""}>
+                        {canPO && <td className="py-2 align-top"><input type="checkbox" aria-label={`Order ${p.name}`} checked={!!lsel[p.id] && !none && !!sup} disabled={none || !sup} title={why} onChange={(e) => setLsel((s) => ({ ...s, [p.id]: e.target.checked }))} className="w-4 h-4 rounded border-slate-300 text-primary disabled:opacity-40 disabled:cursor-not-allowed" /></td>}
+                        <td className="py-2 align-top">
+                          <span className={`font-semibold ${none ? "text-ink-tertiary" : "text-ink-primary"}`}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</span>
+                          {p.waiting_jobs.length > 0 && (
+                            <span data-testid="reorder-jobs" className="block text-xs leading-snug text-ink-secondary">
+                              {jobsReason(p)}:{" "}
+                              {p.waiting_jobs.map((j, k) => <span key={j.id}>{k > 0 && ", "}<a href={`/orders?open=${j.id}`} className="text-primary hover:underline whitespace-nowrap">{j.order_number}</a></span>)}
+                            </span>
+                          )}
+                          {p.reasons.includes("low") && <span className="block text-xs leading-snug text-ink-secondary">{lowReason(p)}</span>}
+                          {coming && <span className="block text-xs leading-snug text-ink-tertiary">{coming}</span>}
+                        </td>
+                        <td className="py-2 pl-3 text-right align-top">{p.available}</td>
+                        <td className={`py-2 pl-4 text-right align-top font-semibold ${none ? "text-ink-tertiary" : "text-primary"}`}>{p.suggested_qty}</td>
+                        <td className="py-2 pl-4 align-top text-ink-secondary">
+                          {p.supplier_id ? p.supplier_name : !canPO ? "No supplier" : (
+                            <TeklySelect aria-label={`Supplier for ${p.name}`} value={picked[p.id] || ""} disabled={none}
+                              onChange={(e) => { const v = e.target.value; setPicked((s) => ({ ...s, [p.id]: v })); setLsel((s) => ({ ...s, [p.id]: !!v })); }}
+                              className={filterSel(false)}>
+                              <option value="">Pick a supplier</option>
+                              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                            </TeklySelect>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </>
@@ -1123,15 +1232,15 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
             <>
               <p className="text-xs text-ink-tertiary mb-3">Based on 28-day sales velocity. Suggested qty covers each supplier's lead time plus a 14-day buffer, netting off what's already on order. Check the ones to buy, then create draft POs grouped by supplier.</p>
               <table className="w-full text-xs">
-                <thead><tr className={theadRowClass}><th className="py-2 w-6"></th><th className="text-left py-2">Product</th><th className="text-right py-2">Free</th><th className="text-right py-2">Days left</th><th className="text-right py-2">Order</th><th className="text-left py-2 pl-2">Supplier</th></tr></thead>
+                <thead><tr className={theadRowClass}>{canPO && <th className="py-2 w-6"></th>}<th className="text-left py-2">Product</th><th className="text-right py-2">Free</th><th className="text-right py-2">Days left</th><th className="text-right py-2">Order</th><th className="text-left py-2 pl-2">Supplier</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
-                  {denied && <tr data-testid="reorder-denied"><td colSpan={6} className="py-6 text-center text-ink-secondary"><span className="inline-flex items-center gap-1.5"><M n="lock" c="text-sm text-ink-tertiary" />Suggestions appear here once you have {permName(MANAGE_INVENTORY)}.</span></td></tr>}
+                  {denied && <tr data-testid="reorder-denied"><td colSpan={6} className="py-6 text-center text-ink-tertiary">Your role doesn't see reorder suggestions.</td></tr>}
                   {fc == null && <SkeletonRows cols={6} />}
                   {fc?.length === 0 && !denied && <tr><td colSpan={6} className="py-6 text-center text-ink-tertiary">Nothing is forecast to run out.</td></tr>}
                   {fc?.map((p) => (
                     <tr key={p.part_id} className={p.supplier_id ? "" : "text-ink-tertiary"} data-testid={p.supplier_id ? undefined : "reorder-no-supplier"}>
-                      <td className="py-2"><input type="checkbox" aria-label="Select row" checked={!!sel[p.part_id] && !!p.supplier_id} disabled={!p.supplier_id} title={p.supplier_id ? undefined : NO_SUPPLIER_REASON} onChange={(e) => setSel((s) => ({ ...s, [p.part_id]: e.target.checked }))} className="w-4 h-4 rounded border-slate-300 text-primary disabled:opacity-40 disabled:cursor-not-allowed" /></td>
-                      <td className={`py-2 font-semibold ${p.supplier_id ? "text-ink-primary" : "text-ink-tertiary"}`}>{p.name}{p.sku ? ` · ${p.sku}` : ""}{!p.supplier_id && <span className="block font-normal text-2xs leading-snug">{NO_SUPPLIER_REASON}</span>}</td>
+                      {canPO && <td className="py-2"><input type="checkbox" aria-label="Select row" checked={!!sel[p.part_id] && !!p.supplier_id} disabled={!p.supplier_id} title={p.supplier_id ? undefined : NO_SUPPLIER_REASON} onChange={(e) => setSel((s) => ({ ...s, [p.part_id]: e.target.checked }))} className="w-4 h-4 rounded border-slate-300 text-primary disabled:opacity-40 disabled:cursor-not-allowed" /></td>}
+                      <td className={`py-2 font-semibold ${p.supplier_id ? "text-ink-primary" : "text-ink-tertiary"}`}>{p.name}{p.sku ? ` · ${p.sku}` : ""}{!p.supplier_id && <span className="block font-normal text-xs leading-snug">{NO_SUPPLIER_REASON}</span>}</td>
                       <td className="py-2 text-right">{p.free}</td>
                       <td className={`py-2 text-right font-semibold ${p.days_left != null && p.days_left <= 7 ? "text-rose-600" : "text-ink-secondary"}`}>{p.days_left != null ? `${p.days_left}d` : ""}</td>
                       <td className="py-2 text-right font-semibold text-primary">{p.suggest_qty}</td>
@@ -1143,15 +1252,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
             </>
           )}
         </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-3">
-          <div className="flex gap-2">
-            {mode === "forecast" && <button onClick={createPOs} disabled={busy || denied || chosen.length === 0} title={denied ? needsPermission(MANAGE_INVENTORY) : undefined} className={buttonClass("primary", "md")}>{busy ? "Creating…" : poCount ? `Create draft POs (${poCount})` : "Create draft POs"}</button>}
-            <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button>
-          </div>
-          <span className="ml-auto text-[11px] text-ink-tertiary text-right">{msg || (mode === "forecast" && noSupplier ? `${noSupplier} greyed out: no default supplier yet.` : "")}</span>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1188,6 +1289,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
   const [mapCols, setMapCols] = useState<PasteField[] | null>(null); const [dataGrid, setDataGrid] = useState<string[][] | null>(null);
   const [fileHeaders, setFileHeaders] = useState<string[] | null>(null);   // set when rows came from an uploaded sheet
   const [genSerials, setGenSerials] = useState(false);
+  const commitKey = useRef(idempotencyKey());     // one per opened posting: a double click or retry posts once
   const fileRef = useRef<HTMLInputElement>(null);
   const sheetRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -1195,7 +1297,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
     api.get<any>("/suppliers").then((r) => setSuppliers(r.items || [])).catch(loadFailed("suppliers"));
   }, []);
   const fld = "glass-input rounded-xl px-3 py-2 text-xs";
-  const lbl2 = "block text-[11px] font-semibold text-ink-tertiary  mb-1";
+  const lbl2 = "block text-xs font-semibold text-ink-tertiary  mb-1";
   const setRow = (i: number, k: keyof PostRow, v: any) => setRows(rows.map((r, j) => j === i ? { ...r, [k]: v } : r));
 
   function applyPaste() {
@@ -1279,7 +1381,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
           ? { part_id: r.chosen, qty: Number(r.qty), purchase_price: Number(r.purchase_price) || null, markup_pct: r.markup_pct ? Number(r.markup_pct) : null, ...extras(r) }
           : { new_name: (r.name || r.code || r.mpn || "").trim(), new_sku: r.code || null, new_mpn: r.mpn || null, new_type: r.ptype, qty: Number(r.qty), purchase_price: Number(r.purchase_price) || null, markup_pct: r.markup_pct ? Number(r.markup_pct) : null, ...extras(r) }),
       };
-      await api.post("/inventory/postings/commit", body);
+      await api.postOnce("/inventory/postings/commit", body, commitKey.current);   // a retry posts the stock once
       onDone();
     } catch (e: any) { setErr(e.message || "Could not post"); setBusy(false); }
   }
@@ -1287,14 +1389,13 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
   const newCount = review?.filter((r) => !r.chosen || r.chosen === "__new__").length || 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[680px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <h2 className="text-base font-semibold text-ink-primary">{review ? "Review stock posting" : "New stock posting"}</h2>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer title={review ? "Review stock posting" : "New stock posting"} label={review ? "Review stock posting" : "New stock posting"} onClose={onClose}
+      footer={<>
+          {!review
+            ? <button onClick={doPreview} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Matching…" : "Review and match"}</button>
+            : <button onClick={doCommit} disabled={busy || (!genSerials && needSerials.length > 0) || badSerials.length > 0} title={needSerials.length && !genSerials ? "Enter a serial for each unit first" : undefined} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Posting…" : "Post stock"}</button>}
+          <button onClick={review ? backToEdit : onClose} className={buttonClass("secondary", "md")}>{review ? "Back" : "Cancel"}</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {info && <div className="rounded-lg bg-blue-50 border border-blue-200 text-primary text-xs px-3 py-2">{info}</div>}
           <div className="grid grid-cols-2 gap-3">
@@ -1318,29 +1419,29 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
             </div>
             {pasteOpen && (
               <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
-                <p className="text-[11px] text-ink-tertiary mb-2">Paste tab- or comma-separated rows, with or without a header row. Columns are matched for you and you can fix the mapping after.</p>
+                <p className="text-xs text-ink-tertiary mb-2">Paste tab- or comma-separated rows, with or without a header row. Columns are matched for you and you can fix the mapping after.</p>
                 <textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={4} placeholder={"SCR-IP13\tiPhone 13 Screen\t10\t60\t40\nBAT-GS22\t\t5\t14\t50"} className={`${fld} w-full tabular-nums text-xs`} />
                 <div className="flex justify-end mt-2"><button onClick={applyPaste} className={buttonClass("primary", "sm")}>Fill {pasteText.split(/\r?\n/).filter((x) => x.trim()).length || 0} rows</button></div>
               </div>
             )}
             {mapCols && dataGrid && (
               <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3">
-                <p className="text-[11px] font-semibold text-primary mb-2 flex items-center gap-1"><M n="tune" c="text-sm" />Column mapping. Fix any that are wrong.</p>
+                <p className="text-xs font-semibold text-primary mb-2 flex items-center gap-1"><M n="tune" c="text-sm" />Column mapping. Fix any that are wrong.</p>
                 <div className="flex gap-2 overflow-x-auto pb-1">
                   {mapCols.map((f, c) => (
                     <div key={c} className="shrink-0">
                       <TeklySelect value={f} onChange={(e) => remap(c, e.target.value as PasteField)} className={`${fld} w-32`}>
                         {FIELD_ORDER.map((opt) => <option key={opt} value={opt}>{FIELD_LABELS[opt]}</option>)}
                       </TeklySelect>
-                      <div className="text-[11px] text-ink-tertiary mt-1 px-1 truncate w-32" title={dataGrid[0]?.[c] || ""}>{dataGrid[0]?.[c] || ""}</div>
+                      <div className="text-xs text-ink-tertiary mt-1 px-1 truncate w-32" title={dataGrid[0]?.[c] || ""}>{dataGrid[0]?.[c] || ""}</div>
                     </div>
                   ))}
                 </div>
-                <p className="text-[11px] text-ink-tertiary mt-1.5">{fileHeaders && supplierId ? "Remembered for this supplier." : "Remembered for next time."}</p>
+                <p className="text-xs text-ink-tertiary mt-1.5">{fileHeaders && supplierId ? "Remembered for this supplier." : "Remembered for next time."}</p>
               </div>
             )}
             <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-tertiary px-1"><span className="w-24">Code/SKU</span><span className="w-24">MPN</span><span className="flex-1">Name</span><span className="w-12 text-right">Qty</span><span className="w-16 text-right">Cost</span><span className="w-12 text-right">Mk%</span><span className="w-8" /></div>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-tertiary px-1"><span className="w-24">Code/SKU</span><span className="w-24">MPN</span><span className="flex-1">Name</span><span className="w-12 text-right">Qty</span><span className="w-16 text-right">Cost</span><span className="w-12 text-right">Mk%</span><span className="w-8" /></div>
               {rows.map((r, i) => (
                 <div key={i} className="flex items-center gap-1.5 flex-wrap">
                   <input value={r.code} onChange={(e) => setRow(i, "code", e.target.value)} placeholder="SKU" aria-label="Code or SKU" className={`${fld} w-24 min-w-0`} />
@@ -1370,29 +1471,29 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                 return (
                 <div key={i} className="border border-slate-100 rounded-lg px-2.5 py-2 space-y-2">
                   <div className="flex items-center gap-2">
-                    <span className={`text-[11px] font-semibold  px-1.5 py-0.5 rounded ${stBadge(isNew ? "new" : "matched")}`}>{isNew ? "new" : "match"}</span>
+                    <span className={`text-xs font-semibold  px-1.5 py-0.5 rounded ${stBadge(isNew ? "new" : "matched")}`}>{isNew ? "new" : "match"}</span>
                     <div className="flex-1 min-w-0">
                       <div className="text-xs font-semibold text-ink-primary truncate">{r.part_name || r.name || r.code || r.mpn || ""}</div>
                       {(r.candidates && r.candidates.length > 0) ? (
-                        <TeklySelect value={r.chosen} onChange={(e) => setReviewRow(i, { chosen: e.target.value })} className="mt-1 glass-input rounded-xl text-[11px] px-2 py-1 w-full">
+                        <TeklySelect value={r.chosen} onChange={(e) => setReviewRow(i, { chosen: e.target.value })} className="mt-1 glass-input rounded-xl text-xs px-2 py-1 w-full">
                           {r.candidates.map((c) => <option key={c.id} value={c.id}>{c.name}{c.sku ? ` (${c.sku})` : ""}</option>)}
                           <option value="__new__">+ Create new: {r.name || r.code}</option>
                         </TeklySelect>
                       ) : (
-                        <div className="text-[11px] text-ink-tertiary">{r.part_id ? (r.sku ? `SKU ${r.sku}` : "") : `New product${r.code ? ` · SKU ${r.code}` : ""}${r.mpn ? ` · MPN ${r.mpn}` : ""}`}</div>
+                        <div className="text-xs text-ink-tertiary">{r.part_id ? (r.sku ? `SKU ${r.sku}` : "") : `New product${r.code ? ` · SKU ${r.code}` : ""}${r.mpn ? ` · MPN ${r.mpn}` : ""}`}</div>
                       )}
                     </div>
                     {isNew ? (
-                      <TeklySelect value={r.ptype} onChange={(e) => setReviewRow(i, { ptype: e.target.value as PType })} aria-label="Product type" className="glass-input rounded-xl text-[11px] px-2 py-1">
+                      <TeklySelect value={r.ptype} onChange={(e) => setReviewRow(i, { ptype: e.target.value as PType })} aria-label="Product type" className="glass-input rounded-xl text-xs px-2 py-1">
                         <option value="standard">Standard</option><option value="serialized">Serial-tracked</option><option value="expiry">Expiry-tracked</option>
                       </TeklySelect>
-                    ) : (ser || exp) && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-ink-secondary">{ser ? "Serial-tracked" : "Expiry-tracked"}</span>}
-                    <span className="text-[11px] text-ink-tertiary">×{r.qty}</span>
-                    <span className="text-[11px] tabular-nums text-ink-secondary w-14 text-right">{money(r.purchase_price || 0)}</span>
+                    ) : (ser || exp) && <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-ink-secondary">{ser ? "Serial-tracked" : "Expiry-tracked"}</span>}
+                    <span className="text-xs text-ink-tertiary">×{r.qty}</span>
+                    <span className="text-xs tabular-nums text-ink-secondary w-14 text-right">{money(r.purchase_price || 0)}</span>
                   </div>
                   {ser && (
                     <div className="ml-1 pl-2 border-l-2 border-primary/20 space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
+                      <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-ink-secondary">Serials / IMEIs</span>
                         {missing > 0 ? <span className="text-amber-700 font-semibold">Needs {missing} more</span>
                           : units !== Number(r.qty) ? <span className="text-rose-700 font-semibold">Quantity must be a whole number</span>
@@ -1405,7 +1506,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                     </div>
                   )}
                   {exp && (
-                    <div className="ml-1 pl-2 border-l-2 border-primary/20 flex items-center gap-2 text-[11px] text-ink-secondary">
+                    <div className="ml-1 pl-2 border-l-2 border-primary/20 flex items-center gap-2 text-xs text-ink-secondary">
                       <span className="whitespace-nowrap">Use by (optional)</span>
                       <div className="w-44"><DateField value={r.expiry_date || ""} onChange={(v) => setReviewRow(i, { expiry_date: v })} /></div>
                     </div>
@@ -1414,15 +1515,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
               ); })}
             </div>
           </>)}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2">
-          {!review
-            ? <button onClick={doPreview} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Matching…" : "Review and match"}</button>
-            : <button onClick={doCommit} disabled={busy || (!genSerials && needSerials.length > 0) || badSerials.length > 0} title={needSerials.length && !genSerials ? "Enter a serial for each unit first" : undefined} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Posting…" : "Post stock"}</button>}
-          <button onClick={review ? backToEdit : onClose} className={buttonClass("secondary", "md")}>{review ? "Back" : "Cancel"}</button>
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1436,7 +1529,7 @@ function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   useEffect(() => { api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations")); }, []);
   const fld = "glass-input rounded-xl px-3 py-2 text-xs";
-  const lbl2 = "block text-[11px] font-semibold text-ink-tertiary  mb-1";
+  const lbl2 = "block text-xs font-semibold text-ink-tertiary  mb-1";
   async function save() {
     const rows = items.map((p) => ({ part_id: p.id, ...(mode === "set" ? { set_qty: vals[p.id] ?? (p.qty_available ?? 0) } : { delta: vals[p.id] || 0 }), note: note || null }))
       .filter((r) => mode === "set" ? true : (r as any).delta !== 0);
@@ -1446,11 +1539,10 @@ function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose
     catch (e: any) { setErr(e.message || "Could not adjust"); setBusy(false); }
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[520px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200"><h2 className="text-base font-semibold text-ink-primary">Adjust quantity of {items.length} product{items.length === 1 ? "" : "s"}</h2><button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer title={<>Adjust quantity of {items.length} product{items.length === 1 ? "" : "s"}</>} label="Adjust quantity" onClose={onClose}
+      footer={<>
+        <button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Adjusting…" : "Apply adjustments"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           <div className="grid grid-cols-2 gap-3">
             <div><label className={lbl2}>Location</label><TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={`${fld} w-full`}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
@@ -1462,7 +1554,7 @@ function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose
             </div>
           </div>
           <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-[11px] font-semibold text-ink-tertiary px-1"><span className="flex-1">Product</span><span className="w-16 text-right">On hand</span><span className="w-20 text-right">{mode === "set" ? "New qty" : "± Delta"}</span></div>
+            <div className="flex items-center gap-2 text-xs font-semibold text-ink-tertiary px-1"><span className="flex-1">Product</span><span className="w-16 text-right">On hand</span><span className="w-20 text-right">{mode === "set" ? "New qty" : "± Delta"}</span></div>
             {items.map((p) => (
               <div key={p.id} className="flex items-center gap-2">
                 <span className="flex-1 text-xs font-semibold text-ink-primary truncate">{p.name}{p.sku ? <span className="text-ink-tertiary font-normal"> · {p.sku}</span> : null}</span>
@@ -1472,10 +1564,7 @@ function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose
             ))}
           </div>
           <div><label className={lbl2}>Reason / note</label><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Recount, correction…" className={`${fld} w-full`} /></div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center gap-2"><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Adjusting…" : "Apply adjustments"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 
@@ -1504,20 +1593,16 @@ function PartsToOrderModal({ onClose, onCreated }: { onClose: () => void; onCrea
     } catch (e: any) { setErr(e.message || "Could not create PO"); setBusy(""); }
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[620px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <div><h2 className="text-base font-semibold text-ink-primary">Products to order</h2><p className="text-[11px] text-ink-tertiary">What open jobs need, minus stock on hand and already on order.</p></div>
-          <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer title="Products to order" sub="What open jobs need, minus stock on hand and already on order." label="Products to order" onClose={onClose}
+      footer={<>
+        <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button>
+      </>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           {summary && (rows?.length ?? 0) > 0 && (
             <div className="flex items-center gap-4 text-xs">
               <span className="font-semibold text-ink-primary">{summary.parts} product{summary.parts === 1 ? "" : "s"} short</span>
               <span className="text-ink-tertiary">{summary.jobs_waiting} job{summary.jobs_waiting === 1 ? "" : "s"} waiting</span>
-              <div className="ml-auto flex items-center gap-2"><span className="text-[11px] text-ink-tertiary">Order into</span>
+              <div className="ml-auto flex items-center gap-2"><span className="text-xs text-ink-tertiary">Order into</span>
                 <TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input rounded-xl px-3 py-2 text-xs">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
             </div>
           )}
@@ -1527,29 +1612,26 @@ function PartsToOrderModal({ onClose, onCreated }: { onClose: () => void; onCrea
             <div key={k} className="rounded-xl border border-slate-200 overflow-hidden">
               <div className="flex items-center justify-between px-3 py-2 bg-slate-50/70 border-b border-slate-100">
                 <div className="text-xs font-semibold text-ink-primary flex items-center gap-1.5"><M n="local_shipping" c="text-sm text-ink-tertiary" />{g.name}<span className="text-ink-tertiary font-normal">· {g.rows.length} line{g.rows.length === 1 ? "" : "s"}</span></div>
-                <button onClick={() => createPO(g)} disabled={!!busy} className="h-[28px] px-3 rounded-lg bg-primary text-white text-[11px] font-semibold hover:bg-primary-container disabled:opacity-60 flex items-center gap-1"><M n="receipt_long" c="text-[13px]" />{busy === g.sid ? "Creating…" : "Create PO"}</button>
+                <button onClick={() => createPO(g)} disabled={!!busy} className="h-[28px] px-3 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-60 flex items-center gap-1"><M n="receipt_long" c="text-sm" />{busy === g.sid ? "Creating…" : "Create PO"}</button>
               </div>
               <table className="w-full text-left text-xs">
                 <thead><tr className={theadRowClass}><th className="py-1.5 px-3">Product</th><th className="py-1.5 px-2 text-right">Need</th><th className="py-1.5 px-2 text-right">Have</th><th className="py-1.5 px-2 text-right">On order</th><th className="py-1.5 px-2 text-right">Order</th><th className="py-1.5 px-3">Jobs</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {g.rows.map((r) => (
                     <tr key={r.part_id}>
-                      <td className="py-2 px-3"><div className="font-semibold text-ink-primary">{r.name}</div><div className="text-[11px] text-ink-tertiary">{r.sku || ""}{r.stalled_days > 0 ? <span className="text-amber-600 font-semibold"> · stalled {r.stalled_days}d</span> : null}</div></td>
+                      <td className="py-2 px-3"><div className="font-semibold text-ink-primary">{r.name}</div><div className="text-xs text-ink-tertiary">{r.sku || ""}{r.stalled_days > 0 ? <span className="text-amber-600 font-semibold"> · stalled {r.stalled_days}d</span> : null}</div></td>
                       <td className="py-2 px-2 text-right tabular-nums">{r.needed}</td>
                       <td className="py-2 px-2 text-right tabular-nums text-ink-tertiary">{r.on_hand}</td>
                       <td className="py-2 px-2 text-right tabular-nums text-ink-tertiary">{r.on_order || ""}</td>
                       <td className="py-2 px-2 text-right tabular-nums font-semibold text-primary">{Math.ceil(r.shortfall)}</td>
-                      <td className="py-2 px-3 text-[11px] text-ink-tertiary">{r.jobs.slice(0, 3).join(", ")}{r.jobs.length > 3 ? ` +${r.jobs.length - 3}` : ""}</td>
+                      <td className="py-2 px-3 text-xs text-ink-tertiary">{r.jobs.slice(0, 3).join(", ")}{r.jobs.length > 3 ? ` +${r.jobs.length - 3}` : ""}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           ))}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center"><button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button></div>
-      </div>
-    </div>
+    </Drawer>
   );
 }
 

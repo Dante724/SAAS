@@ -16,8 +16,10 @@ import type { FieldDisplay } from "./fieldValues";
 import type { PageBox } from "./types";
 import "./templateEditor.css";
 
-const td = (s: string) => `<td style="border:1px solid #ddd;padding:6px">${s}</td>`;
-const th = (s: string) => `<th style="border:1px solid #ddd;padding:6px;text-align:left;background:#f5f5f5">${s}</th>`;
+// Figures (Qty, Price, Amount) on the right so they line up and never wrap; "#" as narrow as its numbers.
+const align = (i: number) => (i === 0 ? "width:1%;white-space:nowrap;" : i >= 2 ? "text-align:right;white-space:nowrap;" : "text-align:left;");
+const td = (s: string, i: number) => `<td style="border:1px solid #ddd;padding:6px;${align(i)}vertical-align:top">${s}</td>`;
+const th = (s: string, i: number) => `<th style="border:1px solid #ddd;padding:6px;${align(i)}background:#f5f5f5">${s}</th>`;
 const chip = (t: string) => designChip(t);
 
 type Def = { id: string; label: string; icon: ReactNode; content: BlockProperties["content"]; activate?: boolean };
@@ -28,7 +30,7 @@ const LAYOUT: Def[] = [
   { id: "logo", label: "Shop logo", icon: <Store size={18} />, content: designChip("{Company Logo}", true) },
   { id: "divider", label: "Divider", icon: <Minus size={18} />, content: '<hr style="border:0;border-top:1px solid #ddd;margin:12px 0">' },
   { id: "columns", label: "Two columns", icon: <Columns2 size={18} />, content: '<div style="display:flex;gap:16px"><div style="flex:1"><p>Left column</p></div><div style="flex:1"><p>Right column</p></div></div>' },
-  { id: "items", label: "Items table", icon: <Table2 size={18} />, content: `<table style="width:100%;border-collapse:collapse;margin:8px 0"><thead><tr>${["#", "Item", "Qty", "Price", "Amount"].map(th).join("")}</tr></thead><tbody><tr>${["{Row Number}", "{Product Name}", "{Product Qty}", "{Product Price}", "{Product Amount}"].map((t) => td(chip(t))).join("")}</tr></tbody></table>` },
+  { id: "items", label: "Items table", icon: <Table2 size={18} />, content: `<table style="width:100%;border-collapse:collapse;margin:8px 0"><thead><tr>${["#", "Item", "Qty", "Price", "Amount"].map(th).join("")}</tr></thead><tbody><tr>${["{Row Number}", "{Product Name}", "{Product Qty}", "{Product Price}", "{Product Amount}"].map((t, i) => td(chip(t), i)).join("")}</tr></tbody></table>` },
   { id: "totals", label: "Totals", icon: <Sigma size={18} />, content: `<p style="text-align:right">Subtotal ${chip("{Subtotal}")}<br>Tax ${chip("{Tax Value}")}<br><strong>Total ${chip("{Order Total}")}</strong><br>Balance due ${chip("{Order Balance Due}")}</p>` },
   { id: "signature", label: "Signature line", icon: <Signature size={18} />, content: '<div style="margin-top:24px"><div style="border-bottom:1px solid #333;width:260px;height:28px"></div><div style="font-size:11px;color:#555;margin-top:3px">Signature / Date</div></div>' },
 ];
@@ -44,7 +46,7 @@ const SECTORS = [
 
 function frameCss(page: PageBox, templateCss: string) {
   return `*{box-sizing:border-box}html,body{background:#fff}body{margin:0;padding:${page.pad}px;min-height:${page.minH}px;font-family:${page.font},Arial,sans-serif;color:#111;font-size:13px;line-height:1.5}
-table{border-collapse:collapse}img{max-width:100%}
+table{border-collapse:collapse}img,svg{max-width:100%}svg{height:auto}
 .tok-pill{display:inline-block;background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;border-radius:6px;padding:0 6px;margin:0 1px;font-size:.85em;font-weight:600;line-height:1.5;white-space:nowrap;font-family:system-ui,sans-serif}
 .tok-pill.tok-logic{background:#fff7ed;color:#9a3412;border-color:#fed7aa}
 div.tok-pill{display:block;width:max-content;margin:2px 0}
@@ -171,7 +173,7 @@ export default function DesignMode({ html, onChange, groups, page, display, bind
     <div className="tk-design flex-1 min-h-0 flex">
       <aside className="w-64 shrink-0 bg-white border-r border-slate-200 overflow-y-auto" aria-label="Blocks and fields">
         <section className="p-2.5 border-b border-slate-200" aria-label="Blocks">
-          <button type="button" aria-expanded={layoutOpen} onClick={() => setLayoutOpen((o) => !o)} className="w-full flex items-center gap-1.5 text-2xs font-semibold text-ink-secondary mb-1.5">
+          <button type="button" aria-expanded={layoutOpen} onClick={() => setLayoutOpen((o) => !o)} className="w-full flex items-center gap-1.5 text-xs font-semibold text-ink-secondary mb-1.5">
             {layoutOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}<LayoutTemplate size={13} /> Blocks
           </button>
           {layoutOpen && (
@@ -180,7 +182,7 @@ export default function DesignMode({ html, onChange, groups, page, display, bind
                 <button key={d.id} type="button" draggable onDragStart={(e) => dragStart(`tk-${d.id}`, d.content, d.label, e.nativeEvent, d.activate)} onDragEnd={dragEnd}
                   onClick={() => addBlock(d.content, d.activate)} title="Drag onto the page, or click to add"
                   className="flex flex-col items-center justify-center gap-1 h-16 rounded-xl border border-slate-200 bg-white text-ink-secondary hover:border-primary hover:text-primary cursor-grab active:cursor-grabbing">
-                  {d.icon}<span className="text-2xs font-semibold text-center leading-tight px-1">{d.label}</span>
+                  {d.icon}<span className="text-xs font-semibold text-center leading-tight px-1">{d.label}</span>
                 </button>
               ))}
             </div>
@@ -201,7 +203,7 @@ export default function DesignMode({ html, onChange, groups, page, display, bind
             setOutlines(!outlines);
           }}><SquareDashedBottom size={15} /></TextBtn>
           <TextBtn label="Delete" disabled={!sel} onClick={() => { const s = edRef.current?.getSelected(); if (s) s.remove(); }}><Trash2 size={15} /></TextBtn>
-          <span className="ml-2 text-2xs text-ink-tertiary truncate">{sel ? `Selected: ${sel.name}` : "Click an element to select it. Double-click text to type."}</span>
+          <span className="ml-2 text-xs text-ink-tertiary truncate">{sel ? `Selected: ${sel.name}` : "Click an element to select it. Double-click text to type."}</span>
         </div>
         <div className="relative flex-1 min-h-0 bg-slate-100">
           {!ready && <div className="absolute inset-0 grid place-items-center text-xs text-ink-tertiary">Opening the designer…</div>}
@@ -211,7 +213,7 @@ export default function DesignMode({ html, onChange, groups, page, display, bind
 
       <aside className="w-72 shrink-0 bg-white border-l border-slate-200 flex flex-col overflow-y-auto" aria-label="Style">
         <div className="px-3 py-2.5 border-b border-slate-200 text-xs font-semibold text-ink-primary">{sel ? `Style: ${sel.name}` : "Style"}</div>
-        {!sel && <p className="px-3 py-3 text-2xs text-ink-tertiary">Select something on the page to change its font, size, colour, alignment and spacing.</p>}
+        {!sel && <p className="px-3 py-3 text-xs text-ink-tertiary">Select something on the page to change its font, size, colour, alignment and spacing.</p>}
         {sel && simple && (
           <div className="p-3 space-y-3.5" data-testid="simple-style">
             <Row label="Font">
@@ -270,7 +272,7 @@ function bindInsertCall(ed: { current: Editor | null }, tok: string) {
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
-  return <div><div className="text-2xs font-semibold text-ink-tertiary mb-1">{label}</div>{children}</div>;
+  return <div><div className="text-xs font-semibold text-ink-tertiary mb-1">{label}</div>{children}</div>;
 }
 function Seg({ value, onPick, options }: { value: string | null; onPick: (v: string | null) => void; options: [string, ReactNode][] }) {
   return (

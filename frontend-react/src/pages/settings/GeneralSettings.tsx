@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import TeklySelect from "../../components/TeklySelect";
-import HexTile from "../../components/HexTile";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
 import CurrencyManager from "../../components/CurrencyManager";
@@ -10,13 +9,15 @@ import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { SenseSettingsSection } from "../../components/sense/Sense";
 import { laborText } from "../../lib/labor";
-import SaveFooter from "../../components/SaveFooter";
+import { money } from "../orders/types";
+import Button from "../../components/Button";
 import { MEDIA_MAX_BYTES, TOO_LARGE_MESSAGE } from "../../lib/media";
 import { alertDialog } from "../../lib/dialog";
 
-/* Settings › General — the shop's profile. Edits land in local state and save together from a
-   bar that only appears when something changed; a live preview shows how customers see the
-   shop on paperwork and in texts. Same /staff/company payload as before (the hub saves it). */
+/* Settings › General — the shop's profile, one page in sections. Each section ends in its own Save
+   (on only while that section has unsaved changes) and sends only its own fields to /staff/company
+   (the hub does the call). Leaving with anything unsaved asks first. A live preview shows how
+   customers see the shop on paperwork and in texts. */
 
 type Opts = {
   countries: [string, string, string, string, string][];   // iso, name, timezone, currency code, symbol
@@ -26,29 +27,50 @@ type Opts = {
   industries: [string, string][];
 };
 
-const SAVED_KEYS = ["name", "company_email", "company_phone", "company_address", "company_details", "company_note", "logo_data",
-  "website", "country", "timezone", "currency", "currency_code", "document_language", "industry_template",
-  "prohibit_dup_phone", "prohibit_dup_email", "require_mfa", "clock_wo_enabled", "clock_attendance_enabled",
-  "clock_labour_billing", "rounding_enabled", "default_comment_visibility", "default_file_visibility"];
-const snap = (co: any) => JSON.stringify(SAVED_KEYS.map((k) => co?.[k] ?? null));
+// The fields each section saves. A Save sends only its own section's fields.
+const SECTIONS = {
+  details: ["name", "company_phone", "company_email", "website", "company_address", "logo_data"],
+  region: ["country", "timezone", "currency_code", "currency", "document_language"],
+  paperwork: ["company_details", "company_note"],
+  industry: ["industry_template"],
+  time: ["clock_wo_enabled", "clock_attendance_enabled", "clock_labour_billing"],
+  rules: ["prohibit_dup_phone", "prohibit_dup_email", "rounding_enabled", "require_mfa"],
+  parts: ["part_arrived_alerts"],
+  visibility: ["default_comment_visibility", "default_file_visibility"],
+} as const;
+type SecKey = keyof typeof SECTIONS;
+const snap = (co: any, keys: readonly string[]) => JSON.stringify(keys.map((k) => co?.[k] ?? null));
+const pick = (co: any, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, co?.[k]]));
+const VIS_KEYS: readonly string[] = SECTIONS.visibility;
+const patchOf = (co: any, keys: readonly string[]) =>
+  Object.fromEntries(keys.map((k) => [k, VIS_KEYS.includes(k) ? (co?.[k] || "private") : co?.[k]]));
 
-const INDUSTRY_ICON: Record<string, string> = {
-  general: "inventory_2", auto: "directions_car", powersports: "bolt", marine: "sailing", mobile_phone: "smartphone",
-  computer: "laptop", small_engine: "settings_suggest", tools: "hammer", bike: "pedal_bike", fleet_truck: "local_shipping",
-};
 const LEGACY: Record<string, string> = { generic: "general", device_repair: "mobile_phone", auto_repair: "auto", tool_repair: "tools", appliance_repair: "general" };
 
-function Section({ icon, title, hint, children }: { icon: string; title: string; hint?: string; children: ReactNode }) {
+/** One section's Save: main button on the left, on only while the section has unsaved changes.
+ *  "Saving…" while it goes, a brief "Saved" after; a refusal shows the server's own sentence. */
+type SaveState = { dirty: boolean; state?: "saving" | "saved"; error?: string | null; onSave: () => void };
+function SectionSave({ dirty, state, error, onSave }: SaveState) {
+  const label = state === "saving" ? "Saving…" : state === "saved" && !dirty ? "Saved" : "Save";
   return (
-    <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card">
-      <div className="flex items-start gap-3 px-5 pt-4 pb-3">
-        <span className="w-9 h-9 grid place-items-center flex-shrink-0"><HexTile icon={icon} /></span>
+    <div className="flex flex-wrap items-center gap-3 mt-4 pt-4 border-t border-slate-100">
+      <Button variant="primary" onClick={onSave} disabled={!dirty || state === "saving"}>{label}</Button>
+      {error && <span role="status" className="text-xs text-rose-600">{error}</span>}
+    </div>
+  );
+}
+
+function Section({ title, hint, save, children }: { title: string; hint?: string; save?: SaveState; children: ReactNode }) {
+  const hid = useId();
+  return (
+    <section aria-labelledby={hid} className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card">
+      <div className="px-5 pt-4 pb-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-ink-primary">{title}</h3>
+          <h3 id={hid} className="text-sm font-semibold text-ink-primary">{title}</h3>
           {hint && <p className="text-xs text-ink-tertiary">{hint}</p>}
         </div>
       </div>
-      <div className="px-5 pb-5">{children}</div>
+      <div className="px-5 pb-5">{children}{save && <SectionSave {...save} />}</div>
     </section>
   );
 }
@@ -63,12 +85,12 @@ function AccountId({ value }: { value: string }) {
   return (
     <div className="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-3">
       <div className="min-w-0">
-        <div className="text-[11px] font-semibold text-ink-tertiary">Tekly account ID</div>
+        <div className="text-xs font-semibold text-ink-tertiary">Tekly account ID</div>
         <div className="font-mono text-sm text-ink-primary select-all">{value}</div>
       </div>
       <button type="button" onClick={copy} className={buttonClass("secondary", "sm", "ml-auto")}>
         <M n={copied ? "check" : "content_copy"} c="text-sm" />{copied ? "Copied" : "Copy"}</button>
-      <div className="w-full text-[11px] text-ink-tertiary">Give this to Tekly support so they can find your shop.</div>
+      <div className="w-full text-xs text-ink-tertiary">Tekly support asks for it.</div>
     </div>
   );
 }
@@ -84,12 +106,11 @@ function Field({ label, hint, children, wide }: { label: string; hint?: string; 
 }
 
 export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, onRebuild, opts }: {
-  co: any; setCo: (fn: (s: any) => any) => void; saved: { current: any }; onSave: () => Promise<unknown>; rebuilding: boolean; onRebuild: () => void; opts: Opts;
+  co: any; setCo: (fn: (s: any) => any) => void; saved: { current: any }; onSave: (patch: Record<string, unknown>) => Promise<unknown>; rebuilding: boolean; onRebuild: () => void; opts: Opts;
 }) {
   // `saved` lives in the hub so leaving the section and coming back still shows unsaved edits.
   if (saved.current == null) saved.current = co;
   const { me } = useMe();
-  const [saving, setSaving] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   // The industry list comes from the server (same registry Industry & assets uses); the static
@@ -100,13 +121,8 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
     ? tpls.map((t) => ({ key: t.key, name: t.label, noun: t.asset_label_plural || t.asset_label || "" }))
     : opts.industries.map(([v, l]) => { const [name, noun] = l.split(" — "); return { key: v, name: name.replace(/^Generic$/, "Something else"), noun: noun || "" }; });
   const currentIndustry = LEGACY[co.industry_template] || co.industry_template || "general";
-  const dirty = snap(co) !== snap(saved.current);
+  const dirtyOf = (sec: SecKey) => snap(co, SECTIONS[sec]) !== snap(saved.current, SECTIONS[sec]);
   const set = (k: string, v: any) => setCo((s: any) => ({ ...s, [k]: v }));
-
-  useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } };
-    window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
 
   function readLogo(f?: File | null) {
     if (!f || !f.type.startsWith("image/")) return;
@@ -122,15 +138,24 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
     setCo((s: any) => ({ ...s, currency_code: code, ...(c ? { currency: c[1] } : {}) }));
   };
   // A refusal (say, the home currency once money is recorded) shows as the server's own sentence
-  // in the Save bar, right where Save was clicked: no toast, no "Failed:" prefix, no scrolling.
-  const [refused, setRefused] = useState<string | null>(null);
-  async function save() {
-    setSaving(true); setRefused(null);
-    try { await onSave(); saved.current = co; }
-    catch (e: any) { setRefused(e?.message || "Your changes weren't saved. Try again."); }
-    finally { setSaving(false); }
+  // beside that section's Save, right where it was clicked: no toast, no "Failed:" prefix.
+  const [status, setStatus] = useState<Partial<Record<SecKey, "saving" | "saved">>>({});
+  const [errors, setErrors] = useState<Partial<Record<SecKey, string | null>>>({});
+  async function save(sec: SecKey) {
+    const keys = SECTIONS[sec];
+    const sent = co;
+    setStatus((s) => ({ ...s, [sec]: "saving" })); setErrors((e) => ({ ...e, [sec]: null }));
+    try {
+      await onSave(patchOf(sent, keys));
+      saved.current = { ...saved.current, ...pick(sent, keys) };
+      setStatus((s) => ({ ...s, [sec]: "saved" }));
+      setTimeout(() => setStatus((s) => (s[sec] === "saved" ? { ...s, [sec]: undefined } : s)), 2000);
+    } catch (e: any) {
+      setStatus((s) => ({ ...s, [sec]: undefined }));
+      setErrors((x) => ({ ...x, [sec]: e?.message || "Your changes weren't saved. Try again." }));
+    }
   }
-  const discard = () => { setRefused(null); setCo(() => saved.current); };
+  const saveOf = (sec: SecKey): SaveState => ({ dirty: dirtyOf(sec), state: status[sec], error: errors[sec], onSave: () => void save(sec) });
 
   // Plain functions (not components), so the rows aren't remounted on every change.
   const sw = (k: string, label: string, hint?: string) => (
@@ -141,11 +166,11 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
   );
 
   // Private / Shown to customer, for the defaults on new comments and files.
-  const visibility = (k: string, label: string, hint: string) => {
+  const visibility = (k: string, label: string) => {
     const v = co?.[k] === "public" ? "public" : "private";
     return (
       <div className="flex flex-wrap items-center gap-3 py-3 border-t border-slate-100 first:border-0">
-        <span className="min-w-0"><span className="block text-sm text-ink-primary">{label}</span><span className="block text-xs text-ink-tertiary">{hint}</span></span>
+        <span className="min-w-0 text-sm text-ink-primary">{label}</span>
         <div role="radiogroup" aria-label={label} className="ml-auto inline-flex rounded-lg bg-slate-100 p-0.5 flex-shrink-0">
           {([["private", "Private", "lock"], ["public", "Shown to customer", "visibility"]] as const).map(([val, text, icon]) => (
             <button key={val} type="button" role="radio" aria-checked={v === val} onClick={() => set(k, val)}
@@ -163,15 +188,12 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
   const first = (co.name || "Your shop").trim();
 
   return (
-    <div className="max-w-5xl">
-      <div className="mb-5">
-        <h2 className="text-base font-semibold text-ink-primary">Your shop</h2>
-        <p className="text-xs text-ink-tertiary">How your business shows up on invoices, receipts, texts and the customer tracking page.</p>
-      </div>
+    <div>
+      <h2 className="mb-5 text-base font-semibold text-ink-primary">Your shop</h2>
 
       <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">
         <div className="space-y-5 min-w-0">
-          <Section icon="storefront" title="Shop details" hint="Shown on every document and message.">
+          <Section title="Shop details" save={saveOf("details")}>
             <div className="flex items-center gap-4 mb-5">
               <button type="button" onClick={() => fileRef.current?.click()}
                 onDragOver={(e) => { e.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)}
@@ -183,8 +205,8 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
               <input ref={fileRef} type="file" accept="image/*" onChange={(e) => readLogo(e.target.files?.[0])} className="hidden" />
               <div className="min-w-0">
                 <div className="text-sm text-ink-primary">{co.logo_data ? "Your logo" : "Add your logo"}</div>
-                <div className="text-xs text-ink-tertiary">Drop an image here or click to choose. A square PNG looks best.</div>
-                {co.logo_data && <button onClick={() => set("logo_data", "")} className="mt-1 text-[11px] font-semibold text-rose-600 hover:underline">Remove logo</button>}
+                <div className="text-xs text-ink-tertiary">A square PNG looks best.</div>
+                {co.logo_data && <button onClick={() => set("logo_data", "")} className="mt-1 text-xs font-semibold text-rose-600 hover:underline">Remove logo</button>}
               </div>
             </div>
             <div className="grid sm:grid-cols-2 gap-4">
@@ -197,7 +219,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
             {co.account_id && <AccountId value={co.account_id} />}
           </Section>
 
-          <Section icon="language" title="Region, money and language" hint="Picking a country fills in the time zone and currency. You can still change them.">
+          <Section title="Region, money and language" save={saveOf("region")}>
             <div className="grid sm:grid-cols-2 gap-4">
               <Field label="Country">
                 <TeklySelect value={co.country || ""} onChange={(e) => pickCountry(e.target.value)} className={inp}>
@@ -220,7 +242,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
                   {opts.docLangs.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </TeklySelect>
               </Field>
-              <Field label="My language in the app" hint="Just for you, on this device. Saved right away.">
+              <Field label="My language in the app" hint="Only for you. Saves right away.">
                 <TeklySelect value={getLang()} onChange={(e) => setLang(e.target.value as any)} className={inp}>
                   {LANGS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
                 </TeklySelect>
@@ -228,7 +250,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
             </div>
           </Section>
 
-          <Section icon="description" title="On your paperwork" hint="Printed on invoices, receipts and estimates.">
+          <Section title="On your paperwork" save={saveOf("paperwork")}>
             <div className="grid gap-4">
               <Field label="Registration or tax ID"><input value={co.company_details || ""} onChange={(e) => set("company_details", e.target.value)} placeholder="EIN 12-3456789" className={inp} /></Field>
               <Field label="Note at the bottom of documents"><textarea value={co.company_note || ""} onChange={(e) => set("company_note", e.target.value)} rows={2} placeholder="90-day warranty on all repairs. Thank you for your business!" className={`${inp} resize-y`} /></Field>
@@ -237,7 +259,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
 
           <CurrencyManager />
 
-          <Section icon="handyman" title="What you repair" hint="Sets the words used across the app (vehicles, vessels, devices…), the ID to ask for, and starter brands and models. Jobs you already have keep their wording.">
+          <Section title="What you repair" hint="Sets the app's wording and starter brands. Existing jobs keep theirs." save={saveOf("industry")}>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {industryTiles.map(({ key: v, name, noun }) => {
                 const on = currentIndustry === v;
@@ -245,9 +267,8 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
                   <button key={v} type="button" onClick={() => set("industry_template", v)} aria-pressed={on}
                     className={`relative text-left rounded-xl border p-3 transition-colors ${on ? "border-primary bg-primary/5 ring-2 ring-primary/15" : "border-slate-200 hover:border-slate-300 hover:bg-slate-50"}`}>
                     {on && <span className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary text-white grid place-items-center"><M n="check" c="text-[12px]" /></span>}
-                    <span className={`w-8 h-8 rounded-lg grid place-items-center mb-2 ${on ? "bg-primary text-white" : "bg-slate-100 text-ink-secondary"}`}><M n={INDUSTRY_ICON[v] || "inventory_2"} c="text-base" /></span>
                     <span className="block text-xs font-semibold text-ink-primary pr-5">{name}</span>
-                    {noun && <span className="block text-[11px] text-ink-tertiary">{noun}</span>}
+                    {noun && <span className="block text-xs text-ink-tertiary">{noun}</span>}
                   </button>
                 );
               })}
@@ -255,30 +276,33 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
           </Section>
 
           <div className="grid md:grid-cols-2 gap-5">
-            <Section icon="timer" title="Time tracking">
-              {sw("clock_wo_enabled", "Job and task timer", "Track time spent on jobs")}
-              {sw("clock_attendance_enabled", "Clock in and out", "Shop attendance")}
-              {sw("clock_labour_billing", "Bill labour from the timer", "Time × the tech's rate adds a labour line")}
+            <Section title="Time tracking" save={saveOf("time")}>
+              {sw("clock_wo_enabled", "Job and task timer")}
+              {sw("clock_attendance_enabled", "Clock in and out")}
+              {sw("clock_labour_billing", laborText("Bill labour from the timer"), "Time × the tech's rate")}
             </Section>
-            <Section icon="verified_user" title="Rules and security">
-              {sw("prohibit_dup_phone", "No duplicate phone numbers", "Stops two customers with the same phone")}
+            <Section title="Rules and security" save={saveOf("rules")}>
+              {sw("prohibit_dup_phone", "No duplicate phone numbers")}
               {sw("prohibit_dup_email", "No duplicate emails")}
               {sw("rounding_enabled", "Round invoice totals")}
-              {sw("require_mfa", "Two-step sign-in for everyone", "Staff can't turn it off for themselves")}
+              {sw("require_mfa", "Two-step sign-in for everyone")}
             </Section>
           </div>
 
+          <Section title="Waiting for parts" save={saveOf("parts")}>
+            {sw("part_arrived_alerts", "Part arrived alerts", "Tells the job's technician. Customers aren't messaged.")}
+          </Section>
+
           {(me?.is_shop_owner || me?.is_owner) && <SenseSettingsSection />}
-          <Section icon="chat" title="Comments and files on jobs" hint="What new comments and files start as. Anyone posting can still switch a single one.">
-            {visibility("default_comment_visibility", "New comments", "Shown to customer means it appears on their tracking page")}
-            {visibility("default_file_visibility", "New files and photos", "Intake photos and checklist files stay private")}
+          <Section title="Comments and files on jobs" hint="How new ones start. Each can still be switched." save={saveOf("visibility")}>
+            {visibility("default_comment_visibility", "New comments")}
+            {visibility("default_file_visibility", "New files and photos")}
           </Section>
 
           <div className="flex items-start gap-3 rounded-2xl border border-slate-200/90 bg-white px-5 py-4">
-            <span className="w-9 h-9 rounded-xl bg-slate-100 text-ink-secondary grid place-items-center flex-shrink-0"><M n="refresh" c="text-lg" /></span>
             <div className="min-w-0">
               <div className="text-sm text-ink-primary">Recalculate balances</div>
-              <div className="text-xs text-ink-tertiary">Rebuilds every customer and supplier balance from history. Safe to run any time.</div>
+              <div className="text-xs text-ink-tertiary">Rebuilds customer and supplier balances from history.</div>
               <button onClick={onRebuild} disabled={rebuilding} className={buttonClass("secondary", "md", "mt-3")}>{rebuilding ? "Working…" : "Recalculate"}</button>
             </div>
           </div>
@@ -286,7 +310,7 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
 
         {/* Live preview */}
         <aside className="xl:sticky xl:top-4 space-y-3" aria-label="Preview">
-          <div className="text-[11px] font-semibold text-ink-tertiary px-1">How customers see you</div>
+          <div className="text-xs font-semibold text-ink-tertiary px-1">How customers see you</div>
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
             <div className="h-1.5 bg-primary" />
             <div className="p-4">
@@ -296,37 +320,32 @@ export default function GeneralSettings({ co, setCo, saved, onSave, rebuilding, 
                 </span>
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-ink-primary truncate">{first}</div>
-                  {co.company_address && <div className="text-[11px] text-ink-tertiary leading-snug">{co.company_address}</div>}
+                  {co.company_address && <div className="text-xs text-ink-tertiary leading-snug">{co.company_address}</div>}
                 </div>
-                <span className="ml-auto text-[11px] font-semibold text-ink-tertiary ">INVOICE</span>
+                <span className="ml-auto text-xs font-semibold text-ink-tertiary">Invoice</span>
               </div>
-              {contact.length > 0 && <div className="mt-2 text-[11px] text-ink-secondary leading-relaxed break-words">{contact.join(" · ")}</div>}
-              {co.company_details && <div className="text-[11px] text-ink-tertiary">{co.company_details}</div>}
-              <div className="mt-3 border-t border-dashed border-slate-200 pt-3 space-y-1.5 text-[11px]">
-                <div className="flex justify-between text-ink-secondary"><span>Screen replacement</span><span>{co.currency || "$"}189.00</span></div>
-                <div className="flex justify-between text-ink-secondary"><span>{laborText("Labour")}</span><span>{co.currency || "$"}40.00</span></div>
-                <div className="flex justify-between font-semibold text-ink-primary pt-1"><span>Total</span><span>{co.currency || "$"}229.00</span></div>
+              {contact.length > 0 && <div className="mt-2 text-xs text-ink-secondary leading-relaxed break-words">{contact.join(" · ")}</div>}
+              {co.company_details && <div className="text-xs text-ink-tertiary">{co.company_details}</div>}
+              <div className="mt-3 border-t border-dashed border-slate-200 pt-3 space-y-1.5 text-xs">
+                <div className="flex justify-between text-ink-secondary"><span>Screen replacement</span><span>{money(189, co.currency || undefined)}</span></div>
+                <div className="flex justify-between text-ink-secondary"><span>{laborText("Labour")}</span><span>{money(40, co.currency || undefined)}</span></div>
+                <div className="flex justify-between font-semibold text-ink-primary pt-1"><span>Total</span><span>{money(229, co.currency || undefined)}</span></div>
               </div>
-              {co.company_note && <div className="mt-3 text-[11px] text-ink-tertiary italic leading-snug">{co.company_note}</div>}
+              {co.company_note && <div className="mt-3 text-xs text-ink-tertiary italic leading-snug">{co.company_note}</div>}
             </div>
           </div>
           <div className="flex items-end gap-2">
-            <span className="w-7 h-7 rounded-full bg-slate-100 grid place-items-center flex-shrink-0 text-ink-secondary"><M n="smartphone" c="text-[13px]" /></span>
+            <span className="w-7 h-7 rounded-full bg-slate-100 grid place-items-center flex-shrink-0 text-ink-secondary"><M n="smartphone" c="text-sm" /></span>
             <div className="bg-white border border-slate-200/90 rounded-2xl rounded-bl-md px-3 py-2 text-[12px] text-ink-primary leading-snug shadow-clay-card">
-              {first}: Hi Sam, your repair is ready for pickup. Total {co.currency || "$"}229.00.
+              {first}: Hi Sam, your repair is ready for pickup. Total {money(229, co.currency || undefined)}.
             </div>
           </div>
           <div className="flex flex-wrap gap-1.5 px-1">
-            {country && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-[11px] text-ink-secondary"><M n="public" c="text-[12px]" />{country[1]}</span>}
-            {co.timezone && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-[11px] text-ink-secondary"><M n="public" c="text-[12px]" />{co.timezone.replace(/_/g, " ")}</span>}
-            {co.currency_code && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-[11px] text-ink-secondary"><M n="payments" c="text-[12px]" />{co.currency_code}</span>}
+            {country && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="public" c="text-[12px]" />{country[1]}</span>}
+            {co.timezone && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="public" c="text-[12px]" />{co.timezone.replace(/_/g, " ")}</span>}
+            {co.currency_code && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-xs text-ink-secondary"><M n="payments" c="text-[12px]" />{co.currency_code}</span>}
           </div>
         </aside>
-      </div>
-
-      {/* Save sits at the end of the page in a normal bar (never floating over the fields). */}
-      <div className="mt-4 rounded-2xl border border-slate-200/90 bg-white shadow-clay-sm">
-        <SaveFooter dirty={dirty} busy={saving} onSave={save} onDiscard={discard} saveLabel="Save changes" msg={refused ? { ok: false, text: refused } : null} />
       </div>
     </div>
   );

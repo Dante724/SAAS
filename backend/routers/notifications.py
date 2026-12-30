@@ -173,14 +173,34 @@ async def notification_log(
     order_id: Optional[str] = None,
     client_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_chats")),
 ):
+    """The messages sent to customers: the same right as their chats, and only for the jobs and
+    contacts the caller's role can see."""
+    from sqlalchemy import and_, or_, true
+
     from backend.models import NotificationLog
+    from backend.services import scoping
     q = select(NotificationLog).where(NotificationLog.org_id == current.org_id)
     if order_id:
+        await scoping.require_order(db, current, order_id)
         q = q.where(NotificationLog.order_id == order_id)
     if client_id:
+        await scoping.require_client(db, current, client_id)
         q = q.where(NotificationLog.client_id == client_id)
+    scope = await scoping.scope_for(db, current)
+    if not scope.full:
+        NL = NotificationLog
+        from backend.models import Client
+        by_client = (NL.client_id.in_(select(Client.id).where(
+            Client.org_id == current.org_id, *scoping.client_conds(scope)))
+            if scope.own_contacts else true())
+        q = q.where(or_(
+            NL.order_id.in_(scoping.visible_orders_subq(scope, current.org_id)),
+            and_(NL.order_id.is_(None), NL.client_id.isnot(None), by_client),
+            # a message to no job and no customer (a teammate's): only their own
+            and_(NL.order_id.is_(None), NL.client_id.is_(None), NL.employee_id == current.id),
+        ))
     rows = (await db.execute(q.order_by(NotificationLog.created_at.desc()).limit(200))).scalars().all()
     return {"items": [{
         "id": r.id, "scope": r.scope, "channel": r.channel, "trigger_event": r.trigger_event,
@@ -381,11 +401,11 @@ async def provider_status(
 # A module absent here (or module=None) gets the full catalog.
 MODULE_VAR_GROUPS = {
     "order":   None,  # Workflows — everything applies
-    "lead":    ["Company", "Legal entity", "Client", "Asset", "Employees",
+    "lead":    ["Company", "Legal entity", "Customer", "Asset", "Employees",
                 "Date", "Links", "Other", "Custom fields"],
-    "appointment": ["Company", "Legal entity", "Client", "Date", "Links", "Other", "Custom fields"],
+    "appointment": ["Company", "Legal entity", "Customer", "Date", "Links", "Other", "Custom fields"],
     "task":    ["Company", "Employees", "Date", "Other"],  # internal / staff-facing
-    "contact": ["Message", "Company", "Legal entity", "Client", "Date", "Links", "Other", "Custom fields"],
+    "contact": ["Message", "Company", "Legal entity", "Customer", "Date", "Links", "Other", "Custom fields"],
 }
 
 
@@ -554,7 +574,7 @@ async def variable_library(
         groups = {k: v for k, v in groups.items() if k in allow}
 
     # Preserve group order for the picker (dicts keep insertion order in py3.7+).
-    order = ["Message", "Company", "Legal entity", "Client", "Payer", "Order", "Asset",
+    order = ["Message", "Company", "Legal entity", "Customer", "Payer", "Order", "Asset",
              "Employees", "Finance", "Date", "Links", "Other", "Custom fields"]
     ordered = {k: groups[k] for k in order if k in groups}
     for k in groups:                    # any group not in the explicit order

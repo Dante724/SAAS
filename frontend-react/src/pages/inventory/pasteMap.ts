@@ -32,11 +32,17 @@ const isNum = (s: string) => { const t = s.trim(); return /\d/.test(t) && /^\$?\
 const hasDec = (s: string) => /[.,]\d/.test(s);
 // Locale-aware: when both . and , appear, the LAST one is the decimal; a lone comma is a decimal only
 // when it leaves 1-2 trailing digits (42,75), otherwise it's a thousands separator (1,234).
-const toNum = (s: string): number | null => {
+// Money columns (`money`): a single "." followed by exactly three digits separates thousands too
+// ("1.500" is 1500 in a price list from a "1.500,00" country; no price has three decimals), as do
+// repeated dots ("1.500.000"). Quantities are left alone: "1.500" units stays 1.5.
+export const toNum = (s: string, money = false): number | null => {
   let t = (s || "").replace(/[^0-9.,\-]/g, "").trim();
   if (!t) return null;
   const hasC = t.includes(","), hasD = t.includes(".");
-  if (hasC && hasD) {
+  if (money && hasD && !hasC) {
+    const parts = t.split(".");
+    if (parts.length > 2 || parts[1].length === 3) t = parts.join("");
+  } else if (hasC && hasD) {
     t = t.lastIndexOf(",") > t.lastIndexOf(".") ? t.replace(/\./g, "").replace(",", ".") : t.replace(/,/g, "");
   } else if (hasC) {
     const parts = t.split(",");
@@ -119,7 +125,7 @@ export function gridToRows(grid: string[][], map: PasteField[]): PostRow[] {
       else if (f === "mpn") row.mpn = v;
       else if (f === "name") row.name = v;
       else if (f === "qty") { const n = toNum(v); if (n !== null) row.qty = n; }
-      else if (f === "cost") { const n = toNum(v); if (n !== null) row.purchase_price = n; }
+      else if (f === "cost") { const n = toNum(v, true); if (n !== null) row.purchase_price = n; }
       else if (f === "markup") { const n = toNum(v); if (n !== null) row.markup_pct = n; }
       else if (f === "type") row.product_type = v;
       else if (f === "serials") row.serials = v;

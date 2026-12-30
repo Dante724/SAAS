@@ -45,11 +45,13 @@ def itemise_warning(country: Optional[str], industry_template: Optional[str]) ->
     """Where itemising parts and labour on a repair invoice may be the law, say so before a shop
     picks One line. Kits always default to Item by item, for vehicle shops too."""
     from backend.services.industry import normalize_template_key
+    from backend.services.wording import labor_word
+    labor = labor_word(country, lower=True)
     if normalize_template_key(industry_template) == "auto":
-        return ("Vehicle repair invoices often have to list parts and labour separately. "
+        return (f"Vehicle repair invoices often have to list parts and {labor} separately. "
                 "Check your local rules before printing a kit as one line.")
     if (country or "").upper() == "US":
-        return ("Some US states require repair invoices to list parts and labour separately. "
+        return (f"Some US states require repair invoices to list parts and {labor} separately. "
                 "Check your state's rules before printing a kit as one line.")
     return None
 

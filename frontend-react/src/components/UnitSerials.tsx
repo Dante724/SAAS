@@ -35,7 +35,7 @@ export default function UnitSerials({ partId, need, value, onChange, label, stat
       {value.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {value.map((sn) => (
-            <span key={sn} className="inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-mono text-ink-primary">
+            <span key={sn} className="inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded-md border border-slate-200 bg-slate-50 text-xs font-mono text-ink-primary">
               {sn}{!disabled && <button type="button" aria-label={`Remove ${sn}`} onClick={() => onChange(value.filter((x) => x !== sn))} className="w-5 h-5 grid place-items-center rounded text-ink-tertiary hover:text-rose-600"><M n="close" c="text-xs" /></button>}
             </span>
           ))}

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Check, MapPin, Phone, Clock, CalendarPlus, Loader2,
-  Wrench, MessageSquare, User, Sparkles,
+  MessageSquare, User, Users,
 } from "lucide-react";
 import Button, { buttonClass } from "../components/Button";
-import PublicLayout, { PublicTitle, accentFill, fieldLabelCls, inputCls, publicCard, shopAccent, textareaCls } from "./PublicLayout";
+import PublicLayout, { PublicTitle, accentFill, onColor, fieldLabelCls, inputCls, publicCard, shopAccent, textareaCls } from "./PublicLayout";
+import { pageUtm } from "../lib/utm";
 
 // ── Appointment 2.0 — public online appointment as a real React page ───────────────
 // White-label wizard in the shared customer-page frame (PublicLayout, always light): [location] → service (with a
@@ -49,6 +50,12 @@ function todayHours(l?: Loc | null) {
 function fmtDay(iso: string) {
   const d = new Date(iso + "T00:00:00");
   return { dow: d.toLocaleDateString("en", { weekday: "short" }), num: d.getDate() };
+}
+// "2026-12-21", "10:00" → "Mon 21 Dec at 10 AM": day first, as on the confirmation, same clock as the times.
+export function fmtWhen(iso: string, hhmm: string) {
+  const d = new Date(iso + "T00:00:00");
+  if (Number.isNaN(d.getTime())) return `${iso} at ${clock(hhmm)}`;
+  return `${d.toLocaleDateString("en", { weekday: "short" })} ${d.getDate()} ${d.toLocaleDateString("en", { month: "short" })} at ${clock(hhmm)}`;
 }
 function slotGroup(t: string) { const h = +t.split(":")[0]; return h < 12 ? "Morning" : h < 17 ? "Afternoon" : "Evening"; }
 function icsFor(shop: string, svc: string, date: string, time: string, durMin: number, address?: string | null) {
@@ -197,7 +204,7 @@ export default function PublicAppointment() {
         body: JSON.stringify({
           name: name.trim(), phone: phone.trim() || null, email: email.trim() || null,
           service_id: svc?.id || null, employee_id: empId, location_id: locId,
-          date, time, note: fullNote || null, identifier: ident.trim() || null,
+          date, time, note: fullNote || null, identifier: ident.trim() || null, ...pageUtm(),
         }),
       });
       const d = await r.json();
@@ -219,6 +226,7 @@ export default function PublicAppointment() {
         body: JSON.stringify({
           name: name.trim(), phone: phone.trim() || null, email: email.trim() || null,
           issue: (issue || note).trim() || null, service_name: svc?.name || null, identifier: ident.trim() || null,
+          ...pageUtm(),
         }),
       });
       if (!r.ok) throw new Error((await r.json()).detail || "Could not send your request");
@@ -254,10 +262,8 @@ export default function PublicAppointment() {
     return (
       <Shell accent={accent} cfg={cfg}>
         <div className="py-4 text-center">
-          <div className="mx-auto grid h-14 w-14 place-items-center rounded-full" style={{ background: `${accent}1f` }}>
-            <Check size={28} style={{ color: accent }} />
-          </div>
-          <h2 className="mt-4 text-2xl font-semibold tracking-tight text-ink-primary">
+          <Check size={32} className="mx-auto" style={{ color: accent }} aria-hidden="true" />
+          <h2 className="mt-3 text-2xl font-semibold tracking-tight text-ink-primary">
             {done.kind === "booked" ? "You're booked!" : "Request received"}
           </h2>
           <p className="mt-1.5 text-sm text-ink-secondary">
@@ -272,7 +278,7 @@ export default function PublicAppointment() {
           )}
           {(loc?.address || loc?.phone) && (
             <div className="mt-6 rounded-xl border border-slate-200 bg-white p-4 text-left">
-              <div className="flex items-center gap-1.5 text-2xs font-semibold text-ink-tertiary"><MapPin size={13} /> {loc?.name || "Find us"}</div>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-tertiary"><MapPin size={13} /> {loc?.name || "Find us"}</div>
               {loc?.address && <div className="mt-1.5 text-sm text-ink-secondary">{loc.address}</div>}
               {todayHours(loc) && <div className="mt-1 flex items-center gap-1.5 text-xs text-ink-tertiary"><Clock size={12} /> {todayHours(loc)}</div>}
               <div className="mt-3 flex gap-2">
@@ -342,7 +348,7 @@ export default function PublicAppointment() {
               {[null, ...cats].map((c) => (
                 <button key={c ?? "all"} onClick={() => setCat(c)}
                   className="h-9 rounded-full border bg-white px-3.5 text-sm font-semibold"
-                  style={cat === c ? { background: accent, borderColor: accent, color: "#fff" } : { borderColor: "rgb(var(--c-line-300))", color: "rgb(var(--c-ink-secondary))" }}>
+                  style={cat === c ? { background: accent, borderColor: accent, color: onColor(accent) } : { borderColor: "rgb(var(--c-line-300))", color: "rgb(var(--c-ink-secondary))" }}>
                   {c ?? "All"}
                 </button>
               ))}
@@ -353,7 +359,7 @@ export default function PublicAppointment() {
               <button key={s.id} onClick={() => chooseService(s)}
                 className={cardBtn + " border-slate-200 flex items-center justify-between gap-3"}>
                 <span>
-                  <span className="flex items-center gap-2 font-semibold text-ink-primary"><Wrench size={15} style={{ color: accent }} /> {s.name}</span>
+                  <span className="block font-semibold text-ink-primary">{s.name}</span>
                   <span className="mt-0.5 block text-sm text-ink-tertiary">{[s.category, s.duration_min ? `${s.duration_min} min` : null].filter(Boolean).join(" · ")}</span>
                 </span>
                 <span className="whitespace-nowrap text-sm font-semibold text-ink-primary">{money(s.price)}</span>
@@ -387,13 +393,13 @@ export default function PublicAppointment() {
           <h2 className="text-title font-semibold text-ink-primary">Anyone in particular?</h2>
           <div className="mt-4 flex flex-col gap-2.5">
             <button onClick={() => { setEmpId(null); goTime(svc, null); }} className={cardBtn + " border-slate-200 flex items-center gap-3"}>
-              <span className="grid h-9 w-9 place-items-center rounded-full" style={{ background: `${accent}1f`, color: accent }}><Sparkles size={16} /></span>
+              <span className="grid h-9 w-9 place-items-center rounded-full bg-slate-100 text-ink-tertiary"><Users size={16} aria-hidden="true" /></span>
               <span><span className="font-semibold text-ink-primary">No preference</span>
                 <span className="block text-sm text-ink-tertiary">First available specialist</span></span>
             </button>
             {staffFor.map((e) => (
               <button key={e.id} onClick={() => { setEmpId(e.id); goTime(svc, e.id); }} className={cardBtn + " border-slate-200 flex items-center gap-3"}>
-                <span className="grid h-9 w-9 place-items-center rounded-full text-sm font-semibold text-white" style={{ background: accent }}>{e.name.slice(0, 1).toUpperCase()}</span>
+                <span className="grid h-9 w-9 place-items-center rounded-full text-sm font-semibold" style={{ background: accent, color: onColor(accent) }}>{e.name.slice(0, 1).toUpperCase()}</span>
                 <span className="flex items-center gap-2 font-semibold text-ink-primary"><User size={14} className="text-ink-tertiary" /> {e.name}</span>
               </button>
             ))}
@@ -424,10 +430,10 @@ export default function PublicAppointment() {
                   return (
                     <button key={d.date} disabled={off} onClick={() => pickDay(d.date)}
                       className={"min-w-[64px] rounded-xl border px-2 py-2 text-center " + (off ? "opacity-40 " : "") + "border-slate-200"}
-                      style={sel ? { background: accent, borderColor: accent, color: "#fff" } : undefined}>
-                      <div className={"text-2xs font-semibold  " + (sel ? "" : "text-ink-tertiary")}>{f.dow}</div>
+                      style={sel ? { background: accent, borderColor: accent, color: onColor(accent) } : undefined}>
+                      <div className={"text-xs font-semibold  " + (sel ? "" : "text-ink-tertiary")}>{f.dow}</div>
                       <div className="text-lg font-semibold leading-tight">{f.num}</div>
-                      <div className={"text-2xs font-semibold " + (sel ? "" : "text-ink-tertiary")}>{off ? "—" : `${d.free} free`}</div>
+                      <div className={"text-xs font-semibold " + (sel ? "" : "text-ink-tertiary")}>{off ? "—" : `${d.free} free`}</div>
                     </button>
                   );
                 })}
@@ -436,11 +442,11 @@ export default function PublicAppointment() {
               {slots !== null && slots.length === 0 && <div className="mt-4 text-sm text-ink-tertiary">No times left this day — try another.</div>}
               {Object.entries(grouped).map(([g, list]) => (
                 <div key={g} className="mt-4">
-                  <div className="text-2xs font-semibold text-ink-tertiary">{g}</div>
+                  <div className="text-xs font-semibold text-ink-tertiary">{g}</div>
                   <div className="mt-2 flex flex-wrap gap-2">
                     {list.map((t) => (
                       <button key={t} onClick={() => setTime(t)} className="h-11 rounded-xl border bg-white px-4 text-sm font-semibold tabular-nums"
-                        style={time === t ? { background: accent, borderColor: accent, color: "#fff" } : { borderColor: "rgb(var(--c-line-300))", color: "rgb(var(--c-ink-primary))" }}>
+                        style={time === t ? { background: accent, borderColor: accent, color: onColor(accent) } : { borderColor: "rgb(var(--c-line-300))", color: "rgb(var(--c-ink-primary))" }}>
                         {t}
                       </button>
                     ))}
@@ -459,7 +465,7 @@ export default function PublicAppointment() {
         <>
           <h2 className="text-title font-semibold text-ink-primary">Almost done</h2>
           <div className="mt-1 text-sm text-ink-tertiary">
-            {[svc?.name || (catchAll ? "Repair visit" : null), date && time ? `${date} at ${time}` : null].filter(Boolean).join(" · ")}
+            {[svc?.name || (catchAll ? "Repair visit" : null), date && time ? fmtWhen(date, time) : null].filter(Boolean).join(" · ")}
           </div>
           <label htmlFor="ap-phone" className={lbl}>Phone</label>
           <input id="ap-phone" value={phone} onChange={(e) => setPhone(e.target.value)} onBlur={checkHello} inputMode="tel" className={input} placeholder="So we can confirm your appointment" autoFocus />

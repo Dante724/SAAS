@@ -215,9 +215,9 @@ function LockScreen({ name, uid, onUnlock }: { name?: string; uid?: string; onUn
       role="dialog" aria-modal="true" aria-label="Tekly Go is locked">
       <div className="min-h-full flex flex-col items-center justify-center px-4 py-8">
         <div className="w-full max-w-sm md:bg-white md:rounded-2xl md:border md:border-slate-100 md:px-6 md:py-8 text-center">
-          <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-[1.25rem] bg-primary text-white text-go-title font-bold">{initials(name)}</span>
+          <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-[1.25rem] bg-primary text-white text-go-title font-semibold">{initials(name)}</span>
           <p className="mt-3 inline-flex items-center gap-1.5 text-go-sub font-semibold text-ink-tertiary"><LockIcon size={14} />Locked</p>
-          <h1 className="mt-0.5 text-go-title font-bold tracking-tight">{name || "Signed in"}</h1>
+          <h1 className="mt-0.5 text-go-title font-semibold tracking-tight">{name || "Signed in"}</h1>
           <p className="text-go-body text-ink-secondary">Enter your PIN to carry on</p>
           <PinEntry uid={uid} onSubmit={verifyPin} onOk={onUnlock} />
           <GoButton variant="link" onClick={signOut} className="mt-4 px-4">

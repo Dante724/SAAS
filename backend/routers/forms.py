@@ -78,6 +78,7 @@ class TypeIn(BaseModel):
     is_default: bool = False
     sched_default_duration: int = 60
     sched_required: bool = False
+    required_skills: Optional[list[str]] = None
     # Closing gates (J1). Omitted on an update = keep what's set.
     requires_signature: Optional[bool] = None
     requires_checklist: Optional[bool] = None
@@ -160,6 +161,7 @@ def _ser_type(t: WorkOrderType, *, start: Optional[str] = None) -> dict:
         "default_asset_type": t.default_asset_type, "sort_order": t.sort_order,
         "is_default": t.is_default, "active": t.active,
         "sched_default_duration": t.sched_default_duration, "sched_required": t.sched_required,
+        "required_skills": t.required_skills or [],
         "requires_signature": bool(t.requires_signature), "requires_checklist": bool(t.requires_checklist),
     }
 
@@ -349,14 +351,41 @@ async def sync_order_field_upsells(db, org_id: str, order, actor=None) -> None:
 
 # ── Work order types ─────────────────────────
 
+DEFAULT_TYPE_NAME = "Repair"
+
+
+async def ensure_default_type(db, org_id: str) -> None:
+    """QA 12-13 bug 17: a shop that has never had a job type gets one, so its job form has
+    somewhere to add fields. Only when the shop has no type at all, active or deleted: a shop
+    that deleted its types keeps them deleted."""
+    if (await db.execute(select(WorkOrderType.id).where(WorkOrderType.org_id == org_id).limit(1))).first():
+        return
+    initial = await _valid_initial_status(db, org_id, None)
+    # A new shop's first page load reads job types from several requests at once. The seeded type
+    # has one fixed id per shop, so a second insert hits the primary key and is skipped.
+    import uuid
+    from sqlalchemy.exc import IntegrityError
+    seeded_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tekly:default-job-type:{org_id}"))
+    db.add(WorkOrderType(id=seeded_id, org_id=org_id, name=DEFAULT_TYPE_NAME, initial_status=initial,
+                         is_default=True, sort_order=0))
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()      # another request seeded it first
+
+
 @router.get("/types")
 async def list_types(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    # Read once: if another request seeded the default type first, ensure_default_type rolls back,
+    # which expires `current` (reading it again would fail in an async session).
+    org_id = current.org_id
+    await ensure_default_type(db, org_id)
     result = await db.execute(
         select(WorkOrderType)
-        .where(WorkOrderType.org_id == current.org_id, WorkOrderType.active == True)  # noqa: E712
+        .where(WorkOrderType.org_id == org_id, WorkOrderType.active == True)  # noqa: E712
         .order_by(WorkOrderType.sort_order, WorkOrderType.name)
     )
     types = result.scalars().all()
@@ -371,19 +400,27 @@ async def list_types(
     from backend.models import OrderStatus
     from backend.routers.orders import _default_job_status
     live = set((await db.execute(select(OrderStatus.key).where(
-        OrderStatus.org_id == current.org_id, OrderStatus.record_type == "work_order",
+        OrderStatus.org_id == org_id, OrderStatus.record_type == "work_order",
         OrderStatus.active == True))).scalars().all())  # noqa: E712
     fallback = None
     out = []
     for t in types:
         start = None
         if live and t.initial_status not in live:     # (no pipeline yet: nothing to compare)
-            fallback = fallback or await _default_job_status(db, current.org_id, "work_order")
+            fallback = fallback or await _default_job_status(db, org_id, "work_order")
             start = fallback
         d = _ser_type(t, start=start)
         d["field_count"] = counts.get(t.id, 0)
         out.append(d)
     return {"items": out}
+
+
+def _validated_skills(raw: Optional[list]) -> list:
+    if not raw:
+        return []
+    if not isinstance(raw, list) or len(raw) > 50:
+        raise HTTPException(400, "required_skills must be a list of up to 50 strings")
+    return list(dict.fromkeys(s.strip().lower()[:60] for s in raw if isinstance(s, str) and s.strip()))
 
 
 async def _valid_initial_status(db, org_id: str, key: Optional[str]) -> str:
@@ -417,11 +454,13 @@ async def create_type(
         )).scalars().all()
         for e in existing:
             e.is_default = False
+    req_skills = _validated_skills(data.required_skills) if data.required_skills else []
     t = WorkOrderType(
         org_id=current.org_id, name=data.name, color=data.color,
         initial_status=initial_status, default_asset_type=data.default_asset_type,
         is_default=data.is_default, sort_order=count,
         sched_default_duration=data.sched_default_duration, sched_required=data.sched_required,
+        required_skills=req_skills,
         requires_signature=bool(data.requires_signature), requires_checklist=bool(data.requires_checklist),
     )
     db.add(t)
@@ -454,6 +493,8 @@ async def update_type(
     t.is_default = data.is_default
     t.sched_default_duration = data.sched_default_duration
     t.sched_required = data.sched_required
+    if data.required_skills is not None:
+        t.required_skills = _validated_skills(data.required_skills)
     if data.requires_signature is not None:
         t.requires_signature = data.requires_signature
     if data.requires_checklist is not None:
@@ -725,7 +766,7 @@ LAYOUT_FORMS = {"order", "client", "device", "product", "lead"}
 
 # Built-in fields per form that the form actually renders and that can move / hide / be required.
 SYSTEM_FIELDS: dict[str, list[tuple[str, str]]] = {
-    "order": [("client", "Client"), ("asset", "Device / asset"), ("complaint", "Fault reported / complaint"),
+    "order": [("client", "Customer"), ("asset", "Device / asset"), ("complaint", "Fault reported / complaint"),
               ("priority", "Priority"), ("manager", "Manager"), ("assignee", "Technician"),
               ("scheduled_for", "Scheduled for")],
     # Name always comes first on these forms and is always required, so it isn't listed.

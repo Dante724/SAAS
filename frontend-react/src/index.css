@@ -11,6 +11,38 @@
   }
 }
 
+/* Compact 16 px checkboxes (Orderry-style). Phones and touch screens get 24 px further down. */
+input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1.5px solid rgb(203 213 225);
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: rgb(var(--c-card));
+  vertical-align: middle;
+  flex-shrink: 0;
+  transition: background-color 0.1s, border-color 0.1s;
+}
+.dark input[type="checkbox"]:not(:checked, :indeterminate) { border-color: rgb(var(--c-line-300)); }
+input[type="checkbox"]:disabled { opacity: .5; }
+input[type="checkbox"]:checked {
+  background-color: rgb(var(--c-primary-fill));
+  border-color: rgb(var(--c-primary-fill));
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M12.207 4.793a1 1 0 010 1.414l-5 5a1 1 0 01-1.414 0l-2-2a1 1 0 011.414-1.414L6.5 9.086l4.293-4.293a1 1 0 011.414 0z'/%3E%3C/svg%3E");
+  background-size: 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+input[type="checkbox"]:indeterminate {
+  background-color: rgb(var(--c-primary-fill));
+  border-color: rgb(var(--c-primary-fill));
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3E%3Crect x='3' y='7' width='10' height='2' rx='1'/%3E%3C/svg%3E");
+  background-size: 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
 /* Glass input + clay scrollbars (from the Stitch export) */
 .glass-input { background: #fff; border: 1px solid rgb(226 232 240); box-shadow: 0 1px 2px rgba(15,23,42,.04); transition: border-color .15s, box-shadow .15s; }
 .glass-input:hover { border-color: rgb(203 213 225); }
@@ -58,6 +90,10 @@
 .dark :where(button, a, [role="button"], [tabindex]):focus-visible {
   box-shadow: 0 0 0 2px rgb(var(--c-canvas)), 0 0 0 4px #5b9bff;
 }
+
+/* Dropdown menu entrance: subtle scale+fade so it doesn't pop in raw. */
+.animate-menu-in { animation: tk-menu-in .15s cubic-bezier(.16,1,.3,1); }
+@keyframes tk-menu-in { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: scale(1); } }
 
 /* Dense-table rows are a high-frequency hover target — keep the hover instant
    (the strongest rule in the research: don't animate frequent actions). */
@@ -188,3 +224,23 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 /* A full-screen layer (scrim, dialog wrapper) never takes a margin. Inside a space-y-* parent it
    otherwise inherits a top margin and the dark backdrop stops short of the top edge. */
 .fixed.inset-0 { margin: 0 !important; }
+
+/* Urgency row accents — inset box-shadow left border on table rows */
+tr.urg-overdue { box-shadow: inset 3px 0 0 0 #f43f5e; }
+tr.urg-soon    { box-shadow: inset 3px 0 0 0 #f59e0b; }
+
+/* One sheet instead of boxes inside boxes (design audit, owner OK 22 Dec 2026). Each direct
+   section loses its own box and is split from the next by one thin line; a two-up row (.grid)
+   splits its halves with a line too. Fields, inputs and buttons inside keep their look. */
+.flat-sheet { background: #fff; }
+.flat-sheet > *, .flat-sheet > .grid > * {
+  border: 0 !important; box-shadow: none !important; border-radius: 0 !important;
+  background: transparent !important; padding-left: 0 !important; padding-right: 0 !important;
+}
+.flat-sheet > * { margin-top: 0 !important; padding-top: 1.25rem !important; padding-bottom: 1.25rem !important; }
+.flat-sheet > *:first-child { padding-top: 0 !important; }
+.flat-sheet > * + * { border-top: 1px solid rgb(232 236 241) !important; }
+.flat-sheet > .grid > * { padding-top: 0 !important; padding-bottom: 0 !important; }
+@media (min-width: 768px) {
+  .flat-sheet > .grid > * + * { border-left: 1px solid rgb(232 236 241) !important; padding-left: 1.25rem !important; }
+}

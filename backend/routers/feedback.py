@@ -6,12 +6,12 @@ public token page. Settings define the system + per-band answer messages.
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from typing import Optional
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.db.tenancy import set_tenant
 from backend.services.dates import parse_date
-from backend.models import Feedback, FeedbackSettings, Order
+from backend.models import Feedback, FeedbackSettings, Order, OrderStatus
 from backend.services.auth import get_current_employee, Employee, require_perm
 from backend.services.money import q2
 from backend.services.dates import now_utc
@@ -57,6 +57,13 @@ async def save_settings(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
+    if data.trigger_status_id:
+        # Only this shop's statuses (or the shared defaults) can trigger a feedback request.
+        ok = (await db.execute(select(OrderStatus.id).where(
+            OrderStatus.id == data.trigger_status_id,
+            or_(OrderStatus.org_id == current.org_id, OrderStatus.org_id.is_(None))))).scalar_one_or_none()
+        if not ok:
+            raise HTTPException(404, "That status isn't one of this shop's statuses")
     s = (await db.execute(select(FeedbackSettings).where(FeedbackSettings.org_id == current.org_id))).scalar_one_or_none()
     if not s:
         s = FeedbackSettings(org_id=current.org_id)

@@ -39,7 +39,7 @@ function Btn({ on, label, onClick, children, disabled }: { on?: boolean; label: 
   );
 }
 const TxtBtn = ({ label, onClick }: { label: string; onClick: () => void }) => (
-  <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="h-7 px-2 rounded-md text-2xs font-semibold text-ink-secondary hover:bg-white hover:text-ink-primary">{label}</button>
+  <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={onClick} className="h-7 px-2 rounded-md text-xs font-semibold text-ink-secondary hover:bg-white hover:text-ink-primary">{label}</button>
 );
 const Sep = () => <span className="w-px h-5 bg-slate-200 mx-1" aria-hidden />;
 

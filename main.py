@@ -60,6 +60,7 @@ from backend.routers import (
     inventory,
     leads,
     lookups,
+    marketing,
     media,
     memberships,
     mfa,
@@ -119,7 +120,7 @@ ROUTERS = [
     chats, resources, timeclock, webhooks, payments, apikeys, v1,
     integrations_qbo, ai, catalog_products, tech, push, checklists, lookups, engage, settings_finance, rbac, directories, analytics, media, compliance, platform, mfa, sso, comms, integrations_xero, integrations_email, integrations_credentials, industry, schedules, conversions, warehouses, tasks, stock_docs, suppliers, printing, inbox, comms_ai, automations, insights, recommendations, order_items, prefs, admin, currencies, tags, telephony, custom_reports, regions, scan, serials,
     terminals, auto_print, v2, imports, mobile_messages, pilot, memberships, checkin_public, checkins,
-    bulk_runs,
+    bulk_runs, marketing,
 ]
 
 
@@ -314,6 +315,9 @@ app.include_router(approvals.router)
 from backend.routers import stepup  # noqa: E402 — PR E: "confirm it's you" before whole-shop exports
 
 app.include_router(stepup.router)
+from backend.routers import part_arrivals  # noqa: E402 — P3-05: "Your part has arrived" on the job
+
+app.include_router(part_arrivals.router)
 
 
 @app.get("/health", include_in_schema=False)

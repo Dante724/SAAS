@@ -173,12 +173,13 @@ async def margin(order_id: str, db: AsyncSession = Depends(get_db),
 
 @router.get("/brief")
 async def brief(db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
-    """Today's brief for the owner and the people the owner chose; nobody else."""
+    """Today's brief for the owner and the people the owner chose; nobody else. Anyone else gets
+    "off", not a refusal (QA low #10): the Today page asks for everyone and shows nothing."""
     owner = await is_shop_owner(db, current)
     if not owner:
         s = await sense.get_settings(db, current.org_id)
         if current.id not in (s["brief"]["recipients"] or []):
-            raise HTTPException(403, "The morning brief is for the people the owner chose")
+            return {"enabled": False}
     if not await sense.is_on(db, current.org_id, "morning_brief"):
         return {"enabled": False}
     money = await has_perm(db, current, "can_view_finance")

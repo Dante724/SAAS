@@ -121,6 +121,35 @@ describe("PublicCheckin", () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/c/s/st1"));
   });
 
+  it("offers four optional 'how did you hear' buttons on the same screen and sends the one tapped", async () => {
+    serve(page({ heard_options: ["Google search", "Google Maps", "Yelp", "Facebook"] }));
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign, reload: vi.fn() });
+    render(<PublicCheckin token="tok" />);
+    const yelp = await screen.findByRole("button", { name: "Yelp" });
+    expect(screen.getByText(/How did you hear about us/)).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { pressed: false }).filter((b) => ["Google search", "Google Maps", "Yelp", "Facebook"].includes(b.textContent || ""))).toHaveLength(4);
+    await userEvent.click(yelp);
+    expect(yelp).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(screen.getByRole("button", { name: "Oil change" }));
+    await userEvent.type(screen.getByLabelText(/What's wrong/), "Due");
+    await userEvent.type(screen.getByLabelText(/Your name/), "Sam Patel");
+    await userEvent.type(screen.getByLabelText(/Mobile/), "5550142290");
+    const pad = screen.getByLabelText("Sign here");
+    pad.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 5, clientY: 5 }));
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Check in" }));
+    await waitFor(() => expect(posts.some((p) => p.url === "/api/public/checkin/tok")).toBe(true));
+    expect(posts.find((p) => p.url === "/api/public/checkin/tok")!.body.heard_from).toBe("Yelp");
+  });
+
+  it("sends no source when no button is tapped, and has no buttons for key drops", async () => {
+    serve(page({ mode: "key_drop", heard_options: ["Yelp"] }));
+    render(<PublicCheckin token="tok" />);
+    expect(await screen.findByRole("heading", { name: "Dropping off keys" })).toBeInTheDocument();
+    expect(screen.queryByText(/How did you hear about us/)).toBeNull();
+  });
+
   it("switches to key drop when the shop is closed", async () => {
     serve(page({ mode: "key_drop" }));
     render(<PublicCheckin token="tok" />);

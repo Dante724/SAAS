@@ -146,6 +146,8 @@ async def add(db, part_id: str, location_id: str, qty: float, *, bin_id: Optiona
               warehouse_id: Optional[str] = None) -> StockLevel:
     """Add `qty` (may be negative for a correction the caller has checked) to the exact row."""
     warehouse_id = await _check_reach(db, location_id, warehouse_id, bin_id=bin_id)
+    from backend.services import part_arrivals   # P3-05: a waiting job's part may just have come in
+    await part_arrivals.note_add(db, part_id, location_id, qty)
     row = await row_for(db, part_id, location_id, bin_id, create=True, warehouse_id=warehouse_id)
     await _bump(db, row, "qty_available", qty)
     return row
@@ -204,6 +206,8 @@ async def draw(db, part_id: str, location_id: str, qty: float, *, bin_id: Option
             continue
         for r, _take in done:
             await db.refresh(r, attribute_names=["qty_available"])
+        from backend.services import part_arrivals
+        part_arrivals.note_draw(db, part_id, location_id, sum(t for _r, t in done))
         return [(r.bin_id, take) for r, take in done]
     raise NotEnoughStock(0, qty)
 
@@ -223,6 +227,8 @@ async def reserve(db, part_id: str, location_id: str, delta: float, *,
         main = await row_for(db, part_id, location_id, None, create=True, warehouse_id=target)
         await _check_reach(db, location_id, main.warehouse_id)
         await _bump(db, main, "qty_reserved", delta)
+        from backend.services import part_arrivals
+        part_arrivals.note_reserve(db, part_id, location_id, delta)
         db.add(StockMovement(part_id=part_id, location_id=location_id, warehouse_id=main.warehouse_id,
                              movement_type="reserve", qty=0, ref_type=ref_type, ref_id=ref_id,
                              created_by_id=db.info.get("actor_id")))
@@ -247,6 +253,8 @@ async def reserve(db, part_id: str, location_id: str, delta: float, *,
         if left <= _EPS:
             break
     if want - max(left, 0) > _EPS:
+        from backend.services import part_arrivals
+        part_arrivals.note_reserve(db, part_id, location_id, -(want - max(left, 0)))
         db.add(StockMovement(part_id=part_id, location_id=location_id, movement_type="unreserve", qty=0,
                              ref_type=ref_type, ref_id=ref_id, created_by_id=db.info.get("actor_id")))
 

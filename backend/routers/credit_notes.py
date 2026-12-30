@@ -94,15 +94,15 @@ async def _apply(db: AsyncSession, current: Employee, cn: CreditNote, data: Cred
             raise HTTPException(409, "That invoice was cancelled, so it can't be credited")
         # The credit belongs to whoever the invoice was raised for (that's whose ledger it charged).
         if client_id and inv.client_id and client_id != inv.client_id:
-            raise HTTPException(422, "The client must match the invoice's client")
+            raise HTTPException(422, "The customer must match the invoice's customer")
         client_id = inv.client_id or client_id
     if client_id:
         ok = (await db.execute(select(Client.id).where(
             Client.id == client_id, Client.org_id == org_id))).scalar_one_or_none()
         if not ok:
-            raise HTTPException(404, "Client not found")
+            raise HTTPException(404, "Contact not found")
     if not client_id and not data.invoice_id:
-        raise HTTPException(422, "Pick a client or an invoice for this credit note")
+        raise HTTPException(422, "Pick a customer or an invoice for this credit note")
     cn.client_id = client_id
     cn.invoice_id = data.invoice_id or None
     cn.reason = (data.reason or "").strip()[:500]

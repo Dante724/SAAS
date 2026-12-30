@@ -6,6 +6,12 @@ import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 
+let meCan = true;
+vi.mock("../../context/Me", async (orig) => {
+  const real = await orig<typeof import("../../context/Me")>();
+  return { ...real, useMe: () => ({ me: { id: "me1" }, can: () => meCan }) };
+});
+
 import NotesPanel from "./NotesPanel";
 
 const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
@@ -13,6 +19,7 @@ let calls: { url: string; method: string; body: any }[] = [];
 let feed: any[] = [];
 
 beforeEach(() => {
+  meCan = true;
   calls = [];
   feed = [{ id: "c1", item_type: "comment", body: "Back glass cracked", visibility: "private", author_name: "Sam", created_at: "2026-10-20T10:00:00" },
           { id: "s1", item_type: "system", body: "Status changed", visibility: "private", created_at: "2026-10-20T10:01:00" }];
@@ -63,5 +70,14 @@ describe("NotesPanel", () => {
     const patch = calls.find((c) => c.method === "PATCH")!;
     expect(patch.url).toBe("/api/feed/item/c1");
     expect(patch.body).toEqual({ visibility: "client" });
+  });
+
+  it("shows someone else's note visibility as a plain label, not a greyed switch", async () => {
+    feed = [{ id: "c9", item_type: "comment", body: "Customer called", visibility: "private", author_name: "Ana", author_id: "someone-else", created_at: "2026-10-20T10:00:00" }];
+    meCan = false;
+    render(<NotesPanel orderId="o1" onFlash={vi.fn()} />);
+    await screen.findByText("Customer called");
+    expect(screen.getByTestId("note-vis-c9")).toHaveTextContent("Private");
+    expect(screen.queryAllByRole("button", { name: /Private\. Show to customer/ }).filter((b) => (b as HTMLButtonElement).disabled)).toEqual([]);
   });
 });

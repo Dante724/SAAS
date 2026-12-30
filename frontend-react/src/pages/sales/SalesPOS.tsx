@@ -8,6 +8,7 @@ import { useMe } from "../../context/Me";
 import VoidableList from "../../components/VoidableList";
 import { useClientSearch } from "../../hooks/useClientSearch";
 import NewClientDrawer from "../../components/NewClientDrawer";
+import Dialog from "../../components/Dialog";
 import { currencySymbol, money } from "../orders/types";
 import { escapeHtml, printHtmlInFrame } from "../../lib/safeHtml";
 import { autoPrintForSale } from "../../lib/autoPrint";
@@ -19,7 +20,7 @@ import CardPaymentsList from "../../components/CardPaymentsList";
 import { useCardReaders } from "../../lib/cardReaders";
 import { scanBeep, useWedgeScanner } from "../../lib/scanner";
 import { inputCls } from "../invoices/billing";
-import { Avatar, deviceIcon } from "../orders/look";
+import { Avatar } from "../orders/look";
 import { loadFailed } from "../../lib/notice";
 import { approvalNeeded, managerApprovalDialog } from "../../lib/dialog";
 import { SetUpCashbox, type PayAccount } from "../../components/AccountPicker";
@@ -28,11 +29,12 @@ import { fmtServerTime } from "../../lib/serverTime";
 type Product = { id: string; name?: string; sku?: string; sell_price?: number; qty_available?: number; image_data?: string | null; low_stock?: boolean; serialized?: boolean };
 type Service = { id: string; name?: string; price?: number; duration_min?: number };
 type ClientLite = { id: string; name?: string; phone?: string };
-type Account = { id: string; name?: string; payment_option?: string };
+type Account = { id: string; name?: string; payment_option?: string; currency_code?: string | null };
 // F1: what GET /sales/lookup returns for a scanned code.
 type Match = { id: string; name: string; sku?: string | null; barcode?: string | null; code?: string | null; mpn?: string | null; sell_price: number; qty_available: number; matched_on?: string | null;
   serialized?: boolean; serial?: string | null };   // QA F2: a scanned IMEI names the unit
 type Receipt = {
+  refunded?: number;   // what went back to the customer (QA M6)
   sale_number: string; shop_name: string; total: number; discount?: number; tax?: number; gift_card?: number; paid: boolean; created_at?: string | null;
   lines: { description: string; qty: number; total: number; serials?: string[] }[];
   client_email?: string | null; client_phone?: string | null; text: string;
@@ -46,19 +48,22 @@ const qtyBtn = "w-9 h-9 flex items-center justify-center text-ink-secondary hove
 
 // Payment goes into the account used last on this device, else the cash drawer, else the first.
 const LAST_ACCT = "pos_last_account";
+const round2 = (n: number) => Math.round(n * 100) / 100;
+/** The first cashbox picked more than once in a split payment, or null (blank picks are ignored). */
+function dupAccount(ids: string[]): string | null {
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!id) continue;
+    if (seen.has(id)) return id;
+    seen.add(id);
+  }
+  return null;
+}
 function defaultAccount(items: Account[]): string {
   let last = "";
   try { last = localStorage.getItem(LAST_ACCT) || ""; } catch { /* ignore */ }
   return (items.find((a) => a.id === last) || items.find((a) => a.payment_option === "cash") || items[0])?.id || "";
 }
-// A neutral glyph for a product tile: the device it fits when the name says so, else a box.
-export function productGlyph(name?: string | null, brand?: string | null) {
-  const t = `${brand || ""} ${name || ""}`;
-  if (/\bcards?\b|cartridge|charger|cable/i.test(t)) return "inventory_2";
-  const g = deviceIcon({ model: t });
-  return g === "devices" && !/ipad|tablet|watch/i.test(t) ? "inventory_2" : g;
-}
-
 // Stock on a product tile: a quiet count, amber only when it is running low or gone.
 export function stockChip(qty?: number | null, low?: boolean) {
   const q = qty ?? 0;
@@ -83,10 +88,21 @@ type Quote = {
 };
 // A saved sale that still needs paying: a declined card (the cart stays) or one picked from Recent sales.
 type Pending = { id: string; number: string; due: number; fromCart: boolean };
-type SaleRow = { id: string; sale_number: string; total: number; due?: number; paid: boolean; voided_at?: string | null };
+// QA low #4: a sale that went back (all or part) says so, with what the customer got back.
+function saleState(s: SaleRow): string {
+  if (!s.paid) return `Not paid · ${cash(s.due)} to pay`;
+  const back = s.refunded || 0;
+  if (back <= 0) return "Paid";
+  return back >= (s.total || 0) - 0.005 ? `Refunded ${cash(back)}` : `Partly refunded · ${cash(back)}`;
+}
+type SaleRow = { id: string; sale_number: string; total: number; due?: number; paid: boolean; refunded?: number; voided_at?: string | null };
 
 // Money at the till always shows cents: "Charge $58.20", never "$58.2".
-const cash = (n?: number | null) => money(n ?? 0, undefined, true);
+const cash = (n?: number | null) => money(n ?? 0);
+
+// Owner rule (22 Dec 2026, like Orderry): what a role can't do isn't shown. Without "Give discounts"
+// neither discount box (per line "% off" and the whole sale) is there. QA 17 Dec 2026 (H1/H2): taking
+// the money is its own right, as on jobs; without it there's no cashbox picker and the sale is saved unpaid.
 
 export default function SalesPOS() {
   const [mode, setMode] = useState<"products" | "services">("products");
@@ -99,7 +115,7 @@ export default function SalesPOS() {
   const [giftCard, setGiftCard] = useState("");
   const [redeemPts, setRedeemPts] = useState(0);
   const [showRewards, setShowRewards] = useState(false);
-  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [allAccounts, setAccounts] = useState<Account[]>([]);   // what returns can refund from
   const [accountId, setAccountId] = useState("");
   const [cashGiven, setCashGiven] = useState("");
   const [client, setClient] = useState<ClientLite | null>(null);
@@ -108,9 +124,18 @@ export default function SalesPOS() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2600); };
-  const { can } = useMe();
+  const { can, me } = useMe();
+  // QA 21 Dec 2026 (M5): "Needs approval" discounts at the till too: the server asks for a manager's
+  // PIN (/auth/me reports can_set_discount false for it, since jobs and coupons need "Yes").
+  const mayDiscount = can("can_set_discount") || me?.levels?.sale_discount === "approval";
+  const mayTake = can("can_take_payments");
+  // Taking money uses the list only with Take payments; a finance role without it still refunds
+  // returns from it (review of PR 324). A sale is in the shop's currency, so a till held in another
+  // currency is never offered (the server refuses it: it used to be the default "Dollar till").
+  const accounts = useMemo(() => (mayTake ? allAccounts : []), [mayTake, allAccounts]);
+  const mayList = mayTake || can("can_view_finance");
   // Card readers switched off on the server: no "Charge on reader", no reader payments list.
-  const readerOk = useCardReaders() && can("can_take_card_payments");
+  const readerOk = useCardReaders() && can("can_take_card_payments") && can("can_take_payments");
   const [recent, setRecent] = useState(false);
   const [recentKey, setRecentKey] = useState(0);   // bumped after a charge so the list re-reads
   const saleRows = useRef<Record<string, SaleRow>>({});
@@ -118,7 +143,15 @@ export default function SalesPOS() {
   const loadProducts = () => api.get<{ items: Product[] }>("/catalog/products").then((r) => setProducts(r.items || [])).catch(loadFailed("products"));
   useEffect(() => { loadProducts(); }, []);
   useEffect(() => { api.get<{ items: Service[] }>("/catalog/services").then((r) => setServices(r.items || [])).catch(loadFailed("services")); }, []);
-  useEffect(() => { api.get<{ items: Account[] }>("/cash/accounts").then((r) => { setAccounts(r.items || []); setAccountId(defaultAccount(r.items || [])); }).catch(loadFailed("cash accounts")); }, []);
+  useEffect(() => {
+    if (!mayList) return;
+    const base = (me?.currency_code || "").toUpperCase();
+    api.get<{ items: Account[] }>("/cash/accounts").then((r) => {
+      const items = (r.items || []).filter((a) => !base || !a.currency_code || a.currency_code.toUpperCase() === base);
+      setAccounts(items);
+      if (mayTake) setAccountId(defaultAccount(items));
+    }).catch(loadFailed("cash accounts"));
+  }, [mayList, mayTake, me?.currency_code]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [receiptFor, setReceiptFor] = useState<{ id: string; change: number | null; paid: boolean } | null>(null);   // the after-sale receipt choices
   const [returnFor, setReturnFor] = useState<string | null>(null);
   const [cOpen, setCOpen] = useState(false);
@@ -184,6 +217,12 @@ export default function SalesPOS() {
     const qty = Math.max(1, l.qty + d);
     return { ...l, qty, serials: (l.serials || []).slice(0, qty) };
   }));
+  // Bug 15 (part): a percent off one line (0–100), priced by the server like every cart change.
+  const setLineDiscount = (key: string, v: string) => setCart((c) => c.map((l) => {
+    if (l.key !== key) return l;
+    const n = Number(v);
+    return { ...l, discount: Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0 };
+  }));
   const setSerials = (key: string, serials: string[]) => setCart((c) => c.map((l) => l.key === key ? { ...l, serials } : l));
   const remove = (key: string) => setCart((c) => c.filter((l) => l.key !== key));
 
@@ -220,7 +259,37 @@ export default function SalesPOS() {
   const problems = quote?.problems || {};
   const blocked = Object.keys(problems).length > 0;
   const due = quote ? quote.due : Math.max(subtotal - discount, 0);
-  const short = quote != null && tendered != null && tendered + 0.005 < quote.due;
+  // Owner 2026-12-17, split payment. Cash short of the total, with a card account set up, offers the
+  // rest by card in the same Charge; "Split payment" adds payments by hand. The account picked above
+  // takes whatever the other payments leave. A one-method sale is sent exactly as before.
+  const [splitRows, setSplitRows] = useState<{ key: number; accountId: string; amount: string }[]>([]);
+  const accountName = (id: string) => accounts.find((a) => a.id === id)?.name || "That cashbox";
+  const [autoAcct, setAutoAcct] = useState("");
+  // Card accounts first: the rest of a cash payment is usually taken on the card terminal.
+  const nonCash = accounts.filter((a) => a.payment_option !== "cash" && a.id !== accountId)
+    .sort((a, b) => Number(b.payment_option === "card") - Number(a.payment_option === "card"));
+  const autoSplit = splitRows.length === 0 && isCash && quote != null && tendered != null && tendered > 0
+    && tendered + 0.005 < quote.due && nonCash.length > 0;
+  const autoAcctId = nonCash.some((a) => a.id === autoAcct) ? autoAcct : nonCash[0]?.id || "";
+  const extras = splitRows.length ? splitRows.map((r) => ({ accountId: r.accountId, amount: round2(Number(r.amount) || 0) }))
+    : autoSplit ? [{ accountId: autoAcctId, amount: round2(due - (tendered || 0)) }] : [];
+  const splitOn = extras.length > 0 && !!accountId;
+  const rest = round2(due - extras.reduce((s, e) => s + e.amount, 0));          // what the picked account takes
+  const splitCovered = splitOn && rest <= 0.004;
+  // QA L8: one cashbox once. A second row on the same cashbox (or the main one picked again) is refused.
+  const splitDup = splitOn ? dupAccount([accountId, ...extras.map((e) => e.accountId)]) : null;
+  const splitBad = splitOn && (splitCovered || !!splitDup || extras.some((e) => !(e.amount > 0) || !e.accountId));
+  const short = quote != null && tendered != null && tendered + 0.005 < (splitOn ? rest : quote.due);
+  const splitChange = splitOn && isCash && tendered != null && tendered > rest ? round2(tendered - rest) : null;
+  // An empty cart (Clear, or the last item removed) drops the split with it.
+  useEffect(() => { if (cart.length === 0) setSplitRows([]); }, [cart.length]);
+  function addSplitRow() {
+    const used = new Set([accountId, ...splitRows.map((r) => r.accountId)]);
+    const next = accounts.find((a) => !used.has(a.id) && a.payment_option === "card") || accounts.find((a) => !used.has(a.id) && a.payment_option !== "cash")
+      || accounts.find((a) => !used.has(a.id));
+    if (!next) return;
+    setSplitRows((rs) => [...rs, { key: Date.now() + rs.length, accountId: next?.id || "", amount: "" }]);
+  }
   // Phones: the cart is a full-screen sheet opened from the bottom bar instead of a side column.
   const [cartOpen, setCartOpen] = useState(false);
 
@@ -233,7 +302,7 @@ export default function SalesPOS() {
 
   function clearSale() {
     setCart([]); setCartOpen(false); setDiscount(0); setCoupon(""); setGiftCard(""); setRedeemPts(0); setShowRewards(false);
-    setClient(null); setClientQ(""); setCashGiven("");
+    setClient(null); setClientQ(""); setCashGiven(""); setSplitRows([]);
     loadProducts();
   }
   // Paid (or saved to pay later): clear the cart if the sale came from it, and offer the receipt.
@@ -261,6 +330,11 @@ export default function SalesPOS() {
     const body: Record<string, unknown> = {
       ...quoteBody, account_id: onReader ? null : (accountId || null), cash_tendered: onReader ? null : tendered,
       expected_due: quote.due,
+      // Split payment: each part into its own account; cash handed over only on the cash part.
+      ...(splitOn && !onReader ? { account_id: null, cash_tendered: null, payments: [
+        { account_id: accountId, amount: rest, ...(isCash && tendered != null ? { cash_tendered: tendered } : {}) },
+        ...extras.map((e) => ({ account_id: e.accountId, amount: e.amount })),
+      ] } : {}),
       lines: cart.map((l) => ({ kind: l.kind, ref_id: l.ref_id, description: l.description, qty: l.qty, unit_price: l.unit_price, discount: l.discount,
         ...(l.serialized ? { serials: l.serials || [] } : {}) })),
     };
@@ -307,16 +381,52 @@ export default function SalesPOS() {
   const [payAcct, setPayAcct] = useState("");
   const [payCash, setPayCash] = useState("");
   const payAccount = accounts.find((a) => a.id === (payAcct || accountId)) || accounts.find((a) => a.payment_option === "cash") || accounts[0];
-  const payTendered = payAccount?.payment_option === "cash" && payCash.trim() !== "" ? Number(payCash) : null;
-  const payKey = useRef<{ sale: string; key: string } | null>(null);   // one Idempotency-Key per sale being paid
+  const payIsCash = payAccount?.payment_option === "cash";
+  const payTendered = payIsCash && payCash.trim() !== "" ? Number(payCash) : null;
+  // QA 21 Dec 2026 (H2): a sale saved to pay later is paid with a split the same way as a new one:
+  // cash short of what's due offers the rest by card, and "Split payment" adds payments by hand.
+  const [payRows, setPayRows] = useState<{ key: number; accountId: string; amount: string }[]>([]);
+  const [payAutoAcct, setPayAutoAcct] = useState("");
+  const pendingDue = pending?.due ?? 0;
+  const payNonCash = accounts.filter((a) => a.payment_option !== "cash" && a.id !== payAccount?.id)
+    .sort((a, b) => Number(b.payment_option === "card") - Number(a.payment_option === "card"));
+  const payAuto = !!pending && payRows.length === 0 && payIsCash && payTendered != null && payTendered > 0
+    && payTendered + 0.005 < pendingDue && payNonCash.length > 0;
+  const payAutoAcctId = payNonCash.some((a) => a.id === payAutoAcct) ? payAutoAcct : payNonCash[0]?.id || "";
+  const payExtras = payRows.length ? payRows.map((r) => ({ accountId: r.accountId, amount: round2(Number(r.amount) || 0) }))
+    : payAuto ? [{ accountId: payAutoAcctId, amount: round2(pendingDue - (payTendered || 0)) }] : [];
+  const paySplitOn = payExtras.length > 0 && !!payAccount;
+  const payRest = round2(pendingDue - payExtras.reduce((t, e) => t + e.amount, 0));   // what the picked account takes
+  const payCovered = paySplitOn && payRest <= 0.004;
+  const payDup = paySplitOn ? dupAccount([payAccount?.id || "", ...payExtras.map((e) => e.accountId)]) : null;
+  const payBad = paySplitOn && (payCovered || !!payDup || payExtras.some((e) => !(e.amount > 0) || !e.accountId));
+  const payShort = !!pending && payTendered != null && payTendered + 0.005 < (paySplitOn ? payRest : pendingDue);
+  const payChange = payTendered == null || payShort ? null
+    : paySplitOn ? (payTendered > payRest ? round2(payTendered - payRest) : null) : round2(payTendered - pendingDue);
+  // Another sale (or none) to pay starts with no split.
+  useEffect(() => { setPayRows([]); }, [pending?.id]);
+  function addPayRow() {
+    const used = new Set([payAccount?.id, ...payRows.map((r) => r.accountId)]);
+    const next = accounts.find((a) => !used.has(a.id) && a.payment_option === "card") || accounts.find((a) => !used.has(a.id) && a.payment_option !== "cash")
+      || accounts.find((a) => !used.has(a.id));
+    if (!next) return;
+    setPayRows((rs) => [...rs, { key: Date.now() + rs.length, accountId: next?.id || "", amount: "" }]);
+  }
+  const payKey = useRef<{ sale: string; sig: string; key: string } | null>(null);   // one Idempotency-Key per sale being paid
   async function payPending() {
     if (!pending || !payAccount) return;
     setBusy(true);
     try {
-      if (payKey.current?.sale !== pending.id) payKey.current = { sale: pending.id, key: idempotencyKey() };
-      const r = await api.postOnce<{ due: number; change_due: number | null }>(`/sales/${pending.id}/pay`, { account_id: payAccount.id, cash_tendered: payTendered }, payKey.current.key);
+      // The key belongs to one request body: a different split is a new request.
+      const body = paySplitOn ? { payments: [
+        { account_id: payAccount.id, amount: payRest, ...(payIsCash && payTendered != null ? { cash_tendered: payTendered } : {}) },
+        ...payExtras.map((e) => ({ account_id: e.accountId, amount: e.amount })),
+      ] } : { account_id: payAccount.id, cash_tendered: payTendered };
+      const sig = JSON.stringify(body);
+      if (payKey.current?.sale !== pending.id || payKey.current?.sig !== sig) payKey.current = { sale: pending.id, sig, key: idempotencyKey() };
+      const r = await api.postOnce<{ due: number; change_due: number | null }>(`/sales/${pending.id}/pay`, body, payKey.current.key);
       payKey.current = null;
-      setPayCash("");
+      setPayCash(""); setPayRows([]);
       paid(pending, `Sale ${pending.number} paid · ${cash(r.due)}`, r.change_due);
     } catch (e: any) { flash(e.message || "Couldn't take the payment"); } finally { setBusy(false); }
   }
@@ -333,7 +443,7 @@ export default function SalesPOS() {
   const row = (label: string, value: string, strong = false) => (
     <div className="flex items-center justify-between text-xs"><span className="text-ink-secondary">{label}</span><span className={`tabular-nums ${strong ? "font-semibold text-ink-primary" : "text-ink-primary"}`}>{value}</span></div>
   );
-  const problem = (msg?: string) => msg ? <p role="alert" className="text-[11px] text-rose-700">{msg}</p> : null;
+  const problem = (msg?: string) => msg ? <p role="alert" className="text-xs text-rose-700">{msg}</p> : null;
 
   return (
     <Shell title="Point of sale">
@@ -347,7 +457,7 @@ export default function SalesPOS() {
             </div>
             <div className="relative flex-1 min-w-[160px] max-w-md"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); scan(q, true); } }} aria-label="Search or scan"
-              className={`${inputCls} pl-9 transition-shadow ${miss ? "!border-rose-400 ring-2 ring-rose-400/30" : ""}`} placeholder={mode === "products" ? "Search or scan a barcode…" : `Search ${mode}…`} /></div>
+              className={`${inputCls} h-9 py-0 pl-9 transition-shadow ${miss ? "!border-rose-400 ring-2 ring-rose-400/30" : ""}`} placeholder={mode === "products" ? "Search or scan a barcode…" : `Search ${mode}…`} /></div>
             <ScanButton onScan={(c) => scan(c)} title="Scan barcode" />
             <button onClick={() => setRecent((v) => !v)} aria-label="Recent sales" title="Recent sales" aria-expanded={recent} className={`h-9 px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${recent ? "bg-primary/10 text-primary border-primary/30" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}><M n="receipt_long" c="text-sm" /><span className="hidden sm:inline">Recent sales</span></button>
           </div>
@@ -357,16 +467,16 @@ export default function SalesPOS() {
                 deletePath={(id) => `/sales/${id}`}
                 load={() => api.get<{ items: SaleRow[] }>("/sales").then((r) => (r.items || []).map((s: any) => {
                   saleRows.current[s.id] = s;
-                  return { id: s.id, title: s.sale_number, sub: s.paid ? "Paid" : `Not paid · ${cash(s.due)} to pay`, amount: s.total,
+                  return { id: s.id, title: s.sale_number, sub: saleState(s), amount: s.total,
                     created_at: s.created_at, voided_at: s.voided_at, void_reason: s.void_reason };
                 }))}
                 actions={(r) => {
                   const s = saleRows.current[r.id];
                   if (!s || s.voided_at) return null;
                   if (!s.paid) return <button onClick={() => { setPending({ id: s.id, number: s.sale_number, due: s.due || 0, fromCart: false }); setCartOpen(true); }} disabled={locked}
-                    className="h-8 px-3 rounded-xl border border-slate-200 text-[11px] font-semibold text-primary hover:bg-primary/5 disabled:opacity-50">Take payment</button>;
+                    className="h-8 px-3 rounded-xl border border-slate-200 text-xs font-semibold text-primary hover:bg-primary/5 disabled:opacity-50">Take payment</button>;
                   return can("can_create_returns") ? <button onClick={() => setReturnFor(s.id)} aria-label={`Return items from sale ${s.sale_number}`}
-                    className="h-8 px-3 rounded-xl border border-slate-200 text-[11px] font-semibold text-ink-secondary hover:bg-slate-50">Return items</button> : null;
+                    className="h-8 px-3 rounded-xl border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Return items</button> : null;
                 }} />
               {readerOk && <div className="border-t border-slate-100 p-2"><CardPaymentsList sales reloadKey={recentKey} /></div>}
             </div>
@@ -378,9 +488,9 @@ export default function SalesPOS() {
                 return (
                   <button key={p.id} onClick={() => add("product", p.id, p.name, p.sell_price || 0, p.qty_available, { serialized: p.serialized })} className={tileCls}>
                     <div className="flex items-start gap-2 mb-2.5">
-                      {p.image_data ? <img src={p.image_data} alt="" className="w-9 h-9 rounded-lg object-cover border border-slate-200" /> : <span className="w-9 h-9 rounded-lg bg-slate-100 text-ink-tertiary flex items-center justify-center flex-shrink-0"><M n={productGlyph(p.name, p.brand)} c="text-base" /></span>}
+                      {p.image_data && <img src={p.image_data} alt="" className="w-9 h-9 rounded-lg object-cover border border-slate-200" />}
                       <span data-testid="stock-chip" data-warn={chip.warn ? "true" : "false"}
-                        className={`ml-auto text-[11px] tabular-nums whitespace-nowrap ${chip.warn ? "font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70" : "text-ink-tertiary pt-0.5"}`}>{chip.label}</span>
+                        className={`ml-auto text-xs tabular-nums whitespace-nowrap ${chip.warn ? "font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70" : "text-ink-tertiary pt-0.5"}`}>{chip.label}</span>
                     </div>
                     <div className="text-xs font-semibold text-ink-primary leading-snug line-clamp-2 min-h-[32px]">{p.name}</div>
                     <div className="text-sm font-semibold tabular-nums text-ink-primary mt-1">{money(p.sell_price)}</div>
@@ -389,9 +499,8 @@ export default function SalesPOS() {
               })}
               {mode === "services" && grid.map((s: any) => (
                 <button key={s.id} onClick={() => add("service", s.id, s.name, s.price || 0)} className={tileCls}>
-                  <span className="w-9 h-9 rounded-lg bg-slate-100 text-ink-tertiary flex items-center justify-center mb-2.5"><M n="build" c="text-base" /></span>
                   <div className="text-xs font-semibold text-ink-primary leading-snug line-clamp-2 min-h-[32px]">{s.name}</div>
-                  <div className="flex items-center justify-between mt-1"><span className="text-sm font-semibold tabular-nums text-ink-primary">{money(s.price)}</span>{s.duration_min ? <span className="text-[11px] text-ink-tertiary tabular-nums">{s.duration_min} min</span> : null}</div>
+                  <div className="flex items-center justify-between mt-1"><span className="text-sm font-semibold tabular-nums text-ink-primary">{money(s.price)}</span>{s.duration_min ? <span className="text-xs text-ink-tertiary tabular-nums">{s.duration_min} min</span> : null}</div>
                 </button>
               ))}
               {grid.length === 0 && (
@@ -422,18 +531,18 @@ export default function SalesPOS() {
             ) : (
               <div className="flex items-center gap-2">
                 <div className="relative flex-1"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={clientQ} onChange={(e) => { setClientQ(e.target.value); setCOpen(true); }} onFocus={() => setCOpen(true)} onClick={() => setCOpen(true)}
-                    onKeyDown={(e) => { if (e.key === "Escape") setCOpen(false); }} autoComplete="off" disabled={locked} className={`${inputCls} pl-9`} placeholder="Attach client (optional)…" />
+                    onKeyDown={(e) => { if (e.key === "Escape") setCOpen(false); }} autoComplete="off" disabled={locked} className={`${inputCls} h-9 py-0 pl-9`} placeholder="Attach customer (optional)…" />
                   {cOpen && (<>
                     <div className="fixed inset-0 z-[9]" aria-hidden="true" onClick={() => setCOpen(false)} />
                     <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-72 overflow-y-auto">
-                      {!clientQ.trim() && clientResults.length > 0 && <div className="px-2.5 pt-1 pb-0.5 text-[11px] text-ink-tertiary">Recent clients</div>}
-                      {clientQ.trim() && clientResults.length === 0 && <div className="px-2.5 py-2 text-xs text-ink-tertiary">No client matches "{clientQ.trim()}"</div>}
+                      {!clientQ.trim() && clientResults.length > 0 && <div className="px-2.5 pt-1 pb-0.5 text-xs text-ink-tertiary">Recent contacts</div>}
+                      {clientQ.trim() && clientResults.length === 0 && <div className="px-2.5 py-2 text-xs text-ink-tertiary">No contact matches "{clientQ.trim()}"</div>}
                       {clientResults.map((r) => <button key={r.id} onClick={() => { setClient(r); setCOpen(false); }} className="flex items-center gap-2.5 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-xs"><Avatar name={r.name} size={24} /><span className="font-semibold text-ink-primary truncate">{r.name}</span><span className="ml-auto text-ink-tertiary tabular-nums">{r.phone}</span></button>)}
-                      <button onClick={() => setNewClient(true)} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-xs text-primary font-semibold border-t border-slate-100 mt-1"><M n="person_add" c="text-sm" />Create new client{clientQ.trim() ? ` "${clientQ.trim()}"` : ""}</button>
+                      <button onClick={() => setNewClient(true)} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-xs text-primary font-semibold border-t border-slate-100 mt-1"><M n="person_add" c="text-sm" />New customer{clientQ.trim() ? ` "${clientQ.trim()}"` : ""}</button>
                     </div>
                   </>)}
                 </div>
-                <button aria-label="New client" onClick={() => setNewClient(true)} disabled={locked} title="New client" className="w-9 h-9 flex-shrink-0 rounded-lg bg-white text-ink-secondary border border-slate-200 flex items-center justify-center hover:bg-slate-50 hover:text-primary disabled:opacity-50"><M n="person_add" c="text-base" /></button>
+                <button aria-label="New customer" onClick={() => setNewClient(true)} disabled={locked} title="New customer" className="w-9 h-9 flex-shrink-0 rounded-lg bg-white text-ink-secondary border border-slate-200 flex items-center justify-center hover:bg-slate-50 hover:text-primary disabled:opacity-50"><M n="person_add" c="text-base" /></button>
               </div>
             )}
           </div>
@@ -446,7 +555,7 @@ export default function SalesPOS() {
             {cart.map((l) => (
               <div key={l.key} data-testid="cart-line" className={`rounded-xl border px-3 py-2.5 transition-colors ${lit && lit.id === l.ref_id && l.kind === "product" ? "bg-emerald-50 border-emerald-300" : "bg-white border-slate-200"}`}>
                 <div className="flex items-start gap-2">
-                  <div className="flex-1 min-w-0 pt-0.5"><div className="text-xs font-semibold text-ink-primary truncate">{l.description}</div><div className="text-[11px] text-ink-tertiary tabular-nums">{money(l.unit_price)} each</div></div>
+                  <div className="flex-1 min-w-0 pt-0.5"><div className="text-xs font-semibold text-ink-primary truncate">{l.description}</div><div className="text-xs text-ink-tertiary tabular-nums">{money(l.unit_price)} each</div></div>
                   <button aria-label="Remove item" title="Remove item" disabled={locked} onClick={() => remove(l.key)} className="w-9 h-9 -mr-1.5 -mt-1.5 flex-shrink-0 rounded-lg flex items-center justify-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50 disabled:opacity-40"><M n="close" c="text-sm" /></button>
                 </div>
                 <div className="flex items-center justify-between mt-1.5">
@@ -455,7 +564,13 @@ export default function SalesPOS() {
                     <span className="text-sm font-semibold tabular-nums min-w-[28px] text-center text-ink-primary">{l.qty}</span>
                     <button aria-label="Increase quantity" disabled={locked} onClick={() => setQty(l.key, 1)} className={qtyBtn}><M n="add" c="text-sm" /></button>
                   </div>
-                  <span className="text-sm font-semibold tabular-nums text-ink-primary">{money(l.unit_price * l.qty * (1 - l.discount / 100))}</span>
+                  {mayDiscount && <label className="ml-auto mr-3 flex items-center gap-1 text-xs text-ink-tertiary">
+                    <input type="number" min={0} max={100} inputMode="decimal" aria-label={`Percent off ${l.description}`}
+                      value={l.discount || ""} placeholder="0" onChange={(e) => setLineDiscount(l.key, e.target.value)}
+                      disabled={locked} title="Percent off this line"
+                      className={`${inputCls} !w-14 !px-2 !py-1 text-right tabular-nums disabled:opacity-60`} />% off
+                  </label>}
+                  <span className={`${mayDiscount ? "" : "ml-auto "}text-sm font-semibold tabular-nums text-ink-primary`}>{money(l.unit_price * l.qty * (1 - l.discount / 100))}</span>
                 </div>
                 {l.serialized && <UnitSerials partId={l.ref_id} need={l.qty} value={l.serials || []} label={l.description} onChange={(v) => setSerials(l.key, v)} disabled={locked} />}
               </div>
@@ -468,18 +583,43 @@ export default function SalesPOS() {
               <div data-testid="pending-sale" className="space-y-2.5">
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5">
                   <div className="text-xs font-semibold text-amber-900">Sale {pending.number} isn't paid yet</div>
-                  <div className="text-[11px] text-amber-800 mt-0.5">{pending.fromCart ? "The items stay in the cart until it's paid." : "Take the payment, or delete the sale."}</div>
+                  <div className="text-xs text-amber-800 mt-0.5">{pending.fromCart ? "The items stay in the cart until it's paid." : mayTake ? "Take the payment, or delete the sale." : "It stays saved, to be paid later."}</div>
                 </div>
                 <div className="flex items-baseline justify-between"><span className="text-sm font-semibold text-ink-primary">To pay</span><span className="text-2xl font-semibold tabular-nums text-ink-primary">{cash(pending.due)}</span></div>
-                <div><label htmlFor="pos-pay-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
+                {mayTake && <div><label htmlFor="pos-pay-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
                   {accounts.length === 0 ? <SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setPayAcct)} /> : (
                   <TeklySelect id="pos-pay-account" value={payAccount?.id || ""} onChange={(e) => setPayAcct(e.target.value)} className={inputCls}>
                     {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </TeklySelect>)}
-                </div>
-                {payAccount?.payment_option === "cash" && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-pay-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-pay-cash" type="number" min={0} inputMode="decimal" value={payCash} onChange={(e) => setPayCash(e.target.value)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
-                {payTendered != null && payTendered >= pending.due && row("Change due", cash(payTendered - pending.due), true)}
-                <button onClick={payPending} disabled={busy || !payAccount || (payTendered != null && payTendered + 0.005 < pending.due)} className={buttonClass("primary", "lg", "w-full tabular-nums")}>Take payment {cash(pending.due)}</button>
+                </div>}
+                {mayTake && payIsCash && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-pay-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-pay-cash" type="number" min={0} inputMode="decimal" value={payCash} onChange={(e) => setPayCash(e.target.value)} placeholder={cash(paySplitOn ? Math.max(payRest, 0) : pending.due)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
+                {mayTake && payAuto && (
+                  <div data-testid="pay-split-auto" className="flex items-center justify-between gap-3 text-xs">
+                    <span className="text-ink-secondary tabular-nums">{cash(payExtras[0]?.amount || 0)} left, pay by</span>
+                    <div className="w-36"><TeklySelect aria-label="Pay the rest by" value={payAutoAcctId} onChange={(e) => setPayAutoAcct(e.target.value)} className={inputCls}>
+                      {payNonCash.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </TeklySelect></div>
+                  </div>)}
+                {mayTake && payRows.length > 0 && (
+                  <div className="space-y-2">
+                    <div data-testid="pay-split-rest" className="flex items-center justify-between text-xs"><span className="text-ink-secondary">{payAccount?.name || "This account"} takes the rest</span><span className="font-semibold tabular-nums text-ink-primary">{cash(Math.max(payRest, 0))}</span></div>
+                    {payRows.map((r) => (
+                      <div key={r.key} className="flex items-center gap-2">
+                        <div className="flex-1 min-w-0"><TeklySelect aria-label="Also paid by" value={r.accountId} onChange={(e) => setPayRows((rs) => rs.map((x) => x.key === r.key ? { ...x, accountId: e.target.value } : x))} className={inputCls}>
+                          {accounts.filter((a) => a.id === r.accountId || (a.id !== payAccount?.id && !payRows.some((x) => x.key !== r.key && x.accountId === a.id))).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                        </TeklySelect></div>
+                        <div className="w-24"><input aria-label="Amount of this payment" type="number" min={0} inputMode="decimal" value={r.amount} placeholder="0.00"
+                          onChange={(e) => setPayRows((rs) => rs.map((x) => x.key === r.key ? { ...x, amount: e.target.value } : x))} className={`${inputCls} text-right tabular-nums`} /></div>
+                        <button aria-label="Remove this payment" onClick={() => setPayRows((rs) => rs.filter((x) => x.key !== r.key))} className="w-9 h-9 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-base" /></button>
+                      </div>))}
+                    {payCovered && <p role="alert" className="text-xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {payAccount?.name || "this cashbox"} takes the rest.</p>}
+                    {payDup && <p role="alert" className="text-xs text-rose-700">{accountName(payDup)} is chosen twice. Put that amount on one line, or pick another cashbox.</p>}
+                  </div>)}
+                {mayTake && payAccount && accounts.length > payRows.length + 1 && !payAuto && pending.due > 0 && (
+                  <button onClick={addPayRow} className="text-xs font-semibold text-primary hover:underline">{payRows.length ? "Add another payment" : "Split payment"}</button>)}
+                {payChange != null && payChange >= 0 && row("Change due", cash(payChange), true)}
+                {payShort && <p role="alert" className="text-xs text-rose-700">{paySplitOn ? `Cash received is less than the cash part (${cash(payRest)}).` : "Cash received is less than the total."}</p>}
+                {mayTake && <button onClick={payPending} disabled={busy || !payAccount || payShort || payBad} className={buttonClass("primary", "lg", "w-full tabular-nums")}>Take payment {cash(pending.due)}</button>}
                 <div className="flex gap-2">
                   {readerOk && pending.due > 0 && <button onClick={() => setReaderFor(pending)} disabled={busy} className="flex-1 h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-1.5"><M n="contactless" c="text-sm text-ink-tertiary" />Try the card again</button>}
                   {can("can_delete_sales") && <button onClick={deletePending} disabled={busy} className={buttonClass("secondary", "md", "text-rose-700")}>Delete sale</button>}
@@ -488,7 +628,8 @@ export default function SalesPOS() {
               </div>
             ) : (<>
             {row("Subtotal", cash(quote?.subtotal ?? subtotal), true)}
-            <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-discount" className="text-ink-secondary">Discount ({currencySymbol()})</label><div className="w-28"><input id="pos-discount" type="number" min={0} inputMode="decimal" value={discount} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))} className={`${inputCls} text-right tabular-nums`} /></div></div>
+            {mayDiscount && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-discount" className="text-ink-secondary">Discount ({currencySymbol()})</label><div className="w-28"><input id="pos-discount" type="number" min={0} inputMode="decimal" value={discount} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))}
+              className={`${inputCls} text-right tabular-nums`} /></div></div>}
             {!!quote?.coupon && row("Coupon", `−${cash(quote.coupon)}`)}
             {!!quote?.loyalty && row("Loyalty points", `−${cash(quote.loyalty)}`)}
             {quote?.taxes.map((t) => <div key={`${t.name}-${t.rate}-${t.mode}`}>{row(`${t.name} ${t.rate}%${t.mode === "included" ? " (included)" : ""}`, cash(t.amount))}</div>)}
@@ -503,27 +644,59 @@ export default function SalesPOS() {
                 {problem(problems.gift_card)}
                 <div className="flex items-center justify-between gap-3"><label htmlFor="pos-points" className="text-xs text-ink-secondary flex-shrink-0">Loyalty points</label><div className="w-36"><input id="pos-points" type="number" min={0} value={redeemPts} onChange={(e) => setRedeemPts(Math.max(0, Number(e.target.value) || 0))} disabled={!client} className={`${inputCls} text-right tabular-nums disabled:opacity-50`} /></div></div>
                 {problem(problems.loyalty)}
-                {!client && <p className="text-xs text-ink-tertiary">Attach a client to redeem loyalty points.</p>}
+                {!client && <p className="text-xs text-ink-tertiary">Attach a customer to redeem loyalty points.</p>}
               </div>
             )}
 
             <div className="flex items-baseline justify-between pt-3 border-t border-slate-200"><span className="text-sm font-semibold text-ink-primary">Total</span><span className="text-2xl font-semibold tabular-nums text-ink-primary">{cash(quote?.total ?? Math.max(subtotal - discount, 0))}</span></div>
             {!!quote?.gift_card && <>{row("Paid by gift card", `−${cash(quote.gift_card)}`)}{row("To pay", cash(quote.due), true)}</>}
-            <div><label htmlFor="pos-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
-              <TeklySelect id="pos-account" value={accountId} onChange={(e) => setAccountId(e.target.value)} className={inputCls}>
+            {mayTake && <div><label htmlFor="pos-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Take payment into</label>
+              <TeklySelect id="pos-account" value={accountId} onChange={(e) => {
+                const id = e.target.value;
+                setAccountId(id);
+                // Pay later drops the split; a row on the newly picked account moves to another one, so
+                // what each row shows is always what is sent.
+                setSplitRows((rs) => !id ? [] : rs.map((r) => r.accountId !== id ? r
+                  : { ...r, accountId: (accounts.find((a) => a.id !== id && a.payment_option !== "cash") || accounts.find((a) => a.id !== id))?.id || "" }));
+              }} className={inputCls}>
                 <option value="">Pay later (save the sale)</option>
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </TeklySelect>
               {accounts.length === 0 && <div className="mt-2"><SetUpCashbox option="cash" onCreated={(a) => cashboxCreated(a, setAccountId)} /></div>}
-            </div>
+            </div>}
             {/* B5: cash — what the customer handed over, and the change to give back */}
-            {isCash && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-cash" type="number" min={0} inputMode="decimal" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} placeholder={cash(due)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
-            {quote?.change_due != null && !short && <div data-testid="change-due">{row("Change due", cash(quote.change_due), true)}</div>}
-            {short && <p role="alert" className="text-[11px] text-rose-700">Cash received is less than the total.</p>}
-            {quoteErr && <p role="alert" className="text-[11px] text-rose-700">{quoteErr}</p>}
-            <button onClick={() => charge()} disabled={busy || !quote || blocked || short} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? "Charge" : quote ? `Charge ${cash(quote.due)}` : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
-            {quote?.approval?.needed && !quote.approval.denied && <p className="text-2xs text-ink-tertiary text-center">Needs a manager's PIN</p>}
-            {readerOk && <button onClick={() => charge(true)} disabled={busy || !quote || blocked || quote.due <= 0} className="w-full h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-2"><M n="contactless" c="text-base text-ink-tertiary" />Charge on reader</button>}
+            {isCash && <div className="flex items-center justify-between gap-3 text-xs"><label htmlFor="pos-cash" className="text-ink-secondary">Cash received</label><div className="w-28"><input id="pos-cash" type="number" min={0} inputMode="decimal" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} placeholder={cash(splitOn ? Math.max(rest, 0) : due)} className={`${inputCls} text-right tabular-nums`} /></div></div>}
+            {autoSplit && (
+              <div data-testid="split-auto" className="flex items-center justify-between gap-3 text-xs">
+                <span className="text-ink-secondary tabular-nums">{cash(extras[0]?.amount || 0)} left, pay by</span>
+                <div className="w-36"><TeklySelect aria-label="Pay the rest by" value={autoAcctId} onChange={(e) => setAutoAcct(e.target.value)} className={inputCls}>
+                  {nonCash.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </TeklySelect></div>
+              </div>)}
+            {splitRows.length > 0 && (
+              <div className="space-y-2">
+                <div data-testid="split-rest" className="flex items-center justify-between text-xs"><span className="text-ink-secondary">{account?.name || "This account"} takes the rest</span><span className="font-semibold tabular-nums text-ink-primary">{cash(Math.max(rest, 0))}</span></div>
+                {splitRows.map((r) => (
+                  <div key={r.key} className="flex items-center gap-2">
+                    <div className="flex-1 min-w-0"><TeklySelect aria-label="Also paid by" value={r.accountId} onChange={(e) => setSplitRows((rs) => rs.map((x) => x.key === r.key ? { ...x, accountId: e.target.value } : x))} className={inputCls}>
+                      {accounts.filter((a) => a.id === r.accountId || (a.id !== accountId && !splitRows.some((x) => x.key !== r.key && x.accountId === a.id))).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </TeklySelect></div>
+                    <div className="w-24"><input aria-label="Amount of this payment" type="number" min={0} inputMode="decimal" value={r.amount} placeholder="0.00"
+                      onChange={(e) => setSplitRows((rs) => rs.map((x) => x.key === r.key ? { ...x, amount: e.target.value } : x))} className={`${inputCls} text-right tabular-nums`} /></div>
+                    <button aria-label="Remove this payment" onClick={() => setSplitRows((rs) => rs.filter((x) => x.key !== r.key))} className="w-9 h-9 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-base" /></button>
+                  </div>))}
+                {splitCovered && <p role="alert" className="text-xs text-rose-700">The other payments already cover the total. Lower one or remove it, so {account?.name || "this cashbox"} takes the rest.</p>}
+                {splitDup && <p role="alert" className="text-xs text-rose-700">{accountName(splitDup)} is chosen twice. Put that amount on one line, or pick another cashbox.</p>}
+              </div>)}
+            {accountId && accounts.length > splitRows.length + 1 && !autoSplit && cart.length > 0 && (!quote || quote.due > 0) && (
+              <button onClick={addSplitRow} className="text-xs font-semibold text-primary hover:underline">{splitRows.length ? "Add another payment" : "Split payment"}</button>)}
+            {!splitOn && quote?.change_due != null && !short && <div data-testid="change-due">{row("Change due", cash(quote.change_due), true)}</div>}
+            {splitChange != null && !short && <div data-testid="change-due">{row("Change due", cash(splitChange), true)}</div>}
+            {short && <p role="alert" className="text-xs text-rose-700">{splitOn ? `Cash received is less than the cash part (${cash(rest)}).` : "Cash received is less than the total."}</p>}
+            {quoteErr && <p role="alert" className="text-xs text-rose-700">{quoteErr}</p>}
+            <button onClick={() => charge()} disabled={busy || !quote || blocked || short || splitBad} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">{busy ? "Processing…" : cart.length === 0 ? (mayTake && accountId ? "Charge" : "Save sale") : quote ? (mayTake && accountId ? `Charge ${cash(quote.due)}` : `Save sale · ${cash(quote.due)} to pay`) : quoteErr ? "Can't price this sale" : "Pricing…"}</button>
+            {quote?.approval?.needed && !quote.approval.denied && <p className="text-xs text-ink-tertiary text-center">Needs a manager's PIN</p>}
+            {readerOk && <button onClick={() => charge(true)} disabled={busy || !quote || blocked || quote.due <= 0 || splitOn} title={splitOn ? "A split payment is taken at the counter. Charge the card part on your own terminal." : undefined} className="w-full h-9 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center justify-center gap-2"><M n="contactless" c="text-base text-ink-tertiary" />Charge on reader</button>}
             <div className="flex justify-center"><AutoPrintPicker event="sale" /></div>
             </>)}
           </div>
@@ -540,40 +713,28 @@ export default function SalesPOS() {
           else { flash(`Sale ${p.number} wasn't paid. Try the card again or take payment another way.`); setRecentKey((k) => k + 1); }
         }} />}
       {receiptFor && <ReceiptSheet saleId={receiptFor.id} change={receiptFor.change} paid={receiptFor.paid} onClose={() => setReceiptFor(null)} onFlash={flash} />}
-      {returnFor && <ReturnSheet saleId={returnFor} accounts={accounts} onClose={() => setReturnFor(null)}
+      {returnFor && <ReturnSheet saleId={returnFor} accounts={allAccounts} onClose={() => setReturnFor(null)}
         onDone={(m) => { flash(m); setReturnFor(null); setRecentKey((k) => k + 1); loadProducts(); }} />}
-      {newClient && <NewClientDrawer prefillName={clientQ.trim()} onClose={() => setNewClient(false)} onCreated={(c) => { setClient(c); setNewClient(false); setClientQ(""); flash(`Client "${c.name}" created & attached`); }} />}
+      {newClient && <NewClientDrawer prefillName={clientQ.trim()} onClose={() => setNewClient(false)} onCreated={(c) => { setClient(c); setNewClient(false); setClientQ(""); flash(`Customer "${c.name}" added to the sale`); }} />}
     </Shell>
   );
 }
 
 // Several products share the scanned code: let the cashier pick the right one.
 function MatchPicker({ code, items, onPick, onClose }: { code: string; items: Match[]; onPick: (m: Match) => void; onClose: () => void }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Choose a product">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-clay-drawer">
-        <div className="flex items-start justify-between gap-3">
-          <div><div className="text-sm font-semibold text-ink-primary">Which product?</div>
-            <div className="text-xs text-ink-tertiary">{items.length} products have the code <span className="font-mono">{code}</span></div></div>
-          <button aria-label="Close" onClick={onClose} className="w-9 h-9 -mr-2 -mt-2 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-        </div>
-        <div className="mt-3 space-y-1.5 max-h-80 overflow-y-auto">
+    <Dialog size="sm" z={70} title="Which product?" label="Choose a product" onClose={onClose}
+      sub={<>{items.length} products have the code <span className="font-mono">{code}</span></>}>
+        <div className="space-y-1.5 max-h-80 overflow-y-auto">
           {items.map((m) => (
             <button key={m.id} onClick={() => onPick(m)} className="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl border border-slate-200 hover:border-primary/40 hover:bg-slate-50">
-              <span className="w-8 h-8 rounded-lg bg-slate-100 text-ink-tertiary flex items-center justify-center flex-shrink-0"><M n={productGlyph(m.name)} c="text-sm" /></span>
               <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-ink-primary truncate">{m.name}</div>
-                <div className="text-[11px] text-ink-tertiary truncate">{[m.sku && `SKU ${m.sku}`, m.barcode && `Barcode ${m.barcode}`, m.mpn && `MPN ${m.mpn}`].filter(Boolean).join(" · ")} · {m.qty_available} in stock</div></div>
+                <div className="text-xs text-ink-tertiary truncate">{[m.sku && `SKU ${m.sku}`, m.barcode && `Barcode ${m.barcode}`, m.mpn && `MPN ${m.mpn}`].filter(Boolean).join(" · ")} · {m.qty_available} in stock</div></div>
               <span className="text-xs font-semibold tabular-nums text-ink-primary">{money(m.sell_price)}</span>
             </button>
           ))}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -588,10 +749,6 @@ function ReceiptSheet({ saleId, change, paid = true, onClose, onFlash }: { saleI
     api.get<Receipt>(`/sales/${saleId}/receipt`).then((r) => { setRc(r); setEmail(r.client_email || ""); setPhone(r.client_phone || ""); })
       .catch((e) => setErr(e.message || "Couldn't load the receipt"));
   }, [saleId]);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
 
   // The shop's receipt template (Settings › Documents you print), printed through a hidden frame —
   // no pop-up, and one click when the browser's print dialog is turned off. Without a receipt
@@ -609,7 +766,8 @@ function ReceiptSheet({ saleId, change, paid = true, onClose, onFlash }: { saleI
       + (rc.shop_tax_id ? `<p style="margin:2px 0">${escapeHtml(rc.shop_tax_id.label)} ${escapeHtml(rc.shop_tax_id.value)}</p>` : "")
       + `<p>Receipt ${escapeHtml(rc.sale_number)}${rc.created_at ? " · " + escapeHtml(fmtServerTime(rc.created_at, {})) : ""}</p>`
       + `<table>${rows}${rc.discount ? `<tr><td>Discount</td><td class="r">−${escapeHtml(money(rc.discount))}</td></tr>` : ""}${rc.tax ? `<tr><td>Tax</td><td class="r">${escapeHtml(money(rc.tax))}</td></tr>` : ""}<tr class="t"><td>Total</td><td class="r">${escapeHtml(money(rc.total))}</td></tr>${included}${rc.gift_card ? `<tr><td>Gift card</td><td class="r">−${escapeHtml(money(rc.gift_card))}</td></tr>` : ""}</table>`
-      + `<p style="margin-top:12px">${rc.paid ? "Paid" : "Not paid yet"} · Thank you!</p></body></html>`);
+      // QA 21 Dec 2026 (M6): a refunded sale says so, as in Recent sales, never "Paid".
+      + `<p style="margin-top:12px">${escapeHtml(rc.paid ? saleState({ id: saleId, sale_number: rc.sale_number, total: rc.total, paid: true, refunded: rc.refunded }) : "Not paid yet")} · Thank you!</p></body></html>`);
   }
   async function sendEmail() {
     setSending(true);
@@ -622,16 +780,8 @@ function ReceiptSheet({ saleId, change, paid = true, onClose, onFlash }: { saleI
   const waHref = rc && digits.length >= 7 ? `https://wa.me/${digits}?text=${encodeURIComponent(rc.text)}` : null;
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Receipt">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-clay-drawer">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="text-sm font-semibold text-ink-primary">{isPaid ? "Sale complete" : "Sale saved · not paid"}</div>
-            <div className="text-xs text-ink-tertiary tabular-nums">{rc ? `${rc.sale_number} · ${money(rc.total)}` : err || "Loading…"}</div>
-          </div>
-          <button aria-label="Close" onClick={onClose} className="w-9 h-9 -mr-2 -mt-2 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-        </div>
+    <Dialog size="sm" z={70} title={isPaid ? "Sale complete" : "Sale saved · not paid"} label="Receipt" onClose={onClose}
+      sub={<span className="tabular-nums">{rc ? `${rc.sale_number} · ${money(rc.total)}` : err || "Loading…"}</span>}>
         {!isPaid && <div data-testid="receipt-unpaid" role="note" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">Nothing was charged. Take the payment from Recent sales when the customer pays.</div>}
         {change ? <div data-testid="receipt-change" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 flex items-baseline justify-between"><span className="text-xs font-semibold text-emerald-900">Give change</span><span className="text-xl font-semibold tabular-nums text-emerald-900">{cash(change)}</span></div> : null}
         <div className="mt-4 text-xs font-semibold text-ink-tertiary">Give the customer a receipt</div>
@@ -649,13 +799,13 @@ function ReceiptSheet({ saleId, change, paid = true, onClose, onFlash }: { saleI
           </div>
         </div>
         <button onClick={onClose} className="mt-3 w-full h-9 rounded-xl text-xs font-semibold text-ink-secondary hover:text-ink-primary hover:bg-slate-50">No receipt</button>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
 type SaleDetail = {
   id: string; sale_number: string; total: number; account_id?: string | null; gift_card: number;
+  payments?: { account_id: string; account_name: string; amount: number; room: number }[];   // one per method
   lines: { id: string; kind: string; description: string; qty: number; total: number; returnable: number; serials_out?: string[] }[];
 };
 
@@ -682,10 +832,6 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
       setAcct((accounts.find((a) => a.id === r.account_id) || accounts.find((a) => a.payment_option === "cash") || accounts[0])?.id || "");
     }).catch((e) => setErr(e.message || "Couldn't load the sale"));
   }, [saleId]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
 
   // The same share the server refunds: the items' part of the lines, scaled to what the sale took.
   const base = sale ? sale.lines.reduce((s, l) => s + l.total, 0) : 0;
@@ -693,11 +839,14 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
   const gift = sale && sale.total ? value * sale.gift_card / sale.total : 0;
   const refund = Math.round((value - gift) * 100) / 100;
   const picked = Object.values(qty).some((n) => n > 0);
+  // A split payment (cash + card): the money goes back the way it was paid, each method its share,
+  // card back to card. The server works out the shares; there is no account to pick.
+  const split = (sale?.payments?.length || 0) > 1;
 
   async function submit() {
     if (!sale) return;
     setBusy(true); setErr(null);
-    const body: Record<string, unknown> = { account_id: acct || null, reason: reason.trim() || null,
+    const body: Record<string, unknown> = { account_id: split ? null : (acct || null), reason: reason.trim() || null,
       lines: Object.entries(qty).filter(([, n]) => n > 0).map(([line_id, n]) => ({ line_id, qty: n, ...(units[line_id]?.length ? { serials: units[line_id] } : {}) })) };
     try {
       let r: { refunded: number; gift_card: number };
@@ -718,23 +867,18 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
   }
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Return items">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-clay-drawer">
-        <div className="flex items-start justify-between gap-3">
-          <div><div className="text-sm font-semibold text-ink-primary">Return items</div>
-            <div className="text-xs text-ink-tertiary">{sale ? `Sale ${sale.sale_number} · ${cash(sale.total)}` : err || "Loading…"}</div></div>
-          <button aria-label="Close" onClick={onClose} className="w-9 h-9 -mr-2 -mt-2 rounded-lg grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-        </div>
+    <Dialog size="sm" z={70} title="Return items" onClose={onClose}
+      sub={sale ? `Sale ${sale.sale_number} · ${cash(sale.total)}` : err || "Loading…"}
+      footer={sale ? <button onClick={submit} disabled={busy || !picked || (refund > 0 && !acct && !split)} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 tabular-nums">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</button> : undefined}>
         {sale && (<>
-          <div className="mt-3 space-y-1.5 max-h-64 overflow-y-auto">
+          <div className="space-y-1.5 max-h-64 overflow-y-auto">
             {sale.lines.map((l) => (
               <div key={l.id} className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200">
                 <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-ink-primary truncate">{l.description}</div>
-                  <div className="text-[11px] text-ink-tertiary tabular-nums">{l.returnable > 0 ? `${l.returnable} of ${l.qty} can come back` : "Already returned"}</div></div>
+                  <div className="text-xs text-ink-tertiary tabular-nums">{l.returnable > 0 ? `${l.returnable} of ${l.qty} can come back` : "Already returned"}</div></div>
                 {l.serials_out?.length ? (
                   <div role="group" aria-label={`Which units of ${l.description} come back`} className="flex flex-col items-stretch gap-1 min-w-[150px]">
-                    <span className="text-[11px] text-ink-tertiary">Tick each IMEI coming back</span>
+                    <span className="text-xs text-ink-tertiary">Tick each IMEI coming back</span>
                     {l.serials_out.map((sn) => (
                       <label key={sn} className="flex items-center gap-2 min-h-[32px] px-2 rounded-lg border border-slate-200 text-xs font-mono text-ink-primary cursor-pointer hover:bg-slate-50">
                         <input type="checkbox" checked={(units[l.id] || []).includes(sn)} onChange={() => toggleUnit(l.id, sn)} className="accent-primary" />{sn}
@@ -750,17 +894,18 @@ export function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: str
             ))}
           </div>
           <div className="mt-3 space-y-2">
+            {split ? (
+              <p className="text-xs text-ink-secondary tabular-nums">Goes back the way it was paid: {sale.payments!.map((p) => `${p.account_name} ${cash(p.amount)}`).join(", ")}. Each gets its share back.</p>
+            ) : (
             <div><label htmlFor="pos-return-account" className="block text-xs font-semibold text-ink-tertiary mb-1">Refund from</label>
               <TeklySelect id="pos-return-account" value={acct} onChange={(e) => setAcct(e.target.value)} className={inputCls}>
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </TeklySelect></div>
+              </TeklySelect></div>)}
             <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="Reason (optional)" aria-label="Reason" className={inputCls} />
-            {gift > 0.005 && <p className="text-[11px] text-ink-tertiary tabular-nums">{cash(gift)} goes back onto the gift card.</p>}
-            {err && <p role="alert" className="text-[11px] text-rose-700">{err}</p>}
+            {gift > 0.005 && <p className="text-xs text-ink-tertiary tabular-nums">{cash(gift)} goes back onto the gift card.</p>}
+            {err && <p role="alert" className="text-xs text-rose-700">{err}</p>}
           </div>
-          <button onClick={submit} disabled={busy || !picked || (refund > 0 && !acct)} className="mt-3 w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 tabular-nums">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</button>
         </>)}
-      </div>
-    </div>
+    </Dialog>
   );
 }

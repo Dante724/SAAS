@@ -73,7 +73,7 @@ export default function More() {
   return (
     <Page title="More">
       <Card className="p-4 mb-6 flex items-center gap-3">
-        <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-white text-go-body font-bold">
+        <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-white text-go-body font-semibold">
           {(me?.name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
         </span>
         <div className="min-w-0">

@@ -7,7 +7,7 @@ async def test_full_orderry_variable_catalog(client, tenant):
     d = (await client.get("/api/documents/templates", headers=tenant)).json()
     groups = {g["group"]: g["items"] for g in d["variable_groups"]}
     # every Orderry group is present, in a sensible order
-    for grp in ("Company", "Legal entity", "Client", "Payer", "Ticket", "Device",
+    for grp in ("Company", "Legal entity", "Customer", "Payer", "Ticket", "Device",
                 "Tables", "Employees", "Finance", "Date", "Other"):
         assert grp in groups, grp
     flat = set(d["variables"])
@@ -117,8 +117,8 @@ async def test_tax_inclusive_price_without_taxes(client, tenant):
     tpl = (await client.post("/api/documents/templates", json={
         "name": "Inc", "doc_type": "work_order", "body_html": body}, headers=tenant)).json()["id"]
     html = (await client.get(f"/api/documents/render/{oid}/{tpl}", headers=tenant)).json()["html"]
-    assert "100.00" in html and "8.00" in html
-    assert "sub 100.00" in html and "tax 8.00" in html
+    assert "100" in html and "8" in html and ".00" not in html
+    assert "sub $100" in html and "tax $8" in html   # amounts carry the shop currency
 
 
 @pytest.mark.asyncio
@@ -171,7 +171,7 @@ async def test_render_labels_endpoint_unifies_price_tags(client, tenant):
     assert r["count"] == 4                              # 2 products × 2 copies
     html = r["html"]
     assert "HDMI Cable" in html and "USB-C Cable" in html
-    assert "9.50" in html and "12.00" in html          # each product's own price
+    assert "9.50" in html and "12" in html and "12.00" not in html   # each product's own price
     assert html.count("<svg") == 4                      # a real barcode per label
     assert "{Product Title}" not in html and "{Barcode}" not in html
 

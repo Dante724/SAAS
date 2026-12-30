@@ -1,11 +1,14 @@
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
+import Drawer from "../../components/Drawer";
+import Dialog from "../../components/Dialog";
 import { PlanBanner, CheckoutOffer } from "../memberships/WOPlan";
 import RecommendationsPanel from "./RecommendationsPanel";
 import ProfitLine from "./ProfitLine";
 import { DeferredWork, MarginNote, ReadyWhy, ServiceDue, TogetherChips } from "../../components/sense/Sense";
 import PartsPOPanel from "./PartsPOPanel";
+import { PartArrivedBanner, usePartArrival } from "./PartArrived";
 import { humanize } from "../../lib/humanize";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -26,7 +29,8 @@ import FloatingMenu from "../../components/FloatingMenu";
 import PrintMenu from "./PrintMenu";
 import { autoPrintIfClosed } from "../../lib/autoPrint";
 import { Order, deviceName, money } from "./types";
-import { Avatar, deviceIcon, dueText, friendlyDate } from "./look";
+import SuggestedTechs from "./SuggestedTechs";
+import { Avatar, dueText, friendlyDate } from "./look";
 import { api, idempotencyKey, openAuthedDoc } from "../../api/client";
 import { dataUrlMime, fileForUpload } from "../../lib/media";
 import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
@@ -57,6 +61,8 @@ import { jobTypeLabel, type WOTypeRef } from "./jobType";
 import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 import TeamNotes from "../../components/TeamNotes";
+import SourceField, { describeSource } from "../../components/SourceField";
+import { hueText } from "../../lib/tint";
 import { rememberJob } from "../../lib/recentJob";
 import { isStaleOrder, patchOrderHeader, rememberOrderVersion } from "./orderVersion";
 
@@ -66,6 +72,7 @@ type Line = { id: string; kind?: string; line_type?: string; description?: strin
 type Detail = Order & {
   complaint?: string; tech_notes?: string; conclusion?: string;   // diagnosis ("Manager notes") is no longer shown here: team notes replaced it
   warranty_until?: string | null; due_at?: string | null;
+  client_held_here?: number; client_credit_free?: number;   // QA L6: the client's credit this open job holds; what's free
   manager?: { id?: string; name?: string } | null;
   assigned_to?: { id?: string; name?: string } | null;
   client?: { id?: string; name?: string; phone?: string; email?: string; balance?: number; watch_out?: string | null } | null;
@@ -88,6 +95,41 @@ const btnGhost = "h-9 px-3.5 rounded-xl text-xs font-semibold text-ink-secondary
 const houseInput = "glass-input rounded-xl px-3 py-2 text-sm";
 const menuRow = "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left hover:bg-slate-50";
 const or = (real: any, sample: string) => (real != null && real !== "" ? String(real) : sample);
+// A customer / device card that opens its drawer on click.
+const cardLink = "hover:border-primary/40 hover:shadow-clay-card transition-all cursor-pointer group";
+const PRIORITY_LABEL = ["Normal", "High", "Urgent, same day"];
+const personName = (p: { id?: string; name?: string } | null | undefined, emps: Emp[]) =>
+  p?.name || (p?.id && emps.find((e) => e.id === p.id)?.name) || "Unassigned";
+
+// View-only header status: the same pill as StatusControl, as plain text (no menu, no chevron).
+function StatusPill({ statuses, currentKey }: { statuses: FullStatus[]; currentKey?: string }) {
+  const cur = statuses.find((s) => s.key === currentKey);
+  const col = cur?.color || "#64748b";
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs font-semibold py-1 px-2.5 rounded-full border shadow-2xs"
+      style={{ background: `${col}1f`, borderColor: `${col}59`, color: hueText(col) }}>
+      <span className="w-1.5 h-1.5 rounded-full" style={{ background: col }} />
+      {cur?.name || currentKey || "—"}
+    </span>
+  );
+}
+
+// View-only tags: the job's tags as chips, with no add or remove. Nothing at all when it has none.
+function ReadOnlyTags({ orderId }: { orderId: string }) {
+  const [tags, setTags] = useState<{ id: string; name: string; color?: string }[]>([]);
+  useEffect(() => {
+    api.get<{ items: { id: string; name: string; color?: string }[] }>(`/tags/for?entity_type=order&entity_id=${orderId}`)
+      .then((r) => setTags(r.items || [])).catch(() => setTags([]));
+  }, [orderId]);
+  if (!tags.length) return null;
+  return (
+    <div className="w-full flex flex-wrap items-center gap-1.5">
+      {tags.map((t) => (
+        <span key={t.id} className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold text-white" style={{ backgroundColor: t.color || "#64748b" }}>{t.name}</span>
+      ))}
+    </div>
+  );
+}
 // Due times are the shop's wall clock; the estimated ready time is an instant (fmtServerTime).
 const fmtDT = (iso?: string | null) => wallDate(iso)?.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? "";
 const fmtDur = (min?: number | null) => {
@@ -135,7 +177,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       const t = e.target as Element;
       if (!menuRef.current?.contains(t) && !t.closest?.('[role="menu"]')) setMenuOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setMenuOpen(false); } };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
@@ -175,6 +217,10 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // under the header, instead of failing with a message the drawer gave no way to fix.
   const [gate, setGate] = useState<null | { key: string; name: string; reason?: string; kind: "comment" | "unpaid"; message?: string; canOverride?: boolean }>(null);
   const [gateText, setGateText] = useState("");
+  // QA 18 Dec 2026 (M7): a status set to "Ask for payment" opens the Invoices tab's take-payment
+  // window when money is owed, as the mobile app prompts. Cleared once the tab has asked.
+  const [askPay, setAskPay] = useState(false);
+  useEffect(() => { if (tab !== "invoices") setAskPay(false); }, [tab]);   // left the tab: don't ask later
   async function changeStatus(key: string, extra: { reason?: string; comment?: string; allow_unpaid?: boolean } = {}) {
     let reason: string | null = extra.reason ?? null;
     if (reason === null) { const ds = droppedStatus(statuses as any[], key); if (ds) { reason = await askCancelReason(ds.name); if (reason === null) return; } }
@@ -188,6 +234,11 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       const r = await api.patch<any>(`/orders/${order.id}/status`, { status: key, reason: reason || undefined, comment: extra.comment, allow_unpaid: extra.allow_unpaid || undefined });
       rememberOrderVersion(order.id, r?.updated_at);   // N6: our own status change isn't someone else's save
       setGate(null); flash("Status updated"); void autoPrintIfClosed(order.id, r); onChanged?.(); reload(); loadLabor();
+      // Not after "Move to X unpaid": the user just chose to leave it owing.
+      if (r?.triggers_payment && !(order as any).is_estimate && !extra.allow_unpaid) {
+        if (can("can_view_invoices_tab") && can("can_take_payments")) { setTab("invoices"); setAskPay(true); }
+        else if ((d as any).payment_due) flash(`${name} asks for payment. Ask someone who takes payments to take it.`);
+      }
     } catch (e: any) {
       setD({ ...d, status: prev });
       let detail: any = null; try { detail = JSON.parse(e?.body || "null")?.detail; } catch { /* not JSON */ }
@@ -342,24 +393,31 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     for (const b of byEmp.filter((x: any) => x.running)) await stopEntry(b.employee_id);
   }
   async function printWO() {
-    const css = `body{font-family:Inter,system-ui,sans-serif;margin:0;color:#14213f}.s{padding:22px;page-break-after:always}.s:last-child{page-break-after:auto}h1{font-size:16px;margin:0 0 4px}.k{font-size:10px;font-weight:800;text-transform:uppercase;color:#9aa7c4;letter-spacing:.05em;margin-top:12px}.v{font-size:14px;font-weight:600}.n{font-size:22px;font-weight:800;font-family:monospace}hr{border:none;border-top:1px dashed #c9d3ea;margin:12px 0}`;
+    const css = `body{font-family:Inter,system-ui,sans-serif;margin:0;color:#14213f}.s{padding:22px;page-break-after:always}.s:last-child{page-break-after:auto}h1{font-size:16px;margin:0 0 4px}.k{font-size:10px;font-weight:800;text-transform:uppercase;color:#9aa7c4;letter-spacing:.05em;margin-top:12px}.v{font-size:14px;font-weight:600}.n{font-size:22px;font-weight:800;font-family:monospace}hr{border:none;border-top:1px dashed #c9d3ea;margin:12px 0}.b{margin-top:12px}.b svg{max-width:100%;height:auto}`;
     const head = `<h1>${escapeHtml(me?.org_name || "Tekly")}</h1>`;   // the shop's own name on its stickers
-    const client = `<div class="k">Client</div><div class="v">${escapeHtml(c.name || "Walk-in")} ${c.phone ? "· " + escapeHtml(c.phone) : ""}</div>`;
+    const client = `<div class="k">Customer</div><div class="v">${escapeHtml(c.name || "Walk-in")} ${c.phone ? "· " + escapeHtml(c.phone) : ""}</div>`;
     // Several items per job: one bench sticker per item, so each tool on the shelf carries its own.
     let items: JobItem[] = [];
     try { const r = await api.get<any>(`/orders/${order.id}/items`); if (r.enabled) items = r.items || []; } catch { /* print the job sticker */ }
+    // QA 21 Dec 2026 (L5): the status printed as its raw key ("in repair") and empty fields as "—".
+    // The status prints by its name; a field with nothing in it is left out. The job's barcode goes
+    // at the foot, so scanning the sticker on the shelf opens the job.
+    const field = (label: string, value?: string | null) => value ? `<div class="k">${escapeHtml(label)}</div><div class="v">${escapeHtml(value)}</div>` : "";
+    const statusName = statuses.find((st) => st.key === d.status)?.name || (d.status || "").replace(/_/g, " ");
+    let code = "";
+    try { const b = await api.get<{ svg: string }>(`/documents/order-barcode/${encodeURIComponent(order.id)}`); code = b?.svg ? `<div class="b">${b.svg}</div>` : ""; } catch { /* print it without */ }
     const stickers = items.length > 1
       ? items.map((it, i) => `<div class="s">${head}<div class="n">${escapeHtml(woNum)}-${i + 1}</div><div class="v">Item ${i + 1} of ${items.length}</div><hr/>
           ${client}
           <div class="k">Item</div><div class="v">${escapeHtml(itemName(it))}${it.asset?.serial ? " · SN " + escapeHtml(it.asset.serial) : ""}</div>
-          <div class="k">Problem</div><div class="v">${escapeHtml(it.complaint || (it.is_primary ? d.complaint : "") || "—")}</div>
-          ${it.collected_at ? `<div class="k">Collected</div><div class="v">Yes</div>` : ""}</div>`).join("")
+          ${field("Problem", it.complaint || (it.is_primary ? d.complaint : ""))}
+          ${it.collected_at ? field("Collected", "Yes") : ""}${code}</div>`).join("")
       : `<div class="s">${head}<div class="v" style="font-family:monospace">${escapeHtml(woNum)}</div><hr/>
       ${client}
-      <div class="k">${escapeHtml(dev.asset_label || "Device")}</div><div class="v">${escapeHtml(hasDevice ? devTitle : "No device")}${dev.serial ? " · SN " + escapeHtml(dev.serial) : ""}</div>
-      <div class="k">Status</div><div class="v">${escapeHtml((d.status || "").replace(/_/g, " "))}</div>
-      <div class="k">Complaint</div><div class="v">${escapeHtml(d.complaint || "—")}</div>
-      <div class="k">Total</div><div class="v">${escapeHtml(money(d.total))}</div></div>`;
+      ${field(dev.asset_label || "Device", hasDevice ? devTitle + (dev.serial ? " · SN " + dev.serial : "") : "")}
+      ${field("Status", statusName)}
+      ${field("Complaint", d.complaint)}
+      ${field("Total", money(d.total))}${code}</div>`;
     // Hidden sandboxed frame instead of a pop-up window, so pop-up blockers can't stop it.
     printHtmlInFrame(`<html><head><title>${escapeHtml(woNum)}</title><style>${css}</style></head><body>${stickers}</body></html>`);
   }
@@ -385,8 +443,21 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const devTitle = deviceName(d.device) !== "—" ? deviceName(d.device) : (dev.asset_label || "Device");
   const isClosed = !!statuses.find((st) => st.key === d.status && ["closed", "dropped"].includes(st.status_group || ""));
   const due = dueText(d.due_at, !isClosed);
+  // Reopening a closed job needs "Edit the closed ticket" (server: orders.py _is_closed — a closed
+  // group or terminal status). Grey the status menu up front instead of refusing after the click.
+  const closedForEdit = !!statuses.find((st) => st.key === d.status && (st.status_group === "closed" || st.is_terminal));
+  const closedLock = closedForEdit && !can("can_edit_closed_ticket") ? "You can't change a closed job" : undefined;
+  // A role without "Edit work orders" sees a view-only drawer: edit controls are hidden, not greyed
+  // (Dec 22 rule), and every value reads as plain text. Roles that can edit see no change.
+  const viewOnly = !can("can_edit_tickets");
+  const canOpenClient = !!c.id && can("can_view_client_info");
+  const canOpenAsset = can("can_view_asset_info");
+  const canArchive = can("can_delete_orders") || can("can_delete_tickets");
   const showTiming = !!timing && !timing.is_terminal && (timing.stalled || timing.typical_min != null || !!timing.predicted_ready_at);
   const hasWatch = watchEditing || !!(d.device?.watch_out || d.client?.watch_out);
+  // P3-05: the job's part came in while it was waiting. Re-checked when the status changes (moving on clears it).
+  const arrival = usePartArrival(order.id, d.status);
+  const hasArrival = !!arrival.data?.alert;
 
   // 144dd — tab badges reflect real state (no always-on dots). Amber Checklists dot only when a
   // required checklist item is still undone; red Activity count only when a customer message is unread.
@@ -401,20 +472,21 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const TABS = ALL_TABS.filter((t) => t.id !== "invoices" || can("can_view_invoices_tab")); // legacy data-perm parity
 
   return (
-    <div className="fixed inset-0 flex justify-end" style={{ zIndex: 40 }} role="dialog" aria-modal="true" aria-label={`Work order ${d.order_number || ""}`.trim()}>
-      <div className="absolute inset-0 bg-ink-primary/30" aria-hidden="true" onClick={tryClose} />
-      <div className="relative h-full w-full max-w-[840px] bg-white shadow-clay-drawer flex flex-col border-l border-slate-200/90 animate-[slideIn_.3s_cubic-bezier(.16,1,.3,1)]">
-        <style>{`@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}`}</style>
+    <>
+    <Drawer label={`Work order ${d.order_number || ""}`.trim()} onClose={tryClose} size="lg" z={40} flush
+      header={<>
 
         {/* Header. A thin edge in the job's own status colour (from Settings) says where it stands at a glance;
             the status name stays in the header too, so colour is never the only signal. */}
         <div aria-hidden="true" className="h-[3px] flex-shrink-0" style={{ background: statuses.find((st) => st.key === d.status)?.color || "#64748b" }} />
         <header className="relative z-20 px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-200/90 bg-white flex flex-wrap items-center justify-between gap-2 flex-shrink-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
-            <span className="tabular-nums text-[11px] font-semibold px-2 py-1 rounded-lg bg-slate-100 text-ink-secondary whitespace-nowrap">{woNum}</span>
+            <span className="tabular-nums text-xs font-semibold px-2 py-1 rounded-lg bg-slate-100 text-ink-secondary whitespace-nowrap">{woNum}</span>
             <h3 className="text-base font-semibold text-ink-primary tracking-tight">{hasDevice ? devTitle : (c.name || "Work order")}</h3>
-            <StatusControl statuses={statuses} currentKey={d.status} elapsedMin={timing?.elapsed_min}
-              isEstimate={isEst} onChange={changeStatus} />
+            {viewOnly ? <StatusPill statuses={statuses} currentKey={d.status} /> : (
+              <StatusControl statuses={statuses} currentKey={d.status} elapsedMin={timing?.elapsed_min}
+                isEstimate={isEst} onChange={changeStatus} closedLock={closedLock} />
+            )}
             {urgent && (
               <Badge tone="danger" size="sm" dot>
                 {(d.priority ?? 0) >= 2 ? "Urgent" : "High priority"}
@@ -428,7 +500,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           </div>
           <div className="flex items-center gap-1.5 ml-auto">
             {/* 144au — job timer as a header pill: always reachable on every tab (Jobber pattern) */}
-            {!isEst && hasFeature(me, "time_clock") && (timerRunning ? (
+            {!viewOnly && !isEst && hasFeature(me, "time_clock") && (timerRunning ? (
               <button onClick={stopAllTimers} title="Stop the job timer"
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -440,7 +512,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 <M n="play_arrow" c="text-sm" />Timer{timerTotalSec > 0 ? ` · ${secHM(timerTotalSec)}` : ""}
               </button>
             ))}
-            {incomingPo.length > 0 && (
+            {!viewOnly && incomingPo.length > 0 && (
               <button type="button" onClick={() => setPartsOpen(true)} title={incomingPo.map((p) => `${p.po_number}: ${p.parts.map((x) => `${x.part} ×${x.outstanding}`).join(", ")}`).join("\n")}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors">
                 <M n="local_shipping" c="text-sm" />Waiting on parts
@@ -452,14 +524,14 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               {menuOpen && (<>
                 <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setMenuOpen(false)} />
                 <div role="menu" className="absolute right-0 top-full mt-1 z-40 w-72 max-h-[70vh] overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5">
-                  {hasFeature(me, "inventory") && <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); setPartsOpen(true); }} className={menuRow}>
+                  {!viewOnly && hasFeature(me, "inventory") && <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); setPartsOpen(true); }} className={menuRow}>
                     <M n="local_shipping" c="text-base text-ink-tertiary" />
                     <span className="flex-1 min-w-0">
                       <span className="block text-sm text-ink-primary">Parts &amp; purchase orders</span>
                       <span className="block text-xs text-ink-tertiary">{incomingPo.length ? `${incomingPo.length} on order` : "Order or hold parts for this job"}</span>
                     </span>
                   </button>}
-                  {!(order as any).is_estimate && can("can_create_tickets") && (
+                  {!viewOnly && !(order as any).is_estimate && can("can_create_tickets") && (
                     <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); continueLinked(); }} className={menuRow}>
                       <M n="redo" c="text-base text-ink-tertiary" />
                       <span className="flex-1 min-w-0">
@@ -468,13 +540,13 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                       </span>
                     </button>
                   )}
-                  {(d.device?.id || d.client?.id) && (
+                  {!viewOnly && (d.device?.id || d.client?.id) && (
                     <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); setWatchEditing(true); }} className={menuRow}>
                       <M n="warning" c="text-base text-ink-tertiary" />
                       <span className="text-sm text-ink-primary">{d.device?.watch_out || d.client?.watch_out ? "Edit watch-outs" : "Add watch-out"}</span>
                     </button>
                   )}
-                  <div className="my-1 border-t border-slate-100" />
+                  {!viewOnly && <div className="my-1 border-t border-slate-100" />}
                   <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); navigator.clipboard?.writeText(`${window.location.origin}/orders?open=${order.id}`).then(() => flash("Staff link copied")).catch(saveFailed("copy the link")); }} className={menuRow}>
                     <M n="link" c="text-base text-ink-tertiary" />
                     <span className="flex-1 min-w-0">
@@ -482,20 +554,21 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                       <span className="block text-xs text-ink-tertiary">Opens this job for your team</span>
                     </span>
                   </button>
-                  <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); copyTrackingLink(); }} className={menuRow}>
+                  {/* Copying the tracking link can create or rotate the public link on the server: an edit. */}
+                  {!viewOnly && <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); copyTrackingLink(); }} className={menuRow}>
                     <M n="link" c="text-base text-ink-tertiary" />
                     <span className="flex-1 min-w-0">
                       <span className="block text-sm text-ink-primary">Copy customer tracking link</span>
                       <span className="block text-xs text-ink-tertiary">The status page the customer sees</span>
                     </span>
-                  </button>
+                  </button>}
                   {(d as any).public_token && (
                     <a role="menuitem" href={`/track/${(d as any).public_token}`} target="_blank" rel="noopener noreferrer" onClick={() => setMenuOpen(false)} className={menuRow}>
                       <M n="open_in_new" c="text-base text-ink-tertiary" /><span className="text-sm text-ink-primary">Open tracking page</span>
                     </a>
                   )}
-                  <div className="my-1 border-t border-slate-100" />
-                  {(can("can_delete_orders") || can("can_delete_tickets")) && <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); del(); }} className={`${menuRow} text-rose-600 hover:!bg-rose-50`}>
+                  {(!viewOnly || canArchive) && <div className="my-1 border-t border-slate-100" />}
+                  {canArchive && <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); del(); }} className={`${menuRow} text-rose-600 hover:!bg-rose-50`}>
                     <M n="delete" c="text-base" /><span className="text-sm font-medium">Archive</span>
                   </button>}
                 </div>
@@ -503,15 +576,17 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             </div>
             <button aria-label="Close" onClick={tryClose} className="w-8 h-8 rounded-full flex items-center justify-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100 transition-colors" title="Close"><M n="close" c="text-lg" /></button>
           </div>
-          <div className="w-full">
-            <TagChips entityType="order" entityId={order.id} />
-          </div>
+          {viewOnly ? <ReadOnlyTags orderId={order.id} /> : (
+            <div className="w-full">
+              <TagChips entityType="order" entityId={order.id} />
+            </div>
+          )}
         </header>
         {partsOpen && <PartsPOPanel orderId={order.id} lines={(d.lines || []) as any[]} canBuy={canBuy} isEstimate={isEst}
           onClose={() => setPartsOpen(false)} onChanged={() => { loadIncomingPo(); reload(); }} />}
 
         {/* Alerts: one area above the tabs, holding only the alerts this job has right now. */}
-        {(gate || showTiming || comeback?.is_comeback || hasWatch) && (
+        {(gate || showTiming || comeback?.is_comeback || hasWatch || hasArrival) && (
           <div className="px-4 sm:px-6 py-3 border-b border-slate-200/80 bg-white flex-shrink-0 space-y-2">
             {gate && (
               <div role="region" aria-label={gate.kind === "comment" ? "Comment needed" : "Still to pay"}
@@ -539,6 +614,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 )}
               </div>
             )}
+
+            {hasArrival && arrival.data && <PartArrivedBanner data={arrival.data} readOnly={viewOnly} onFlash={flash} onDone={() => { arrival.reload(); reload(); onChanged?.(); }} />}
 
             {/* Cycle time — predicted ready + stall detection (Feature 2) */}
             {showTiming && timing && (
@@ -574,13 +651,13 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 <span><b className="font-semibold">Possible comeback.</b> This device was here {comeback.days_since != null ? `${comeback.days_since} day${comeback.days_since === 1 ? "" : "s"} ago` : "recently"} (WO {comeback.prior_order_number}){comeback.count && comeback.count > 1 ? ` · ${comeback.count} visits in 45 days` : ""}. Check the earlier fix before promising.</span>
               </div>
             )}
-            <WatchOutBanner device={d.device} client={d.client} editing={watchEditing} setEditing={setWatchEditing}
+            <WatchOutBanner readOnly={viewOnly} device={d.device} client={d.client} editing={watchEditing} setEditing={setWatchEditing}
               onChanged={reload} onFlash={flash} onPending={(f) => setPending("watchout", f)} />
           </div>
         )}
 
         {/* I6/E1 — an estimate's own actions: send it to the customer, or turn it into the job */}
-        {isEst && (
+        {isEst && !viewOnly && (
           <div className="px-4 sm:px-6 py-2.5 border-b border-slate-200/70 bg-white flex-shrink-0 flex flex-wrap items-center gap-2">
             <SendMenu label="Send estimate" busy={estBusy === "send"} onSend={sendEstimate} />
             <button type="button" onClick={convertEstimate} disabled={!!estBusy}
@@ -591,12 +668,12 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               className={btnSecondary}>
               <M n="edit_note" c="text-xs" />{estBusy === "revise" ? "Starting…" : "New revision"}
             </button>
-            <span className="ml-auto text-[11px] text-ink-tertiary">{(d as any).estimate_approved_at ? "The customer approved this estimate."
+            <span className="ml-auto text-xs text-ink-tertiary">{(d as any).estimate_approved_at ? "The customer approved this estimate."
               : (d as any).estimate_decline_reason ? "The customer declined this estimate."
               : "The customer can approve it from their tracking link."}</span>
           </div>
         )}
-        {isEst && <EstimateTerms orderId={order.id} d={d as any} onChanged={() => { reload(); onChanged?.(); }} onFlash={flash} />}
+        {isEst && !viewOnly && <EstimateTerms orderId={order.id} d={d as any} onChanged={() => { reload(); onChanged?.(); }} onFlash={flash} />}
 
         {/* Tabs */}
         <Tabs look="underline" label="Work order sections" className="px-4 sm:px-6 border-slate-200/80 bg-white flex-shrink-0" value={tab} onChange={setTab}
@@ -604,73 +681,100 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             id: t.id, count: t.count,
             label: <>
               <span>{t.label}</span>
-              {t.badge && <span className="text-[11px] bg-rose-100 text-rose-700 px-1.5 rounded-full tabular-nums font-semibold">{t.badge}</span>}
+              {t.badge && <span className="text-xs bg-rose-100 text-rose-700 px-1.5 rounded-full tabular-nums font-semibold">{t.badge}</span>}
               {t.dot && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className={`w-2 h-2 rounded-full ${t.dot}`} />}
             </>,
           }))} />
-
+      </>}
+      footer={<>
+        {/* Footer: save and close first, on the left (the drawer convention); print and signature on the right.
+            View-only: Close takes the first place on the left. */}
+          <div className="flex items-center gap-2">
+            {!viewOnly && <button onClick={saveAndClose} disabled={saving} className={`${btnPrimary} shadow-clay-sm`}><M n="check" c="text-sm" />{saving ? "Saving…" : "Save and close"}</button>}
+            <button onClick={tryClose} className={btnSecondary}>Close</button>
+          </div>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={can("can_view_invoices")} onSticker={printWO}
+              onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={(order as any).is_estimate ? "estimate" : "work_order"}
+              autoPrint={(order as any).is_estimate ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />
+            {!viewOnly && <button onClick={() => setSigOpen(true)} className={btnSecondary}><M n="draw" c="text-sm" />{d.signature ? "Sign again" : "Customer signature"}</button>}
+          </div>
+      </>}>
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6 bg-slate-50/70 space-y-6">
+        <div className={`min-h-full p-6 space-y-6 ${tab === "general" ? "bg-white" : "bg-slate-50/70"}`}>
           {tab === "general" && (
-            <div className="space-y-5">
+            <div className="flat-sheet">
               {(urgent || d.scheduled_for || d.due_at) && (
                 <div className={`${sectionCard} p-3.5 flex items-center justify-between`}>
                   <div className="flex items-center gap-3">
-                    <div className={`w-9 h-9 rounded-xl grid place-items-center ${urgent ? "bg-rose-50 text-rose-600" : "bg-primary/10 text-primary"}`}><M n="schedule" c="text-base" /></div>
+                    <M n="schedule" c={`text-lg ${urgent ? "text-rose-600" : "text-ink-tertiary"}`} />
                     <div>
                       <p className="text-sm font-semibold text-ink-primary">{urgent ? ((d.priority ?? 0) >= 2 ? "Urgent job, same day" : "High priority job") : "Booked job"}</p>
                       <p className="text-xs text-ink-secondary">{[d.scheduled_for ? `Booked for ${(friendlyDate(d.scheduled_for) || "").replace(/^(Today|Yesterday|Tomorrow)\b/, (w) => w.toLowerCase())}` : null, d.due_at ? `due ${fmtDT(d.due_at)}` : null].filter(Boolean).join(" · ") || "Being tracked"}</p>
                     </div>
                   </div>
-                  {due ? <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${due[1] ? "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200" : "bg-slate-100 text-ink-secondary"}`}>{due[0]}</span>
-                    : <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-ink-secondary">{urgent ? "Priority" : "Booked"}</span>}
+                  {/* Only the due countdown: "Booked"/"Priority" would repeat the line on the left. */}
+                  {due && <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${due[1] ? "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200" : "bg-slate-100 text-ink-secondary"}`}>{due[0]}</span>}
                 </div>
               )}
 
               {/* Client + Device cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div {...clickable(() => c.id && setSub("client"))} className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-clay-sm hover:border-primary/40 hover:shadow-clay-card transition-all cursor-pointer group">
+                <div {...clickable(canOpenClient ? () => setSub("client") : undefined)} className={`bg-white rounded-2xl border border-slate-200/90 p-4 shadow-clay-sm ${canOpenClient ? cardLink : ""}`}>
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-2.5">
                       <Avatar name={c.name} size={40} />
                       <div>
-                        <div className="flex items-center gap-1.5"><h4 className="text-sm font-semibold text-ink-primary group-hover:text-primary transition-colors">{c.name || "Unknown client"}</h4></div>
+                        <div className="flex items-center gap-1.5"><h4 className={`text-sm font-semibold text-ink-primary ${canOpenClient ? "group-hover:text-primary transition-colors" : ""}`}>{c.name || "Unknown customer"}</h4></div>
                         <p className="text-xs text-ink-secondary tabular-nums">{c.phone || "No phone"}</p>
                       </div>
                     </div>
-                    <M n="open_in_new" c="text-ink-tertiary group-hover:text-primary transition-colors text-sm" />
+                    {canOpenClient && <M n="open_in_new" c="text-ink-tertiary group-hover:text-primary transition-colors text-sm" />}
                   </div>
                   <div className="mt-3 pt-2.5 border-t border-slate-100 text-xs text-ink-tertiary flex items-center justify-between">
                     <span className="truncate">{c.email || "No email"}</span>
-                    {c.balance ? <span className={`text-[11px] font-semibold ${c.balance > 0 ? "text-rose-600" : "text-emerald-600"}`}>{c.balance > 0 ? "Owes " : "Credit "}{money(Math.abs(c.balance))}</span>
-                      : <span className="text-[11px] font-semibold text-emerald-600 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Nothing owed</span>}
+                    {(() => {
+                      // QA L6: money taken on an open job sits on the customer's account until the job
+                      // is billed at close, so a reopened, paid job read "Credit ₹7,328". Split it into
+                      // what this job prepaid, what other open jobs hold, and credit that's really free.
+                      const bal = Number(c.balance) || 0;
+                      if (bal > 0.004) return <span className="text-xs font-semibold text-rose-600">Owes {money(bal)}</span>;
+                      const credit = bal < 0 ? -bal : 0;
+                      if (credit <= 0.004) return <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Nothing owed</span>;
+                      const r2 = (n: number) => Math.round(n * 100) / 100;
+                      const free = d.client_credit_free == null ? credit : Math.min(Math.max(d.client_credit_free, 0), credit);
+                      const held = r2(credit - free);
+                      const here = !isClosed ? r2(Math.min(held, Math.max(Number(d.client_held_here) || 0, 0))) : 0;
+                      const elsewhere = r2(held - here);
+                      const parts = [here > 0.004 && `Prepaid ${money(here)} on this job`, elsewhere > 0.004 && `${money(elsewhere)} on other open jobs`,
+                        free > 0.004 && `Credit ${money(free)}`].filter(Boolean) as string[];
+                      return <span data-testid="client-balance" className="text-xs font-semibold text-emerald-600 text-right">{parts.join(" · ")}</span>;
+                    })()}
                   </div>
                 </div>
                 {hasDevice ? (
-                <div {...clickable(() => setSub("asset"))} className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-clay-sm hover:border-primary/40 hover:shadow-clay-card transition-all cursor-pointer group">
+                <div {...clickable(canOpenAsset ? () => setSub("asset") : undefined)} className={`bg-white rounded-2xl border border-slate-200/90 p-4 shadow-clay-sm ${canOpenAsset ? cardLink : ""}`}>
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-10 h-10 rounded-xl bg-slate-100 text-ink-secondary flex items-center justify-center"><M n={deviceIcon(d.device)} c="text-xl" /></div>
                       <div>
-                        <div className="flex items-center gap-1.5"><h4 className="text-sm font-semibold text-ink-primary group-hover:text-primary transition-colors">{devTitle}</h4>
-                          {d.warranty_until && <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold">Under warranty</span>}
+                        <div className="flex items-center gap-1.5"><h4 className={`text-sm font-semibold text-ink-primary ${canOpenAsset ? "group-hover:text-primary transition-colors" : ""}`}>{devTitle}</h4>
+                          {d.warranty_until && <span className="text-xs px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold">Under warranty</span>}
                         </div>
                         <p className="text-xs text-ink-secondary">{[dev.color, dev.asset_type].filter(Boolean).join(" · ") || dev.asset_label || "Device"}</p>
                       </div>
                     </div>
-                    <button onClick={(e) => { e.stopPropagation(); setSub("asset"); }} className="flex items-center gap-1 px-2 py-1 rounded-lg text-primary text-[11px] font-semibold hover:bg-primary/10 transition-colors shrink-0"><M n="open_in_new" c="text-sm" />Details</button>
+                    {canOpenAsset && <button onClick={(e) => { e.stopPropagation(); setSub("asset"); }} className="flex items-center gap-1 px-2 py-1 rounded-lg text-primary text-xs font-semibold hover:bg-primary/10 transition-colors shrink-0"><M n="open_in_new" c="text-sm" />Details</button>}
                   </div>
                   {(dev.serial || dev.imei) && (
                   <div className="mt-3 pt-2.5 border-t border-slate-100 text-xs text-ink-tertiary flex items-center justify-between">
                     {dev.serial && <span>Serial <span className="font-mono text-ink-secondary">{dev.serial}</span></span>}{dev.imei && <span>IMEI <span className="font-mono text-ink-secondary">{dev.imei}</span></span>}
                   </div>)}
-                  <DevicePasscode assetId={String(dev.id)} hasPasscode={!!dev.has_passcode} onFlash={flash}
+                  <DevicePasscode assetId={String(dev.id)} hasPasscode={!!dev.has_passcode} readOnly={viewOnly} onFlash={flash}
                     onChanged={(has) => setD((p) => (p.device ? { ...p, device: { ...p.device, has_passcode: has } } : p))} />
                 </div>
                 ) : (
                 <div className="bg-slate-50/60 rounded-2xl border border-dashed border-slate-200 p-4 flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-10 h-10 rounded-xl bg-slate-100 text-ink-tertiary flex items-center justify-center border border-slate-200"><M n="smartphone" c="text-xl" /></div>
                     <div>
                       <h4 className="text-sm font-semibold text-ink-secondary">No device on this job</h4>
                       <p className="text-xs text-ink-tertiary">Estimates and non-device jobs don't need one.</p>
@@ -685,27 +789,35 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <Ro label="Job type">
-                    {woTypes && woTypes.length ? (
+                    {!viewOnly && woTypes && woTypes.length ? (
                       <Pick label="Job type" value={(d as any).type_id || ""} onChange={changeType}
                         opts={[...((d as any).type_id ? [] : [{ value: "", label: "No job type" }]), ...woTypes.map((t) => ({ value: t.id, label: t.name }))]} />
                     ) : <ReadOnly>{jobTypeLabel({ is_estimate: d.is_estimate, type_id: (d as any).type_id }, woTypes)}</ReadOnly>}
                   </Ro>
                   <Ro label="Priority">
-                    <Pick label="Priority" value={String(Math.min(d.priority ?? 0, 2))} onChange={(v) => changePriority(Number(v))} red={urgent}
-                      opts={[{ value: "0", label: "Normal" }, { value: "1", label: "High" }, { value: "2", label: "Urgent, same day" }]} />
+                    {viewOnly ? <ReadOnly><span className={urgent ? "font-semibold text-rose-700" : ""}>{PRIORITY_LABEL[Math.min(Math.max(d.priority ?? 0, 0), 2)]}</span></ReadOnly> : <Pick label="Priority" value={String(Math.min(d.priority ?? 0, 2))} onChange={(v) => changePriority(Number(v))} red={urgent}
+                      opts={PRIORITY_LABEL.map((label, v) => ({ value: String(v), label }))} />}
                   </Ro>
+                  {viewOnly ? (<>
+                    <Ro label="Manager"><ReadOnly>{personName(d.manager, emps)}</ReadOnly></Ro>
+                    <Ro label="Technician"><ReadOnly>{personName(d.assigned_to, emps)}</ReadOnly></Ro>
+                    <Ro label="Source"><ReadOnly>{(d as any).marketing?.source ? describeSource((d as any).marketing) : "—"}</ReadOnly></Ro>
+                  </>) : (<>
                   <Ro label="Manager"><SelEmp label="Manager" value={d.manager?.id || ""} emps={emps.filter((e) => e.in_managers !== false || e.id === d.manager?.id)} onChange={(id) => reassign("manager_id", id)} /></Ro>
                   <Ro label="Technician"><SelEmp label="Technician" value={d.assigned_to?.id || ""} emps={emps.filter((e) => e.in_assignees !== false || e.id === d.assigned_to?.id)} onChange={(id) => reassign("assigned_to_id", id)} /></Ro>
+                  {can("can_assign_staff") && !d.assigned_to?.id && <SuggestedTechs orderId={d.id} emps={emps} onPick={(id) => reassign("assigned_to_id", id)} />}
+                  <SourceField entity="order" id={d.id} value={(d as any).marketing} onSaved={(m) => setD({ ...d, marketing: m } as Detail)} />
+                  </>)}
                   <Ro label="Time on this job">
                     {byEmp.length > 0 ? (
                       <div className="rounded-lg bg-slate-50 border border-slate-200/70 p-2 space-y-1">
-                        <div className="text-[11px] font-medium text-ink-tertiary">On this job</div>
+                        <div className="text-xs font-medium text-ink-tertiary">On this job</div>
                         {byEmp.map((b: any) => (
-                          <div key={b.employee_id} className="flex items-center justify-between text-[11px]">
-                            <span className="flex items-center gap-1.5"><Avatar name={b.employee_name} size={20} />{b.running && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />}<span className="font-semibold text-ink-primary">{b.employee_name}</span></span>
+                          <div key={b.employee_id} className="flex items-center justify-between text-xs">
+                            <span className="flex items-center gap-1.5"><Avatar name={b.employee_name} personId={b.employee_id} size={20} />{b.running && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />}<span className="font-semibold text-ink-primary">{b.employee_name}</span></span>
                             <span className="flex items-center gap-2">
                               <span className="tabular-nums text-ink-secondary">{secHM(b.total_seconds)}{b.running ? " · running" : ""}</span>
-                              {b.running && <button type="button" onClick={() => stopEntry(b.employee_id)} className="px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-600 border border-rose-200 text-[11px] font-semibold hover:bg-rose-100">Stop</button>}
+                              {b.running && !viewOnly && <button type="button" onClick={() => stopEntry(b.employee_id)} className="px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-600 border border-rose-200 text-xs font-semibold hover:bg-rose-100">Stop</button>}
                             </span>
                           </div>
                         ))}
@@ -713,9 +825,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                     ) : <span className="text-sm text-ink-tertiary">No time logged yet</span>}
                   </Ro>
                   <Ro label="Booked for">
-                    <div className="relative">
+                    {viewOnly ? <ReadOnly>{d.scheduled_for ? fmtDT(d.scheduled_for) : "—"}</ReadOnly> : <div className="relative">
                       <DateField mode="datetime" value={d.scheduled_for ? d.scheduled_for.slice(0, 16) : ""} onChange={(v) => reschedule(v)} />
-                    </div>
+                    </div>}
                   </Ro>
                   <Ro label="Due">
                     <ReadOnly>
@@ -727,14 +839,14 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 <Ro label="What the customer reported">
                   <p className={`text-sm leading-relaxed whitespace-pre-wrap ${d.complaint ? "text-ink-primary" : "text-ink-tertiary"}`}>{or(d.complaint, "No complaint recorded yet.")}</p>
                 </Ro>
-                <JobCardFields orderId={order.id} typeId={(d as any).type_id} value={(d as any).custom_data} onFlash={flash}
+                <JobCardFields orderId={order.id} typeId={(d as any).type_id} value={(d as any).custom_data} onFlash={flash} readOnly={viewOnly}
                   onSaved={(cd) => setD({ ...d, custom_data: cd } as Detail)} onStale={() => void reload()} />
-                <NotesEditor initTech={d.tech_notes || ""} initConcl={d.conclusion || ""} onSave={saveNotes} onPending={(f) => setPending("notes", f)}
-                  teamNotes={<TeamNotes orderId={order.id} />} />
+                <NotesEditor readOnly={viewOnly} initTech={d.tech_notes || ""} initConcl={d.conclusion || ""} onSave={saveNotes} onPending={(f) => setPending("notes", f)}
+                  teamNotes={<TeamNotes orderId={order.id} readOnly={viewOnly} />} />
                 </div>
               </Section>
 
-              <ChecklistRings orderId={order.id} onOpen={() => setTab("checklists")} />
+              <ChecklistRings orderId={order.id} readOnly={viewOnly} onOpen={() => setTab("checklists")} />
 
               {((d as any).written_off > 0 || !!droppedStatus(statuses as any[], d.status || "")) && (
                 <div role="note" className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 text-xs text-ink-secondary">
@@ -743,20 +855,20 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 </div>
               )}
               <LinkedJobs orderId={order.id} />
-              <JobItems orderId={order.id} onFlash={flash} onChanged={reload} />
+              <JobItems orderId={order.id} readOnly={viewOnly} onFlash={flash} onChanged={reload} />
 
-              <JobTasks orderId={order.id} emps={emps} onFlash={flash} />
+              <JobTasks orderId={order.id} emps={emps} readOnly={viewOnly} onFlash={flash} />
 
-              <IntakePhotos orderId={order.id} photos={d.intake_photos} onChanged={reload} onFlash={flash} />
+              <IntakePhotos readOnly={viewOnly} orderId={order.id} photos={d.intake_photos} onChanged={reload} onFlash={flash} />
 
               {/* J1 — the customer's signature on this job, if they've signed */}
               {d.signature && (
                 <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 flex items-center gap-3">
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2"><M n="draw" c="text-base text-primary" /><h5 className="text-xs font-bold text-ink-primary">Customer signature</h5></div>
+                    <div className="flex items-center gap-2"><M n="draw" c="text-base text-primary" /><h5 className="text-xs font-semibold text-ink-primary">Customer signature</h5></div>
                     <img src={d.signature} alt="Customer signature" style={{ background: "#fff" }} className="mt-2 h-16 max-w-[260px] object-contain rounded-lg border border-slate-200" />
                   </div>
-                  <button onClick={() => setSigOpen(true)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Sign again</button>
+                  {!viewOnly && <button onClick={() => setSigOpen(true)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Sign again</button>}
                 </div>
               )}
 
@@ -770,13 +882,13 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           {tab === "services" && (
             <div className="space-y-4">
               <ServicesTab orderId={order.id} locationId={(d as any).location_id} deviceId={d.device?.id} lines={d.lines} total={d.total} tax={d.tax} onFlash={flash} onChanged={reload}
-                labor={labor} onClockIn={(lineId) => startTimer(lineId)} isEstimate={isEst} emps={emps}
-                locked={isClosed && !can("can_edit_closed_ticket")} />
+                labor={labor} onClockIn={viewOnly ? undefined : (lineId) => startTimer(lineId)} isEstimate={isEst} emps={emps}
+                locked={viewOnly || (isClosed && !can("can_edit_closed_ticket"))} />
               {(d as any).profit_line && <ProfitLine data={(d as any).profit_line} />}
             </div>
           )}
-          {tab === "checklists" && <ChecklistsTab orderId={order.id} typeId={(d as any).type_id} />}
-          {tab === "invoices" && <InvoicesTab onChanged={reload} orderId={order.id} total={d.total} writtenOff={(d as any).written_off || 0} nothingDone={!!(d as any).nothing_done} deposit={(d as any).deposit_amount} currencyCode={(d as any).currency_code} fxRate={(d as any).fx_rate} currencySymbol={(d as any).currency_symbol} onCurrencyChange={(code, rate, symbol) => setD({ ...d, currency_code: code, fx_rate: rate, currency_symbol: symbol } as any)} onFlash={flash} />}
+          {tab === "checklists" && <ChecklistsTab orderId={order.id} typeId={(d as any).type_id} readOnly={viewOnly} />}
+          {tab === "invoices" && <InvoicesTab askPay={askPay} onAsked={() => setAskPay(false)} onChanged={reload} orderId={order.id} total={d.total} writtenOff={(d as any).written_off || 0} nothingDone={!!(d as any).nothing_done} deposit={(d as any).deposit_amount} currencyCode={(d as any).currency_code} fxRate={(d as any).fx_rate} currencySymbol={(d as any).currency_symbol} onCurrencyChange={(code, rate, symbol) => setD({ ...d, currency_code: code, fx_rate: rate, currency_symbol: symbol } as any)} onFlash={flash} />}
           {/* G3 — one customer conversation: ActivityTab shows the shared thread and its message box */}
           {tab === "activity" && (
             <ActivityTab orderId={order.id} clientName={c.name} clientPhone={c.phone} onFlash={flash}
@@ -784,34 +896,22 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           )}
         </div>
 
-        {/* Footer: save and close first, on the left (the drawer convention); print and signature on the right */}
-        <footer className="px-6 py-3.5 border-t border-slate-200/90 bg-white flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
-          <div className="flex items-center gap-2">
-            <button onClick={saveAndClose} disabled={saving} className={`${btnPrimary} shadow-clay-sm`}><M n="check" c="text-sm" />{saving ? "Saving…" : "Save and close"}</button>
-            <button onClick={tryClose} className={btnSecondary}>Close</button>
-          </div>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={can("can_view_invoices")} onSticker={printWO}
-              onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={(order as any).is_estimate ? "estimate" : "work_order"}
-              autoPrint={(order as any).is_estimate ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />
-            <button onClick={() => setSigOpen(true)} className={btnSecondary}><M n="draw" c="text-sm" />{d.signature ? "Sign again" : "Customer signature"}</button>
-          </div>
-        </footer>
 
         {toast && <div role="status" className={`absolute bottom-20 left-1/2 -translate-x-1/2 max-w-[90%] text-xs font-semibold px-4 py-2 rounded-xl shadow-clay-drawer z-20 ${toast.tone === "warn" ? "bg-amber-50 text-amber-900 border border-amber-300 flex items-start gap-1.5" : "bg-ink-primary text-white"}`}>{toast.tone === "warn" && <M n="info" c="text-sm" />}{toast.m}</div>}
         {sigOpen && <SignaturePad busy={sigBusy} onSave={saveSignature} onClose={() => setSigOpen(false)}
           hint={d.signature ? "This replaces the signature already on the job." : "Ask the customer to sign in the box."} />}
-      </div>
+    </Drawer>
 
       {sub === "client" && c.id && <ClientDrawer woNum={woNum} clientId={String(c.id)} onClose={() => { setSub(null); reload(); }} onOpenAsset={() => setSub("asset")} />}
       {sub === "asset" && dev.id && <AssetDrawer woNum={woNum} assetId={String(dev.id)} onClose={() => setSub(null)} onSaved={reload} />}
-    </div>
+    </>
   );
 }
 
 /* ---- J3 device passcode — hidden until someone allowed asks to see it (each look is logged) ---- */
-export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged }: {
+export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readOnly = false }: {
   assetId: string; hasPasscode: boolean; onFlash: Flash; onChanged: (has: boolean) => void;
+  readOnly?: boolean;   // view-only: may still look at the passcode, can't add or change it
 }) {
   const [shown, setShown] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -833,17 +933,18 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged }: {
     } catch (e: any) { onFlash(e.message || "Couldn't save the passcode", "warn"); }
     finally { setBusy(false); }
   }
-  const link = "text-[11px] font-semibold text-primary hover:underline disabled:opacity-50";
+  const link = "text-xs font-semibold text-primary hover:underline disabled:opacity-50";
+  if (readOnly && !hasPasscode) return null;
   return (
     <div onClick={(e) => e.stopPropagation()} className="mt-2.5 pt-2.5 border-t border-slate-100 text-xs text-ink-tertiary cursor-default">
       {editing ? (
         <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" disabled={busy || !val.trim()} onClick={() => save(val.trim())} className="px-2.5 py-1 rounded-lg bg-primary text-white text-[11px] font-bold disabled:opacity-50">Save</button>
+          <button type="button" disabled={busy || !val.trim()} onClick={() => save(val.trim())} className="px-2.5 py-1 rounded-lg bg-primary text-white text-xs font-semibold disabled:opacity-50">Save</button>
           <input type="password" autoComplete="off" autoFocus value={val} onChange={(e) => setVal(e.target.value)} aria-label="Device passcode"
-            onKeyDown={(e) => { if (e.key === "Enter" && val.trim()) save(val.trim()); if (e.key === "Escape") setEditing(false); }}
+            onKeyDown={(e) => { if (e.key === "Enter" && val.trim()) save(val.trim()); if (e.key === "Escape") { e.stopPropagation(); setEditing(false); } }}
             placeholder="New passcode" className="glass-input flex-1 min-w-[120px] py-1 px-2 text-xs font-mono rounded-lg" />
-          {hasPasscode && <button type="button" disabled={busy} onClick={() => save(null)} className="text-[11px] font-semibold text-rose-600 hover:underline">Remove</button>}
-          <button type="button" onClick={() => { setEditing(false); setVal(""); }} className="text-[11px] font-semibold text-ink-tertiary hover:text-ink-primary">Cancel</button>
+          {hasPasscode && <button type="button" disabled={busy} onClick={() => save(null)} className="text-xs font-semibold text-rose-600 hover:underline">Remove</button>}
+          <button type="button" onClick={() => { setEditing(false); setVal(""); }} className="text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Cancel</button>
         </div>
       ) : hasPasscode ? (
         <div className="flex items-center gap-2">
@@ -852,10 +953,10 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged }: {
           {shown === null
             ? <button type="button" disabled={busy} onClick={reveal} className={link}>Show</button>
             : <button type="button" onClick={() => setShown(null)} className={link}>Hide</button>}
-          <button type="button" onClick={() => setEditing(true)} className="ml-auto text-[11px] font-semibold text-ink-tertiary hover:text-ink-primary">Change</button>
+          {!readOnly && <button type="button" onClick={() => setEditing(true)} className="ml-auto text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Change</button>}
         </div>
       ) : (
-        <button type="button" onClick={() => setEditing(true)} className="flex items-center gap-1 text-[11px] font-semibold text-ink-tertiary hover:text-primary"><M n="lock" c="text-sm" />Add device passcode</button>
+        <button type="button" onClick={() => setEditing(true)} className="flex items-center gap-1 text-xs font-semibold text-ink-tertiary hover:text-primary"><M n="lock" c="text-sm" />Add device passcode</button>
       )}
     </div>
   );
@@ -872,7 +973,7 @@ const OUT_TONE: Record<string, string> = { fixed: "bg-emerald-50 text-emerald-70
 
 // Settings › Industry & assets › "Several items per job". Hidden unless the shop has it on, except a
 // job that already holds several items still lists them (read-only) after it's switched off.
-function JobItems({ orderId, onFlash, onChanged }: { orderId: string; onFlash: (m: string) => void; onChanged?: () => void }) {
+function JobItems({ orderId, onFlash, onChanged, readOnly = false }: { orderId: string; onFlash: (m: string) => void; onChanged?: () => void; readOnly?: boolean }) {
   const { can } = useMe();
   const nav = useNavigate();
   const [st, setSt] = useState<{ enabled: boolean; items: JobItem[]; split_from?: JobLink | null; split_off?: JobLink[]; job_unbilled?: number } | null>(null);
@@ -886,7 +987,7 @@ function JobItems({ orderId, onFlash, onChanged }: { orderId: string; onFlash: (
   const load = () => api.get<any>(`/orders/${orderId}/items`).then((r) => setSt({ enabled: !!r.enabled, items: r.items || [], split_from: r.split_from, split_off: r.split_off || [], job_unbilled: r.job_unbilled || 0 })).catch(() => setSt(null));
   useEffect(() => { load(); setPick(null); /* eslint-disable-next-line */ }, [orderId]);
   if (!st || (!st.enabled && st.items.length < 2)) return null;
-  const ro = !st.enabled;
+  const ro = !st.enabled || readOnly;
   async function call(fn: () => Promise<any>, ok?: string) {
     try { const r = await fn(); if (r?.items) setSt((s) => (s ? { ...s, items: r.items } : s)); if (ok) onFlash(ok); onChanged?.(); }
     catch (e: any) { onFlash(e?.message || "Couldn't save that"); }
@@ -929,13 +1030,13 @@ function JobItems({ orderId, onFlash, onChanged }: { orderId: string; onFlash: (
   const links = [...(st.split_from ? [{ ...st.split_from, rel: "Split from" }] : []), ...(st.split_off || []).map((l) => ({ ...l, rel: "Split off" }))];
   return (
     <Section flush title="Items on this job" icon="inventory" meta={st.items.length}
-      description={`${done} of ${st.items.length} have a result${ro ? " · read-only, several items per job is off" : ""}`}
+      description={`${done} of ${st.items.length} have a result${!st.enabled ? " · read-only, several items per job is off" : ""}`}
       actions={!ro && !adding && !pick ? (<>
         {canBill && <button onClick={startPick} className={btnSecondary}><M n="shopping_bag" c="text-sm" />Collect &amp; invoice</button>}
         <button onClick={openAdd} className={btnSecondary}><M n="add" c="text-sm" />Add item</button>
       </>) : undefined}>
       {links.length > 0 && (
-        <div className="px-4 py-2 border-b border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-tertiary">
+        <div className="px-4 py-2 border-b border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-tertiary">
           <M n="link" c="text-sm" />
           {links.map((l) => (
             <span key={l.id}>{l.rel} <button type="button" onClick={() => nav(`/orders?open=${l.id}`)} className="font-mono font-semibold text-primary hover:underline">{l.order_number}</button></span>
@@ -971,24 +1072,26 @@ function JobItems({ orderId, onFlash, onChanged }: { orderId: string; onFlash: (
             <div className="flex items-start gap-3">
               {pick && !it.collected_at
                 ? <input type="checkbox" checked={pick.has(it.id)} onChange={() => toggle(it.id)} aria-label={`Customer is taking ${itemName(it)}`} className="w-5 h-5 mt-1 accent-primary flex-shrink-0 cursor-pointer" />
-                : <span className={`w-7 h-7 rounded-lg grid place-items-center text-[11px] font-semibold flex-shrink-0 ${pick ? "bg-slate-50 text-ink-tertiary" : "bg-slate-100 text-ink-secondary"}`}>{n + 1}</span>}
+                : <span className={`w-7 h-7 rounded-lg grid place-items-center text-xs font-semibold flex-shrink-0 ${pick ? "bg-slate-50 text-ink-tertiary" : "bg-slate-100 text-ink-secondary"}`}>{n + 1}</span>}
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-medium text-ink-primary">{itemName(it)}</span>
-                  {it.asset?.serial && <span className="text-[11px] text-ink-tertiary">Serial <span className="font-mono">{it.asset.serial}</span></span>}
-                  {it.is_primary && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-primary/10 text-primary">Main item</span>}
-                  {it.collected_at && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700">Collected</span>}
+                  {it.asset?.serial && <span className="text-xs text-ink-tertiary">Serial <span className="font-mono">{it.asset.serial}</span></span>}
+                  {it.is_primary && <span className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-primary/10 text-primary">Main item</span>}
+                  {it.collected_at && <span className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700">Collected</span>}
                 </div>
                 <ItemComplaint value={it.complaint || ""} readOnly={ro} onSave={(v) => call(() => api.patch(`/orders/${orderId}/items/${it.id}`, { complaint: v }))} />
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {OUTCOMES.map(([k, l]) => (
+                  {readOnly ? (
+                    <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ring-1 ring-inset ${OUT_TONE[it.outcome] || OUT_TONE.open}`}>{OUTCOMES.find(([k]) => k === it.outcome)?.[1] || "Open"}</span>
+                  ) : OUTCOMES.map(([k, l]) => (
                     <button key={k} type="button" disabled={ro} aria-pressed={it.outcome === k} onClick={() => call(() => api.patch(`/orders/${orderId}/items/${it.id}`, { outcome: k }))}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ring-1 ring-inset transition-colors disabled:cursor-default ${it.outcome === k ? OUT_TONE[k] : "text-ink-tertiary ring-transparent hover:bg-slate-100"}`}>{l}</button>
+                      className={`px-2.5 py-1 rounded-full text-xs font-semibold ring-1 ring-inset transition-colors disabled:cursor-default ${it.outcome === k ? OUT_TONE[k] : "text-ink-tertiary ring-transparent hover:bg-slate-100"}`}>{l}</button>
                   ))}
-                  {!pick && <label className={`ml-2 flex items-center gap-1.5 text-[11px] text-ink-secondary ${ro ? "" : "cursor-pointer"}`}>
+                  {!pick && !readOnly && <label className={`ml-2 flex items-center gap-1.5 text-xs text-ink-secondary ${ro ? "" : "cursor-pointer"}`}>
                     <input type="checkbox" disabled={ro} checked={!!it.collected_at} onChange={(e) => call(() => api.patch(`/orders/${orderId}/items/${it.id}`, { collected: e.target.checked }))} className="accent-primary" />Collected
                   </label>}
-                  <span className="ml-auto text-[11px] text-ink-tertiary tabular-nums">{it.line_count ? `${it.line_count} line${it.line_count === 1 ? "" : "s"} · ${money(it.total)}${it.collected_at && !it.unbilled_lines ? " · invoiced" : ""}` : "No lines yet"}</span>
+                  <span className="ml-auto text-xs text-ink-tertiary tabular-nums">{it.line_count ? `${it.line_count} line${it.line_count === 1 ? "" : "s"} · ${money(it.total)}${it.collected_at && !it.unbilled_lines ? " · invoiced" : ""}` : "No lines yet"}</span>
                   {canSplit && !pick && !it.is_primary && !it.collected_at && st.items.length > 1 && (
                     <button type="button" aria-label={`Split ${itemName(it)} into its own job`} title="Split into its own job" onClick={() => split(it)}
                       className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:text-primary hover:bg-primary/5"><M n="call_split" c="text-sm" /></button>
@@ -1075,7 +1178,7 @@ function ReadOnly({ children }: { children: React.ReactNode }) {
 function SelEmp({ value, emps, onChange, label }: { value: string; emps: Emp[]; onChange: (id: string) => void; label?: string }) {
   return (
     <div className="relative">
-      <span className="absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none"><Avatar name={emps.find((e) => e.id === value)?.name} size={22} /></span>
+      <span className="absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none"><Avatar name={emps.find((e) => e.id === value)?.name} personId={value} size={22} /></span>
       <TeklySelect value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className="glass-input bg-none w-full h-9 pl-9 pr-8 text-sm font-medium text-ink-primary rounded-xl appearance-none">
         <option value="">Unassigned</option>
         {emps.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
@@ -1088,13 +1191,22 @@ function SelEmp({ value, emps, onChange, label }: { value: string; emps: Emp[]; 
 /* ---- Notes editor ---- */
 // Owner decision 2026-12-11: team notes take the place of "Manager notes" (orders.diagnosis, now
 // copied into team notes by migration ch02); the bench notes and the conclusion are unchanged.
-export function NotesEditor({ initTech, initConcl, teamNotes, onSave, onPending }: { initTech: string; initConcl: string; teamNotes: React.ReactNode; onSave: (t: string, c: string) => Promise<boolean>; onPending?: (save: (() => Promise<boolean>) | null) => void }) {
+export function NotesEditor({ initTech, initConcl, teamNotes, onSave, onPending, readOnly = false }: { initTech: string; initConcl: string; teamNotes: React.ReactNode; onSave: (t: string, c: string) => Promise<boolean>; onPending?: (save: (() => Promise<boolean>) | null) => void; readOnly?: boolean }) {
   const [tech, setTech] = useState(initTech);
   const [concl, setConcl] = useState(initConcl);
   useEffect(() => { setTech(initTech); setConcl(initConcl); }, [initTech, initConcl]);
   const dirty = tech !== initTech || concl !== initConcl;
   useEffect(() => { onPending?.(dirty ? () => onSave(tech, concl) : null); }, [dirty, tech, concl]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onPending?.(null), []);   // eslint-disable-line react-hooks/exhaustive-deps
+  if (readOnly) return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+      <div>{teamNotes}</div>
+      <div className="space-y-3">
+        <Ro label="Technician bench notes"><p className={`text-sm leading-relaxed whitespace-pre-wrap ${initTech ? "text-ink-primary" : "text-ink-tertiary"}`}>{initTech || "—"}</p></Ro>
+        <Ro label="Conclusion the customer sees"><p className={`text-sm leading-relaxed whitespace-pre-wrap ${initConcl ? "text-ink-primary" : "text-ink-tertiary"}`}>{initConcl || "—"}</p></Ro>
+      </div>
+    </div>
+  );
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
       <div>{teamNotes}</div>
@@ -1120,11 +1232,11 @@ function ProgressRing({ pct, size = 40, label = true }: { pct: number; size?: nu
         {pct > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={sw} strokeLinecap="round"
           strokeDasharray={len} strokeDashoffset={len * (1 - Math.min(pct, 100) / 100)} className={done ? "stroke-emerald-500" : "stroke-primary"} />}
       </svg>
-      {(label || done) && <span className={`absolute text-[11px] font-semibold tabular-nums ${done ? "text-emerald-700" : "text-ink-primary"}`}>{done ? <M n="check" c={size < 36 ? "text-sm" : "text-base"} /> : `${pct}%`}</span>}
+      {(label || done) && <span className={`absolute text-xs font-semibold tabular-nums ${done ? "text-emerald-700" : "text-ink-primary"}`}>{done ? <M n="check" c={size < 36 ? "text-sm" : "text-base"} /> : `${pct}%`}</span>}
     </span>
   );
 }
-function ChecklistRings({ orderId, onOpen }: { orderId: string; onOpen: () => void }) {
+function ChecklistRings({ orderId, onOpen, readOnly = false }: { orderId: string; onOpen: () => void; readOnly?: boolean }) {
   const [p, setP] = useState<{ done: number; total: number; name: string }[] | null>(null);
   useEffect(() => { api.get<any>(`/orders/${orderId}/checklists`).then((r) => {
     const cls = r.items || r || [];
@@ -1135,7 +1247,7 @@ function ChecklistRings({ orderId, onOpen }: { orderId: string; onOpen: () => vo
   if (p.length === 0) return (
     <div className={`${sectionCard} p-4 flex items-center justify-between`}>
       <span className="text-xs text-ink-tertiary">No checklists on this job.</span>
-      <button onClick={onOpen} className="text-xs font-semibold text-primary hover:underline">Add one</button>
+      {!readOnly && <button onClick={onOpen} className="text-xs font-semibold text-primary hover:underline">Add one</button>}
     </div>
   );
   return (<>{p.slice(0, 2).map((c, i) => {
@@ -1156,12 +1268,13 @@ function ChecklistRings({ orderId, onOpen }: { orderId: string; onOpen: () => vo
 /* ---- Watch-out banner — prominent handling warnings for the asset + the customer ---- */
 // Shown in the drawer's alert area only when there is a warning, or while editing one
 // ("Add watch-out" lives in the header's ⋯ menu).
-function WatchOutBanner({ device, client, editing, setEditing, onChanged, onFlash, onPending }: {
+function WatchOutBanner({ device, client, editing, setEditing, onChanged, onFlash, onPending, readOnly = false }: {
   device?: { id?: string; watch_out?: string | null } | null;
   client?: { id?: string; name?: string; watch_out?: string | null } | null;
   editing: boolean; setEditing: (v: boolean) => void;
   onChanged: () => void; onFlash: (m: string) => void;
   onPending?: (save: (() => Promise<boolean>) | null) => void;
+  readOnly?: boolean;
 }) {
   const [dev, setDev] = useState(device?.watch_out || "");
   const [cli, setCli] = useState(client?.watch_out || "");
@@ -1195,7 +1308,7 @@ function WatchOutBanner({ device, client, editing, setEditing, onChanged, onFlas
             {device?.watch_out && <div className="text-amber-900"><span className="font-semibold">Asset:</span> {device.watch_out}</div>}
             {client?.watch_out && <div className="text-amber-900"><span className="font-semibold">Customer:</span> {client.watch_out}</div>}
           </div>
-          <button onClick={() => setEditing(true)} className="text-xs font-semibold text-amber-800 hover:text-amber-950">Edit</button>
+          {!readOnly && <button onClick={() => setEditing(true)} className="text-xs font-semibold text-amber-800 hover:text-amber-950">Edit</button>}
         </div>
       )}
     </div>
@@ -1204,8 +1317,8 @@ function WatchOutBanner({ device, client, editing, setEditing, onChanged, onFlas
 
 /* ---- Intake condition photos — how the device looked at check-in (dispute protection) ---- */
 type IntakePhoto = { id: string; url: string; marked_id?: string; marked_url?: string };
-function IntakePhotos({ orderId, photos, onChanged, onFlash }: {
-  orderId: string; photos?: IntakePhoto[]; onChanged: () => void; onFlash: (m: string) => void;
+function IntakePhotos({ orderId, photos, onChanged, onFlash, readOnly = false }: {
+  orderId: string; photos?: IntakePhoto[]; onChanged: () => void; onFlash: (m: string) => void; readOnly?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [annotate, setAnnotate] = useState<IntakePhoto | null>(null);
@@ -1243,14 +1356,14 @@ function IntakePhotos({ orderId, photos, onChanged, onFlash }: {
   }
   return (
     <Section title="Intake photos" icon="photo_camera" description="How the device looked at check-in."
-      actions={
+      actions={readOnly ? undefined :
         <label className={`${btnSecondary} cursor-pointer ${busy ? "opacity-50 pointer-events-none" : ""}`}>
           <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { add(e.target.files); e.currentTarget.value = ""; }} />
           <M n="add" c="text-sm" />{busy ? "Uploading…" : "Add photos"}
         </label>
       }>
       {list.length === 0 ? (
-        <p className="text-xs text-ink-tertiary">No photos yet. Snap how the device arrived to protect against disputes.</p>
+        <p className="text-xs text-ink-tertiary">{readOnly ? "No photos." : "No photos yet. Snap how the device arrived to protect against disputes."}</p>
       ) : (
         <div className="flex flex-wrap gap-3 pt-2 pr-2">
           {list.map((p) => {
@@ -1258,12 +1371,12 @@ function IntakePhotos({ orderId, photos, onChanged, onFlash }: {
             const viewUrl = hasMark && !showOrig[p.id] ? p.marked_url! : p.url;
             return (
             <span key={p.id} className="relative group">
-              <AuthedImage src={viewUrl} alt="intake" onClick={() => setAnnotate(p)} className="w-16 h-16 rounded-lg object-cover border border-slate-200 bg-slate-100 cursor-pointer" />
-              {hasMark && <span className="absolute top-0.5 left-0.5 text-[11px] leading-4 font-semibold bg-white/95 text-ink-primary px-1 rounded shadow-sm">{showOrig[p.id] ? "Original" : "Marked"}</span>}
+              <AuthedImage src={viewUrl} alt="intake" onClick={() => (readOnly ? openAuthedDoc(viewUrl) : setAnnotate(p))} className="w-16 h-16 rounded-lg object-cover border border-slate-200 bg-slate-100 cursor-pointer" />
+              {hasMark && <span className="absolute top-0.5 left-0.5 text-xs leading-4 font-semibold bg-white/95 text-ink-primary px-1 rounded shadow-sm">{showOrig[p.id] ? "Original" : "Marked"}</span>}
               {/* mark up always edits the ORIGINAL, so re-marking stays non-destructive */}
-              <button onClick={() => setAnnotate(p)} className="absolute bottom-0.5 left-0.5 w-5 h-5 rounded-md bg-ink-primary/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-[12px]" /></button>
-              {hasMark && <button onClick={() => setShowOrig((s) => ({ ...s, [p.id]: !s[p.id] }))} className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-md bg-ink-primary/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title={showOrig[p.id] ? "Show marked" : "Show original"}><M n="swap_horiz" c="text-[12px]" /></button>}
-              <button onClick={() => remove(p.id)} aria-label="Remove photo" title="Remove" className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white text-ink-secondary border border-slate-200 shadow-sm grid place-items-center hover:text-rose-600 hover:border-rose-200"><M n="close" c="text-sm" /></button>
+              {!readOnly && <button onClick={() => setAnnotate(p)} className="absolute bottom-0.5 left-0.5 w-5 h-5 rounded-md bg-slate-800/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-[12px]" /></button>}
+              {hasMark && <button onClick={() => setShowOrig((s) => ({ ...s, [p.id]: !s[p.id] }))} className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-md bg-slate-800/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title={showOrig[p.id] ? "Show marked" : "Show original"}><M n="swap_horiz" c="text-[12px]" /></button>}
+              {!readOnly && <button onClick={() => remove(p.id)} aria-label="Remove photo" title="Remove" className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white text-ink-secondary border border-slate-200 shadow-sm grid place-items-center hover:text-rose-600 hover:border-rose-200"><M n="close" c="text-sm" /></button>}
             </span>
             );
           })}
@@ -1305,7 +1418,7 @@ function CustomLineForm({ orderId, forItem, kitId, onFlash, onClose, onAdded }: 
       onAdded();
     } catch (e: any) { onFlash(e.message || "Could not add line"); setBusy(false); }
   }
-  const lbl = "block text-[11px] font-semibold text-ink-tertiary mb-1";
+  const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
   const inp = "glass-input w-full px-2 py-2 rounded-lg text-xs";
   return (
     <div className="space-y-2.5">
@@ -1466,8 +1579,9 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
   const dot = ["bg-slate-400", "bg-slate-400", "bg-slate-400", "bg-slate-400"];   // neutral: names tell technicians apart, not colours
   const [bookedEdit, setBookedEdit] = useState<string | null>(null);   // line whose booked-hours box is open
   // One column grid for every row (and the kit header) so all amounts line up:
-  // icon | name + meta | actions | amount | remove slot (always reserved).
-  const rowGrid = "grid grid-cols-[28px_minmax(0,1fr)_auto_88px_40px] items-center gap-x-3";
+  // name + meta | actions | amount | remove slot (always reserved). Rows under a kit header are
+  // indented by KitGroupHeader so their names line up with the kit name.
+  const rowGrid = "grid grid-cols-[minmax(0,1fr)_auto_88px_40px] items-center gap-x-3";
   const hrs = (h: number) => `${+h.toFixed(2)} h`;
 
   // 144av #1+#2+#3 — one line row; service/labour lines add assignee and booked-vs-actual.
@@ -1487,15 +1601,13 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
     const discTxt = l.discount && !onPlan ? (l.discount_type === "pct" ? `−${l.discount}%` : `−${money(Number(l.discount))}`) : "";
     const amountTxt = [seePrices ? `${qtyN} × ${money(l.unit_price)}` : `Qty ${qtyN}`, seePrices ? discTxt : ""].filter(Boolean).join(" · ");
     const editable = !locked && (l as any).kind !== "membership" && !onPlan;
-    const icon = isServ ? "build" : k.includes("bundle") ? "package_2" : "inventory_2";
     return (
       <div key={l.id} className={`group/row ${rowGrid} px-4 py-3 min-h-[56px] gap-y-1.5 hover:bg-slate-50/50 transition-colors`}>
-        <div className="w-7 h-7 rounded-lg grid place-items-center bg-slate-100 text-ink-secondary"><M n={icon} c="" /></div>
         <div className="min-w-0">
-          <h5 className="text-[13px] font-medium text-ink-primary truncate" title={full}>{displayName(full, kit?.name)}</h5>
+          <h5 className="text-sm font-medium text-ink-primary truncate" title={full}>{displayName(full, kit?.name)}</h5>
           <p className="text-xs text-ink-secondary tabular-nums">{lineKindLabel(l)}{" · "}
             {editable ? <span {...clickable(() => setQtyOpen(l.id))} className="cursor-pointer hover:text-ink-primary">{amountTxt}</span> : amountTxt}
-            {onPlan && (l as any).kind !== "membership" && <Badge tone="info" size="sm" className="ml-1.5 gap-1"><M n="workspace_premium" c="text-[11px]" />{Number(l.discount) >= 100 ? "Covered by plan" : `Plan ${l.discount}% off`}</Badge>}</p>
+            {onPlan && (l as any).kind !== "membership" && <Badge tone="info" size="sm" className="ml-1.5 gap-1"><M n="workspace_premium" c="text-xs" />{Number(l.discount) >= 100 ? "Covered by plan" : `Plan ${l.discount}% off`}</Badge>}</p>
           {tagging && (
             <TeklySelect value={l.order_item_id || ""} onChange={(e) => patchLine(l.id, { order_item_id: e.target.value })} aria-label={`Which item ${l.description || "this line"} is for`}
               className={`mt-1.5 max-w-[240px] ${houseInput}`}>
@@ -1508,7 +1620,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
             _runningLine(l.id)
               ? <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />Running</span>
               : <button type="button" onClick={() => onClockIn(l.id)} title={`Clock into ${l.description || "this line"}`}
-                  className="h-8 px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-ink-secondary hover:bg-slate-50 flex items-center gap-1 whitespace-nowrap"><M n="play_arrow" c="text-[13px]" />Clock in</button>
+                  className="h-8 px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-ink-secondary hover:bg-slate-50 flex items-center gap-1 whitespace-nowrap"><M n="play_arrow" c="text-sm" />Clock in</button>
           )}
         </div>
         <div className="text-right">
@@ -1517,16 +1629,16 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
             <button type="button" data-qty-anchor={l.id} onClick={() => setQtyOpen(qtyOpen === l.id ? null : l.id)} aria-haspopup="dialog" aria-expanded={qtyOpen === l.id}
               aria-label={`Change quantity${can("can_set_discount") && !kit?.fixed ? " or discount" : ""} for ${full}`} title="Change quantity or discount"
               className={`group -my-1 -mr-2 inline-flex min-h-10 min-w-[72px] items-center justify-end gap-1.5 rounded-lg border px-2 py-1 transition-colors group-hover/row:border-slate-200 group-hover/row:bg-white hover:shadow-sm ${qtyOpen === l.id ? "border-primary/40 bg-white shadow-sm" : "border-transparent"}`}>
-              <M n="edit" c="text-[13px] text-ink-tertiary opacity-0 transition-opacity group-hover/row:opacity-100" />
+              <M n="edit" c="text-sm text-ink-tertiary opacity-0 transition-opacity group-hover/row:opacity-100" />
               <span>
                 {seePrices && onPlan && Number(l.discount) > 0 && <span className="block tabular-nums text-xs text-ink-tertiary line-through">{money(qtyN * (l.unit_price ?? 0))}</span>}
-                <span className={`block tabular-nums text-[13px] font-medium ${kit?.fixed ? "text-ink-tertiary" : "text-ink-primary"}`}>{seePrices ? money(l.total) : `Qty ${qtyN}`}</span>
+                <span className={`block tabular-nums text-sm font-medium ${kit?.fixed ? "text-ink-tertiary" : "text-ink-primary"}`}>{seePrices ? money(l.total) : `Qty ${qtyN}`}</span>
               </span>
             </button>
           ) : seePrices && <>
             {/* A plan-covered line shows what the member would have paid, struck through. */}
             {onPlan && Number(l.discount) > 0 && <p className="tabular-nums text-xs text-ink-tertiary line-through">{money(qtyN * (l.unit_price ?? 0))}</p>}
-            <p className={`tabular-nums text-[13px] font-medium ${kit?.fixed ? "text-ink-tertiary" : "text-ink-primary"}`}>{money(l.total)}</p>
+            <p className={`tabular-nums text-sm font-medium ${kit?.fixed ? "text-ink-tertiary" : "text-ink-primary"}`}>{money(l.total)}</p>
           </>}
           {qtyOpen === l.id && (
             <LineQtyEditor lineId={l.id} label={full} qty={qtyN} discount={Number(l.discount || 0)}
@@ -1542,18 +1654,18 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
         </div>
         {/* 144av — assignee + booked/actual on service & labour lines only */}
         {isServ && (
-          <div className="col-start-2 col-span-4 -mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-secondary">
+          <div className="col-start-1 col-span-4 -mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-secondary">
             {/* #1 assignee chip + #3 any co-techs */}
             <div>
               <button type="button" data-assign-for={l.id} aria-haspopup="menu" aria-expanded={openPick} onClick={() => { setAssignOpen(openPick ? null : l.id); setSplitOpen(false); setTechQuery(""); }}
                 className="-ml-1 flex items-center gap-1.5 h-8 pl-1 pr-1.5 rounded-lg hover:bg-slate-100">
                 {co.length > 1 ? (
-                  <span className="flex -space-x-1.5">{co.map((c) => <span key={c.employee_id} className="rounded-full ring-1 ring-white"><Avatar name={empAvatarName(c.employee_id)} size={18} /></span>)}</span>
+                  <span className="flex -space-x-1.5">{co.map((c) => <span key={c.employee_id} className="rounded-full ring-1 ring-white"><Avatar name={empAvatarName(c.employee_id)} personId={c.employee_id} size={18} /></span>)}</span>
                 ) : (
-                  <Avatar name={empAvatarName(l.technician_id)} size={18} />
+                  <Avatar name={empAvatarName(l.technician_id)} personId={l.technician_id} size={18} />
                 )}
                 <span className="font-medium text-ink-secondary">{co.length > 1 ? `${co.length} techs · split` : empName(l.technician_id)}</span>
-                <M n="expand_more" c="text-[13px] text-ink-tertiary" />
+                <M n="expand_more" c="text-sm text-ink-tertiary" />
               </button>
               {openPick && (
                 <FloatingMenu anchorSel={`[data-assign-for="${l.id}"]`} onClose={() => setAssignOpen(null)} width={264}>
@@ -1565,12 +1677,12 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
                     const check = <M n="check" c="ml-auto text-primary" />;
                     const first = (id?: string | null) => empName(id).split(" ")[0];
                     return (
-                      <div className="text-[13px]">
-                        <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-semibold text-ink-tertiary">Technician for this line</div>
+                      <div className="text-sm">
+                        <div className="px-2.5 pt-1 pb-1.5 text-xs font-semibold text-ink-tertiary">Technician for this line</div>
                         {(emps || []).length > 6 && (
                           <input autoFocus value={techQuery} onChange={(e) => setTechQuery(e.target.value)} placeholder="Search technicians"
                             onKeyDown={(e) => { if (e.key === "Enter" && list[0]) pickTech(list[0].id); }}
-                            className="mb-1 w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] outline-none focus:border-primary/50 focus:bg-white" />
+                            className="mb-1 w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-sm outline-none focus:border-primary/50 focus:bg-white" />
                         )}
                         {!q && (
                           <button type="button" onClick={() => pickTech(null)} className={`${row} text-ink-secondary`}>
@@ -1581,7 +1693,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
                         {list.map((e) => (
                           <button type="button" key={e.id} onClick={() => pickTech(e.id)}
                             className={`${row} ${l.technician_id === e.id && co.length < 2 ? "font-semibold text-ink-primary" : "text-ink-primary"}`}>
-                            <Avatar name={e.name} size={24} />
+                            <Avatar name={e.name} personId={e.id} size={24} />
                             <span className="truncate">{e.name}</span>{l.technician_id === e.id && co.length < 2 && check}
                           </button>
                         ))}
@@ -1612,7 +1724,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
                                 {(emps || []).filter((e) => e.id !== l.technician_id).map((e) => (
                                   <button type="button" key={"sp" + e.id} onClick={() => { patchLine(l.id, { co_technicians: [{ employee_id: l.technician_id, share: splitRatio }, { employee_id: e.id, share: Math.round((1 - splitRatio) * 100) / 100 }] }); setAssignOpen(null); }}
                                     className={`${row} text-ink-primary`}>
-                                    <Avatar name={e.name} size={24} />
+                                    <Avatar name={e.name} personId={e.id} size={24} />
                                     <span className="truncate">+ {e.name}</span><span className="ml-auto text-[12px] tabular-nums text-ink-tertiary">{Math.round((1 - splitRatio) * 100)}%</span>
                                   </button>
                                 ))}
@@ -1645,7 +1757,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
                 className="h-8 px-1.5 -mx-1.5 rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary">+ Booked hours</button>
             )}
             {actualH > 0 && <span className="tabular-nums">Actual {hrs(actualH)}</span>}
-            {eff !== null && <span className={`tabular-nums text-[11px] font-semibold px-1.5 py-0.5 rounded-md ${eff >= 100 ? "text-emerald-700 bg-emerald-50" : "text-amber-700 bg-amber-50"}`}>{eff}%</span>}
+            {eff !== null && <span className={`tabular-nums text-xs font-semibold px-1.5 py-0.5 rounded-md ${eff >= 100 ? "text-emerald-700 bg-emerald-50" : "text-amber-700 bg-amber-50"}`}>{eff}%</span>}
           </div>
         )}
       </div>
@@ -1712,7 +1824,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
         <div key={tech || "all"} className={`${sectionCard} overflow-hidden`}>
           {groupBy && (
             <div className="bg-slate-50/90 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-              <div className="flex items-center gap-2"><span className={`w-2 h-2 rounded-full ${dot[gi % dot.length]}`} /><span className="text-xs font-semibold text-ink-primary">{tech === "Unassigned" || !tech ? "Unassigned" : empName(tech)}</span><span className="text-[11px] text-ink-tertiary">({ls.length} line items)</span></div>
+              <div className="flex items-center gap-2"><span className={`w-2 h-2 rounded-full ${dot[gi % dot.length]}`} /><span className="text-xs font-semibold text-ink-primary">{tech === "Unassigned" || !tech ? "Unassigned" : empName(tech)}</span><span className="text-xs text-ink-tertiary">({ls.length} line items)</span></div>
               {seePrices && <span className="tabular-nums text-xs font-semibold text-ink-primary">Subtotal: {money(ls.reduce((s, l) => s + (l.total || 0), 0))}</span>}
             </div>
           )}
@@ -1743,14 +1855,24 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
         {/* B4: line totals already carry their tax, so show how much of the total is tax */}
         {seePrices && !!tax && <div className="flex justify-between text-xs text-ink-secondary"><span>Tax included</span><span className="tabular-nums font-semibold text-ink-primary">{money(tax)}</span></div>}
         <div className={`${(lines || []).length ? "pt-2 border-t border-slate-200 " : ""}flex justify-between items-baseline`}><span className="text-sm font-semibold text-ink-primary">{(lines || []).length ? "Total" : "Quoted price"}</span><span className="text-xl font-semibold tracking-tight tabular-nums text-ink-primary">{money(total)}</span></div>
-        {!(lines || []).length && !!total && <div className="text-[11px] text-ink-tertiary">Agreed when the job came in. Add services and parts to build the invoice.</div>}
+        {!(lines || []).length && !!total && <div className="text-xs text-ink-tertiary">Agreed when the job came in. Add services and parts to build the invoice.</div>}
       </div>
     </div>
   );
 }
 
 /* ---- Checklists tab ---- */
-function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }) {
+const ANSWER: Record<string, string> = { pass: "Pass", fail: "Fail", caution: "Caution", unknown: "Unknown", yes: "Yes", no: "No" };
+// A checklist answer as plain words, for the read-only view.
+function answerText(kind: string, v: any): string {
+  if (v == null || v === "" || (Array.isArray(v) && !v.length)) return "—";
+  if (Array.isArray(v)) return v.join(", ");
+  if (kind === "check_result" || kind === "yes_no") return ANSWER[String(v)] || String(v);
+  if (kind === "checkbox" || typeof v === "boolean") return v ? "Yes" : "No";
+  return String(v);
+}
+// readOnly (a role without Edit work orders): the checklists and their answers as plain text.
+function ChecklistsTab({ orderId, typeId, readOnly = false }: { orderId: string; typeId?: string; readOnly?: boolean }) {
   const [cls, setCls] = useState<any[] | null>(null);
   const [templates, setTemplates] = useState<any[]>([]);
   const [pick, setPick] = useState("");
@@ -1802,12 +1924,12 @@ function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }
 
   // Result choices as a soft-tint segmented control: the chosen value takes its own tint.
   const CHECK = [["pass", "Pass", "bg-emerald-50 text-emerald-700 ring-emerald-200"], ["fail", "Fail", "bg-rose-50 text-rose-700 ring-rose-200"], ["caution", "Caution", "bg-amber-50 text-amber-700 ring-amber-200"], ["unknown", "Unknown", "bg-slate-100 text-ink-secondary ring-slate-200"]] as const;
-  const segCls = (on: boolean, tone: string) => `px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${on ? `${tone} ring-1 ring-inset shadow-2xs` : "text-ink-secondary hover:text-ink-primary"}`;
+  const segCls = (on: boolean, tone: string) => `px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${on ? `${tone} ring-1 ring-inset shadow-2xs` : "text-ink-secondary hover:text-ink-primary"}`;
 
   return (
     <div className="space-y-5">
       {/* Apply a template */}
-      <Section title="Apply a checklist" icon="fact_check">
+      {!readOnly && <Section title="Apply a checklist" icon="fact_check">
         {templates.length ? (
           <div className="flex flex-wrap items-center gap-2">
             <TeklySelect value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Checklist template" className={`${houseInput} flex-1 min-w-[200px]`}>
@@ -1821,7 +1943,7 @@ function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }
             No checklist templates yet. <Link to="/settings?section=checklists" className="font-semibold text-primary hover:underline">Create one in Settings › Checklists</Link>
           </>} />
         )}
-      </Section>
+      </Section>}
 
       {cls === null && <p className="text-xs text-ink-tertiary">Loading checklists…</p>}
       {cls?.length === 0 && <EmptyState size="inline" title="No checklists on this job yet." />}
@@ -1831,7 +1953,7 @@ function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }
           <div key={c.id} className={`${sectionCard} p-4 space-y-3.5`}>
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <div className="flex items-center gap-2.5 min-w-0"><ProgressRing pct={pct} size={28} label={false} /><div className="min-w-0"><h4 className="text-sm font-semibold text-ink-primary truncate">{c.title || c.name || "Checklist"}</h4><p className="text-xs text-ink-tertiary tabular-nums">{done} of {items.length} done</p></div></div>
-              <div className="flex items-center gap-2"><span className={`text-xs font-semibold tabular-nums ${pct === 100 ? "text-emerald-700" : "text-ink-tertiary"}`}>{pct}%</span><button aria-label="Remove" onClick={() => removeCl(c.id)} title="Remove" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-sm" /></button></div>
+              <div className="flex items-center gap-2"><span className={`text-xs font-semibold tabular-nums ${pct === 100 ? "text-emerald-700" : "text-ink-tertiary"}`}>{pct}%</span>{!readOnly && <button aria-label="Remove" onClick={() => removeCl(c.id)} title="Remove" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-sm" /></button>}</div>
             </div>
             <div className="space-y-2 text-xs font-medium text-ink-primary">
               {items.map((i: any) => {
@@ -1840,31 +1962,32 @@ function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }
                   <div key={i.id} className={`p-2.5 rounded-lg border ${i.done ? "bg-emerald-50/60 border-emerald-100" : "bg-slate-50 border-slate-200"}`}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5">{i.label}{i.required && <span className="text-rose-500">*</span>}</span>
-                      {i.field_kind === "check_result" && (
+                      {readOnly && <span className="text-sm font-semibold text-ink-primary text-right">{answerText(i.field_kind, v)}</span>}
+                      {!readOnly && i.field_kind === "check_result" && (
                         <div role="group" aria-label={`${i.label} result`} className="inline-flex gap-0.5 p-0.5 rounded-lg bg-white border border-slate-200 flex-shrink-0">{CHECK.map(([val, lbl, tone]) => (
                           <button key={val} aria-pressed={String(v) === val} onClick={() => fill(c.id, i.id, val)} className={segCls(String(v) === val, tone)}>{lbl}</button>
                         ))}</div>
                       )}
-                      {i.field_kind === "yes_no" && (
+                      {!readOnly && i.field_kind === "yes_no" && (
                         <div role="group" aria-label={`${i.label} answer`} className="inline-flex gap-0.5 p-0.5 rounded-lg bg-white border border-slate-200 flex-shrink-0">{[["yes", "Yes"], ["no", "No"]].map(([val, lbl]) => (
                           <button key={val} aria-pressed={String(v) === val} onClick={() => fill(c.id, i.id, val)} className={segCls(String(v) === val, "bg-primary/10 text-primary ring-primary/30")}>{lbl}</button>
                         ))}</div>
                       )}
                     </div>
-                    {i.field_kind === "date" && (
+                    {!readOnly && i.field_kind === "date" && (
                       <DateField className="mt-2 w-48" value={String(v ?? "")} onChange={(d) => d !== (v ?? "") && fill(c.id, i.id, d)} label={i.label || "Date"} />
                     )}
-                    {["text", "textarea", "number"].includes(i.field_kind) && (
+                    {!readOnly && ["text", "textarea", "number"].includes(i.field_kind) && (
                       <input type={i.field_kind === "number" ? "number" : "text"} defaultValue={v ?? ""} onBlur={(e) => e.target.value !== (v ?? "") && fill(c.id, i.id, e.target.value)}
                         aria-label={i.label} className={`${houseInput} w-full mt-2`} placeholder="Enter value…" />
                     )}
                     {/* Templates save "dropdown" (pick one) and "multiselect" (pick several); older ones "select". */}
-                    {(i.field_kind === "select" || i.field_kind === "dropdown") && (
+                    {!readOnly && (i.field_kind === "select" || i.field_kind === "dropdown") && (
                       <TeklySelect aria-label={i.label} value={v ?? ""} onChange={(e) => fill(c.id, i.id, e.target.value)} className={`${houseInput} w-full mt-2`}>
                         <option value="">Choose…</option>{(i.options || []).map((o: string) => <option key={o} value={o}>{o}</option>)}
                       </TeklySelect>
                     )}
-                    {i.field_kind === "multiselect" && (
+                    {!readOnly && i.field_kind === "multiselect" && (
                       <div role="group" aria-label={`${i.label} options`} className="flex flex-wrap gap-1.5 mt-2">
                         {(i.options || []).map((o: string) => {
                           const picked: string[] = Array.isArray(v) ? v : [];
@@ -1880,18 +2003,18 @@ function ChecklistsTab({ orderId, typeId }: { orderId: string; typeId?: string }
                       </div>
                     )}
                     {/* Attachments — photos / files / videos (like Orderry) */}
-                    <div className="flex flex-wrap items-center gap-3 mt-2 pt-1">
+                    {(!readOnly || (i.file_ids || []).length > 0) && <div className="flex flex-wrap items-center gap-3 mt-2 pt-1">
                       {(i.file_ids || []).map((fid: string) => (
                         <span key={fid} className="relative group">
                           <AuthedImage src={`/api/media/${fid}`} alt="attachment" onClick={() => openAuthedDoc(`/api/media/${fid}`)} className="w-12 h-12 rounded-lg object-cover border border-slate-200 bg-slate-100 cursor-pointer" />
-                          <button onClick={() => detach(c.id, i, fid)} aria-label="Remove attachment" title="Remove" className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white text-ink-secondary border border-slate-200 shadow-sm grid place-items-center hover:text-rose-600 hover:border-rose-200"><M n="close" c="text-sm" /></button>
+                          {!readOnly && <button onClick={() => detach(c.id, i, fid)} aria-label="Remove attachment" title="Remove" className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white text-ink-secondary border border-slate-200 shadow-sm grid place-items-center hover:text-rose-600 hover:border-rose-200"><M n="close" c="text-sm" /></button>}
                         </span>
                       ))}
-                      <label className="flex items-center gap-1 text-[11px] font-semibold text-primary cursor-pointer px-2 py-1 rounded-lg border border-dashed border-slate-300 hover:bg-slate-50">
-                        <M n="attach_file" c="text-[13px]" />Attach
+                      {!readOnly && <label className="flex items-center gap-1 text-xs font-semibold text-primary cursor-pointer px-2 py-1 rounded-lg border border-dashed border-slate-300 hover:bg-slate-50">
+                        <M n="attach_file" c="text-sm" />Attach
                         <input type="file" multiple accept="image/*,video/*,application/pdf" className="hidden" onChange={(e) => { attach(c.id, i, e.target.files); e.currentTarget.value = ""; }} />
-                      </label>
-                    </div>
+                      </label>}
+                    </div>}
                   </div>
                 );
               })}
@@ -1921,7 +2044,9 @@ type PayCtx = { order_total: number; already_paid: number; prepaid: number; rema
 // Every account from the payment context in one list, each tagged with the method it sits under.
 const ctxAccounts = (c: PayCtx | null): PayAccount[] =>
   c ? Object.entries(c.accounts_by_method || {}).flatMap(([k, list]) => (list || []).map((a) => ({ ...a, payment_option: a.payment_option || k }))) : [];
-export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = false, deposit, currencyCode, fxRate, currencySymbol, onCurrencyChange, onFlash, onChanged }: { orderId: string; total?: number; writtenOff?: number; nothingDone?: boolean; deposit?: number; currencyCode?: string; fxRate?: number; currencySymbol?: string; onCurrencyChange?: (code: string, rate: number, symbol: string) => void; onFlash: Flash; onChanged?: () => void }) {
+
+export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = false, deposit, currencyCode, fxRate, currencySymbol, onCurrencyChange, onFlash, onChanged, askPay, onAsked }: { orderId: string; total?: number; writtenOff?: number; nothingDone?: boolean; deposit?: number; currencyCode?: string; fxRate?: number; currencySymbol?: string; onCurrencyChange?: (code: string, rate: number, symbol: string) => void; onFlash: Flash; onChanged?: () => void;
+  /** The job just moved to an "Ask for payment" status: open Take payment if money is owed. */ askPay?: boolean; onAsked?: () => void }) {
   const { base, opts: curOpts, multi: multiCurrency } = useCurrencies();
   const { can } = useMe();
   const changeCurrency = async (code: string) => {
@@ -1935,11 +2060,17 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
   const isForeign = !!(currencyCode && base && currencyCode !== base.code && fxRate);
   const conv = (amt: number) => (isForeign && fxRate ? amt * fxRate : amt);
   const [data, setData] = useState<{ invoices: any[]; payments: any[] } | null>(null);
+  // QA 18 Dec 2026: the list needs "View invoices" too; without it, say so rather than "No invoices yet".
+  const seeInvoices = can("can_view_invoices");
+  // Money rights, as the server checks them: a deposit asks for money and a gift card pays (Take
+  // payments; discount rights still cover the gift card); points and coupons are discounts.
+  const mayPay = can("can_take_payments"), mayDiscount = can("can_discount_no_approval");
+  const mayGift = mayPay || mayDiscount;
   const [ctx, setCtx] = useState<PayCtx | null>(null);
   const [modal, setModal] = useState<null | "pay" | "prepay">(null);
   const [amount, setAmount] = useState(""); const [account, setAccount] = useState(""); const [method, setMethod] = useState("cash");
   const load = () => api.get<any>(`/cash/orders/${orderId}/invoices`).then(setData).catch(() => setData({ invoices: [], payments: [] }));
-  useEffect(() => { load(); }, [orderId]);
+  useEffect(() => { if (seeInvoices) load(); else setData({ invoices: [], payments: [] }); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [orderId, seeInvoices]);
   // I6 — email or text the invoice to the customer; show what really happened.
   const [sendingInv, setSendingInv] = useState<string | null>(null);
   async function sendInv(id: string, way?: SendWay) {
@@ -1986,12 +2117,16 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
     catch (e: any) { onFlash(e.message || "That didn't go through. Try again."); }
   };
 
-  const openPay = async (kind: "pay" | "prepay") => {
-    try { const c = await api.get<PayCtx>(`/cash/orders/${orderId}/payment-context`); setCtx(c);
+  const openPay = async (kind: "pay" | "prepay", onlyIfOwed = false) => {
+    try { const c = await api.get<PayCtx>(`/cash/orders/${orderId}/payment-context`);
+      if (onlyIfOwed && !(Number(c.remaining) > 0.005)) return;   // paid up: nothing to ask for
+      setCtx(c);
       setAccount(pickDefaultAccount(accountsFor(ctxAccounts(c), method as PaymentOption), c.location_id)); setAmount(String(kind === "pay" ? c.remaining : "")); setModal(kind);
       payKey.current = idempotencyKey();   // a new payment gets a new key; retries of it reuse this one
     } catch (e: any) { onFlash(`Cannot open payment: ${e.message}`); }
   };
+  // M7: asked once per status change; Cancel or the close button leaves it unpaid.
+  useEffect(() => { if (askPay) { onAsked?.(); if (mayPay) void openPay("pay", true); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [askPay]);
   // Busy guard: the ref blocks a second click landing before React re-renders the disabled button,
   // so a double-click can never post the same payment twice.
   const [payBusy, setPayBusy] = useState(false); const payBusyRef = useRef(false);
@@ -2037,8 +2172,16 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
         const m = /^([^\d-]+)(.*)$/.exec(shown);   // "€9,000" -> "€" + "9,000"; leave suffix-style currencies whole
         const pct = (n: number) => (t > 0 ? Math.min(100, Math.max(0, (n / t) * 100)) : 0);
         return (
-          <section aria-label="Balance" className={`${sectionCard} relative overflow-hidden p-6`}>
-            <div aria-hidden="true" className={`absolute inset-x-0 top-0 h-0.5 ${tone.edge}`} />
+          <section aria-label="Balance" className={`${sectionCard} relative overflow-hidden ${state === "due" ? "p-6" : "px-5 py-4"}`}>
+            {state !== "due" ? (
+              // Nothing owed: say it once, in words (design audit 22 Dec 2026), not a ₹0 hero + pill + bar + totals.
+              <p className="flex flex-wrap items-center gap-x-2 text-sm">
+                <span aria-hidden="true" className={`size-2 rounded-full ${tone.dot}`} />
+                <span className="font-semibold text-ink-primary">{state === "settled" ? "Paid in full" : tone.label}</span>
+                {state === "written_off" && !nothingDone && <span className="text-ink-tertiary tabular-nums">{money(writtenOff)} written off</span>}
+                {state === "written_off" && nothingDone && <span className="text-ink-tertiary">Nothing was done, so nothing is owed</span>}
+              </p>
+            ) : (<>
             <span className="text-xs font-medium text-ink-tertiary">Still to pay</span>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2">
               <h2 className={`flex items-start tabular-nums ${state === "due" ? "text-ink-primary" : "text-ink-tertiary"}`} aria-label={`Still to pay ${shown}`}>
@@ -2060,8 +2203,9 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
               <span className="font-medium text-ink-secondary">{money(paid)}</span> of <span className="font-medium text-ink-secondary">{money(t)}</span> collected
               {writtenOff > 0 && (nothingDone ? <> · nothing was done, so nothing is owed</> : <> · <span className="font-medium text-ink-secondary">{money(writtenOff)}</span> written off</>)}
             </p>
+            </>)}
         {isForeign && (
-          <p className="text-xs text-ink-secondary mt-1 tabular-nums">≈ {currencySymbol}{conv(due).toFixed(2)} {currencyCode} <span className="text-ink-tertiary">(1 {currencyCode} = {fxRate && (1 / fxRate).toFixed(4)} {base?.code})</span></p>
+          <p className="text-xs text-ink-secondary mt-1 tabular-nums">≈ {money(conv(due), currencySymbol)} {currencyCode} <span className="text-ink-tertiary">(1 {currencyCode} = {fxRate && (1 / fxRate).toFixed(4)} {base?.code})</span></p>
         )}
         {multiCurrency && (
           <div className="mt-3 flex items-center gap-2">
@@ -2091,7 +2235,8 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
         );
       })()}
 
-      {!settled && <Section title="Requested deposit" meta={dep > 0 ? <span className="font-semibold text-emerald-700">{money(conv(dep))} requested</span> : null}
+      {/* Without "Take payments" the deposit controls are left out (22 Dec 2026, like Orderry). */}
+      {!settled && mayPay && <Section title="Requested deposit" meta={dep > 0 ? <span className="font-semibold text-emerald-700">{money(conv(dep))} requested</span> : null}
         description={`The customer pays this through the payment link or portal.${total ? ` Total ${money(conv(total))}.` : ""}`}>
         <div className="flex flex-wrap items-center gap-2">
           <input value={depInput} onChange={(e) => setDepInput(e.target.value)} inputMode="decimal" placeholder="Amount" aria-label="Deposit amount"
@@ -2104,12 +2249,14 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
         </div>
       </Section>}
 
-      {due > 0 && (
+      {/* Points and coupons need the discount right; a gift card needs that or Take payments. What the
+          role can't use is left out, and the section too when nothing is left (22 Dec 2026, like Orderry). */}
+      {due > 0 && mayGift && (
         <Section title="Rewards & credits">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div className="flex gap-1.5"><input value={rwPts} onChange={(e) => setRwPts(e.target.value)} type="number" placeholder="Points" aria-label="Loyalty points" className={`${houseInput} flex-1 min-w-0 tabular-nums`} /><button disabled={rwBusy} onClick={() => redeem("loyalty")} className={btnSecondary}>Redeem</button></div>
-            <div className="flex gap-1.5"><input value={rwCoupon} onChange={(e) => setRwCoupon(e.target.value)} placeholder="Coupon code" aria-label="Coupon code" className={`${houseInput} flex-1 min-w-0 font-mono`} /><button disabled={rwBusy} onClick={() => redeem("coupon")} className={btnSecondary}>Apply</button></div>
-            <div className="flex gap-1.5"><input value={rwGift} onChange={(e) => setRwGift(e.target.value)} placeholder="Gift card" aria-label="Gift card" className={`${houseInput} flex-1 min-w-0 tabular-nums`} /><button disabled={rwBusy} onClick={() => redeem("gift")} className={btnSecondary}>Redeem</button></div>
+          <div className={`grid grid-cols-1 ${mayDiscount ? "sm:grid-cols-3" : ""} gap-2.5`}>
+            {mayDiscount && <div className="flex gap-1.5"><input value={rwPts} onChange={(e) => setRwPts(e.target.value)} type="number" placeholder="Points" aria-label="Loyalty points" className={`${houseInput} flex-1 min-w-0 tabular-nums`} /><button disabled={rwBusy} onClick={() => redeem("loyalty")} aria-label="Redeem points" className={btnSecondary}>Redeem</button></div>}
+            {mayDiscount && <div className="flex gap-1.5"><input value={rwCoupon} onChange={(e) => setRwCoupon(e.target.value)} placeholder="Coupon code" aria-label="Coupon code" className={`${houseInput} flex-1 min-w-0 font-mono`} /><button disabled={rwBusy} onClick={() => redeem("coupon")} aria-label="Apply coupon" className={btnSecondary}>Apply</button></div>}
+            <div className="flex gap-1.5"><input value={rwGift} onChange={(e) => setRwGift(e.target.value)} placeholder="Gift card" aria-label="Gift card" className={`${houseInput} flex-1 min-w-0 tabular-nums`} /><button disabled={rwBusy} onClick={() => redeem("gift")} aria-label="Redeem gift card" className={btnSecondary}>Redeem</button></div>
           </div>
         </Section>
       )}
@@ -2131,7 +2278,7 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
       )}
 
       {data && data.payments.length > 0 && (
-        <Section flush title="Payments" meta={`${money(paid)} collected`}>
+        <Section flush title="Payments">
           <div className="p-3 space-y-2">
             {data.payments.map((p) => (
               <div key={p.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
@@ -2145,24 +2292,23 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
 
       <CardPaymentsList orderId={orderId} reloadKey={data?.payments.length} onChanged={load} />
 
-      {data && data.invoices.length === 0 && data.payments.length === 0 && <EmptyState size="inline" title="No invoices or payments yet." />}
+      {/* Without "View invoices" the job's invoices and payments are simply not listed. */}
+      {seeInvoices && data && data.invoices.length === 0 && data.payments.length === 0 && <EmptyState size="inline" title="No invoices or payments yet." />}
 
       {/* Portaled to <body>: inside the drawer the header (z-20) painted over the scrim as a white strip. */}
       {modal && ctx && createPortal(
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={() => setModal(null)} />
-          <div className="relative bg-white rounded-2xl shadow-clay-drawer border border-slate-200 w-full max-w-md p-5 space-y-4">
-            <div className="flex items-center justify-between"><h4 className="text-base font-semibold text-ink-primary">{modal === "prepay" ? "Take prepayment" : "Take payment"}</h4><button aria-label="Close" onClick={() => setModal(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-lg" /></button></div>
+        <Dialog title={modal === "prepay" ? "Take prepayment" : "Take payment"} onClose={() => setModal(null)}
+          footer={<><button onClick={submit} disabled={payBusy || !account} className={btnPrimary}>{payBusy ? "Recording…" : `Record ${modal === "prepay" ? "prepayment" : "payment"}`}</button><button onClick={() => setModal(null)} className={btnSecondary}>Cancel</button></>}>
             {modal === "pay" && <CheckoutOffer orderId={orderId} onJoined={() => { onChanged?.(); openPay("pay"); onFlash("Plan added to this job"); }} />}
             <div className="text-xs text-ink-secondary">Remaining balance: <b className="tabular-nums">{money(ctx.remaining)}</b></div>
-            <div><label className="block text-xs font-medium text-ink-secondary mb-1">Amount <span className="text-ink-tertiary font-normal normal-case">({base?.code || "base"})</span></label><input value={amount} onChange={(e) => setAmount(e.target.value)} type="number" className="glass-input w-full h-10 px-3 text-sm font-semibold tabular-nums rounded-xl" />
+            <div><label className="block text-xs font-medium text-ink-secondary mb-1">{isForeign && base?.code ? `Amount (${base.code})` : "Amount"}</label><input value={amount} onChange={(e) => setAmount(e.target.value)} type="number" className="glass-input w-full h-10 px-3 text-sm font-semibold tabular-nums rounded-xl" />
               {isForeign && amount && !isNaN(parseFloat(amount)) && (
-                <p className="mt-1 text-2xs text-ink-tertiary tabular-nums">≈ {currencySymbol}{conv(parseFloat(amount)).toFixed(2)} {currencyCode} <span className="text-ink-tertiary">at the document rate</span></p>
+                <p className="mt-1 text-xs text-ink-tertiary tabular-nums">≈ {money(conv(parseFloat(amount)), currencySymbol)} {currencyCode} <span className="text-ink-tertiary">at the document rate</span></p>
               )}</div>
             <div className="grid grid-cols-2 gap-3 items-start">
               <div><label className="block text-xs font-medium text-ink-secondary mb-1">Method</label>
                 <TeklySelect value={method} onChange={(e) => { setMethod(e.target.value); setAccount(pickDefaultAccount(accountsFor(allAccts, e.target.value as PaymentOption), ctx.location_id)); }} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl"><option value="cash">Cash</option><option value="cashless">Cashless / UPI</option><option value="card">Card</option></TeklySelect></div>
-              {accountsFor(allAccts, method as PaymentOption).length > 0 && <div><label htmlFor="wo-pay-account" className="block text-xs font-medium text-ink-secondary mb-1">Account</label>
+              {accountsFor(allAccts, method as PaymentOption).length > 0 && <div><label htmlFor="wo-pay-account" className="block text-xs font-medium text-ink-secondary mb-1">Cashbox</label>
                 <AccountPicker id="wo-pay-account" accounts={allAccts} paymentOption={method as PaymentOption} locationId={ctx.location_id} value={account} onChange={setAccount} onCreated={addAccount} /></div>}
             </div>
             {accountsFor(allAccts, method as PaymentOption).length === 0 && (
@@ -2178,9 +2324,7 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
                 <AutoPrintPicker event="close" />
               </div>
             )}
-            <div className="flex items-center gap-2 pt-1"><button onClick={submit} disabled={payBusy || !account} className={btnPrimary}>{payBusy ? "Recording…" : `Record ${modal === "prepay" ? "prepayment" : "payment"}`}</button><button onClick={() => setModal(null)} className={btnSecondary}>Cancel</button></div>
-          </div>
-        </div>
+        </Dialog>
       , document.body)}
       {cardReaders && onReader && <ReaderCharge orderId={orderId} amount={parseFloat(amount) || 0} accountId={account || undefined}
         onApproved={() => { onFlash("Card payment approved"); load(); }}
@@ -2207,8 +2351,8 @@ export function VisibilitySwitch({ value, onChange }: { value: Vis; onChange: (v
     <div role="radiogroup" aria-label="Who can see this" className="inline-flex gap-0.5 rounded-lg bg-slate-100 p-0.5 shrink-0">
       {opts.map(([k, l, icon]) => (
         <button key={k} type="button" role="radio" aria-checked={value === k} onClick={() => onChange(k)}
-          className={`px-2 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 ${value === k ? (k === "client" ? "bg-white text-amber-800 shadow-sm" : "bg-white text-ink-primary shadow-sm") : "text-ink-tertiary hover:text-ink-primary"}`}>
-          <M n={icon} c="text-[13px]" />{l}
+          className={`px-2 py-1 rounded-md text-xs font-semibold flex items-center gap-1 ${value === k ? (k === "client" ? "bg-white text-amber-800 shadow-sm" : "bg-white text-ink-primary shadow-sm") : "text-ink-tertiary hover:text-ink-primary"}`}>
+          <M n={icon} c="text-sm" />{l}
         </button>
       ))}
     </div>
@@ -2247,7 +2391,7 @@ export function JobNotes({ orderId, filter, onFlash }: { orderId: string; filter
   const icon = (t: string) => t === "photo" ? "image" : t === "file" ? "attach_file" : t === "signature" ? "draw" : t === "client_message" ? "forum" : t === "comment" ? "sticky_note_2" : "bolt";
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm space-y-3">
-      <div className="flex items-center gap-2"><M n="sticky_note_2" c="text-primary text-base" /><h5 className="text-xs font-bold text-ink-primary">Notes &amp; files</h5></div>
+      <div className="flex items-center gap-2"><M n="sticky_note_2" c="text-primary text-base" /><h5 className="text-xs font-semibold text-ink-primary">Notes &amp; files</h5></div>
       <div className="space-y-2">
         <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} aria-label="Add a note" placeholder="Add a note, e.g. ordered the screen, back Thursday"
           className="glass-input w-full py-2 px-3 text-xs rounded-xl resize-none" />
@@ -2259,17 +2403,17 @@ export function JobNotes({ orderId, filter, onFlash }: { orderId: string; filter
           </label>
           <span className="ml-auto"><VisibilitySwitch value={vis} onChange={setVis} /></span>
         </div>
-        {vis === "client" && <p className="text-[11px] text-amber-700">The customer will see this on their tracking page.</p>}
+        {vis === "client" && <p className="text-xs text-amber-700">The customer will see this on their tracking page.</p>}
       </div>
-      {!items && <div className="text-[11px] text-ink-tertiary">Loading…</div>}
-      {items && shown.length === 0 && <div className="text-[11px] text-ink-tertiary">{items.length ? "Nothing of this kind yet." : "No notes or files yet."}</div>}
+      {!items && <div className="text-xs text-ink-tertiary">Loading…</div>}
+      {items && shown.length === 0 && <div className="text-xs text-ink-tertiary">{items.length ? "Nothing of this kind yet." : "No notes or files yet."}</div>}
       {shown.length > 0 && (
         <ol className="space-y-2.5">
           {shown.map((i) => {
             const isImg = i.item_type === "photo" || i.item_type === "signature" || (i.media_mime || "").startsWith("image/");
             return (
               <li key={i.id} className="flex gap-2.5">
-                <span className="mt-0.5 w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 bg-slate-100 text-ink-tertiary"><M n={icon(i.item_type)} c="text-[13px]" /></span>
+                <M n={icon(i.item_type)} c="mt-0.5 flex-shrink-0 text-base text-ink-tertiary" />
                 <div className="min-w-0 flex-1">
                   {i.body && <p className="text-xs text-ink-primary whitespace-pre-line break-words">{i.body}</p>}
                   {isImg && (i.media_url || i.media_data) && (i.media_url
@@ -2278,9 +2422,9 @@ export function JobNotes({ orderId, filter, onFlash }: { orderId: string; filter
                   {!isImg && i.media_name && (i.media_url
                     ? <button type="button" onClick={() => openAuthedDoc(i.media_url!.replace(/^\/api/, "")).catch(() => { /* the row stays */ })} className="text-xs text-primary font-semibold hover:underline flex items-center gap-1 text-left"><M n="description" c="text-sm" />{i.media_name}</button>
                     : <p className="text-xs text-ink-secondary flex items-center gap-1"><M n="description" c="text-sm" />{i.media_name}</p>)}
-                  <p className="text-[11px] text-ink-tertiary flex flex-wrap items-center gap-1.5">
+                  <p className="text-xs text-ink-tertiary flex flex-wrap items-center gap-1.5">
                     <span>{i.item_type === "system" ? "Automatic" : i.author_name || "Staff"} · {fmtServerTime(i.created_at)}</span>
-                    {i.visibility === "client" && <Badge tone="warning" size="sm" className="gap-0.5"><M n="visibility" c="text-[11px]" />Customer can see</Badge>}
+                    {i.visibility === "client" && <Badge tone="warning" size="sm" className="gap-0.5"><M n="visibility" c="text-xs" />Customer can see</Badge>}
                   </p>
                 </div>
               </li>
@@ -2294,7 +2438,7 @@ export function JobNotes({ orderId, filter, onFlash }: { orderId: string; filter
 
 const CHANNEL: Record<string, string> = { sms: "SMS", email: "Email", whatsapp: "WhatsApp", push: "Push", telegram: "Telegram", viber: "Viber", voice: "Call" };
 const channelLabel = (c: string) => CHANNEL[c.toLowerCase()] || humanize(c);
-function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { orderId: string; clientName?: string; clientPhone?: string; onFlash: Flash; threadKey?: number; onSent?: () => void }) {
+export function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { orderId: string; clientName?: string; clientPhone?: string; onFlash: Flash; threadKey?: number; onSent?: () => void }) {
   const [msg, setMsg] = useState("");
   const [channel, setChannel] = useState<SendChannel>("auto");
   const [busy, setBusy] = useState(false);
@@ -2309,9 +2453,14 @@ function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { ord
     try { const r = await api.post<any>(`/ai/orders/${orderId}/summary`, {}); setAiSum(r.summary || r.text || "No summary."); }
     catch (e: any) { onFlash(e.message || "Couldn't summarize this job"); } finally { setAiBusy(false); }
   }
-  // 144jc — real notification delivery log for this order
+  // 144jc — real notification delivery log for this order. It is customer messages, so it needs
+  // "See customer chats" (as the server does): without it the section stays, greyed, with the reason.
+  const { can } = useMe();
+  const canSeeLog = can("can_view_chats");
   const [logs, setLogs] = useState<any[]>([]);
-  const loadLogs = () => api.get<any>(`/notifications/log?order_id=${orderId}`).then((r) => setLogs(r.items || [])).catch(() => setLogs([]));
+  const loadLogs = () => canSeeLog
+    ? api.get<any>(`/notifications/log?order_id=${orderId}`).then((r) => setLogs(r.items || [])).catch(() => setLogs([]))
+    : setLogs([]);
   useEffect(() => { loadLogs(); /* eslint-disable-next-line */ }, [orderId, threadKey]);
   const send = async () => {
     const body = msg.trim(); if (!body || busy) return;
@@ -2341,12 +2490,13 @@ function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { ord
       </Section>
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         {["All", "Status changes", "Payments", "Messages", "Notes", "Files"].map((c) => (
-          <button key={c} onClick={() => setF(c)} aria-pressed={f === c} className={`px-2.5 py-1 rounded-full text-[11px] ${f === c ? "bg-primary text-white font-semibold" : "bg-white border border-slate-200 text-ink-secondary hover:bg-slate-50"}`}>{c}</button>
+          <button key={c} onClick={() => setF(c)} aria-pressed={f === c} className={`px-2.5 py-1 rounded-lg text-xs ${f === c ? "bg-primary text-white font-semibold" : "bg-white border border-slate-200 text-ink-secondary hover:bg-slate-50"}`}>{c}</button>
         ))}
       </div>
       {f !== "Payments" && <JobNotes orderId={orderId} filter={f} onFlash={onFlash} />}
       {f === "Payments" && <p className="text-xs text-ink-tertiary">Payments for this job are on the Invoices &amp; payments tab.</p>}
-      {showLogs && <Section title="Notifications & delivery" icon="notifications">
+      {/* Without "See customer chats" the delivery log is left out (22 Dec 2026, like Orderry). */}
+      {showLogs && canSeeLog && <Section title="Notifications & delivery" icon="notifications">
         {logs.length === 0 ? (
           <EmptyState size="inline" title="No messages sent for this job yet." />
         ) : (
@@ -2358,10 +2508,10 @@ function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { ord
                   <p className="font-semibold text-ink-primary flex flex-wrap items-center gap-2">
                     {(l.subject || humanize(l.trigger_event) || "Notification")}
                     {l.channel && <Badge size="sm">{channelLabel(l.channel)}</Badge>}
-                    <span className={`text-[11px] font-semibold ${l.status === "failed" ? "text-rose-600" : l.status === "sent" ? "text-emerald-600" : "text-amber-600"}`}>{humanize(l.status)}</span>
+                    <span className={`text-xs font-semibold ${l.status === "failed" ? "text-rose-600" : l.status === "sent" ? "text-emerald-600" : "text-amber-600"}`}>{humanize(l.status)}</span>
                   </p>
                   {l.body && <p className="text-xs text-ink-secondary line-clamp-2">{l.body}</p>}
-                  <span className="text-[11px] text-ink-tertiary tabular-nums">{l.recipient ? `${l.recipient} · ` : ""}{fmtWhen(l.created_at)}{l.error ? ` · ${l.error}` : ""}</span>
+                  <span className="text-xs text-ink-tertiary tabular-nums">{l.recipient ? `${l.recipient} · ` : ""}{fmtWhen(l.created_at)}{l.error ? ` · ${l.error}` : ""}</span>
                 </div>
               </div>
             ))}
@@ -2369,7 +2519,7 @@ function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { ord
         )}
       </Section>}
       {showThread && <Section title="Messages with the customer" icon="chat"
-        meta={<span className="inline-flex items-center gap-1"><M n="call" c="text-[13px]" />{clientPhone || "No phone number"}</span>}>
+        meta={<span className="inline-flex items-center gap-1"><M n="call" c="text-sm" />{clientPhone || "No phone number"}</span>}>
         <div className="space-y-3">
           {msgs && msgs.length > 0 && (
             <div className="space-y-3 p-2 bg-slate-50/70 rounded-xl max-h-48 overflow-y-auto">
@@ -2378,7 +2528,7 @@ function ActivityTab({ orderId, clientPhone, onFlash, threadKey, onSent }: { ord
                 return (
                   <div key={m.id} className={`flex flex-col max-w-[80%] ${staff ? "items-end ml-auto" : "items-start"}`}>
                     <div className={`p-2.5 rounded-2xl shadow-2xs text-xs whitespace-pre-wrap break-words ${staff ? "bg-primary text-white rounded-tr-none" : "bg-white border border-slate-200 text-ink-primary rounded-tl-none"}`}>{m.body}</div>
-                    <span className="text-2xs text-ink-tertiary mx-1 mt-0.5 tabular-nums">{m.who || (staff ? "Staff" : "Customer")} · {fmtShort(m.at)}</span>
+                    <span className="text-xs text-ink-tertiary mx-1 mt-0.5 tabular-nums">{m.who || (staff ? "Staff" : "Customer")} · {fmtShort(m.at)}</span>
                   </div>
                 );
               })}

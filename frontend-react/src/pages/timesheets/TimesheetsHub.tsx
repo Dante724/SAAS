@@ -1,10 +1,13 @@
-import SkeletonRows from "../../components/SkeletonRows";
+import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
+import { laborText } from "../../lib/labor";
 import TeklySelect from "../../components/TeklySelect";
 import PageSummary from "../../components/PageSummary";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useMe } from "../../context/Me";
 import { useVisibleInterval } from "../../hooks/useVisibleInterval";
 import Shell, { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
+import Drawer from "../../components/Drawer";
 import DateField from "../../components/DateField";
 import { api } from "../../api/client";
 import { money } from "../orders/types";
@@ -14,7 +17,7 @@ import { EmployeeHours } from "../company/CompanyHub";
 import { fmtServerTime } from "../../lib/serverTime";
 import { loadFailed } from "../../lib/notice";
 import { buttonClass } from "../../components/Button";
-import { theadRowClass } from "../../components/Table";
+import { TableCount, useClientSort } from "../../components/Table";
 import NeedsReviewList, { flaggedFrom, type Flagged } from "./NeedsReviewList";
 import PrintExportMenu from "./PrintExportMenu";
 import { Badge } from "../../components/Card";
@@ -49,7 +52,15 @@ export function entryNote(e: Entry): string {
   return bits.join(" · ");
 }
 
+/** Whose timesheet opens first: the signed-in person's own; the first in the list only if they
+ *  aren't in it (an owner account with no staff row, say). */
+export function defaultEmployee(emps: { id: string }[], meId?: string | null): string {
+  if (meId && emps.some((e) => e.id === meId)) return meId;
+  return emps[0]?.id || "";
+}
+
 export default function TimesheetsHub() {
+  const { me, can } = useMe();
   const [topTab, setTopTab] = useState<"timesheet" | "hours">("timesheet");
   const [emps, setEmps] = useState<{ id: string; name: string }[]>([]);
   const [empId, setEmpId] = useState("");
@@ -66,7 +77,18 @@ export default function TimesheetsHub() {
   const [review, setReview] = useState<{ key: number; items: Flagged[] } | null>(null);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 1800); };
 
-  useEffect(() => { api.get<any>("/staff/employees").then((r) => { const it = r.items || r || []; setEmps(it); if (it[0] && !empId) setEmpId(it[0].id); }).catch(loadFailed("the staff list")); }, []);
+  useEffect(() => { api.get<any>("/staff/employees").then((r) => setEmps(r.items || r || [])).catch(loadFailed("the staff list")); }, []);
+  // Open on the signed-in person (the server shows anyone their own time; someone else's only with
+  // payroll rights). Until they pick someone, a late-arriving "me" still moves the default to them.
+  const picked = useRef(false);
+  useEffect(() => { if (!picked.current) setEmpId(defaultEmployee(emps, me?.id)); }, [emps, me?.id]);
+  const pickEmp = (id: string) => { picked.current = true; setEmpId(id); };
+  // Without payroll rights the server refuses anyone else's timesheet: list only themself.
+  const mayViewOthers = can("can_manage_payroll");
+  // Approve range and Add shift / absence are left out for a role without the right (like Orderry).
+  const mayApprove = can("can_approve_time");
+  const mayPlan = can("can_manage_staff");
+  const empChoices = !mayViewOthers && me?.id && emps.some((e) => e.id === me.id) ? emps.filter((e) => e.id === me.id) : emps;
   const load = () => { if (empId) api.get<Sheet>(`/timeclock/timesheet?employee_id=${empId}&date_from=${from}&date_to=${to}`).then(setSheet).catch(() => setSheet(null)); };
   const loadRoster = () => api.get<any>("/timeclock/roster").then((r) => setRoster(r.on_shift || [])).catch(() => setRoster([]));
   useEffect(() => { load(); }, [empId, from, to]);
@@ -87,6 +109,18 @@ export default function TimesheetsHub() {
   async function voidEntry(id: string) { if (!(await confirmDialog("Void this entry?", { danger: true, confirmLabel: "Void" }))) return; try { await api.del(`/timeclock/entries/${id}`); load(); } catch (e: any) { flash(e.message); } }
   async function reopen(id: string) { try { await api.post(`/timeclock/entries/${id}/reopen`, {}); load(); } catch (e: any) { flash(e.message); } }
 
+  const entryColDefs: ColumnDef<Entry>[] = [
+    { key: "started_at", label: "Started", sortField: "started_at", width: 180, render: (e) => <span className="text-ink-secondary">{fmtServerTime(e.started_at) || "—"}</span> },
+    { key: "for", label: "For", width: 180, render: (e) => <span className="font-semibold text-ink-primary">{e.order_number || e.category || "—"}{e.billable ? "" : <span className="ml-1 text-xs text-ink-tertiary">Not billable</span>}
+      {entryNote(e) && <span className="block mt-0.5 text-xs font-medium text-ink-tertiary">{entryNote(e)}</span>}</span> },
+    { key: "duration", label: "Duration", sortField: "duration_min", num: true, width: 100, render: (e) => hm(e.duration_min) },
+    { key: "state", label: "State", width: 150, render: (e) => <><span className={`text-xs font-semibold px-1.5 py-0.5 rounded ${e.state === "approved" ? "bg-emerald-100 text-emerald-700" : e.state === "running" ? "bg-blue-100 text-primary" : "bg-slate-100 text-ink-secondary"}`}>{STATE_LABEL[e.state || "logged"] || (e.state ? e.state.charAt(0).toUpperCase() + e.state.slice(1).replace(/_/g, " ") : "")}</span>
+      {e.request && <Badge size="sm" className="ml-1.5">Request</Badge>}</> },
+    { key: "actions", label: <span className="sr-only">Actions</span>, width: 90, resizable: false, draggable: false, cellClassName: "text-right whitespace-nowrap", render: (e) => e.state === "approved" ? <button onClick={() => reopen(e.id)} className="text-primary font-semibold">Reopen</button> : <button onClick={() => voidEntry(e.id)} className="text-rose-600 font-semibold">Void</button> },
+  ];
+  const eSort = useClientSort<Entry>();
+  const eColPrefs = useColumnPrefs("timesheet-entries", entryColDefs);
+
   return (
     <Shell title="Timesheets">
       <Tabs label="Timesheet sections" className="px-6 pt-4" value={topTab} onChange={setTopTab}
@@ -97,14 +131,15 @@ export default function TimesheetsHub() {
       <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
         {/* controls */}
         <div className="flex flex-wrap items-end gap-3">
-          {/* 38px to line up with the date and employee boxes in this row. */}
-          <button onClick={approve} className={buttonClass("primary", "md", "!h-[38px]")}>Approve range</button>
-          <button onClick={() => setAdd(true)} className={buttonClass("secondary", "md", "!h-[38px]")}><M n="add" c="text-sm" />Add entry</button>
+          {mayApprove && <button onClick={approve} className={buttonClass("primary", "md")}>Approve range</button>}
+          <button onClick={() => setAdd(true)} className={buttonClass("secondary", "md")}><M n="add" c="text-sm" />Add entry</button>
           <PrintExportMenu from={from} to={to} onError={flash} />
-          <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">Employee</label>
-            <TeklySelect value={empId} onChange={(e) => setEmpId(e.target.value)} className="glass-input rounded-lg px-3 py-2 text-sm font-semibold text-ink-primary">{emps.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
-          <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">From</label><DateField mode="date" value={from} onChange={setFrom} className="w-40" /></div>
-          <div><label className="block text-[11px] font-bold text-ink-tertiary mb-1">To</label><DateField mode="date" value={to} onChange={setTo} className="w-40" /></div>
+          <div data-filters className="ml-auto flex flex-wrap items-end gap-3">
+          <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Employee</label>
+            <TeklySelect value={empId} onChange={(e) => pickEmp(e.target.value)} aria-label="Employee" className="glass-input h-9 rounded-lg px-3 py-0 text-sm font-semibold text-ink-primary">{empChoices.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
+          <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">From</label><DateField mode="date" value={from} onChange={setFrom} className="w-40" /></div>
+          <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">To</label><DateField mode="date" value={to} onChange={setTo} className="w-40" /></div>
+          </div>
         </div>
 
         {review && <NeedsReviewList key={review.key} items={review.items} onDone={() => { setReview(null); flash("All reviewed. Approve the range again."); load(); }} />}
@@ -112,44 +147,42 @@ export default function TimesheetsHub() {
         {/* summary */}
         <PageSummary stats={[
           { label: "Hours worked", value: hrs(sheet?.total_hours) },
-          { label: "Regular / overtime", value: `${hrs(sheet?.straight_hours)} / ${hrs(sheet?.overtime_hours)}` },
+          { label: "Regular hours", value: hrs(sheet?.straight_hours), hint: `${hrs(sheet?.overtime_hours)} overtime` },
           { label: "Charged to jobs", value: hm((sheet?.billable_sec || 0) / 60) },
           { label: "Share charged to jobs", value: (sheet?.total_hours || 0) > 0 ? `${Math.round((sheet?.utilization || 0) * 100)}%` : "—" },
-          { label: "Labor cost", value: money(sheet?.labor_cost) },
+          { label: laborText("Labor cost"), value: money(sheet?.labor_cost) },
         ]} />
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* entries */}
           <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-            <div className="p-3.5 border-b border-slate-100 flex items-center justify-between"><span className="text-xs font-bold text-ink-primary ">Entries</span><span className="text-[11px] text-ink-tertiary">{sheet?.entry_count ?? 0} · {sheet?.approved_count ?? 0} approved</span></div>
-            <table className="w-full text-xs">
-              <thead><tr className={theadRowClass}><th className="text-left py-2.5 px-4">Started</th><th className="text-left py-2.5 px-4">For</th><th className="text-right py-2.5 px-4">Duration</th><th className="text-left py-2.5 px-4">State</th><th className="py-2.5 px-4"></th></tr></thead>
-              <tbody className="divide-y divide-slate-100">
-                {sheet == null && <SkeletonRows cols={5} />}
-                {sheet?.entries?.length === 0 && <tr><td colSpan={5} className="py-6 text-center text-ink-tertiary">No entries in this range.</td></tr>}
-                {sheet?.entries?.map((e) => (
-                  <tr key={e.id}>
-                    <td className="py-2.5 px-4 text-ink-secondary">{fmtServerTime(e.started_at) || "—"}</td>
-                    <td className="py-2.5 px-4 font-semibold text-ink-primary">{e.order_number || e.category || "—"}{e.billable ? "" : <span className="ml-1 text-[11px] text-ink-tertiary">Not billable</span>}
-                      {entryNote(e) && <div className="mt-0.5 text-2xs font-medium text-ink-tertiary">{entryNote(e)}</div>}</td>
-                    <td className="py-2.5 px-4 text-right tabular-nums">{hm(e.duration_min)}</td>
-                    <td className="py-2.5 px-4"><span className={`text-[11px]  font-bold px-1.5 py-0.5 rounded ${e.state === "approved" ? "bg-emerald-100 text-emerald-700" : e.state === "running" ? "bg-blue-100 text-primary" : "bg-slate-100 text-ink-secondary"}`}>{STATE_LABEL[e.state || "logged"] || (e.state ? e.state.charAt(0).toUpperCase() + e.state.slice(1).replace(/_/g, " ") : "")}</span>
-                      {e.request && <Badge size="sm" className="ml-1.5">Request</Badge>}</td>
-                    <td className="py-2.5 px-4 text-right whitespace-nowrap">{e.state === "approved" ? <button onClick={() => reopen(e.id)} className="text-primary font-semibold">Reopen</button> : <button onClick={() => voidEntry(e.id)} className="text-rose-600 font-semibold">Void</button>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="p-3.5 border-b border-slate-100 flex items-center justify-between"><span className="text-xs font-semibold text-ink-primary ">Entries</span><span className="text-xs text-ink-tertiary">{sheet?.entry_count ?? 0} · {sheet?.approved_count ?? 0} approved</span></div>
+            <DataTable<Entry>
+              columns={eColPrefs.columns}
+              columnWidths={eColPrefs.columnWidths}
+              onResize={eColPrefs.onResize}
+              onReorder={eColPrefs.onReorder}
+              allColumns={eColPrefs.allColumns}
+              hidden={eColPrefs.hidden}
+              onToggleColumn={eColPrefs.toggleColumn}
+              rows={eSort.sorted(sheet?.entries || [], (row, field) => row[field as keyof Entry])}
+              rowKey={(e) => e.id}
+              sort={eSort.sort}
+              onSort={eSort.onSort}
+              loading={sheet == null}
+              emptyState={<div className="py-6 text-center text-ink-tertiary">No entries in this range.</div>}
+            />
+            {sheet && <TableCount total={sheet.entries?.length ?? 0} noun="entries" />}
           </div>
 
           {/* roster */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden h-fit">
-            <div className="p-3.5 border-b border-slate-100 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-500" /><span className="text-xs font-bold text-ink-primary ">On the clock now</span></div>
+            <div className="p-3.5 border-b border-slate-100 flex items-center gap-2"><span className="w-2 h-2 rounded-full bg-emerald-500" /><span className="text-xs font-semibold text-ink-primary ">On the clock now</span></div>
             <div className="divide-y divide-slate-100">
               {roster.length === 0 && <div className="p-5 text-xs text-ink-tertiary">Nobody clocked in.</div>}
               {roster.map((r) => (
                 <div key={r.employee_id} className="px-4 py-2.5 flex items-center justify-between text-xs">
-                  <div><div className="font-bold text-ink-primary">{r.employee_name}</div><div className="text-[11px] text-ink-tertiary">{r.location_name}</div></div>
+                  <div><div className="font-semibold text-ink-primary">{r.employee_name}</div><div className="text-xs text-ink-tertiary">{r.location_name}</div></div>
                   <span className="tabular-nums font-semibold text-emerald-700">{Math.floor((r.elapsed_sec || 0) / 3600)}h {Math.floor(((r.elapsed_sec || 0) % 3600) / 60)}m</span>
                 </div>
               ))}
@@ -160,14 +193,15 @@ export default function TimesheetsHub() {
         {/* Planned shifts (schedule) — the plan the clock-ins are measured against */}
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
           <div className="p-3.5 border-b border-slate-100 flex items-center justify-between">
-            <div><span className="text-xs font-bold text-ink-primary ">Planned shifts</span><span className="text-[11px] text-ink-tertiary ml-2">what actual hours are measured against</span></div>
-            <button onClick={() => setAddSched(true)} className="text-xs font-semibold text-primary flex items-center gap-1"><M n="add" c="text-sm" />Add shift / absence</button>
+            <div><span className="text-xs font-semibold text-ink-primary ">Planned shifts</span><span className="text-xs text-ink-tertiary ml-2">what actual hours are measured against</span></div>
+            {mayPlan && <button onClick={() => setAddSched(true)}
+              className="text-xs font-semibold text-primary flex items-center gap-1"><M n="add" c="text-sm" />Add shift / absence</button>}
           </div>
           {cmp && (
             <div className="grid grid-cols-3 divide-x divide-slate-100 border-b border-slate-100 text-center">
-              <div className="py-3"><div className="text-[11px] font-bold text-ink-tertiary">Planned</div><div className="text-base font-bold text-ink-primary tabular-nums">{hrs(cmp.planned_hours)}</div></div>
-              <div className="py-3"><div className="text-[11px] font-bold text-ink-tertiary">Actual</div><div className="text-base font-bold text-ink-primary tabular-nums">{hrs(cmp.actual_hours)}</div></div>
-              <div className="py-3"><div className="text-[11px] font-bold text-ink-tertiary">Variance</div><div className={`text-base font-bold tabular-nums ${cmp.variance_hours < 0 ? "text-rose-600" : cmp.variance_hours > 0 ? "text-amber-600" : "text-emerald-600"}`}>{cmp.variance_hours > 0 ? "+" : ""}{hrs(cmp.variance_hours)}</div></div>
+              <div className="py-3"><div className="text-xs font-semibold text-ink-tertiary">Planned</div><div className="text-base font-semibold text-ink-primary tabular-nums">{hrs(cmp.planned_hours)}</div></div>
+              <div className="py-3"><div className="text-xs font-semibold text-ink-tertiary">Actual</div><div className="text-base font-semibold text-ink-primary tabular-nums">{hrs(cmp.actual_hours)}</div></div>
+              <div className="py-3"><div className="text-xs font-semibold text-ink-tertiary">Variance</div><div className={`text-base font-semibold tabular-nums ${cmp.variance_hours < 0 ? "text-rose-600" : cmp.variance_hours > 0 ? "text-amber-600" : "text-emerald-600"}`}>{cmp.variance_hours > 0 ? "+" : ""}{hrs(cmp.variance_hours)}</div></div>
             </div>
           )}
           <div className="divide-y divide-slate-100 text-xs">
@@ -178,8 +212,8 @@ export default function TimesheetsHub() {
                 <div className="flex items-center gap-3">
                   <span className="tabular-nums text-ink-secondary w-28">{new Date(w.day).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</span>
                   {w.kind === "shift"
-                    ? <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-primary border border-blue-200/60 tabular-nums">{w.start}–{w.end} · {hrs(w.planned_hours)}</span>
-                    : <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/60 capitalize">{w.kind.replace(/_/g, " ")}</span>}
+                    ? <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-primary border border-blue-200/60 tabular-nums">{w.start}–{w.end} · {hrs(w.planned_hours)}</span>
+                    : <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200/60 capitalize">{w.kind.replace(/_/g, " ")}</span>}
                   {w.note && <span className="text-ink-tertiary">{w.note}</span>}
                 </div>
                 <button aria-label="Remove" onClick={() => delSched(w.id)} title="Remove" className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>
@@ -197,9 +231,18 @@ export default function TimesheetsHub() {
 }
 
 function ManualEntryDrawer({ employees, defaultEmp, onClose, onDone }: { employees: { id: string; name: string }[]; defaultEmp: string; onClose: () => void; onDone: () => void }) {
-  const [f, setF] = useState<any>({ employee_id: defaultEmp, category: "job", started_at: isoDateTimeLocal(), duration_min: 60, billable: true, note: "", reason: "" });
+  // QA 12-13 bug 27: a start of "now" ends in the future and is refused. Start the entry its
+  // duration ago (so it ends now), and keep that true while the start hasn't been picked by hand.
+  const ago = (min: number) => isoDateTimeLocal(new Date(Date.now() - (Number(min) || 0) * 60000));
+  const [f, setF] = useState<any>({ employee_id: defaultEmp, category: "job", started_at: ago(60), duration_min: 60, billable: true, note: "", reason: "" });
+  const startPicked = useRef(false);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
-  const set = (k: string, v: any) => setF((s: any) => ({ ...s, [k]: v }));
+  const set = (k: string, v: any) => setF((s: any) => {
+    if (k === "started_at") startPicked.current = true;
+    const next = { ...s, [k]: v };
+    if (k === "duration_min" && !startPicked.current) next.started_at = ago(v);
+    return next;
+  });
   async function save() {
     if (!f.started_at) { setErr("Start time is required"); return; }
     setBusy(true); setErr(null);
@@ -207,13 +250,10 @@ function ManualEntryDrawer({ employees, defaultEmp, onClose, onDone }: { employe
     catch (e: any) { setErr(e.message || "Could not add"); setBusy(false); }
   }
   const fld = "glass-input rounded-lg px-3 py-2 text-sm w-full";
-  const lbl = "block text-[11px] font-bold text-ink-tertiary  mb-1";
+  const lbl = "block text-xs font-semibold text-ink-tertiary  mb-1";
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[460px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200"><h2 className="font-bold text-ink-primary">Add time entry</h2><button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="sm" title="Add time entry" label="Add time entry" onClose={onClose}
+      footer={<><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Add entry"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           <div><label className={lbl}>Employee</label><TeklySelect value={f.employee_id} onChange={(e) => set("employee_id", e.target.value)} className={fld}>{employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
           <div className="grid grid-cols-2 gap-3">
@@ -224,11 +264,8 @@ function ManualEntryDrawer({ employees, defaultEmp, onClose, onDone }: { employe
           <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={f.billable} onChange={(e) => set("billable", e.target.checked)} className="accent-primary" />Billable</label>
           <div><label className={lbl}>Note</label><textarea value={f.note} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
           <div><label htmlFor="me-reason" className={lbl}>Why are you adding this?</label><input id="me-reason" value={f.reason} onChange={(e) => set("reason", e.target.value)} maxLength={500} placeholder="e.g. forgot to start the timer" className={fld} />
-            <p className="mt-1 text-2xs text-ink-tertiary">Time you add for yourself waits for a manager to confirm it.</p></div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex justify-start gap-2"><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Add entry"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></div>
-      </div>
-    </div>
+            <p className="mt-1 text-xs text-ink-tertiary">Time you add for yourself waits for a manager to confirm it.</p></div>
+    </Drawer>
   );
 }
 
@@ -248,13 +285,10 @@ function ScheduleDrawer({ employees, defaultEmp, onClose, onDone }: { employees:
     } catch (e: any) { setErr(e.message || "Could not save (managers only)"); setBusy(false); }
   }
   const fld = "glass-input rounded-lg px-3 py-2 text-sm w-full";
-  const lbl = "block text-[11px] font-bold text-ink-tertiary  mb-1";
+  const lbl = "block text-xs font-semibold text-ink-tertiary  mb-1";
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative w-[460px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200"><h2 className="font-bold text-ink-primary">Add planned shift</h2><button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button></div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+    <Drawer size="sm" title="Add planned shift" label="Add planned shift" onClose={onClose}
+      footer={<><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Add to schedule"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></>}>
           {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
           <div><label className={lbl}>Employee</label><TeklySelect value={f.employee_id} onChange={(e) => set("employee_id", e.target.value)} className={fld}>{employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
           <div className="grid grid-cols-2 gap-3">
@@ -268,9 +302,6 @@ function ScheduleDrawer({ employees, defaultEmp, onClose, onDone }: { employees:
             </div>
           )}
           <div><label className={lbl}>Note</label><input value={f.note} onChange={(e) => set("note", e.target.value)} placeholder="Optional" className={fld} /></div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex justify-start gap-2"><button onClick={save} disabled={busy} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Add to schedule"}</button><button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button></div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

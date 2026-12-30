@@ -2,7 +2,7 @@ import base64 as _base64
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +12,7 @@ from backend.core import paging as _paging
 from backend.db.database import get_db
 from backend.models import Employee, Part, SerializedItem, StockLevel, StockMovement
 from backend.services import product_codes, stock_posting, stock_rows
+from backend.services.currency import group_amount
 from backend.services.serial_intake import SerialStr
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.batching import names_by_id
@@ -100,7 +101,8 @@ def _ser_part(p: Part, stock: list[StockLevel], image=_FULL_PHOTO) -> dict:
     """`image`: the full photo by default; the list passes a thumbnail (PERF-03)."""
     total_qty = sum(s.qty_available for s in stock if s.part_id == p.id)
     total_res = sum(s.qty_reserved for s in stock if s.part_id == p.id)
-    margin = round((p.sell_price - p.cost_price) / p.sell_price * 100, 1) if p.sell_price else 0
+    from backend.services.margin import unit_margin_pct
+    margin = unit_margin_pct(p.sell_price, p.avg_cost, p.cost_price)
     return {
         "id": p.id, "sku": p.sku, "uom": p.uom, "name": p.name, "brand": p.brand,
         "category": p.category, "category_id": getattr(p, "category_id", None),
@@ -488,9 +490,18 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
 @router.post("/postings", status_code=201)
 async def create_posting(
     data: PostingIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    """A retry with the same Idempotency-Key gets the first answer back instead of moving the
+    stock again."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "inventory.posting", data,
+                          lambda: _create_posting(data, db, current))
+
+
+async def _create_posting(data: PostingIn, db: AsyncSession, current: Employee):
     """Bulk stock inflow (a 'posting'): receive several products at once, each with
     a purchase price and optional markup% that auto-sets the new sell price.
     Updates stock, moving-average cost, and records a movement per line."""
@@ -694,9 +705,18 @@ async def _check_posting_serials(db, current, rows: list, parts: dict, generate:
 @router.post("/postings/commit", status_code=201)
 async def commit_posting(
     data: PostingCommitIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    """A retry with the same Idempotency-Key gets the first answer back instead of moving the
+    stock again."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "inventory.posting_commit", data,
+                          lambda: _commit_posting(data, db, current))
+
+
+async def _commit_posting(data: PostingCommitIn, db: AsyncSession, current: Employee):
     """Commit a reviewed bulk posting: create any `new_name` rows as products, then post
     every row through the same WAC engine as a normal posting — one transaction."""
     if not data.location_id:
@@ -1924,11 +1944,12 @@ async def send_po(
     if thr and float(po.total or 0) > thr:
         from backend.services.auth import has_perm   # a roleless invitee is not a manager (launch B10)
         if not await has_perm(db, current, "can_manage_settings"):
-            raise HTTPException(403, f"PO total {float(po.total or 0):g} is over the approval limit "
-                                     f"of {thr:g} — a manager must send it.")
+            raise HTTPException(403, f"PO total {group_amount(po.total)} is over the approval limit "
+                                     f"of {group_amount(thr)} — a manager must send it.")
     sup = (await db.execute(select(Supplier).where(Supplier.id == po.supplier_id))).scalar_one_or_none()
     nlines = (await db.execute(select(func.count()).select_from(POLine).where(POLine.po_id == po.id))).scalar() or 0
-    body = f"Purchase order {po.po_number}: {nlines} item(s), total {float(po.total or 0):.2f}."
+    from backend.services.currency import org_formatter
+    body = f"Purchase order {po.po_number}: {nlines} item(s), total {org_formatter(org)(po.total)}."
     logged = False
     if sup and sup.client_id:
         from backend.models import InboxMessage, InboxThread
@@ -2011,13 +2032,13 @@ async def set_po_status(
             po.workflow_status = await _resolve_received_workflow(db, current.org_id, "po_draft") or po.workflow_status
     else:  # ordered
         if cur != "draft":
-            raise HTTPException(409, f"Can't move a {cur} purchase order to ordered")
+            raise HTTPException(409, f"Can't move a {cur.replace('_', ' ')} purchase order to ordered")
         po.status = "ordered"
         po.ordered_at = po.ordered_at or now_utc()
         if (po.workflow_status or "po_draft") == "po_draft":
             po.workflow_status = await _resolve_received_workflow(db, current.org_id, "po_ordered") or po.workflow_status
     from backend.services.po_links import notify_po_change
-    await notify_po_change(db, current.org_id, po, "marked ordered" if po.status == "ordered" else f"back to {po.status}",
+    await notify_po_change(db, current.org_id, po, "marked ordered" if po.status == "ordered" else f"back to {po.status.replace('_', ' ')}",
                            actor_id=current.id)
     await db.commit()
     return {"ok": True, "status": po.status}
@@ -2192,7 +2213,7 @@ async def set_po_invoice(
     if not po:
         raise HTTPException(404, "Purchase order not found")
     if (po.status or "").lower() in ("cancelled", "canceled", "grouped"):
-        raise HTTPException(409, f"This purchase order is {po.status}")
+        raise HTTPException(409, f"This purchase order is {po.status.replace('_', ' ')}")
     sent = data.model_fields_set
     if "supplier_invoice_total" in sent:
         po.supplier_invoice_total = data.supplier_invoice_total
@@ -2243,7 +2264,7 @@ async def receive_po(
     if not po:
         raise HTTPException(404, "PO not found")
     if (po.status or "").lower() in PO_TERMINAL:
-        raise HTTPException(409, f"This purchase order is {po.status} — nothing more to receive")
+        raise HTTPException(409, f"This purchase order is {po.status.replace('_', ' ')} — nothing more to receive")
     if (po.status or "").lower() == "draft":
         # A draft hasn't been placed yet — receiving must follow "mark as ordered", so stock
         # can never land against an order that was never actually sent to the supplier.
@@ -2433,6 +2454,55 @@ async def part_pos(
                       for po, pl in rows]}
 
 
+_PO_OPEN_SKIP = ("received", "cancelled", "canceled", "grouped")
+
+
+async def _reorder_context(db, org_id: str, in_scope):
+    """P3-10: what the reorder list needs beyond stock, for the places `in_scope(location_id)`
+    accepts: the live jobs waiting for each part (their pending stock — added without a
+    deduction), and what's still to come on open purchase orders (drafts included, so a part
+    already on a draft isn't suggested twice)."""
+    from backend.models import Order, OrderLine
+    from backend.services.po_links import _closed_keys
+    closed = await _closed_keys(db, org_id)
+    waiting: dict = {}          # part_id -> {"qty": n, "jobs": {order_id: {...}}}
+    rows = (await db.execute(
+        select(OrderLine.ref_id, OrderLine.pending_stock, Order.id, Order.order_number,
+               Order.location_id, Order.status, Order.created_at)
+        .join(Order, OrderLine.order_id == Order.id)
+        .where(Order.org_id == org_id, OrderLine.kind == "product", OrderLine.ref_id.is_not(None),
+               OrderLine.pending_stock > 0, Order.is_estimate == False,  # noqa: E712
+               Order.archived == False)                                    # noqa: E712
+        .order_by(Order.created_at, Order.id))).all()
+    for pid, pend, oid, num, loc, status, _ in rows:
+        if (status or "") in closed or not in_scope(loc):
+            continue
+        w = waiting.setdefault(pid, {"qty": 0.0, "jobs": {}})
+        w["qty"] += float(pend or 0)
+        j = w["jobs"].setdefault(oid, {"id": oid, "order_number": num, "qty": 0.0})
+        j["qty"] += float(pend or 0)
+    on_order: dict = {}         # part_id -> outstanding qty
+    drafts: dict = {}           # part_id -> [{"id", "po_number"}]
+    po_rows = (await db.execute(
+        select(PurchaseOrder.id, PurchaseOrder.po_number, PurchaseOrder.status, PurchaseOrder.location_id,
+               POLine.part_id, POLine.qty_ordered, POLine.qty_received)
+        .join(POLine, POLine.po_id == PurchaseOrder.id)
+        .join(Supplier, PurchaseOrder.supplier_id == Supplier.id)
+        .where(Supplier.org_id == org_id, PurchaseOrder.status.notin_(_PO_OPEN_SKIP))
+        .order_by(PurchaseOrder.po_number))).all()
+    for po_id, po_no, st, loc, pid, qo, qr in po_rows:
+        if not in_scope(loc):
+            continue
+        out = float(qo or 0) - float(qr or 0)
+        if out > 0:
+            on_order[pid] = on_order.get(pid, 0.0) + out
+        if (st or "").lower() == "draft":
+            ds = drafts.setdefault(pid, [])
+            if all(d["id"] != po_id for d in ds):
+                ds.append({"id": po_id, "po_number": po_no})
+    return waiting, on_order, drafts
+
+
 @router.get("/reorder-list")
 async def reorder_list(
     location_id: Optional[str] = Query(None),
@@ -2443,13 +2513,28 @@ async def reorder_list(
 
     F19: buying is "Manage inventory" (as create-pos and the digest), and the stock counted is
     only what this person reaches (services/warehouses.reach); `?location_id=` narrows it to one
-    branch they reach (403 otherwise)."""
+    branch they reach (403 otherwise).
+
+    P3-10: it also counts what waiting jobs need (their pending stock) and nets off what's still
+    to come on open purchase orders, so each row says what to buy and why: `reasons` holds "jobs"
+    and/or "low", `waiting_jobs` names the jobs, `open_drafts` the drafts already holding the part.
+    Unit cost only for people who may see the purchase price."""
     from backend.services import warehouses as _whs
     r = await _whs.reach(db, current)
     if location_id:
         await require_location(db, current.org_id, location_id)
         if r is not None and not r.touches(location_id):
             raise await _whs.deny(db, location_id)
+
+    def in_scope(loc):
+        if location_id:
+            return loc == location_id
+        return r is None or r.touches(loc)
+
+    waiting, on_order, drafts = await _reorder_context(db, current.org_id, in_scope)
+    show_cost = await can_see_costs(db, current)
+    sup_names = {s.id: s.name for s in (await db.execute(
+        select(Supplier).where(Supplier.org_id == current.org_id))).scalars().all()}
     parts = (await db.execute(
         select(Part).where(Part.org_id == current.org_id, Part.active == True)  # noqa: E712
         .options(selectinload(Part.stock_levels), defer(Part.image_data))   # PERF-03: no photos
@@ -2459,10 +2544,174 @@ async def reorder_list(
         avail = sum(s.qty_available for s in p.stock_levels
                     if _whs.reachable(r, s.location_id, s.warehouse_id)
                     and (not location_id or s.location_id == location_id))
-        if avail <= (p.min_stock or 0):
-            out.append({"id": p.id, "name": p.name, "sku": p.sku, "available": avail,
-                        "min_stock": p.min_stock, "suggested_qty": max((p.min_stock or 0) * 2 - avail, 1)})
+        w = waiting.get(p.id)
+        wq = q2(w["qty"]) if w else 0
+        mn = p.min_stock or 0
+        free = avail - wq                      # what's left on the shelf once the jobs get theirs
+        if free > mn:
+            continue
+        if wq > 0 and mn == 0 and free >= 0:
+            continue                           # no minimum, and the shelf already covers the jobs
+        # "low" is the old reason (at or below the minimum); a part with no minimum that's only
+        # short because jobs wait for it is just "jobs"
+        reasons = (["jobs"] if wq > 0 else []) + (["low"] if wq == 0 or mn > 0 else [])
+        gross = max(mn * 2 - free, 1)          # back to 2x min, after the jobs (as before when none wait)
+        coming = q2(on_order.get(p.id, 0))
+        buy = max(gross - coming, 0)
+        if buy > 0:
+            buy = stock_rows.order_qty(p, buy)
+        row = {"id": p.id, "name": p.name, "sku": p.sku, "available": avail,
+               "min_stock": p.min_stock, "suggested_qty": buy,
+               "reasons": reasons,
+               "waiting_qty": wq,
+               "waiting_jobs": [{"id": j["id"], "order_number": j["order_number"], "qty": q2(j["qty"])}
+                                for j in (w["jobs"].values() if w else [])],
+               "on_order": coming, "open_drafts": drafts.get(p.id, []),
+               "supplier_id": p.default_supplier_id,
+               "supplier_name": sup_names.get(p.default_supplier_id) if p.default_supplier_id else None}
+        if show_cost:
+            cost = p.avg_cost or p.cost_price or 0
+            row["unit_cost"] = q2(cost)
+            row["est_cost"] = q2(buy * cost)
+        out.append(row)
+    # jobs first (a customer is waiting), then the rest as before
+    out.sort(key=lambda i: 0 if i["waiting_qty"] > 0 else 1)
     return {"items": out}
+
+
+class ReorderDraftItem(BaseModel):
+    part_id: str
+    qty: Qty
+    supplier_id: Optional[str] = None     # for a part with no default supplier: the one the user picked
+
+
+class ReorderDraftIn(BaseModel):
+    location_id: str
+    items: list[ReorderDraftItem] = Field(min_length=1, max_length=500)
+
+
+@router.post("/reorder-list/draft-pos", status_code=201)
+async def reorder_list_draft_pos(
+    data: ReorderDraftIn,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """P3-10 "Make draft purchase order": the chosen reorder-list lines for ONE branch become
+    DRAFT purchase orders, one per supplier. Never sent, emailed or submitted (owner decision D23):
+    a person does that from the PO. A part already on an open draft at the branch is skipped and
+    named (running it again adds nothing); a part with no supplier (none picked, no default) is
+    listed back for the user to pick one. What a waiting job needs is earmarked for that job
+    (POLine.reserved_order_id), so it goes to the job when it arrives.
+
+    Needs "Manage inventory" (the list) and "Create purchase orders"; the branch must be one the
+    person reaches. A double click, a second tab or a retry can't make a second draft: the same
+    Idempotency-Key gets the first answer, and the "already on a draft" check runs under a lock per
+    shop and branch (Postgres advisory lock; SQLite has one writer anyway)."""
+    from backend.services import warehouses as _whs
+    from backend.services.auth import has_perm, permission_refused
+    from backend.services.idempotency import run_once
+    if not await has_perm(db, current, "can_create_purchase_orders"):
+        raise permission_refused("can_create_purchase_orders")
+    loc_id = data.location_id
+    await require_location(db, current.org_id, loc_id)
+    r = await _whs.reach(db, current)
+    if r is not None and not r.touches(loc_id):
+        raise await _whs.deny(db, loc_id)
+    return await run_once(db, current.org_id, request, "inventory.reorder_drafts",
+                          data.model_dump(mode="json"), lambda: _make_reorder_drafts(data, db, current))
+
+
+async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
+    from sqlalchemy import text as _text
+
+    from backend.services.audit import record as _audit
+    loc_id = data.location_id
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(_text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                         {"k": f"reorder-drafts:{current.org_id}:{loc_id}"})
+
+    part_ids = {i.part_id for i in data.items}
+    parts = {p.id: p for p in (await db.execute(select(Part).where(
+        Part.id.in_(part_ids), Part.org_id == current.org_id).options(defer(Part.image_data)))).scalars().all()}
+    if len(parts) != len(part_ids):
+        raise HTTPException(404, "One or more products don't belong to your company")
+    sups = {s.id: s for s in (await db.execute(select(Supplier).where(
+        Supplier.org_id == current.org_id))).scalars().all()}
+    for i in data.items:
+        if i.supplier_id and i.supplier_id not in sups:
+            raise HTTPException(404, "That supplier doesn't exist any more. Pick another.")
+
+    waiting, on_order, drafts = await _reorder_context(db, current.org_id, lambda loc: loc == loc_id)
+    # what open POs at the branch already hold for each job, so a job isn't covered twice: a line
+    # earmarked for it, or a line on a PO raised from it (the same two links po_links follows)
+    earmarked: dict = {}
+    for rid, src, pid, qo, qr in (await db.execute(
+            select(POLine.reserved_order_id, PurchaseOrder.source_order_id, POLine.part_id,
+                   POLine.qty_ordered, POLine.qty_received)
+            .join(PurchaseOrder, POLine.po_id == PurchaseOrder.id)
+            .where(PurchaseOrder.org_id == current.org_id, PurchaseOrder.location_id == loc_id,
+                   PurchaseOrder.status.notin_(_PO_OPEN_SKIP),
+                   or_(POLine.reserved_order_id.is_not(None), PurchaseOrder.source_order_id.is_not(None))))).all():
+        oid = rid or src
+        earmarked[(oid, pid)] = earmarked.get((oid, pid), 0.0) + max(float(qo or 0) - float(qr or 0), 0)
+
+    by_sup: dict = {}
+    needs_supplier, already = [], []
+    seen = set()
+    for i in data.items:
+        if i.part_id in seen or i.qty <= 0:
+            continue
+        seen.add(i.part_id)
+        p = parts[i.part_id]
+        stock_rows.check_whole(p, i.qty)        # no 0.5 of a product counted in whole items
+        if drafts.get(p.id):
+            already.append({"part_id": p.id, "name": p.name, "po_number": drafts[p.id][0]["po_number"],
+                            "po_id": drafts[p.id][0]["id"]})
+            continue
+        sup_id = i.supplier_id or p.default_supplier_id
+        if not sup_id or sup_id not in sups:
+            needs_supplier.append({"part_id": p.id, "name": p.name})
+            continue
+        by_sup.setdefault(sup_id, []).append((p, float(i.qty)))
+
+    created = []
+    for sup_id, items in by_sup.items():
+        po = PurchaseOrder(supplier_id=sup_id, location_id=loc_id, org_id=current.org_id,
+                           po_number=await next_number(db, current.org_id, "po"),
+                           status="draft", workflow_status="po_draft", total=0)
+        db.add(po)
+        await db.flush()
+        total, nlines = 0.0, 0
+        for p, qty in items:
+            cost = float(p.avg_cost or p.cost_price or 0)
+            left = qty
+            for j in (waiting.get(p.id, {}).get("jobs") or {}).values():
+                if left <= 0:
+                    break
+                need = j["qty"] - earmarked.get((j["id"], p.id), 0.0)
+                take = min(need, left)
+                if take > 0:
+                    db.add(POLine(po_id=po.id, part_id=p.id, qty_ordered=take, unit_cost=cost,
+                                  reserved_order_id=j["id"]))
+                    left -= take
+                    nlines += 1
+            if left > 0:
+                db.add(POLine(po_id=po.id, part_id=p.id, qty_ordered=left, unit_cost=cost))
+                nlines += 1
+            total += qty * cost
+        po.total = q2(total)
+        created.append({"po_id": po.id, "po_number": po.po_number, "supplier_id": sup_id,
+                        "supplier_name": sups[sup_id].name, "lines": len(items), "total": q2(total)})
+        await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.create",
+                     entity_type="purchase_order", entity_id=po.id,
+                     diff={"po_number": po.po_number, "from": "reorder_list", "status": "draft"})
+    await db.commit()
+    if not await can_see_costs(db, current):
+        for c in created:
+            c.pop("total", None)
+    return {"ok": True, "created": created, "po_count": len(created),
+            "needs_supplier": needs_supplier, "already_on_draft": already}
 
 
 @router.get("/purchasing/cockpit")

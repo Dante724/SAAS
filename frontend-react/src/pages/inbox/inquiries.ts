@@ -8,6 +8,7 @@ export type Lead = {
   custom_data?: Record<string, any>; call_count?: number; last_call_at?: string | null;
   converted_order_id?: string | null; converted_order_number?: string | null;
   sla_due_at?: string | null; sla_overdue?: boolean; created_at?: string; updated_at?: string | null;
+  marketing?: { source: string | null; campaign: string | null; medium: string | null } | null;
 };
 export type LeadType = { id: string; name: string; sla_minutes: number; sort_order: number; active: boolean };
 export type Column = { key: string; label: string; cards: Lead[] };

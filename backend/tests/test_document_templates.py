@@ -7,7 +7,7 @@ async def test_grouped_variables_and_new_vars(client, tenant):
     d = (await client.get("/api/documents/templates", headers=tenant)).json()
     assert "variable_groups" in d
     groups = {g["group"]: g["items"] for g in d["variable_groups"]}
-    assert "Company" in groups and "Client" in groups and "Finance" in groups
+    assert "Company" in groups and "Customer" in groups and "Finance" in groups
     # new variables are advertised
     flat = d["variables"]
     for v in ("{Company Phone}", "{Company Email}", "{Company Website}",

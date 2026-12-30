@@ -90,7 +90,7 @@ async def test_backdate_adjustment_into_paid_month(client, db):
     r = await client.post("/api/payroll/adjustment", json={"employee_id": tid, "kind": "bonus", "amount": 50,
                                                            "month": covered}, headers=M)
     assert r.status_code == 409, r.text
-    assert r.json()["detail"] == "That month's payroll is already accrued. Add it to this month instead."
+    assert r.json()["detail"] == "That month's pay is already confirmed. Add it to this month instead."
     r = await client.post("/api/payroll/adjustment", json={"employee_id": tid, "kind": "bonus", "amount": 50,
                                                            "month": covered}, headers=H)
     assert r.status_code == 409, r.text            # the owner too

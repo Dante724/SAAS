@@ -7,6 +7,7 @@ import TeklySelect from "./TeklySelect";
 import { loadFailed } from "../lib/notice";
 import { api, downloadAuthed } from "../api/client";
 import { M } from "./Shell";
+import Drawer from "./Drawer";
 import { toXlsx } from "../lib/sheet";
 import {
   countBy, errorsSheet, KIND_NOUN, missingRequired, sampleValues,
@@ -118,25 +119,33 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
   const stepIdx = step === "done" ? 3 : STEPS.findIndex(([s]) => s === step);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={`Import ${many}`}>
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={busy ? undefined : onClose} />
-      <div className="relative w-[760px] max-w-full bg-white h-full shadow-drawer flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-          <div>
-            <h2 className="font-bold text-ink-primary">Import {many}</h2>
-            <ol className="flex items-center gap-2 mt-1 text-[11px] font-semibold">
+    <Drawer size="lg" label={`Import ${many}`} title={`Import ${many}`} onClose={busy ? () => {} : onClose}
+      sub={
+            <ol className="flex items-center gap-2 mt-1 text-xs font-semibold">
               {STEPS.map(([s, label], i) => (
                 <li key={s} className={`flex items-center gap-1 ${i <= stepIdx ? "text-primary" : "text-ink-tertiary"}`}>
-                  <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[11px] ${i < stepIdx ? "bg-primary text-white" : i === stepIdx ? "border border-primary" : "border border-slate-300"}`}>{i < stepIdx ? <M n="check" c="text-[11px]" /> : i + 1}</span>
+                  <span className={`w-4 h-4 rounded-full flex items-center justify-center text-xs ${i < stepIdx ? "bg-primary text-white" : i === stepIdx ? "border border-primary" : "border border-slate-300"}`}>{i < stepIdx ? <M n="check" c="text-xs" /> : i + 1}</span>
                   {label}{i < STEPS.length - 1 && <M n="chevron_right" c="text-sm text-ink-tertiary" />}
                 </li>
               ))}
             </ol>
-          </div>
-          <button aria-label="Close" onClick={onClose} disabled={busy} className="w-8 h-8 rounded-lg hover:bg-slate-200/60 flex items-center justify-center text-ink-tertiary"><M n="close" c="text-base" /></button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+      }
+      footer={<>
+          {step === "columns" && <>
+            <button onClick={check} disabled={busy || Object.keys(mapping).length === 0} className={btnPrimary}><M n="fact_check" c="text-sm" />{busy ? "Checking…" : "Check rows"}</button>
+            <button onClick={() => { setStep("start"); setParsed(null); }} disabled={busy} className={btnGhost}>Choose another file</button>
+          </>}
+          {step === "review" && <>
+            <button onClick={commit} disabled={busy || toSave === 0} className={btnPrimary}><M n="upload" c="text-sm" />{busy ? "Importing…" : `Import ${toSave} ${toSave === 1 ? one : many}`}</button>
+            <button onClick={() => setStep("columns")} disabled={busy} className={btnGhost}>Back to columns</button>
+            {counts.error > 0 && toSave > 0 && <span className="text-xs text-ink-tertiary">Rows to fix are skipped.</span>}
+          </>}
+          {step === "done" && <>
+            <button onClick={onClose} className={btnPrimary}>Done</button>
+            {result?.batch_id && <button onClick={() => undo(result.batch_id!)} disabled={busy} className={btnGhost}><M n="undo" c="text-sm" />Undo import</button>}
+          </>}
+          {step === "start" && <button onClick={onClose} className={btnGhost}>Cancel</button>}
+      </>}>
           {err && <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
 
           {step === "start" && (<>
@@ -164,7 +173,7 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
                 <p className="text-xs text-ink-secondary">Our template or your own sheet (.xlsx or .csv, up to 10,000 rows). Nothing is saved until you confirm.</p>
                 <input ref={fileRef} type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); }} />
                 <button onClick={() => fileRef.current?.click()} disabled={busy} className={btnGhost}><M n="attach_file" c="text-sm" />{busy ? "Reading…" : "Choose file"}</button>
-                <p className="text-[11px] text-ink-tertiary">or drop it here</p>
+                <p className="text-xs text-ink-tertiary">or drop it here</p>
               </div>
             </div>
             {matchOn && <p className="text-xs text-ink-tertiary">Existing {many} are found by {matchOn} and updated — blank cells never clear a value.</p>}
@@ -224,7 +233,7 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
                 .filter(([k]) => k === "all" || counts[k as RowVerdict["action"]] > 0)
                 .map(([k, label]) => (
                   <button key={k} onClick={() => setFilter(k)} aria-pressed={filter === k}
-                    className={`px-2.5 py-1 rounded-full border text-xs font-semibold ${k === "all" ? (filter === k ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200") : `${TONE[k as RowVerdict["action"]]} ${filter === k ? "ring-2 ring-offset-1 ring-primary/40" : ""}`}`}>{label}</button>
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold ${k === "all" ? (filter === k ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200") : `${TONE[k as RowVerdict["action"]]} ${filter === k ? "ring-2 ring-offset-1 ring-primary/40" : ""}`}`}>{label}</button>
                 ))}
               {counts.error > 0 && <div className="flex items-center gap-2 sm:ml-auto">
                 <button onClick={() => downloadErrors("xlsx")} className="text-xs font-semibold text-primary flex items-center gap-1 hover:underline"><M n="download" c="text-sm" />Rows to fix (.xlsx)</button>
@@ -238,8 +247,8 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
                   {shown.slice(0, 500).map((v) => (
                     <tr key={v.row} className="align-top">
                       <td className="py-2 px-3 tabular-nums text-ink-tertiary">{v.row}</td>
-                      <td className="py-2 px-3"><span className={`inline-block px-2 py-0.5 rounded-full border text-[11px] font-semibold ${TONE[v.action]}`}>{ACTION_LABEL[v.action]}</span></td>
-                      <td className="py-2 px-3 font-semibold text-ink-primary">{v.label || <span className="text-ink-tertiary font-normal">—</span>}{v.matched_on && <span className="block text-[11px] font-normal text-ink-tertiary">matched by {v.matched_on}</span>}</td>
+                      <td className="py-2 px-3"><span className={`inline-block px-2 py-0.5 rounded-full border text-xs font-semibold ${TONE[v.action]}`}>{ACTION_LABEL[v.action]}</span></td>
+                      <td className="py-2 px-3 font-semibold text-ink-primary">{v.label || <span className="text-ink-tertiary font-normal">—</span>}{v.matched_on && <span className="block text-xs font-normal text-ink-tertiary">matched by {v.matched_on}</span>}</td>
                       <td className="py-2 px-3">
                         {v.errors.map((m) => <div key={m} className="text-rose-700">{m}</div>)}
                         {v.warnings.map((m) => <div key={m} className="text-amber-700">{m}</div>)}
@@ -249,28 +258,9 @@ export default function ImportDrawer({ kind, onClose, onDone }: { kind: ImportKi
                   {shown.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-ink-tertiary">No rows here.</td></tr>}
                 </tbody>
               </table>
-              {shown.length > 500 && <p className="text-[11px] text-ink-tertiary px-3 py-2 border-t border-slate-100">Showing the first 500 of {shown.length}. Download the rows to fix to see all problems.</p>}
+              {shown.length > 500 && <p className="text-xs text-ink-tertiary px-3 py-2 border-t border-slate-100">Showing the first 500 of {shown.length}. Download the rows to fix to see all problems.</p>}
             </div>
           </>)}
-        </div>
-
-        <div className="px-5 py-4 border-t border-slate-200 flex flex-wrap items-center gap-2">
-          {step === "columns" && <>
-            <button onClick={check} disabled={busy || Object.keys(mapping).length === 0} className={btnPrimary}><M n="fact_check" c="text-sm" />{busy ? "Checking…" : "Check rows"}</button>
-            <button onClick={() => { setStep("start"); setParsed(null); }} disabled={busy} className={btnGhost}>Choose another file</button>
-          </>}
-          {step === "review" && <>
-            <button onClick={commit} disabled={busy || toSave === 0} className={btnPrimary}><M n="upload" c="text-sm" />{busy ? "Importing…" : `Import ${toSave} ${toSave === 1 ? one : many}`}</button>
-            <button onClick={() => setStep("columns")} disabled={busy} className={btnGhost}>Back to columns</button>
-            {counts.error > 0 && toSave > 0 && <span className="text-[11px] text-ink-tertiary">Rows to fix are skipped.</span>}
-          </>}
-          {step === "done" && <>
-            <button onClick={onClose} className={btnPrimary}>Done</button>
-            {result?.batch_id && <button onClick={() => undo(result.batch_id!)} disabled={busy} className={btnGhost}><M n="undo" c="text-sm" />Undo import</button>}
-          </>}
-          {step === "start" && <button onClick={onClose} className={btnGhost}>Cancel</button>}
-        </div>
-      </div>
-    </div>
+    </Drawer>
   );
 }

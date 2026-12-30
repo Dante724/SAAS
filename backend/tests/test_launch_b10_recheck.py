@@ -159,7 +159,7 @@ async def test_finish_and_take_sees_the_running_timer(client, tenant, db):
     chk = (await client.post(f"/api/orders/{oid}/status/check?assume_paid=true",
                              json={"status": "done"}, headers=tenant)).json()
     assert chk["ok"] is False and chk["code"] == "timers_running", chk
-    assert chk["owed"] == 278
+    assert 278 <= chk["owed"] < 279                        # the timer keeps running: a slow runner owes a few cents more
     assert (await client.get("/api/timeclock/active", headers=tenant)).json()["active"]   # dry run only
 
     r = await client.post(f"/api/orders/{oid}/finish", json={

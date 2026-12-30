@@ -115,14 +115,16 @@ function Menu({ opts, value, disabled, className, id, title, style, autoFocus, a
         <span className="block truncate">{cur ? cur.label : (opts[0]?.label ?? "")}</span>
       </button>
       {open && pos && createPortal(
-        <div ref={panel} onKeyDown={keys}
-          className="fixed z-[200] bg-white rounded-2xl border border-slate-200/90 shadow-drawer p-1.5 flex flex-col"
+        // data-tk-popover: panels that close on an outside click (MyDay's ChipPanel) treat this list,
+        // drawn on <body>, as inside them, so picking an option isn't lost to that close.
+        <div ref={panel} onKeyDown={keys} data-tk-popover=""
+          className="fixed z-[200] bg-white rounded-lg border border-slate-200 shadow-drawer p-1 flex flex-col animate-menu-in"
           style={{ left: pos.left, top: pos.top, bottom: pos.bottom, minWidth: pos.width, width: "max-content", maxWidth: Math.min(420, window.innerWidth - pos.left - 8), maxHeight: pos.maxH }}>
           {searchable && (
             <div className="relative p-1 flex-shrink-0">
               <Search aria-hidden size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none" />
               <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setActive(0); }} placeholder="Search…" aria-label="Search the list"
-                className="glass-input w-full h-9 pl-8 pr-3 rounded-xl text-sm" />
+                className="glass-input w-full h-8 pl-8 pr-3 rounded-md text-sm" />
             </div>
           )}
           <div id={listId} role="listbox" className="overflow-y-auto min-h-0">
@@ -131,10 +133,10 @@ function Menu({ opts, value, disabled, className, id, title, style, autoFocus, a
               const on = o.value === value;
               return (
                 <div key={`${o.group || ""}:${o.value}:${i}`}>
-                  {head && <p className="px-3 pt-2 pb-1 text-2xs font-semibold text-ink-tertiary">{head}</p>}
+                  {head && <p className="px-3 pt-2 pb-1 text-xs font-semibold text-ink-tertiary">{head}</p>}
                   <button type="button" role="option" aria-selected={on} data-i={i} disabled={o.disabled}
                     onMouseEnter={() => setActive(i)} onClick={() => pick(o)}
-                    className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left text-sm disabled:opacity-40 disabled:cursor-not-allowed ${on ? "text-primary font-semibold" : "text-ink-primary"} ${i === active ? "bg-slate-100" : ""}`}>
+                    className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-left text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${on ? "text-primary font-semibold" : "text-ink-primary"} ${i === active ? "bg-slate-100" : ""}`}>
                     <span className="flex-1 truncate">{o.label}</span>
                     <Check aria-hidden size={15} className={on ? "text-primary" : "invisible"} />
                   </button>

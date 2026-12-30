@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { createPortal } from "react-dom";
+import Dialog from "../../components/Dialog";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
@@ -50,7 +51,7 @@ const STATUS: Record<string, { label: string; hue: string }> = {
 export function StatusPill({ m }: { m: Pick<Member, "status" | "renews" | "starts_on"> }) {
   const s = STATUS[m.status] || STATUS.active;
   const label = m.status === "scheduled" ? `Starts ${fmtDate(m.starts_on)}` : m.status === "active" && !m.renews ? "Ends at term end" : s.label;
-  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap" style={{ background: tint(s.hue), color: hueText(s.hue) }}>{label}</span>;
+  return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap" style={{ background: tint(s.hue), color: hueText(s.hue) }}>{label}</span>;
 }
 
 /** A thin ring for what's left of an included service, with the count inside (same look as the
@@ -65,7 +66,7 @@ export function Ring({ left, of, color, size = 34 }: { left: number; of: number;
         {pct > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={sw} strokeLinecap="round" stroke={color}
           strokeDasharray={len} strokeDashoffset={len * (1 - pct)} />}
       </svg>
-      <span className="absolute text-[11px] font-semibold tabular-nums text-ink-primary">{left}</span>
+      <span className="absolute text-xs font-semibold tabular-nums text-ink-primary">{left}</span>
     </span>
   );
 }
@@ -77,7 +78,7 @@ function ServiceRing({ it, color }: { it: Item; color: string }) {
       <Ring left={left} of={of} color={color} />
       <div className="min-w-0">
         <div className="text-xs font-semibold text-ink-primary truncate">{it.text.replace(/ × \d+$/, "")}</div>
-        <div className="text-[11px] text-ink-tertiary">{left === 0 ? "none left" : `${left} of ${of} left`}
+        <div className="text-xs text-ink-tertiary">{left === 0 ? "none left" : `${left} of ${of} left`}
           {it.window && left > 0 ? ` · book ${fmtDate(it.window[0])}–${fmtDate(it.window[1])}` : ""}</div>
       </div>
     </div>
@@ -95,22 +96,21 @@ export function MemberCard({ m, onOpen }: { m: Member; onOpen?: () => void }) {
     <Tag type={onOpen ? "button" : undefined} onClick={onOpen}
       className={`block w-full text-left rounded-2xl border border-slate-200/90 bg-white shadow-clay-sm overflow-hidden ${onOpen ? "hover:border-slate-300 transition" : ""}`}>
       <div className="flex items-start gap-3 px-4 py-3" style={{ background: tint(m.color, 10) }}>
-        <div className="h-10 w-10 shrink-0 rounded-xl grid place-items-center bg-white/70" style={{ color: hueText(m.color) }}><M n="workspace_premium" c="text-[20px]" /></div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold text-ink-primary">{m.plan}</span><StatusPill m={m} /></div>
           <div className="text-xs text-ink-secondary leading-snug">{sub}</div>
         </div>
-        {m.owed ? <span className="shrink-0 rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-amber-700 tabular-nums">{money(m.owed)} due</span> : null}
+        {m.owed ? <span className="shrink-0 rounded-full bg-white/80 px-2 py-0.5 text-xs font-semibold text-amber-700 tabular-nums">{money(m.owed)} due</span> : null}
       </div>
       {(services.length > 0 || extras.length > 0) && (
         <div className="px-4 py-3 space-y-3">
           {services.length > 0 && <div className="grid gap-3 sm:grid-cols-2">{services.map((it) => <ServiceRing key={it.id} it={it} color={m.color} />)}</div>}
           {extras.length > 0 && <div className="flex flex-wrap gap-1.5">{extras.map((it) => (
-            <span key={it.id} className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ background: tint(m.color, 10), color: hueText(m.color) }}>
+            <span key={it.id} className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" style={{ background: tint(m.color, 10), color: hueText(m.color) }}>
               <M n={it.kind === "discount" ? "redeem" : "verified"} c="text-[12px]" />{it.text}</span>))}</div>}
         </div>
       )}
-      {m.saved ? <div className="border-t border-slate-100 px-4 py-2 text-[11px] text-emerald-700 font-semibold">Saved {money(m.saved)} this plan year</div> : null}
+      {m.saved ? <div className="border-t border-slate-100 px-4 py-2 text-xs text-emerald-700 font-semibold">Saved {money(m.saved)} this plan year</div> : null}
     </Tag>
   );
 }
@@ -134,13 +134,12 @@ export function MembershipsCard({ clientId, deviceId, devices, refreshKey = 0, o
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <div className="text-[11px] font-bold text-ink-tertiary">Membership</div>
+        <div className="text-xs font-semibold text-ink-tertiary">Membership</div>
         {canSell && data.live.length > 0 && <button onClick={() => setSell(true)} className="text-xs font-semibold text-primary">+ Add a plan</button>}
       </div>
       {data.live.map((m) => <MemberCard key={m.id} m={m} onOpen={onOpen ? () => onOpen(m.id) : undefined} />)}
       {!data.live.length && canSell && (
-        <button onClick={() => setSell(true)} className="w-full rounded-2xl border border-dashed border-slate-300 bg-white/60 p-4 text-left hover:border-primary/50 transition flex items-center gap-3">
-          <div className="h-9 w-9 rounded-xl grid place-items-center bg-primary/10 text-primary"><M n="workspace_premium" c="text-[18px]" /></div>
+        <button onClick={() => setSell(true)} className="w-full rounded-2xl border border-dashed border-slate-300 bg-white/60 p-4 text-left hover:border-primary/50 transition">
           <div><div className="text-sm font-semibold text-ink-primary">Add a membership plan</div>
             <div className="text-xs text-ink-tertiary">Included services, member discounts and renewal reminders.</div></div>
         </button>
@@ -178,7 +177,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
     if (!devices) api.get<any>(`/clients/${clientId}`).then((c) => {
       setAssets(c.devices || []);
       if (!deviceId && c.devices?.length === 1) setDevice(c.devices[0].id);
-    }).catch(loadFailed("the client's devices"));
+    }).catch(loadFailed("the customer's devices"));
   }, [clientId]);   // eslint-disable-line react-hooks/exhaustive-deps
   const plan = plans?.find((p) => p.id === planId);
   useEffect(() => { if (plan && !plan[billing === "yearly" ? "price_yearly" : "price_monthly"]) setBilling(plan.price_yearly ? "yearly" : "monthly"); }, [plan]);  // eslint-disable-line react-hooks/exhaustive-deps
@@ -196,13 +195,8 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
 
   // Portalled to <body> so it sits above whatever opened it (the payment dialog, a drawer).
   return createPortal(
-    <div className="fixed inset-0 z-[90] grid place-items-center p-4">
-      <div className="absolute inset-0 bg-ink-primary/35" aria-hidden="true" onClick={onClose} />
-      <div role="dialog" aria-label="Add a membership plan" className="relative w-full max-w-md rounded-2xl bg-white shadow-clay-card border border-slate-200/90 p-5">
-        <div className="flex items-center gap-2">
-          <div className="text-base font-semibold text-ink-primary">Add a membership plan</div>
-          <button aria-label="Close" onClick={onClose} className="ml-auto h-8 w-8 rounded-full grid place-items-center text-ink-tertiary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-        </div>
+    <Dialog z={90} size="sm" title="Add a membership plan" onClose={onClose}>
+      <div>
         {plans === null ? <p className="mt-4 text-xs text-ink-tertiary">Loading…</p>
           : plans.length === 0 ? <p className="mt-4 text-sm text-ink-secondary">No plans yet. Set one up in Catalog › Plans.</p> : (<>
           <div className="mt-4 space-y-2">
@@ -210,13 +204,12 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
               const on = p.id === planId;
               return (
                 <button key={p.id} type="button" onClick={() => setPlanId(p.id)} aria-pressed={on}
-                  className={`w-full text-left rounded-xl border p-3 transition flex items-start gap-3 ${on ? "border-primary ring-2 ring-primary/15" : "border-slate-200 hover:border-slate-300"}`}>
-                  <span className="h-9 w-9 shrink-0 rounded-lg grid place-items-center" style={{ background: tint(p.color, 14), color: hueText(p.color) }}><M n="workspace_premium" c="text-[18px]" /></span>
+                  className={`w-full text-left rounded-xl border p-3 transition flex items-start ${on ? "border-primary ring-2 ring-primary/15" : "border-slate-200 hover:border-slate-300"}`}>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-baseline gap-2"><span className="text-sm font-semibold text-ink-primary">{p.name}</span>
                       <span className="ml-auto text-xs font-semibold text-ink-primary tabular-nums">{priceLine(p)}</span></span>
                     <span className="block mt-0.5 text-xs text-ink-tertiary line-clamp-2">{p.items.map((i) => i.text).join(" · ")}</span>
-                    {p.value_yearly ? <span className="block mt-1 text-[11px] font-semibold text-emerald-700">Worth {money(p.value_yearly)} a year in services</span> : null}
+                    {p.value_yearly ? <span className="block mt-1 text-xs font-semibold text-emerald-700">Worth {money(p.value_yearly)} a year in services</span> : null}
                   </span>
                 </button>
               );
@@ -235,7 +228,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
           ) : null}
           {!deviceId && (
             <div className="mt-4">
-              <label htmlFor="sell-asset" className="block text-[11px] font-bold text-ink-tertiary mb-1">Covers</label>
+              <label htmlFor="sell-asset" className="block text-xs font-semibold text-ink-tertiary mb-1">Covers</label>
               <TeklySelect id="sell-asset" value={device} onChange={(e) => setDevice(e.target.value)} className="glass-input w-full h-10 rounded-xl px-3 text-sm">
                 <option value="">Choose the boat, vehicle or device…</option>
                 {assets.map((d) => <option key={d.id} value={d.id}>{[d.brand, d.model].filter(Boolean).join(" ") || "Asset"}</option>)}
@@ -247,10 +240,10 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
             className={buttonClass("primary", "lg", "mt-5 w-full")}>
             {busy ? "Adding…" : plan && price ? `Add ${plan.name} · ${money(price)}${billing === "yearly" ? "/yr" : "/mo"}` : "Add plan"}
           </button>
-          <p className="mt-2 text-center text-[11px] text-ink-tertiary">{orderId ? "Added to this job's bill." : "An invoice is created for the first payment."}</p>
+          <p className="mt-2 text-center text-xs text-ink-tertiary">{orderId ? "Added to this job's bill." : "An invoice is created for the first payment."}</p>
         </>)}
       </div>
-    </div>,
+    </Dialog>,
     document.body,
   );
 }

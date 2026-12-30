@@ -36,7 +36,7 @@ async def test_create_service_round_trips_new_fields(client):
     assert s["duration_min"] == 90
     assert s["barcode"] == "SVC-001"
     assert s["bookable"] is False
-    assert s["margin_pct"] == 67  # (120-40)/120
+    assert s["margin_pct"] == 66.7  # (120-40)/120, one decimal like every margin
 
 
 @pytest.mark.asyncio
