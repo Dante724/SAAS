@@ -353,6 +353,31 @@ async def test_the_link_in_a_message_shares_the_estimate(client, tenant, monkeyp
     assert await _status(client, tenant, oid) == "est_sent" and await _answerable(client, tok)
 
 
+async def test_a_message_template_with_the_link_shares_it_too(client, tenant, monkeypatch):
+    from backend.services import notification_rules as nr
+
+    async def sent(*a, **k):
+        return "sent"
+    monkeypatch.setattr(nr, "deliver_now", sent)
+    oid, tok = await _estimate(client, tenant)
+    r = await client.post(f"/api/orders/{oid}/notify", json={"channel": "sms", "body": f"https://shop.test/track/{tok}"}, headers=tenant)
+    assert r.json()["ok"] is True
+    assert await _status(client, tenant, oid) == "est_sent" and await _answerable(client, tok)
+
+
+async def test_the_next_customer_has_to_be_sent_it_themselves(client, tenant, db):
+    oid, tok = await _estimate(client, tenant)
+    await client.post(f"/api/orders/{oid}/public-link", headers=tenant)
+    r = await client.post("/api/clients", json={"name": "Rohan", "client_type": "person", "phone": "+14165550188"}, headers=tenant)
+    r = await client.post(f"/api/orders/{oid}/customer", json={"client_id": r.json()["id"]}, headers=tenant)
+    assert r.status_code == 200, r.text
+    from backend.routers.public import _can_sign
+    db.expunge_all()
+    assert not await _can_sign(db, await db.get(Order, oid))
+    new = (await client.post(f"/api/orders/{oid}/public-link", headers=tenant)).json()["token"]
+    assert new != tok and await _answerable(client, new)
+
+
 @pytest.mark.parametrize("allowed,after", [("est_draft", "est_draft"), ("est_draft,est_sent", "est_sent"), ("est_sent", "est_sent")])
 async def test_sharing_never_takes_the_answer_away(client, tenant, db, monkeypatch, allowed, after):
     from backend.services import customer_messages as cm
