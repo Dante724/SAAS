@@ -349,9 +349,9 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
 
   if (folded && !tab) {
     return (
-      <aside aria-label="Activity" className="flex w-12 shrink-0 flex-col border-l border-hairline bg-white">
+      <aside aria-label="Activity" className="side-panel flex w-12 shrink-0 flex-col border-l border-hairline">
         <button type="button" onClick={() => fold(false)} aria-expanded={false} aria-label="Open activity"
-          className="flex min-h-0 flex-1 flex-col items-center pt-[27px] text-ink-tertiary hover:bg-slate-50 hover:text-ink-primary">
+          className="flex min-h-0 flex-1 flex-col items-center pt-[27px] text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary">
           <M n="chevron_left" c="text-xl" />
           <span className="mt-6 flex items-center gap-3 whitespace-nowrap text-label [writing-mode:vertical-rl]">
             <span className="text-sm font-semibold text-ink-primary">Activity</span>
@@ -437,7 +437,7 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
   if (tab) return <section aria-label="Activity" className="pb-6 pt-5">{body}</section>;
 
   return (
-    <aside aria-label="Activity" className="flex w-[340px] shrink-0 flex-col overflow-y-auto border-l border-hairline bg-white px-6 pb-6">
+    <aside aria-label="Activity" className="side-panel flex w-[340px] shrink-0 flex-col overflow-y-auto border-l border-hairline px-6 pb-6">
       <div className="mt-[23px] flex h-8 shrink-0 items-center justify-between">
         <h3 className="text-base font-semibold text-ink-primary">Activity</h3>
         <span className="flex items-center gap-3">

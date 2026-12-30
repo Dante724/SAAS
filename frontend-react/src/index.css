@@ -121,6 +121,8 @@ table tbody tr { transition: none; }
   animation: sk-shimmer 1.3s infinite;
 }
 .dark .sk::after { background: linear-gradient(90deg, transparent, rgba(255,255,255,.05), transparent); }
+.side-panel { background: rgb(var(--c-panel)); --c-hairline: var(--c-panel-line); --c-slate-100: var(--c-panel-tile); }
+.side-panel .sk { background: rgb(var(--c-panel-tile)); }
 @keyframes sk-shimmer { 100% { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .sk::after { animation: none; } }
 

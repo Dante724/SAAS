@@ -58,6 +58,11 @@ export const NEUTRALS = {
   // The work order's lines: the hairline between sections and the 1px ring around a control.
   hairline: ["#e3e8f0", "#2a3143"],
   "control-ring": ["#d8e0eb", "#353e53"],
+  // The panel beside a form (a job's Activity): soft grey-blue so white stays for what you can use.
+  // Tertiary text is 4.7:1+ on it. Its own hairline and tile (photos, loading) show up on the tint.
+  panel: ["#eef3f9", "#11151e"],
+  "panel-line": ["#d5deea", "#2a3143"],
+  "panel-tile": ["#dbe4ef", "#242b3b"],
 };
 
 // Soft accent tints: [bg-50, bg-100, border-100/200, border-300, text] in dark;
