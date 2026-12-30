@@ -7233,11 +7233,15 @@ async def order_thread(
 async def order_thread_post(
     order_id: str,
     data: ThreadMsgIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_reply_customer")),
 ):
-    """Staff messages the customer from the job (the conversation box)."""
-    return await post_customer_message(db, current, order_id, data.body, data.channel)
+    """Staff messages the customer from the job (the conversation box). A retry with the same
+    Idempotency-Key gets the first answer and sends nothing again."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "orders.thread", {"order_id": order_id, "body": data},
+                          lambda: post_customer_message(db, current, order_id, data.body, data.channel))
 
 
 @router.get("/{order_id}/activity")
@@ -7257,20 +7261,36 @@ async def order_activity(
     return await job_activity.read(db, current, order, limit=limit, cursor=cursor, group=only)
 
 
+class ActivityReadIn(BaseModel):
+    up_to: Optional[datetime] = None    # the newest customer message that was on screen
+
+
 @router.post("/{order_id}/activity/read")
 async def order_activity_read(
     order_id: str,
+    data: Optional[ActivityReadIn] = None,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_chats")),
 ):
-    """The caller has looked at the customer's messages on this job: clear its unread count."""
+    """The caller has looked at the customer's messages on this job: clear its unread count. With
+    ``up_to``, a message that came in after it stays unread."""
     from backend.services import scoping
     order = await scoping.require_order(db, current, order_id)
-    cleared = int(order.client_msg_unread or 0)
+    unread, left = int(order.client_msg_unread or 0), 0
+    if unread and data and data.up_to:
+        from backend.models import EventFeedItem
+        seen = data.up_to
+        if seen.tzinfo is not None:
+            seen = seen.astimezone(timezone.utc).replace(tzinfo=None)
+        left = min(unread, (await db.execute(select(func.count(EventFeedItem.id)).where(
+            EventFeedItem.org_id == current.org_id, EventFeedItem.entity_type == "order",
+            EventFeedItem.entity_id == order.id, EventFeedItem.item_type == "client_message",
+            EventFeedItem.created_at > seen))).scalar() or 0)
+    cleared = unread - left
     if cleared:
         # Only the count: `updated_at` is the job's save version and must not move here.
         await db.execute(update(Order).where(Order.id == order.id, Order.org_id == current.org_id)
-                         .values(client_msg_unread=0, updated_at=Order.updated_at))
+                         .values(client_msg_unread=left, updated_at=Order.updated_at))
         await db.commit()
     return {"ok": True, "cleared": cleared}
 

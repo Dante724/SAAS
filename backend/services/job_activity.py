@@ -14,12 +14,13 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import desc, select
+from sqlalchemy import and_, case, desc, or_, select
 from sqlalchemy.orm import defer
 
 from backend.models import (
     AuditLog,
     ChatMessage,
+    ChatThread,
     Client,
     Employee,
     EventFeedItem,
@@ -33,7 +34,6 @@ from backend.models import (
     Payment,
 )
 from backend.services.auth import has_perm
-from backend.services.currency import group_amount
 from backend.services.dates import utc_iso
 from backend.services.wording import humanize
 
@@ -54,18 +54,24 @@ _SAME_NOTE = timedelta(seconds=120)
 
 _PAYMENT_LINES = ("Payment ", "Prepayment ", "Paid from customer credit", "Card reader payment",
                   "Card reader refund", "Refund ", "Paid on a cancelled payment link")
+# These say more than the payment row does, so they are never folded into it.
+_PAYMENT_WARNINGS = ("Paid on a cancelled payment link", " deleted", "sale was deleted")
 _PRICE_LINES = ("Amount changed:", "Job total changed by")
 _SEND_LINE = re.compile(r"^(Notification sent \(|(SMS|EMAIL|WHATSAPP) message to customer|"
                         r"Estimate sent to customer|Invoice \S+ sent|Feedback request sent to customer)")
 _HANDOFF_LINE = re.compile(r" sent a (SMS|WhatsApp) from their phone to ")
+# System lines that carry a message's own words after the colon.
+_CARRIES_WORDS = re.compile(rf"{_SEND_LINE.pattern}|^Message to customer:|^Customer left feedback:|{_HANDOFF_LINE.pattern}")
 _SENT_STATES = {"sent": "sent", "failed": "failed", "dead": "failed", "skipped": "skipped"}
 
 _CURRENCY = (r"[$€£¥₹₽₺₩₪₫₴₦₱฿]|Rs\.?|\b(?:USD|EUR|GBP|INR|AED|AUD|CAD|SGD|NZD|ZAR|PKR|BDT|LKR|NPR)\b")
 _NUMBER = r"\d(?:[\d,.]*\d)?"
-_GROUPED_AMOUNT = r"(?<![\w.])(?:\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+\.\d{2})(?![\w])"
+_GROUPED_AMOUNT = r"(?<![\w.])\d{1,3}(?:,\d{2,3})+(?:\.\d+)?(?!\w)"
+_LARGE_DECIMAL = r"(?<![\w.])\d{3,}\.\d{2}(?!\w|\.\d)"
+_ANY_DECIMAL = r"(?<![\w.])\d+\.\d{1,2}(?!\w|\.\d)"
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"(?<![\w-])\(?\+?\d[\d\s().-]{6,}\d(?!\w)")
-_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}[.-]\d{1,2}[.-]\d{4}")
 _REFUNDED_NOTE = re.compile(r"\s*\(refunded [^)]*\)")
 
 AMOUNT_HIDDEN = "(amount hidden)"
@@ -87,18 +93,22 @@ async def rights_for(db, viewer) -> Rights:
         chats=await has_perm(db, viewer, "can_view_chats"),
         contact=await has_perm(db, viewer, "can_view_client_info"),
         prices=await has_perm(db, viewer, "can_view_item_prices"),
-        money=await has_perm(db, viewer, "can_view_invoices_tab"),
+        money=(await has_perm(db, viewer, "can_view_invoices_tab")
+               and await has_perm(db, viewer, "can_view_invoices")),
         reply=await has_perm(db, viewer, "can_reply_customer"),
     )
 
 
 def money_masker(currency: Optional[str], known: list):
     """Replaces amounts in free text: anything next to a currency mark, anything written like an
-    amount (1,200 or 45.00), and any number equal to one of this job's own amounts."""
+    amount (1,200 or 450.50), and this job's own amounts. A small bare number is left alone in what
+    people write ("iPhone 15", "back in 10 minutes"); ``system`` text, which we wrote ourselves,
+    also loses every two-decimal number."""
     marks = _CURRENCY
     if currency and currency.strip():
         marks = f"{re.escape(currency.strip())}|{marks}"
-    marked = re.compile(rf"(?:{marks})\s?{_NUMBER}|{_NUMBER}\s?(?:{marks})|{_GROUPED_AMOUNT}")
+    amount = rf"(?:{marks})\s?{_NUMBER}|{_NUMBER}\s?(?:{marks})|{_GROUPED_AMOUNT}"
+    written, ours = re.compile(rf"{amount}|{_LARGE_DECIMAL}"), re.compile(rf"{amount}|{_ANY_DECIMAL}")
     words = set()
     for value in known:
         try:
@@ -107,35 +117,60 @@ def money_masker(currency: Optional[str], known: list):
             continue
         if v <= 0:
             continue
-        words.update({group_amount(v), f"{v:.2f}", f"{v:,.2f}"})
-        if v == int(v) and v >= 10:
+        words.update({f"{v:.2f}", f"{v:,.2f}", f"{v:.1f}"})
+        # A whole number only when it can't be a model, a size, minutes or a year.
+        if v == int(v) and v >= 1000 and not 1900 <= v <= 2099:
             words.add(str(int(v)))
-    exact = (re.compile(r"(?<![\w.,])(?:" + "|".join(sorted(map(re.escape, words), key=len, reverse=True))
+    exact = (re.compile(r"(?<![\w.,-])(?:" + "|".join(sorted(map(re.escape, words), key=len, reverse=True))
                         + r")(?![\w,]|\.\d)") if words else None)
 
-    def mask(text: Optional[str]) -> Optional[str]:
+    def mask(text: Optional[str], system: bool = False) -> Optional[str]:
         if not text:
             return text
-        text = marked.sub(AMOUNT_HIDDEN, text)
+        text = (ours if system else written).sub(AMOUNT_HIDDEN, text)
         return exact.sub(AMOUNT_HIDDEN, text) if exact else text
     return mask
 
 
+def _own_number(phone: str) -> Optional[str]:
+    """A pattern for one phone number however its digits are spaced. A placeholder like "-" or
+    "0" is not a number."""
+    digits = re.sub(r"\D", "", phone)
+    if len(digits) < 7:
+        return None
+    return r"(?<!\d)\(?\+?" + r"[\s().-]*".join(digits) + r"(?!\d)"
+
+
+def _looks_like_phone(found: str) -> bool:
+    count = sum(ch.isdigit() for ch in found)
+    if found[0] in "+(":
+        return 8 <= count <= 15
+    if found.startswith("0") and count in (10, 11):
+        return bool(re.match(r"\d{3}", found))      # not a date or opening hours
+    return bool(re.fullmatch(r"\d{10}|\d{3}[ .-]\d{3}[ .-]\d{4}|\d{5} \d{5}", found))
+
+
 def contact_masker(known: list):
-    """Replaces the customer's own phone and email, then anything else shaped like one."""
-    literal = [k.strip() for k in known if k and k.strip()]
+    """Replaces the customer's own phone and email, then anything else shaped like one. Serial
+    numbers, IMEIs, tracking numbers and dates stay in what people write; ``system`` text loses
+    any long number."""
+    values = [k.strip() for k in known if k and k.strip()]
+    emails = [v for v in values if "@" in v]
+    own = [p for p in (_own_number(v) for v in values if "@" not in v) if p]
+    numbers = re.compile("|".join(own)) if own else None
 
-    def phone(m: re.Match) -> str:
-        found = m.group(0)
-        if _ISO_DATE.match(found) or sum(ch.isdigit() for ch in found) < 8:
-            return found
-        return NUMBER_HIDDEN
-
-    def mask(text: Optional[str]) -> Optional[str]:
+    def mask(text: Optional[str], system: bool = False) -> Optional[str]:
         if not text:
             return text
-        for value in literal:
-            text = text.replace(value, EMAIL_HIDDEN if "@" in value else NUMBER_HIDDEN)
+        for value in emails:
+            text = text.replace(value, EMAIL_HIDDEN)
+        if numbers:
+            text = numbers.sub(NUMBER_HIDDEN, text)
+
+        def phone(m: re.Match) -> str:
+            found = m.group(0)
+            long = system and sum(ch.isdigit() for ch in found) >= 8 and not _DATE.match(found)
+            return NUMBER_HIDDEN if long or _looks_like_phone(found) else found
         return _PHONE.sub(phone, _EMAIL.sub(EMAIL_HIDDEN, text))
     return mask
 
@@ -147,7 +182,10 @@ def encode_cursor(at: datetime, entry_id: str) -> str:
 def decode_cursor(cursor: str) -> tuple:
     try:
         at, entry_id = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
-        return datetime.fromisoformat(str(at)), str(entry_id)
+        at = datetime.fromisoformat(str(at))
+        if at.tzinfo is not None:       # ours never carry a zone
+            raise ValueError
+        return at, str(entry_id)
     except Exception:  # noqa: BLE001 - any malformed cursor is the same answer
         raise HTTPException(422, "That page link is no longer valid. Reload the activity.")
 
@@ -171,6 +209,19 @@ def _attachment(item: EventFeedItem, inline: bool) -> Optional[dict]:
 
 def _near(a: datetime, b: datetime, within: timedelta) -> bool:
     return abs(a - b) <= within
+
+
+def _amounts_in(text: str) -> list:
+    return [float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", text)]
+
+
+def _paid_row(paid: list, body: str, at: datetime):
+    """The payment a system sentence repeats: same kind, same moment, same amount if one has it."""
+    refund = "refund" in body.lower()
+    near = [p for p in paid if (p.kind == "refund") == refund and _near(p.paid_at, at, _SAME_ACTION)]
+    said = _amounts_in(body)
+    return next((p for p in near if any(abs(abs(float(p.amount or 0)) - n) < 0.005 for n in said)),
+                near[0] if near else None)
 
 
 def _before_colon(text: str) -> str:
@@ -197,6 +248,7 @@ async def _load(db, order: Order) -> dict:
         select(ChatMessage).where(ChatMessage.org_id == org, ChatMessage.kind == "note",
                                   ChatMessage.order_id == oid)
         .order_by(desc(ChatMessage.created_at)).limit(SOURCE_CAP))).scalars().all()
+    chats = await _chat_messages(db, order)
     logs = (await db.execute(
         select(OrderStatusLog).where(OrderStatusLog.order_id == oid)
         .order_by(desc(OrderStatusLog.changed_at)).limit(SOURCE_CAP))).scalars().all()
@@ -204,21 +256,60 @@ async def _load(db, order: Order) -> dict:
         select(Payment).where(Payment.org_id == org, Payment.order_id == oid)
         .order_by(desc(Payment.paid_at)).limit(SOURCE_CAP))).scalars().all()
     sent = (await db.execute(
-        select(NotificationLog).where(
+        # An HTML email shows its subject, so its body (often large) stays in the database.
+        select(NotificationLog, case((NotificationLog.is_html.is_(True), None), else_=NotificationLog.body))
+        .options(defer(NotificationLog.body)).where(
             NotificationLog.org_id == org, NotificationLog.order_id == oid,
             NotificationLog.scope == "client", NotificationLog.status.in_(list(_SENT_STATES)))
-        .order_by(desc(NotificationLog.created_at)).limit(SOURCE_CAP))).scalars().all()
+        .order_by(desc(NotificationLog.created_at)).limit(SOURCE_CAP))).all()
     audit = (await db.execute(
         select(AuditLog).where(AuditLog.org_id == org, AuditLog.entity_type == "order",
                                AuditLog.entity_id == oid,
                                AuditLog.action.in_(["order.assign", "order.create"]))
         .order_by(desc(AuditLog.created_at)).limit(SOURCE_CAP))).scalars().all()
     return {"feed": feed, "comments": comments, "notes": notes, "logs": logs, "payments": payments,
-            "sent": sent, "audit": audit}
+            "sent": sent, "audit": audit, "chats": chats}
+
+
+async def _chat_messages(db, order: Order) -> list:
+    """(message, channel) for texts in Chats that belong to this job: everything since the job was
+    made in a chat linked to it, and a customer's reply in an unlinked chat when the last text or
+    WhatsApp they had from the shop was about this job."""
+    if not order.client_id:
+        return []
+    rows = (await db.execute(
+        select(ChatMessage, ChatThread.channel, ChatThread.order_id)
+        .join(ChatThread, ChatThread.id == ChatMessage.thread_id)
+        .where(ChatThread.org_id == order.org_id, ChatMessage.kind == "message",
+               ChatMessage.direction.in_(["in", "out"]), ChatMessage.status != "system",
+               ChatMessage.created_at >= order.created_at, ChatThread.is_spam.is_(False),
+               or_(ChatThread.client_id == order.client_id,
+                   and_(ChatThread.client_id.is_(None), ChatThread.order_id == order.id)),
+               or_(ChatThread.order_id == order.id, ChatThread.order_id.is_(None)))
+        .order_by(desc(ChatMessage.created_at)).limit(SOURCE_CAP))).all()
+    loose = [m for m, _channel, linked in rows if linked is None]
+    about: list = []
+    if loose:
+        about = (await db.execute(
+            select(NotificationLog.created_at, NotificationLog.order_id, NotificationLog.channel).where(
+                NotificationLog.org_id == order.org_id, NotificationLog.client_id == order.client_id,
+                NotificationLog.scope == "client", NotificationLog.status == "sent",
+                NotificationLog.channel.in_(["sms", "whatsapp"]),
+                NotificationLog.created_at >= order.created_at)
+            .order_by(desc(NotificationLog.created_at)).limit(SOURCE_CAP))).all()
+    out = []
+    for m, channel, linked in rows:
+        if linked is None:
+            last = next((job for at, job, sent_by in about if sent_by == channel and at <= m.created_at), None)
+            if m.direction != "in" or last != order.id:
+                continue
+        out.append((m, channel))
+    return out
 
 
 async def _names(db, org_id: str, rows: dict) -> dict:
     ids = {c.author_id for c in rows["comments"]} | {n.author_id for n in rows["notes"]}
+    ids |= {m.author_id for m, _channel in rows["chats"]}
     ids |= {s.changed_by_id for s in rows["logs"]} | {p.received_by_id for p in rows["payments"]}
     for a in rows["audit"]:
         ids.add(a.actor_id)
@@ -244,7 +335,17 @@ async def _status_names(db, order: Order) -> dict:
     return names
 
 
-def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of_customer: dict) -> list:
+def _message_of(messages: list, at: datetime) -> Optional[dict]:
+    """The message a delivery line is about: the newest one written just before it, used once."""
+    found = max((m for m in messages if "_lined" not in m and timedelta(0) <= at - m["_at"] <= _SAME_ACTION),
+                key=lambda m: m["_at"], default=None)
+    if found is not None:
+        found["_lined"] = True
+    return found
+
+
+def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of_customer: dict,
+           customer: Optional[str] = None) -> list:
     """Every entry, with duplicates of one action folded into the row that holds its details."""
     from backend.routers.chats import MOVED_NOTE_LABEL, MOVED_NOTE_PREFIX
     entries: list = []
@@ -269,6 +370,16 @@ def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of
         entries.append(_entry("note", n.id, "note", n.created_at,
                               who=names.get(n.author_id) or (MOVED_NOTE_LABEL if moved else None),
                               by="staff", text=n.body, audience="team"))
+
+    for m, channel in rows["chats"]:
+        if m.direction == "in":
+            entries.append(_entry("chat", m.id, "message_in", m.created_at, who=customer,
+                                  by="customer", text=m.body, channel=channel))
+        else:
+            failed = m.status == "failed"
+            entries.append(_entry("chat", m.id, "message_out", m.created_at, who=names.get(m.author_id),
+                                  by="staff" if m.author_id else "auto", text=m.body, channel=channel,
+                                  delivery={"status": "failed" if failed else "sent", "reason": None}))
 
     opening = None
     changes: list = []
@@ -308,18 +419,18 @@ def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of
         creator = names.get(opening.changed_by_id) or creator
 
     sends: list = []
-    for log in rows["sent"]:
+    for log, log_body in rows["sent"]:
         delivery = {"status": _SENT_STATES[log.status], "reason": log.error if log.status != "sent" else None}
         match = None
         if log.trigger_event == "comment_added":
             match = next((m for m in messages_out if m["delivery"] is None
                           and timedelta(0) <= log.created_at - m["_at"] <= _SAME_SEND
-                          and (log.body or "").startswith(m["text"] or "\0")), None)
+                          and (log_body or "").startswith(m["text"] or "\0")), None)
         if match is not None:
             match["channel"], match["delivery"] = log.channel, delivery
             continue
         e = _entry("sent", log.id, "notification", log.created_at,
-                   text=(log.subject if log.is_html else log.body) or log.subject,
+                   text=(log.subject if log.is_html else log_body) or log.subject,
                    label=humanize(log.trigger_event).capitalize() or None,
                    channel=log.channel, delivery=delivery, to=log.recipient)
         sends.append(e)
@@ -349,6 +460,7 @@ def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of
             att = _attachment(item, bool(inline))
             if (kind != "signature" and not body and att and last_note is not None
                     and last_note["_author"] == item.author_id
+                    and last_note["audience"] == ("customer" if item.visibility == "client" else "team")
                     and timedelta(0) <= at - last_note["_at"] <= _SAME_NOTE):
                 last_note["attachments"].append(att)
                 continue
@@ -364,7 +476,7 @@ def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of
                 created_line = True
                 e.update(kind="created", who=creator or author, by="staff" if (creator or author) else "auto")
             elif body.startswith("Message to customer:"):
-                msg = next((m for m in reversed(messages_out) if _near(m["_at"], at, _SAME_ACTION)), None)
+                msg = _message_of(messages_out, at)
                 if msg is not None:
                     if msg["delivery"] is None:
                         note = body.split(":", 1)[1].strip()
@@ -372,7 +484,7 @@ def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of
                                            "reason": None if note.startswith("Sent by") else note}
                     e["_covered_by"] = msg["id"]
             elif _HANDOFF_LINE.search(body):
-                msg = next((m for m in reversed(messages_out) if _near(m["_at"], at, _SAME_ACTION)), None)
+                msg = _message_of(messages_out, at)
                 if msg is not None:
                     msg["channel"] = "whatsapp" if "WhatsApp" in body else "sms"
                     msg["delivery"] = {"status": "sent", "reason": None, "from_staff_phone": True}
@@ -383,7 +495,9 @@ def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of
                     send["label"], send["_labelled"] = _before_colon(body), True
                     e["_covered_by"] = send["id"]
             elif body.startswith(_PAYMENT_LINES):
-                if any(_near(p.paid_at, at, _SAME_ACTION) for p in paid):
+                row = None if any(w in body for w in _PAYMENT_WARNINGS) else _paid_row(paid, body, at)
+                if row is not None:
+                    paid.remove(row)        # one sentence per payment
                     continue
                 e.update(kind="payment", amount=None, method=None, prepayment=False, voided=False)
             elif body.startswith(_PRICE_LINES):
@@ -411,26 +525,27 @@ def _allowed(entries: list, rights: Rights, mask_money, mask_contact) -> list:
     shown = []
     for e in out:
         covered = e.get("_covered_by")
-        if covered:
-            if covered in kept:
-                continue
+        if covered and covered in kept:
+            continue
+        if not rights.chats and e["by"] != "customer" and _CARRIES_WORDS.search(e.get("text") or ""):
             # The message itself is hidden from this role: say that something was sent, no more.
-            e["text"] = _before_colon(e["text"] or "")
+            e["text"] = _before_colon(e["text"])
+        system = e["kind"] == "event" or bool(covered)      # our own sentence, not somebody's words
         for key in ("text", "label"):
             value = e.get(key)
             if value and not rights.money:
                 value = _REFUNDED_NOTE.sub("", value)
             if value and not rights.prices:
-                value = mask_money(value)
+                value = mask_money(value, system)
             if value and not rights.contact:
-                value = mask_contact(value)
+                value = mask_contact(value, system)
             if key in e:
                 e[key] = value
         if not rights.contact:
             e.pop("to", None)
             delivery = e.get("delivery")
             if delivery and delivery.get("reason"):
-                delivery["reason"] = mask_contact(delivery["reason"])
+                delivery["reason"] = mask_contact(delivery["reason"], True)
         shown.append(e)
     return shown
 
@@ -473,14 +588,14 @@ async def read(db, viewer, order: Order, *, limit: int = PAGE_DEFAULT, cursor: O
     rights = await rights_for(db, viewer)
     rows = await _load(db, order)
     names = await _names(db, order.org_id, rows)
-    entries = _build(order, rows, names, await _status_names(db, order),
-                     await feed_texts(db, order.org_id, [item for item, _ in rows["feed"]]))
-
     org = (await db.execute(select(Organisation).where(Organisation.id == order.org_id))).scalar_one_or_none()
     client = None
     if order.client_id:
         client = (await db.execute(select(Client).where(
             Client.id == order.client_id, Client.org_id == order.org_id))).scalar_one_or_none()
+    entries = _build(order, rows, names, await _status_names(db, order),
+                     await feed_texts(db, order.org_id, [item for item, _ in rows["feed"]]),
+                     client.name if client else None)
     amounts = [order.total, order.labour_total, order.parts_total, getattr(order, "prepayment_total", 0),
                getattr(order, "deposit_amount", 0), *(p.amount for p in rows["payments"])]
     if not rights.prices:

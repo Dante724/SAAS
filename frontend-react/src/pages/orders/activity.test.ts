@@ -62,6 +62,11 @@ describe("a finished job", () => {
   });
 });
 
+it("yesterday is the date before today, also after a 23-hour day", () => {
+  const sunday: ActivityEntry = { id: "x", kind: "note", at: "2026-03-08T20:00:00Z", who: null, by: "staff", text: "n" };
+  expect(groupDays([sunday], "America/New_York", new Date("2026-03-09T04:30:00Z"))[0].title).toBe("Yesterday");
+});
+
 describe("days", () => {
   it("cuts the list into Today, Yesterday and weekdays on the shop's clock", () => {
     const days = groupDays([

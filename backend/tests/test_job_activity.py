@@ -1,5 +1,6 @@
 """The job's activity list (GET /api/orders/{id}/activity) and its "mark as read" call: one merged
 list without duplicates, paged, filtered per right, scoped like the job, and read-only."""
+import base64
 import uuid
 from datetime import datetime, timedelta
 
@@ -9,6 +10,7 @@ from sqlalchemy import func, select
 from backend.models import (
     AuditLog,
     ChatMessage,
+    ChatThread,
     EventFeedItem,
     NotificationLog,
     Order,
@@ -475,3 +477,123 @@ async def test_nobody_waits_on_a_finished_job(client, tenant, db):
     r = await client.patch(f"/api/orders/{oid}/status", json={"status": "done", "allow_unpaid": True}, headers=tenant)
     assert r.status_code == 200, r.text
     assert (await _activity(client, tenant, oid))["waiting"]["finished"] is True
+
+
+def _line(o, body, at):
+    return EventFeedItem(org_id=o.org_id, entity_type="order", entity_id=o.id, item_type="system", body=body,
+                         author_name="System", created_at=at)
+
+
+def test_ordinary_numbers_stay_readable():
+    money = job_activity.money_masker("₹", [1200, 15, 64, 10, 2026])
+    for text in ("iPhone 15 screen", "Windows 10 reinstall", "64 GB model", "Booked for 30.12.2026",
+                 "Called at 10.30", "Order WO-2026 follow up"):
+        assert money(text) == text
+    assert "450" not in job_activity.money_masker(None, [450])("Payment 450.0 via cash", True)
+    assert "45.50" not in job_activity.money_masker(None, [])("Price 45.50 to 40.00", True)
+    contact = job_activity.contact_masker([PHONE, None])
+    for text in ("IMEI 356938035643809", "Serial 4521 8890 1123", "Due 30.12.2026", "Part 661-12345678 ordered",
+                 "Tracking 9400111899223344", "Open 09.00-17.30"):
+        assert contact(text) == text
+    assert contact("Ring 97778 88999") == f"Ring {job_activity.NUMBER_HIDDEN}"
+    assert job_activity.contact_masker(["-", None])("Re-seated the Wi-Fi antenna") == "Re-seated the Wi-Fi antenna"
+
+
+async def test_two_messages_in_a_row_each_keep_their_own_delivery(client, tenant):
+    r = await client.post("/api/clients", json={"name": "No Phone"}, headers=tenant)
+    r = await client.post("/api/orders", json={"complaint": "x", "client_id": r.json()["id"]}, headers=tenant)
+    oid = r.json()["id"]
+    for body in ("First try", "Second try"):
+        assert (await client.post(f"/api/orders/{oid}/thread", json={"body": body}, headers=tenant)).status_code == 201
+    data = await _activity(client, tenant, oid)
+    out = [e["delivery"]["status"] for e in data["items"] if e["kind"] == "message_out"]
+    assert out == ["not_sent", "not_sent"] and data["waiting"]["on"] == "us"
+
+
+async def test_a_retried_message_is_sent_once(client, tenant):
+    oid = await _job(client, tenant)
+    key = {**tenant, "Idempotency-Key": "activity-retry-1"}
+    first = await client.post(f"/api/orders/{oid}/thread", json={"body": "Ready at 5"}, headers=key)
+    again = await client.post(f"/api/orders/{oid}/thread", json={"body": "Ready at 5"}, headers=key)
+    assert first.status_code == 201 and again.json()["id"] == first.json()["id"]
+    assert _kinds(await _activity(client, tenant, oid)).count("message_out") == 1
+
+
+async def test_a_text_reply_ends_the_wait_on_the_job_it_answers(client, tenant, db):
+    oid, other = await _job(client, tenant), await _job(client, tenant)
+    org, person = (lambda o: (o.org_id, o.client_id))(await _order(db, oid))
+    (await _order(db, other)).client_id = person
+    t0 = datetime.utcnow() + timedelta(hours=1)
+    db.add(OrderComment(order_id=oid, body="Ready for pickup", visible_to_client=True, created_at=t0))
+    db.add(NotificationLog(org_id=org, scope="client", channel="sms", trigger_event="comment_added",
+                           order_id=oid, client_id=person, body="Ready for pickup", status="sent",
+                           created_at=t0 + timedelta(seconds=1)))
+    thread = ChatThread(org_id=org, channel="sms", contact_phone=PHONE, client_id=person)
+    db.add(thread)
+    await db.flush()
+    db.add(ChatMessage(org_id=org, thread_id=thread.id, direction="in", body="Great, coming at 5",
+                       status="received", created_at=t0 + timedelta(minutes=5)))
+    await db.commit()
+    data = await _activity(client, tenant, oid)
+    assert (data["waiting"]["on"], data["waiting"]["text"], data["waiting"]["channel"]) == ("us", "Great, coming at 5", "sms")
+    assert "coming at 5" not in str(await _activity(client, tenant, other))     # the same customer's other job
+
+
+async def test_a_message_that_came_in_later_stays_unread(client, tenant, db):
+    oid = await _job(client, tenant)
+    await _customer_says(db, oid, "First")
+    seen = (await _activity(client, tenant, oid))["waiting"]["since"]
+    await _customer_says(db, oid, "Second, while the panel was open", unread=2)
+    r = await client.post(f"/api/orders/{oid}/activity/read", json={"up_to": seen}, headers=tenant)
+    assert r.status_code == 200, r.text
+    assert (await _activity(client, tenant, oid))["unread"] == 1
+
+
+async def test_payment_warnings_are_never_folded_away(client, tenant, db):
+    oid = await _job(client, tenant)
+    o = await _order(db, oid)
+    at = datetime.utcnow() + timedelta(hours=1)
+    db.add(Payment(org_id=o.org_id, order_id=oid, client_id=o.client_id, method="card", kind="payment", amount=500, paid_at=at))
+    db.add(_line(o, "Payment 500.0 via card to Till", at))
+    db.add(_line(o, "Paid on a cancelled payment link (stripe, 500). Check for a double payment and refund if needed.", at))
+    db.add(_line(o, "Refund 80 deleted: entered on the wrong job", at + timedelta(seconds=9)))
+    await db.commit()
+    text = str((await _activity(client, tenant, oid))["items"])
+    assert "double payment" in text and "wrong job" in text and "via card to Till" not in text
+
+
+async def test_a_role_without_chats_never_reads_a_sent_text(client, db):
+    H, org_id, _loc = await shop(client, "Words Co")
+    oid = await _job(client, H)
+    o = await _order(db, oid)
+    at = datetime.utcnow() + timedelta(hours=1)
+    db.add(_line(o, "Notification sent (SMS): Ready. Pickup code 4411", at))
+    db.add(_line(o, "Customer left feedback: 2 — Call me back", at))
+    await db.commit()
+    S = await _as(client, db, H, org_id, **{**ALL_RIGHTS, "can_view_chats": False, "can_reply_customer": False})
+    texts = [e["text"] for e in (await _activity(client, S, oid))["items"]]
+    assert "Notification sent (SMS)" in texts and "Customer left feedback" in texts
+
+
+async def test_payments_follow_both_invoice_rights(client, db):
+    H, org_id, _loc = await shop(client, "Both Co")
+    oid = await _busy_job(client, H, db)
+    S = await _as(client, db, H, org_id, **{**ALL_RIGHTS, "can_view_invoices": False})
+    assert "payment" not in _kinds(await _activity(client, S, oid, limit=100))
+
+
+async def test_a_photo_joins_only_a_note_the_same_people_see(client, tenant):
+    oid = await _job(client, tenant)
+    for item in ({"item_type": "comment", "body": "Fan replaced", "visibility": "private"},
+                 {"item_type": "photo", "media_data": PIXEL, "media_name": "a.png", "media_mime": "image/png", "visibility": "client"}):
+        assert (await client.post(f"/api/feed/order/{oid}", headers=tenant, json=item)).status_code == 201
+    items = (await _activity(client, tenant, oid))["items"]
+    assert next(e for e in items if e["text"] == "Fan replaced")["attachments"] == []
+    assert next(e for e in items if e["kind"] == "file")["audience"] == "customer"
+
+
+async def test_a_page_link_with_a_time_zone_is_refused(client, tenant):
+    oid = await _job(client, tenant)
+    cursor = base64.urlsafe_b64encode(b'["2026-01-01T00:00:00+00:00", "x"]').decode()
+    r = await client.get(f"/api/orders/{oid}/activity", params={"cursor": cursor}, headers=tenant)
+    assert r.status_code == 422

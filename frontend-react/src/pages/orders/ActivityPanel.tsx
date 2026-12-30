@@ -9,6 +9,7 @@ import ControlButton from "../../components/ControlButton";
 import FloatingMenu from "../../components/FloatingMenu";
 import { M } from "../../components/Shell";
 import { useMe } from "../../context/Me";
+import { newKey } from "../../go/lib/photos";
 import { dataUrlMime, fileForUpload } from "../../lib/media";
 import { useShopTz } from "../../lib/shopTime";
 import {
@@ -122,11 +123,11 @@ function Change({ e, tz }: { e: ActivityEntry; tz: string | null }) {
   const by = eventBy(e);
   return (
     <Row at={timeOf(e.at, tz)}>
-      <div className="break-words text-label text-ink-secondary" title={by || undefined}>
+      <div className="break-words text-label text-ink-secondary">
         {e.kind === "status" && e.status?.from_name
           ? <>{e.status.from_name} to <span className="font-medium text-ink-primary">{e.status.to_name || e.status.to}</span></>
           : eventLine(e, money)}
-        {by && <span className="sr-only">, {by}</span>}
+        {by && <span className="text-ink-tertiary"> {by}</span>}
       </div>
       {e.kind === "status" && e.text && <p className="mt-0.5 whitespace-pre-line break-words text-label text-ink-primary">{e.text}</p>}
     </Row>
@@ -177,7 +178,7 @@ function Loading() {
 
 type Mode = "note" | "message" | null;
 
-function Composer({ orderId, data, touch, onSaved }: { orderId: string; data: Activity; touch: boolean; onSaved: () => void }) {
+function Composer({ orderId, data, touch, aside, onSaved }: { orderId: string; data: Activity; touch: boolean; aside?: ReactNode; onSaved: () => void }) {
   const [mode, setMode] = useState<Mode>(null);
   const [text, setText] = useState("");
   const [photos, setPhotos] = useState<File[]>([]);
@@ -192,12 +193,16 @@ function Composer({ orderId, data, touch, onSaved }: { orderId: string; data: Ac
   const target = data.customer && data.can.message ? messageTarget(data.customer) : null;
 
   useEffect(() => { if (mode) area.current?.focus(); }, [mode]);
-  // The job changed under the box: start clean.
-  useEffect(() => { setMode(null); setText(""); setPhotos([]); setProblem(""); setResult(""); }, [orderId]);
+  // One key per thing written: trying again after a lost connection never saves or sends it twice.
+  const keys = useRef(new Map<unknown, string>());
+  const keyFor = (what: unknown) => {
+    if (!keys.current.has(what)) keys.current.set(what, newKey());
+    return keys.current.get(what)!;
+  };
 
   const start = (m: Mode) => { opener.current = m; setProblem(""); setResult(""); setMode(m); };
   const close = () => {
-    setMode(null); setText(""); setPhotos([]); setProblem("");
+    setMode(null); setText(""); setPhotos([]); setProblem(""); keys.current.clear();
     const back = opener.current === "message" ? messageBtn : noteBtn;
     requestAnimationFrame(() => back.current?.focus());
   };
@@ -206,39 +211,47 @@ function Composer({ orderId, data, touch, onSaved }: { orderId: string; data: Ac
     const body = text.trim();
     if (busy || (!body && !photos.length)) return;
     setBusy(true); setProblem("");
+    let noteSaved = false;
     try {
       if (mode === "message") {
-        const r = await api.post<{ delivery?: { status?: string; message?: string } }>(`/orders/${orderId}/thread`, { body, channel: "auto" });
-        setResult(r?.delivery?.status && r.delivery.status !== "sent" ? r.delivery.message || "Saved on the job, but not sent to the customer." : "");
+        const r = await api.postOnce<{ delivery?: { status?: string; message?: string } }>(`/orders/${orderId}/thread`, { body, channel: "auto" }, keyFor(`message:${body}`));
+        setResult(r?.delivery?.status && r.delivery.status !== "sent" ? r.delivery.message || "Saved on the job, but not sent to the customer."
+          : data.can.see_messages ? "" : `Sent to ${data.customer?.first_name || "the customer"}.`);
       } else {
-        if (body) await api.post(`/feed/order/${orderId}`, { item_type: "comment", body, visibility: "private" });
+        if (body) {
+          await api.postOnce(`/feed/order/${orderId}`, { item_type: "comment", body, visibility: "private" }, keyFor(`note:${body}`));
+          noteSaved = true; setText("");
+        }
         for (const f of photos) {
           const media = await fileForUpload(f);
-          await api.post(`/feed/order/${orderId}`, { item_type: f.type.startsWith("image/") ? "photo" : "file", media_data: media,
-            media_name: f.name, media_mime: dataUrlMime(media, f.type) || undefined, visibility: "private" });
+          await api.postOnce(`/feed/order/${orderId}`, { item_type: f.type.startsWith("image/") ? "photo" : "file", media_data: media,
+            media_name: f.name, media_mime: dataUrlMime(media, f.type) || undefined, visibility: "private" }, keyFor(f));
+          setPhotos((left) => left.filter((p) => p !== f));
         }
       }
       close(); onSaved();
     } catch (err: any) {
-      setProblem(err?.message || (mode === "message" ? "The message wasn't sent. Try again." : "The note wasn't saved. Try again."));
-      onSaved();      // part of a note may have been saved before the failure
+      const why = err?.message || (mode === "message" ? "The message wasn't sent. Try again." : noteSaved ? "Try again." : "The note wasn't saved. Try again.");
+      setProblem(noteSaved ? `Your note is saved, but not every photo. ${why}` : why);
+      if (mode === "note") onSaved();      // part of it may have been saved before the failure
     } finally { setBusy(false); }
   }
 
   if (!mode) {
     return (
       <div>
-        <div className="flex flex-wrap gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {target && <ControlButton ref={messageBtn} touch={touch} onClick={() => start("message")}>{target.button}</ControlButton>}
           {data.can.note && <ControlButton ref={noteBtn} touch={touch} onClick={() => start("note")}>Add note</ControlButton>}
+          {aside && <span className="ml-auto">{aside}</span>}
         </div>
-        {result && <p role="status" className="mt-3 text-label text-amber-800">{result}</p>}
+        {result && <p role="status" className={`mt-3 text-label ${result.startsWith("Sent") ? "text-ink-secondary" : "text-amber-800"}`}>{result}</p>}
       </div>
     );
   }
   const message = mode === "message" && target;
   return (
-    <form onSubmit={(e) => { e.preventDefault(); save(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
+    <form onSubmit={(e) => { e.preventDefault(); save(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!text.trim() && !photos.length) close(); } }}>
       <div className={`overflow-hidden rounded-lg bg-white ${message ? "-m-px border-2 border-primary" : "shadow-control focus-within:ring-2 focus-within:ring-primary"}`}>
         <div id={labelId} className={`px-3.5 ${message ? "bg-primary py-2.5 text-white" : "pt-3 text-ink-secondary"}`}>
           {message
@@ -275,7 +288,12 @@ function Composer({ orderId, data, touch, onSaved }: { orderId: string; data: Ac
   );
 }
 
-export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }: Props) {
+/** Each job gets its own panel: an answer still on its way for one job can't show under another. */
+export default function ActivityPanel(props: Props) {
+  return <JobActivity key={props.orderId} {...props} />;
+}
+
+function JobActivity({ orderId, refreshKey, layout, onChanged }: Props) {
   const { me } = useMe();
   const tz = useShopTz();
   const phone = usePhone();
@@ -311,7 +329,7 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
       .catch(() => { if (mine === asked.current) setFailed(true); });
   }, [path]);
 
-  useEffect(() => { setData(null); setFilter(null); setStandOpen(false); }, [orderId]);
+  useEffect(() => () => { asked.current += 1; }, []);      // closed: late answers are dropped
   useEffect(() => { load(); }, [load, refreshKey]);
 
   async function older() {
@@ -328,18 +346,20 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
   }
 
   // Unread customer messages count as read once the open panel has shown them for a moment.
-  const unread = data?.can.mark_read ? data.unread : 0;
+  // A message that arrives later, or that a filter hides, stays unread.
+  const unread = data?.can.mark_read && (!filter || filter === "messages") ? data.unread : 0;
+  const seenTo = data?.items.find((e) => e.kind === "message_in")?.at;
   const showing = !folded || tab;
   useEffect(() => {
-    if (!unread || !showing) return;
+    if (!unread || !showing || !seenTo) return;
     const t = setTimeout(() => {
       if (document.visibilityState === "hidden") return;
-      api.post(`/orders/${orderId}/activity/read`)
-        .then(() => { setData((d) => (d ? { ...d, unread: 0 } : d)); changed.current?.(); })
+      api.post<{ cleared: number }>(`/orders/${orderId}/activity/read`, { up_to: seenTo })
+        .then((r) => { setData((d) => (d ? { ...d, unread: Math.max(0, d.unread - (r?.cleared ?? d.unread)) } : d)); changed.current?.(); })
         .catch(() => { /* the count stays, and the next look tries again */ });
     }, READ_AFTER_MS);
     return () => clearTimeout(t);
-  }, [unread, showing, orderId]);
+  }, [unread, showing, seenTo, orderId]);
 
   const first = data?.customer?.first_name || null;
   const stand = data?.waiting ? standing(data.waiting, first, tz) : null;
@@ -351,8 +371,8 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
   if (folded && !tab) {
     return (
       <aside aria-label="Activity" className={`side-panel flex w-12 shrink-0 flex-col border-l border-hairline ${ours ? "side-panel-turn" : ""}`}>
-        <button type="button" onClick={() => fold(false)} aria-expanded={false} aria-label="Open activity"
-          className="flex min-h-0 flex-1 flex-col items-center pt-[27px] text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary">
+        <button type="button" onClick={() => fold(false)} aria-expanded={false} aria-label={`Open activity${stand ? `. ${stand.head} ${stand.since}` : ""}`}
+          className={`flex min-h-0 flex-1 flex-col items-center pt-[27px] text-ink-tertiary hover:text-ink-primary ${ours ? "" : "hover:bg-slate-100"}`}>
           <M n="chevron_left" c="text-xl" />
           <span className="mt-6 flex items-center gap-3 whitespace-nowrap text-label [writing-mode:vertical-rl]">
             <span className="text-sm font-semibold text-ink-primary">Activity</span>
@@ -365,6 +385,25 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
 
   // Their words, waiting for us, are the large line; our own last message and anything long is set smaller.
   const longQuote = !!stand && (!stand.ours || stand.quote.length >= 60);
+  const filterButton = offered.length > 1 && (
+      <button type="button" data-activity-filter={anchor} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}
+        aria-label={`Show: ${filter ? GROUP_LABEL[filter] : "All"}`}
+        className="hit44 inline-flex items-center gap-1 rounded text-label font-medium text-ink-secondary hover:text-ink-primary">
+        {filter ? GROUP_LABEL[filter] : "All"}<M n="expand_more" c="text-base text-ink-tertiary" />
+      </button>
+    );
+  const filterMenu = menu && (
+    <FloatingMenu anchorSel={`[data-activity-filter="${anchor}"]`} onClose={() => setMenu(false)} width={184}>
+      {([null, ...offered] as (Group | null)[]).map((g) => (
+        <button key={g || "all"} type="button" role="menuitemradio" aria-checked={filter === g}
+          onClick={() => { setFilter(g); setMenu(false); }}
+          className={`flex h-[34px] w-full items-center justify-between gap-3 rounded-md px-2.5 text-left text-sm hover:bg-slate-50 ${filter === g ? "font-medium text-ink-primary" : "text-ink-secondary"}`}>
+          <span>{g ? GROUP_LABEL[g] : "All"}</span>
+          {g ? <span className="text-xs tabular-nums text-ink-tertiary">{data!.counts[g]}</span> : filter === null && <M n="check" c="text-sm text-ink-tertiary" />}
+        </button>
+      ))}
+    </FloatingMenu>
+  );
   const top = (data && (data.can.see_messages || !data.customer)) && (
     <div className={`${ours ? "" : "border-b border-hairline"} ${tab ? "pb-4" : `pb-4 pt-[21px] ${ours ? "min-h-[142.5px]" : "min-h-[143.5px]"}`}`}>
       {!data.customer
@@ -400,7 +439,7 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
       {data && (
         <>
           {(data.can.note || (data.customer && data.can.message)) && (
-            <div className="py-6"><Composer orderId={orderId} data={data} touch={tab} onSaved={() => { load(); changed.current?.(); }} /></div>
+            <div className="py-6"><Composer orderId={orderId} data={data} touch={tab} aside={tab ? filterButton : undefined} onSaved={() => { load(); changed.current?.(); }} /></div>
           )}
           {failed && (
             <div role="alert" className="mb-5 flex items-center justify-between gap-3 text-label text-ink-secondary">
@@ -441,6 +480,7 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
         {/* Reaches the screen's edges: the tab around it is padded 16px. */}
         <div className={ours ? "side-panel-turn -mx-4 -mt-5 border-b border-hairline px-4 pt-5" : undefined}>{top}</div>
         {body}
+        {filterMenu}
       </section>
     );
   }
@@ -451,31 +491,14 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
         <div className="flex h-8 shrink-0 items-center justify-between">
           <h3 className="text-base font-semibold text-ink-primary">Activity</h3>
           <span className="flex items-center gap-3">
-            {offered.length > 1 && (
-              <button type="button" data-activity-filter={anchor} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}
-                aria-label={`Show: ${filter ? GROUP_LABEL[filter] : "All"}`}
-                className="hit44 inline-flex items-center gap-1 rounded text-label font-medium text-ink-secondary hover:text-ink-primary">
-                {filter ? GROUP_LABEL[filter] : "All"}<M n="expand_more" c="text-base text-ink-tertiary" />
-              </button>
-            )}
+            {filterButton}
             <button type="button" onClick={() => fold(true)} aria-expanded aria-label="Fold activity away"
               className="hit44 grid h-6 w-6 place-items-center rounded text-ink-tertiary hover:text-ink-primary">
               <M n="chevron_right" c="text-xl" />
             </button>
           </span>
         </div>
-        {menu && (
-          <FloatingMenu anchorSel={`[data-activity-filter="${anchor}"]`} onClose={() => setMenu(false)} width={184}>
-            {([null, ...offered] as (Group | null)[]).map((g) => (
-              <button key={g || "all"} type="button" role="menuitemradio" aria-checked={filter === g}
-                onClick={() => { setFilter(g); setMenu(false); }}
-                className={`flex h-[34px] w-full items-center justify-between gap-3 rounded-md px-2.5 text-left text-sm hover:bg-slate-50 ${filter === g ? "font-medium text-ink-primary" : "text-ink-secondary"}`}>
-                <span>{g ? GROUP_LABEL[g] : "All"}</span>
-                {g ? <span className="text-xs tabular-nums text-ink-tertiary">{data!.counts[g]}</span> : filter === null && <M n="check" c="text-sm text-ink-tertiary" />}
-              </button>
-            ))}
-          </FloatingMenu>
-        )}
+        {filterMenu}
         {top}
       </div>
       <div className="px-6 pb-6">{body}</div>

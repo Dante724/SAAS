@@ -197,7 +197,7 @@ describe("ActivityPanel", () => {
     const u = userEvent.setup();
     show(activity());
     await u.click(await screen.findByRole("button", { name: "Add note" }));
-    await u.type(screen.getByRole("textbox"), "draft");
+    await u.type(screen.getByRole("textbox"), " ");
     await u.keyboard("{Escape}");
     expect(screen.queryByRole("textbox")).toBeNull();
     await waitFor(() => expect(screen.getByRole("button", { name: "Add note" })).toHaveFocus());
@@ -253,7 +253,7 @@ describe("ActivityPanel", () => {
     expect(lit(ours.container)).not.toBeNull();
     await u.click(screen.getByRole("button", { name: "Fold activity away" }));
     expect(lit(ours.container)).toHaveAccessibleName("Activity");
-    await u.click(screen.getByRole("button", { name: "Open activity" }));
+    await u.click(screen.getByRole("button", { name: /^Open activity/ }));
     ours.unmount();
     const theirs = show(activity({ items: [TEXT], waiting: { on: "customer", since: TEXT.at, text: TEXT.text, who: "Priya Patel", direction: "out", channel: "sms", delivered: true } }));
     await screen.findByText("Waiting for Ananya");
@@ -264,13 +264,13 @@ describe("ActivityPanel", () => {
     const u = userEvent.setup();
     const first = show(activity());
     await u.click(await screen.findByRole("button", { name: "Fold activity away" }));
-    const rail = screen.getByRole("button", { name: "Open activity" });
+    const rail = screen.getByRole("button", { name: /^Open activity/ });
     expect(rail).toHaveAttribute("aria-expanded", "false");
     expect(within(rail).getByText(/Waiting for us since/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add note" })).toBeNull();
     first.unmount();
     show(activity());
-    await u.click(await screen.findByRole("button", { name: "Open activity" }));
+    await u.click(await screen.findByRole("button", { name: /^Open activity/ }));
     expect(await screen.findByRole("button", { name: "Add note" })).toBeInTheDocument();
     first.unmount();
   });
@@ -280,8 +280,53 @@ describe("ActivityPanel", () => {
     const add = await screen.findByRole("button", { name: "Add note" });
     expect(add.className).toContain("h-11");
     expect(screen.queryByRole("heading", { name: "Activity" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Show:/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Show:/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Fold activity away" })).toBeNull();
+  });
+});
+
+describe("late answers and retries", () => {
+  it("a text still sending when the next job opens never shows the first job there", async () => {
+    const u = userEvent.setup();
+    const other = activity({ customer: { name: "Bruno Diaz", first_name: "Bruno", channel: "sms", address: "+1 555 0100" } });
+    routes["GET /api/orders/o2/activity?limit=30"] = () => other;
+    let finish!: (v: unknown) => void;
+    const view = show(activity());
+    routes["POST /api/orders/o1/thread"] = () => new Promise((r) => { finish = r; });
+    await u.click(await screen.findByRole("button", { name: "Text Ananya" }));
+    await u.type(screen.getByRole("textbox"), "Ready at 5");
+    await u.click(screen.getByRole("button", { name: "Send text to Ananya" }));
+    view.rerender(<ActivityPanel orderId="o2" />);
+    expect(await screen.findByRole("button", { name: "Text Bruno" })).toBeInTheDocument();
+    await act(async () => { finish({ id: "m1", delivery: { status: "sent" } }); await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByRole("button", { name: "Text Ananya" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Text Bruno" })).toBeInTheDocument();
+  });
+
+  it("a photo that fails keeps the photo, not the note, for the next try", async () => {
+    const u = userEvent.setup();
+    let photos = 0;
+    show(activity());
+    routes["POST /api/feed/order/o1"] = (b: any) => (b.item_type === "photo" && ++photos === 1 ? { __status: 413, body: { detail: "That file is too large." } } : { id: "x" });
+    await u.click(await screen.findByRole("button", { name: "Add note" }));
+    await u.type(screen.getByRole("textbox"), "Liquid damage");
+    await u.upload(screen.getByLabelText("Attach photos"), new File(["x"], "a.png", { type: "image/png" }));
+    await u.click(screen.getByRole("button", { name: "Add note" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your note is saved, but not every photo. That file is too large.");
+    await u.click(screen.getByRole("button", { name: "Add note" }));
+    await waitFor(() => expect(photos).toBe(2));
+    expect(sent("/feed/order/o1").filter((c) => c.body.item_type === "comment")).toHaveLength(1);
+  });
+
+  it("Escape closes an empty box and keeps what was typed", async () => {
+    const u = userEvent.setup();
+    show(activity());
+    await u.click(await screen.findByRole("button", { name: "Add note" }));
+    await u.type(screen.getByRole("textbox"), "Half{Escape}");
+    expect(screen.getByRole("textbox")).toHaveValue("Half");
+    await u.clear(screen.getByRole("textbox"));
+    await u.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 });
 
@@ -298,6 +343,7 @@ describe("marking the customer's messages as read", () => {
     expect(sent("/orders/o1/activity/read")).toHaveLength(0);
     await settle(400);
     expect(sent("/orders/o1/activity/read")).toHaveLength(1);
+    expect(sent("/orders/o1/activity/read")[0].body).toEqual({ up_to: REPLY.at });
     expect(onChanged).toHaveBeenCalled();
     await settle(READ_AFTER_MS * 2);
     expect(sent("/orders/o1/activity/read")).toHaveLength(1);

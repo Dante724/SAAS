@@ -51,6 +51,7 @@ export function channelWord(channel?: string | null): string {
   if (channel === "email") return "email";
   return "message";
 }
+const repliedHow = (channel?: string | null) => (channel === "sms" ? "by text" : channel === "whatsapp" ? "on WhatsApp" : channel === "email" ? "by email" : "online");
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** The line above something a person wrote: who, then how. `strong` leads in the darkest ink. */
@@ -62,7 +63,7 @@ export function byline(e: ActivityEntry): { lead: string; rest: string; strong: 
     case "notification":
       return { lead: "To customer", rest: `, automatic ${channelWord(e.channel)}`, strong: true };
     case "message_in":
-      return { lead: e.who || "Customer", rest: " replied online", strong: false };
+      return { lead: e.who || "Customer", rest: ` replied ${repliedHow(e.channel)}`, strong: false };
     case "file": {
       const what = e.attachments?.[0]?.image ? "photo" : "file";
       const seen = e.audience === "customer" ? " the customer can see" : "";
@@ -99,7 +100,7 @@ export function eventLine(e: ActivityEntry, money: Money): string {
   }
 }
 
-/** Who made a change, for the tooltip and screen readers (the row itself stays one short line). */
+/** Who made a change, in lighter words after it. */
 export const eventBy = (e: ActivityEntry) => (e.who ? `by ${e.who}` : "");
 
 export type Run = { type: "entry"; entry: ActivityEntry } | { type: "fold"; id: string; entries: ActivityEntry[] };
@@ -159,7 +160,9 @@ export function sinceOf(iso: string, tz: string | null, now: Date = new Date()):
 export function groupDays(entries: ActivityEntry[], tz: string | null, now: Date = new Date()): Day[] {
   const zone = tz ? { timeZone: tz } : {};
   const today = dayOf(now, tz);
-  const yesterday = dayOf(new Date(now.getTime() - 86400000), tz);
+  // The date before today's, from the date itself: a day with a clock change isn't 24 hours long.
+  const [y, m, d0] = today.split("-").map(Number);
+  const yesterday = new Date(Date.UTC(y, m - 1, d0 - 1)).toISOString().slice(0, 10);
   const days: { key: string; at: Date; entries: ActivityEntry[] }[] = [];
   for (const e of entries) {
     const d = serverDate(e.at);
@@ -184,9 +187,9 @@ export type Standing = { head: string; ours: boolean; since: string; quote: stri
 export function standing(w: Waiting, firstName: string | null, tz: string | null, now: Date = new Date()): Standing {
   const them = firstName || "the customer";
   const sent = capital(channelWord(w.channel));
-  const last = w.direction === "in" ? `${capital(them)} replied online.` : `${sent}${w.who ? ` by ${w.who}` : ""}${w.delivered === false ? " was not delivered." : "."}`;
+  const last = w.direction === "in" ? `${capital(them)} replied ${repliedHow(w.channel)}.` : `${sent}${w.who ? ` by ${w.who}` : ""}${w.delivered === false ? " was not delivered." : "."}`;
   const base = { since: `since ${sinceOf(w.since, tz, now)}`, quote: w.text || "" };
-  if (w.finished) return { ...base, head: "Last message", ours: false, foot: `${last} This job is finished.` };
+  if (w.finished) return { ...base, since: sinceOf(w.since, tz, now), head: "Last message", ours: false, foot: `${last} This job is finished.` };
   if (w.direction === "in") return { ...base, head: "Waiting for us", ours: true, foot: `${last} Nothing sent since.` };
   if (w.delivered === false) return { ...base, head: "Waiting for us", ours: true, foot: last };
   return { ...base, head: `Waiting for ${them}`, ours: false, foot: `${sent} sent${w.who ? ` by ${w.who}` : ""}. No reply yet.` };
