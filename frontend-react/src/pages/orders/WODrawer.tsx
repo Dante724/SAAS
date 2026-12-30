@@ -282,12 +282,16 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       const r = await api.post<{ token: string; path: string }>(`/orders/${order.id}/public-link`, {});
       setD((p) => ({ ...p, public_token: r.token } as any));
       const url = `${window.location.origin}/track/${r.token}`;
-      try { await navigator.clipboard.writeText(url); flash("Tracking link copied"); }
+      try { await navigator.clipboard.writeText(url); flash(estDraft ? "Link copied. The customer can approve once you send the estimate or set it to Sent." : "Tracking link copied"); }
       catch { flash("Couldn't copy. Use Open to see the link."); }
     } catch (e: any) { flash(e.message || "That didn't save. Try again."); }
   }
   // I6 — send the estimate (tracking link, plus the PDF by email). The server says whether it
   // really went out; we show that sentence, never a blanket "sent".
+  // Still being written: the server doesn't take an approval until it is sent or in a status that asks for one.
+  const estStatus = statuses.find((st) => st.key === d.status) as any;
+  const estDraft = isEst && !(d as any).estimate_approved_at && !(d as any).estimate_decline_reason
+    && !!estStatus && ["new", "in_progress"].includes(estStatus.status_group || "") && !estStatus.shows_accept;
   const [estBusy, setEstBusy] = useState<"" | "send" | "convert" | "revise">("");
   async function sendEstimate(way?: SendWay) {
     setEstBusy("send");
@@ -295,12 +299,17 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       const r = await api.post<{ ok: boolean; delivery?: Delivery }>(`/orders/${order.id}/send-estimate`, { channel: way || "auto" });
       flashDelivery(flash, r?.delivery, "Estimate saved on the job");
       setThreadKey((k) => k + 1);
+      await reload(); onChanged?.();      // a sent estimate moves to Sent
     } catch (e: any) { flash(e.message || "Couldn't send the estimate", "warn"); }
     finally { setEstBusy(""); }
   }
   // E1/E4 — an approved estimate becomes the work order (parts come out of stock).
   async function convertEstimate() {
-    if (!(await confirmDialog("Turn this estimate into a work order? Parts will be taken from stock.", { title: "Convert to work order", confirmLabel: "Convert" }))) return;
+    const e = d as any, who = (d.client as any)?.name || "The customer";
+    const [title, why] = e.estimate_approved_at ? ["Convert to work order", ""]
+      : e.estimate_decline_reason ? ["The customer declined this estimate", `${who} declined it${typeof e.estimate_decline_reason === "string" ? `: "${e.estimate_decline_reason}"` : ""}. `]
+      : ["The customer hasn't approved this estimate", estDraft ? `It hasn't been sent to ${who === "The customer" ? "the customer" : who} yet. ` : `${who} hasn't answered yet. `];
+    if (!(await confirmDialog(`${why}Turn this estimate into a work order${why ? " anyway" : ""}? Parts will be taken from stock.`, { title, confirmLabel: why ? "Convert anyway" : "Convert" }))) return;
     setEstBusy("convert");
     try {
       const r = await api.post<{ ok: boolean; order_id?: string }>(`/orders/${order.id}/convert`, {});
@@ -726,6 +735,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             </button>
             <span className="ml-auto text-xs text-ink-tertiary">{(d as any).estimate_approved_at ? "The customer approved this estimate."
               : (d as any).estimate_decline_reason ? "The customer declined this estimate."
+              : estDraft ? "Not sent yet. The customer can approve it once you send it."
               : "The customer can approve it from their tracking link."}</span>
           </div>
         )}
@@ -751,8 +761,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={can("can_view_invoices")} onSticker={printWO}
-              onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={(order as any).is_estimate ? "estimate" : "work_order"}
-              autoPrint={(order as any).is_estimate ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />
+              onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={isEst ? "estimate" : "work_order"}
+              autoPrint={isEst ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />
             {!viewOnly && <button onClick={() => setSigOpen(true)} className={btnSecondary}><M n="draw" c="text-sm" />{d.signature ? "Sign again" : "Customer signature"}</button>}
           </div>
       </>}>
