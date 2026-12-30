@@ -3,7 +3,7 @@ import TeklySelect from "./TeklySelect";
 import { createPortal } from "react-dom";
 import { M } from "./Shell";
 import { fmtDay } from "../lib/serverTime";
-import { fmtWall, useShopTz } from "../lib/shopTime";
+import { fmtWall } from "../lib/shopTime";
 
 /**
  * Date / time / datetime field. Drop-in replacement for the native
@@ -79,7 +79,7 @@ export default function DateField({
   max?: string; // "YYYY-MM-DD" upper bound for date selection
   disabled?: boolean;
   label?: string; // accessible name when the field has no visible <label>
-  shopStyle?: boolean; // the date in the shop's own style (everything on an open job)
+  shopStyle?: boolean; // the date in the shop's own style (everything on an open job, which loads the shop's clock itself)
   plain?: boolean; // reads as text with a small arrow (the facts line on an open job)
 }) {
   const [open, setOpen] = useState(false);
@@ -131,7 +131,6 @@ export default function DateField({
     if (date) { const d = new Date(date + "T00:00"); setCur({ y: d.getFullYear(), m: d.getMonth() }); }
   }, [date]);
 
-  useShopTz();   // the shop's date style comes with its clock
   const label =
     shopStyle && date ? fmtWall(mode === "date" || !time ? date : `${date}T${time}`)
       : mode === "time" ? (fmtTime(time) || placeholder || "Select time")
