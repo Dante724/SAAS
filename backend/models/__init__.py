@@ -142,6 +142,8 @@ class Organisation(Base):
     inv_barcode_prefix: Mapped[Optional[str]] = mapped_column(String(2))     # GS1 in-store 20–29, default 20
     inv_default_product_type: Mapped[Optional[str]] = mapped_column(String(30))
     inv_default_vehicle_type: Mapped[Optional[str]] = mapped_column(String(30))
+    # Cross-reference search (part equivalents). NULL/True = on (parity default); False = feature dark.
+    inv_enable_cross_refs: Mapped[Optional[bool]] = mapped_column(Boolean)
     company_details: Mapped[Optional[str]] = mapped_column(Text)  # registration / tax ID
     company_note: Mapped[Optional[str]] = mapped_column(Text)
     website: Mapped[Optional[str]] = mapped_column(String(150))
@@ -1234,6 +1236,28 @@ class Part(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     stock_levels: Mapped[list["StockLevel"]] = relationship(back_populates="part", foreign_keys="StockLevel.part_id")
     movements: Mapped[list["StockMovement"]] = relationship(back_populates="part", foreign_keys="StockMovement.part_id")
+    # Cross-references (part equivalents): a variant is its own Part, so refs attach to the variant's id.
+    cross_refs: Mapped[list["PartCrossRef"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True)
+
+
+class PartCrossRef(Base):
+    """An alternative number a product/variant is known by (OEM / aftermarket / analog / supplier).
+    A table, not a JSON column, so the normalized key can be indexed for the exact-match search.
+    `value` is the display form as typed; `norm` is services/cross_refs.normalize(value)."""
+    __tablename__ = "part_cross_refs"
+    __table_args__ = (
+        # Search: exact match on the normalized key, scoped to the shop.
+        Index("ix_part_cross_refs_org_norm", "org_id", "norm"),
+        # Dedupe per product/variant at the database level.
+        UniqueConstraint("part_id", "norm", name="uq_part_cross_refs_part_norm"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id", ondelete="CASCADE"), index=True)
+    value: Mapped[str] = mapped_column(String(64))
+    norm: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
 class Service(OrgScoped, Base):
