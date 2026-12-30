@@ -92,8 +92,8 @@ describe("design rules", () => {
   });
 
   it("lays the job and the new work order form out as one sheet, not boxes inside boxes", () => {
-    for (const f of ["pages/orders/WODrawer.tsx", "pages/orders/CreateOrderDrawer.tsx"])
-      expect(readFileSync(join(SRC, f), "utf8")).toContain('className="flat-sheet"');
+    expect(readFileSync(join(SRC, "pages/orders/CreateOrderDrawer.tsx"), "utf8")).toContain('className="flat-sheet"');
+    expect(readFileSync(join(SRC, "pages/orders/WODrawer.tsx"), "utf8")).toMatch(/form-sheet[\s\S]*<SheetSection title="Job">/);   // the job's own sections, one line apart
     expect(readFileSync(join(SRC, "index.css"), "utf8")).toMatch(/\.flat-sheet > \* \+ \*/);
   });
 

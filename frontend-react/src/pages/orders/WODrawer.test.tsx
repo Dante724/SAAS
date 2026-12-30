@@ -1,11 +1,11 @@
-// Money-safety: a double-click on "Record payment" must post exactly one payment.
+// Money-safety: a double-click on "Take …" must post exactly one payment.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 
-import { InvoicesTab } from "./WODrawer";
+import BillingTab from "./BillingTab";
 
 let posts: string[] = [];
 let releasePost: () => void = () => {};
@@ -27,13 +27,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe("InvoicesTab record payment", () => {
-  it("double-clicking Record payment posts exactly once and shows a busy label", async () => {
+describe("BillingTab: take payment", () => {
+  it("double-clicking Take posts exactly once and shows a busy label", async () => {
     const u = userEvent.setup();
     const onFlash = vi.fn();
-    render(<InvoicesTab orderId="o1" total={100} onFlash={onFlash} />);
+    render(<BillingTab orderId="o1" total={100} onFlash={onFlash} />);
     await u.click(await screen.findByRole("button", { name: /Take payment/ }));
-    const btn = await screen.findByRole("button", { name: "Record payment" });
+    const btn = await screen.findByRole("button", { name: "Take $100" });
     await u.dblClick(btn);
     expect(posts).toEqual(["/api/cash/orders/o1/pay"]);
     const busy = screen.getByRole("button", { name: "Recording…" });
@@ -44,7 +44,7 @@ describe("InvoicesTab record payment", () => {
   });
 });
 
-describe("InvoicesTab payments carry an Idempotency-Key", () => {
+describe("BillingTab payments carry an Idempotency-Key", () => {
   const keyOf = (init?: RequestInit) => (init?.headers as Record<string, string> | undefined)?.["Idempotency-Key"];
   for (const kind of ["pay", "prepay"] as const) {
     it(`${kind}: a retry after a failure re-sends the same key; the next payment gets a new one`, async () => {
@@ -62,17 +62,17 @@ describe("InvoicesTab payments carry an Idempotency-Key", () => {
       }));
       const u = userEvent.setup();
       const onFlash = vi.fn();
-      render(<InvoicesTab orderId="o1" total={100} onFlash={onFlash} />);
+      render(<BillingTab orderId="o1" total={100} onFlash={onFlash} />);
+      const submit = kind === "pay" ? "Take $100" : "Take $30";
       const open = async () => {
-        await u.click(await screen.findByRole("button", { name: kind === "pay" ? /Take payment/ : /Take prepayment/ }));
-        const submit = await screen.findByRole("button", { name: kind === "pay" ? "Record payment" : "Record prepayment" });
-        if (kind === "prepay") await u.type(screen.getAllByRole("spinbutton").at(-1)!, "30");
-        return submit;
+        await u.click(await screen.findByRole("button", { name: kind === "pay" ? "Take payment" : "Prepayment" }));
+        if (kind === "prepay") await u.type(await screen.findByLabelText(/^Amount/), "30");
+        return screen.findByRole("button", { name: submit });
       };
       await u.click(await open());
-      await vi.waitFor(() => expect(onFlash).toHaveBeenCalledTimes(1));   // main shows the server's reason, not "Failed: …"
-      await u.click(screen.getByRole("button", { name: kind === "pay" ? "Record payment" : "Record prepayment" }));
-      await vi.waitFor(() => expect(onFlash).toHaveBeenCalledWith("Payment recorded"));
+      expect(await screen.findByRole("alert")).toBeInTheDocument();   // the window stays open and says why
+      await u.click(screen.getByRole("button", { name: submit }));
+      await vi.waitFor(() => expect(onFlash).toHaveBeenCalledWith(kind === "pay" ? "Payment recorded" : "Prepayment recorded"));
       expect(sent).toHaveLength(2);
       expect(sent[0].url).toBe(`/api/cash/orders/o1/${kind}`);
       expect(sent[0].key).toMatch(/^web-/);

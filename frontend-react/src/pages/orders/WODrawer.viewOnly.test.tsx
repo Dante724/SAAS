@@ -68,14 +68,15 @@ describe("WODrawer for a role without Edit work orders", () => {
     expect(within(menu).queryByText("Copy customer tracking link")).not.toBeInTheDocument();
     expect(within(menu).queryByText(/Parts/)).not.toBeInTheDocument();
     expect(within(menu).queryByText(/linked job/)).not.toBeInTheDocument();
+    expect(within(menu).queryByText("Share with the customer")).not.toBeInTheDocument();
     expect(within(menu).queryByText(/watch-out/i)).not.toBeInTheDocument();
   });
 
   it("shows job details as plain text with no inputs or greyed hints", async () => {
     open();
     await screen.findByText("In work");
-    const details = (await screen.findByText("Job details")).closest("section") || document.body;
-    await vi.waitFor(() => expect(within(details as HTMLElement).getAllByText("Ola").length).toBeGreaterThan(0));
+    const details = await screen.findByRole("region", { name: "Job" });
+    expect(screen.getByText("Ola").closest("button")).toBeNull();   // the technician, in the line under the number
     expect(within(details as HTMLElement).queryAllByRole("combobox")).toHaveLength(0);
     expect(within(details as HTMLElement).queryAllByRole("textbox")).toHaveLength(0);
     expect(within(details as HTMLElement).getByText("Normal")).toBeInTheDocument();
@@ -87,7 +88,7 @@ describe("WODrawer for a role without Edit work orders", () => {
   it("doesn't open the customer or the asset without the info rights", async () => {
     open();
     await screen.findByText("Dana Fox");
-    expect(screen.queryByRole("button", { name: "Details" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open asset" })).not.toBeInTheDocument();
     // The customer card: the name is plain text, with no way to open the contact, change it or search.
     const card = screen.getByRole("region", { name: "Customer" });
     expect(within(card).getByText("Dana Fox").closest("button")).toBeNull();
@@ -116,6 +117,6 @@ describe("WODrawer for a role that can edit", () => {
     expect(await screen.findByRole("button", { name: /Save and close/ })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /^In work/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Customer signature/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Details" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open asset" })).toBeInTheDocument();
   });
 });

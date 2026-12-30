@@ -50,13 +50,13 @@ describe("WODrawer: a status that asks for payment", () => {
     const u = await moveTo(/^Delivered/);
     const title = await screen.findByRole("heading", { name: "Take payment" });
     expect(title).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Record payment" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Take $300" })).toBeInTheDocument();
     await u.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("heading", { name: "Take payment" })).not.toBeInTheDocument();
     // leaving the tab and coming back doesn't ask again
-    await u.click(screen.getByRole("tab", { name: /General/ }));
-    await u.click(screen.getByRole("tab", { name: /Invoices/ }));
-    await screen.findByText(/Still to pay/);
+    await u.click(screen.getByRole("tab", { name: /Details/ }));
+    await u.click(screen.getByRole("tab", { name: /Billing/ }));
+    await screen.findByText("Still to pay");
     expect(screen.queryByRole("heading", { name: "Take payment" })).not.toBeInTheDocument();
   });
 
@@ -83,16 +83,16 @@ describe("WODrawer: a status that asks for payment", () => {
     expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("/payment-context"))).toBe(false);
   });
 
-  it("doesn't pop up later once the user has left the Invoices tab", async () => {
+  it("doesn't pop up later once the user has left the Billing tab", async () => {
     let release: () => void = () => {};
     holdCtx = new Promise<void>((r) => { release = r; });
     const u = await moveTo(/^Delivered/);
-    await screen.findByText(/Still to pay/);
-    await u.click(screen.getByRole("tab", { name: /General/ }));
+    await screen.findByText("Still to pay");
+    await u.click(screen.getByRole("tab", { name: /Details/ }));
     release();
     await new Promise((r) => setTimeout(r, 50));
-    await u.click(screen.getByRole("tab", { name: /Invoices/ }));
-    await screen.findByText(/Still to pay/);
+    await u.click(screen.getByRole("tab", { name: /Billing/ }));
+    await screen.findByText("Still to pay");
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByRole("heading", { name: "Take payment" })).not.toBeInTheDocument();
   });

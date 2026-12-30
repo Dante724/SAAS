@@ -9,7 +9,7 @@ vi.mock("../../context/Me", async (orig) => ({
   useMe: () => ({ me: { id: "e1" }, loading: false, can: () => true, fmt: (n: number) => `${n}`, refresh: async () => {} }),
 }));
 
-import { InvoicesTab } from "./WODrawer";
+import BillingTab from "./BillingTab";
 
 const reply = (body: unknown) => ({ ok: true, status: 200, statusText: "", headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 let payments: any[] = [];
@@ -22,19 +22,19 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("a paid job's balance", () => {
-  it("says Paid in full once: no ₹0 hero, no bar, no 'collected' totals", async () => {
+  it("says Paid in full once: no ₹0 hero, no bar, no 'x of y paid'", async () => {
     payments = [{ id: "p1", kind: "payment", amount: 9400, method: "card", created_at: "2026-12-20T10:00:00" }];
-    render(<InvoicesTab orderId="o1" total={9400} onFlash={vi.fn()} />);
+    render(<BillingTab orderId="o1" total={9400} onFlash={vi.fn()} />);
     expect(await screen.findByText("Paid in full")).toBeInTheDocument();
     expect(screen.queryByText("Still to pay")).toBeNull();
     expect(screen.queryByText("Settled")).toBeNull();
-    expect(screen.queryByRole("img", { name: /collected/ })).toBeNull();
-    expect(screen.queryByText(/collected/)).toBeNull();
+    expect(screen.queryByRole("img", { name: /paid/ })).toBeNull();
+    expect(screen.queryByText(/ of .* paid/)).toBeNull();
   });
 
   it("still shows the amount due, big, while money is owed", async () => {
     payments = [{ id: "p1", kind: "payment", amount: 400, method: "card", created_at: "2026-12-20T10:00:00" }];
-    render(<InvoicesTab orderId="o1" total={9400} onFlash={vi.fn()} />);
+    render(<BillingTab orderId="o1" total={9400} onFlash={vi.fn()} />);
     expect(await screen.findByText("Still to pay")).toBeInTheDocument();
     expect(screen.queryByText("Paid in full")).toBeNull();
   });

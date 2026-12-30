@@ -173,7 +173,7 @@ test('a closed job shows its profit line', async ({ page }) => {
   expect(closed, 'the demo seed should have a finished job').toBeTruthy();
 
   await openJob(page, closed.order_number);
-  await page.getByRole('tab', { name: /Services & products/ }).or(page.getByRole('button', { name: /Services & products/ })).first().click();
+  await page.getByRole('tab', { name: /Work & parts/ }).or(page.getByRole('button', { name: /Work & parts/ })).first().click();
   await expect(page.getByText(/^(Job profit|This job lost money)$/)).toBeVisible();
   await expect(page.getByText(/Price .* = .*(profit|loss)/)).toBeVisible();
 });
