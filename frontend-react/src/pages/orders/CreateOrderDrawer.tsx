@@ -7,7 +7,7 @@ import Tabs from "../../components/Tabs";
 import { M } from "../../components/Shell";
 import DateField from "../../components/DateField";
 import CustomerBox, { type CustomerBoxHandle, type Draft } from "../../components/CustomerBox";
-import { contactsServer, type Customer } from "../../components/customerBox/server";
+import { contactsServer, refusalOf, type Customer } from "../../components/customerBox/server";
 import { api, idempotencyKey } from "../../api/client";
 import { autoPrintForJob } from "../../lib/autoPrint";
 import AutoPrintPicker from "../../components/AutoPrintPicker";
@@ -16,7 +16,7 @@ import { alertDialog, confirmDialog } from "../../lib/dialog";
 import AuthedImage from "../../components/AuthedImage";
 import PhotoAnnotator from "./PhotoAnnotator";
 import { money } from "./types";
-import CustomFields, { isVisible } from "../../components/CustomFields";
+import CustomFields, { HELD, isVisible } from "../../components/CustomFields";
 import { useCurrencies } from "../../hooks/useCurrencies";
 import { useTerminology } from "../../lib/useTerminology";
 import { identifierFields } from "../../lib/assetIdentifiers";
@@ -33,7 +33,7 @@ import { HistoryBody, HistoryPanel, HistorySummary, useCustomerHistory } from ".
 
 type ClientLite = { id: string; name?: string; phone?: string | null; email?: string | null };
 type Emp = { id: string; name: string; in_managers?: boolean; in_assignees?: boolean };
-type WOType = { id: string; name: string; color?: string | null; default_asset_type?: string | null };
+type WOType = { id: string; name: string; color?: string | null; default_asset_type?: string | null; sched_default_duration?: number | null };
 type LayoutItem = { ref: string; kind: string; key: string; label: string; visible: boolean; required: boolean; require?: "" | "intake" | "close"; field?: any };
 type FormLayout = { items: LayoutItem[]; customer_required_from?: string | null };
 type Tab = "details" | "work" | "checks";
@@ -96,14 +96,19 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const [client, setClient] = useState<ClientLite | null>(prefillClient || null);
   const customerBox = useRef<CustomerBoxHandle>(null);
   const [draft, setDraft] = useState<Draft | null>(null);      // someone new being typed in
-  const known = useCustomerHistory(client?.id || null);
+  // Someone being typed in is who the job is for, even with a customer already chosen before them.
+  const typedNew = !!draft && !!(draft.name + draft.phone + draft.email).trim();
+  const chosen = typedNew ? null : client;
+  const known = useCustomerHistory(chosen?.id || null);
   const [folded, setFolded] = useState(readFold);
   const fold = (f: boolean) => { setFolded(f); try { localStorage.setItem(FOLD_KEY, f ? "1" : "0"); } catch { /* private mode: it just isn't remembered */ } };
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const [priority, setPriority] = useState(0);
   const [managerId, setManagerId] = useState(""); const [assigneeId, setAssigneeId] = useState(prefillAssignee || "");
-  const [scheduled, setScheduled] = useState(prefillScheduledFor || ""); const [duration, setDuration] = useState(60);
+  const [scheduled, setScheduled] = useState(prefillScheduledFor || ""); const [durationPick, setDuration] = useState<number | null>(null);
+  // The job type's usual length (Settings) until another is chosen; 0 for a shop with no job types.
+  const duration = durationPick ?? chosenType?.sched_default_duration ?? 0;
   const [complaint, setComplaint] = useState("");
   const [woCustom, setWoCustom] = useState<Record<string, any>>({});
   const autofilled = useRef("{}");     // what the shop's rules filled in, so it isn't taken for typing
@@ -131,10 +136,10 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const [assetCustom, setAssetCustom] = useState<Record<string, any>>({});
   const assetAutofilled = useRef("{}");
   function pickExisting(m: ItemMatch) {
-    const chosen = itemsClient ? null : client;    // a customer staff chose is kept
+    const keep = typedNew || (!itemsClient && !!client);    // a customer staff chose, or is typing in, is kept
     clearItem(); setItem(m);
     setBrand(m.brand || ""); setModel(m.model || "");
-    if (!chosen && m.client) { setClient({ id: m.client.id, name: m.client.name, phone: m.client.phone || undefined }); setItemsClient(true); }
+    if (!keep && m.client) { setClient({ id: m.client.id, name: m.client.name, phone: m.client.phone || undefined }); setItemsClient(true); }
   }
   function clearItem() {
     if (itemsClient) { setClient(null); setItemsClient(false); }
@@ -200,7 +205,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   // Taxes are still added on save: this stays a before-tax total.
   const [custDiscount, setCustDiscount] = useState(0);
   const previewSeq = useRef(0);
-  const clientId = client?.id || null;
+  const clientId = chosen?.id || null;
   const priced = lines.filter((l) => l.kind !== "bundle");
   const pricedKey = JSON.stringify(priced.map((l) => [l.kind, l.ref_id || null, l.price || 0]));
   useEffect(() => {
@@ -282,17 +287,17 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   async function submit(reopen: boolean) {
     if (sending.current) return;
     const m = missingRequired(); if (m) { missingErr.current = m.text; setErr(m.text); showField(m.field); return; }
+    const words = customerBox.current?.searchText();
+    if (words) { setErr(`Choose "${words}" from the list, add them as a new customer, or clear the search.`); showField("client"); return; }
+    // Someone new is saved by the server together with the job, so a refused job leaves nobody behind.
+    const fresh = typedNew ? customerBox.current?.readDraft() || null : null;
+    if (typedNew && !fresh) { setTab("details"); return; }    // the box says what to fix
     sending.current = true;
     setBusy(true); setErr(null);
     try {
-      let who = client;
-      if (!who && draft) {
-        who = (await customerBox.current?.saveDraft()) || null;
-        if (!who) { setTab("details"); return; }    // the box says what to fix
-        setClient(who);
-      }
       const created = await api.postOnce<any>("/orders", {
-        client_id: who?.id || null,
+        client_id: fresh ? null : client?.id || null,
+        ...(fresh ? { new_client: { name: fresh.name, phone: fresh.phone, email: fresh.email || null } } : {}),
         type_id: typeId,
         custom_data: woCustom,
         complaint: complaint || null,
@@ -302,7 +307,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         scheduled_for: scheduled || null,
         duration_min: duration || 60,
         device_id: deviceId,
-        ...(item && newOwner && who ? { asset_new_owner: true } : {}),
+        ...(item && newOwner && (fresh || client) ? { asset_new_owner: true } : {}),
         ...(!item ? { asset_type: group } : {}),
         ...(checks.length ? { checklist_template_ids: checks.map((c) => c.id) } : {}),
         ...(!item && given ? { asset_generate: true } : {}),
@@ -331,10 +336,13 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
       onCreated();
       if (!reopen) { closeRef.current(); return; }
       // The next one is usually for the same person: keep the customer, clear the rest.
+      const who: ClientLite | null = fresh ? { ...fresh, id: created.client?.id, name: created.client?.name || fresh.name } : client;
       clearItem(); setClient(who); start.current = { client: who?.id || null, assignee: "", scheduled };
-      setComplaint(""); setPriority(0); setAssigneeId(""); setIntakePhotos([]); setPasscode(""); setShowPass(false); setMoreOpen(false);
+      setComplaint(""); setPriority(0); setAssigneeId(""); setDuration(null); setIntakePhotos([]); setPasscode(""); setShowPass(false); setMoreOpen(false);
       setLines([]); setChecks([]); setWoCustom({}); autofilled.current = "{}"; setTab("details");
-    } catch (e: any) { setErr(e.message || "Couldn't create it. Check the fields and try again."); } finally { sending.current = false; setBusy(false); }
+    } catch (e: any) {
+      if (fresh && refusalOf(e).about === "customer") { setTab("details"); customerBox.current?.refused(e); return; }
+      setErr(e.message || "Couldn't create it. Check the fields and try again."); } finally { sending.current = false; setBusy(false); }
   }
 
   // Identifier fields are template-driven: a phone shows IMEI/Serial, a vehicle VIN,
@@ -361,9 +369,13 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   // Without job types there is no form to say otherwise, so a job needs its customer.
   // The shop's own items have none. While a form is loading (or failed to), the server decides.
   const needsClient = item?.owner_type !== "company" && (typeId ? !!rule("client")?.required : !woTypes.length);
-  const typedNew = !!draft && !!(draft.name + draft.phone + draft.email).trim();
   // The shop's own field for an unlock code: the item's locked field takes its place on this form.
+  // A form without the item part has no such field, so there the shop's own is shown, masked.
+  const hasCode = !!passcode.trim() || !!item?.has_passcode;
   const codeField = (layout || []).find((i) => i.visible && i.kind === "custom" && i.field?.locked_code);
+
+  /** The form's answers as its "show when" rules see them: a locked code counts as filled in. */
+  const seen = hasCode ? { ...woCustom, ...Object.fromEntries((layout || []).filter((i) => i.field?.locked_code).map((i) => [i.key, HELD])) } : woCustom;
 
   function missingRequired(): { text: string; field: string } | null {
     if (needsClient && !client && !typedNew) return { text: NEED_CUSTOMER, field: "client" };
@@ -378,9 +390,9 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     };
     const empty = (v: any) => v === undefined || v === null || (Array.isArray(v) ? !v.length : String(v).trim() === "");
     const miss = (layout || []).filter((i) => i.visible && i.required && (i.kind === "system" ? !filled[i.key]
-      : i.kind === "custom" && i.field && i.field.field_type !== "bool" && isVisible(i.field, woCustom)
-        && (i.field.locked_code ? !passcode.trim() && !item : empty(woCustom[i.key]))));
-    return miss.length ? { text: `Fill in ${miss.map((i) => i.label).join(", ")}`, field: miss[0].field?.locked_code ? "passcode" : miss[0].kind === "system" ? miss[0].key : miss[0].ref } : null;
+      : i.kind === "custom" && i.field && i.field.field_type !== "bool" && isVisible(i.field, seen)
+        && (i.field.locked_code && isShown("asset") ? !hasCode : empty(woCustom[i.key]))));
+    return miss.length ? { text: `Fill in ${miss.map((i) => i.label).join(", ")}`, field: miss[0].field?.locked_code && isShown("asset") ? "passcode" : miss[0].kind === "system" ? miss[0].key : miss[0].ref } : null;
   }
 
   const missingNow = err && err === missingErr.current ? missingRequired()?.text : null;
@@ -403,8 +415,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         <DateField mode="datetime" value={scheduled} onChange={setScheduled} label="Scheduled for" /></Cell>,
       <Cell key="duration" name="duration" className={HALF} label="Duration">
         <div role="group" aria-label="Duration" className="flex items-center gap-2 text-sm text-ink-tertiary">
-          <span className="w-16"><input type="number" inputMode="numeric" min={0} max={8} aria-label="Hours" value={Math.floor(duration / 60)} onChange={(e) => setDuration(Math.max(15, Number(e.target.value) * 60 + (duration % 60)))} className={INPUT} /></span>h
-          <span className="w-[72px]"><TeklySelect aria-label="Minutes" value={duration % 60} onChange={(e) => setDuration(Math.max(15, Math.floor(duration / 60) * 60 + Number(e.target.value)))} className={INPUT}>
+          <span className="w-16"><input type="number" inputMode="numeric" min={0} max={8} aria-label="Hours" value={Math.floor(duration / 60)} onChange={(e) => setDuration(Math.max(0, Number(e.target.value) * 60 + (duration % 60)))} className={INPUT} /></span>h
+          <span className="w-[72px]"><TeklySelect aria-label="Minutes" value={duration % 60} onChange={(e) => setDuration(Math.max(0, Math.floor(duration / 60) * 60 + Number(e.target.value)))} className={INPUT}>
             <option value={0}>00</option><option value={15}>15</option><option value={30}>30</option><option value={45}>45</option></TeklySelect></span>min
         </div></Cell>],
   };
@@ -414,14 +426,14 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const closeIds = (layout || []).filter((i) => i.require === "close" && i.kind === "custom").map((i) => i.ref.slice(3));
   /** The shop's own fields that sit here in its form (`ids`), or all of them when it has no saved order. */
   const ownFields = (which: "fields" | "checks", ids?: string[]) => (typeId && (!ids || ids.length) ? (
-    <CustomFields key={`${which}-${ids?.[0] || "all"}`} typeId={typeId} only={ids} closeIds={closeIds} cells={which} value={woCustom} onChange={setWoCustom} creating
+    <CustomFields key={`${which}-${ids?.[0] || "all"}`} typeId={typeId} only={ids} closeIds={closeIds} cells={which} value={woCustom} onChange={setWoCustom} creating held={hasCode} codeHere={!isShown("asset")}
       onAutofill={(v) => { autofilled.current = JSON.stringify(v); setWoCustom(v); }} />) : null);
 
   const itemBlock = (ids?: string[]) => (
     <Grid>
       <div data-field="asset" className={FULL}>
         <ItemNumberBox label={primaryId.label} kind={primaryId.kind} placeholder={primaryId.placeholder}
-          value={idState[primaryId.kind][0]} onChange={idState[primaryId.kind][1]} client={client ? { id: client.id, name: client.name } : null}
+          value={idState[primaryId.kind][0]} onChange={idState[primaryId.kind][1]} client={typedNew ? { id: "", name: draft?.name.trim() || "The new customer" } : client ? { id: client.id, name: client.name } : null}
           picked={item} onPick={pickExisting} onClear={clearItem} given={given} onGiven={setTaken} type={group}
           newOwner={newOwner} onNewOwner={setNewOwner} />
       </div>
@@ -435,7 +447,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         {item ? <input id="item-model" readOnly value={model} className={INPUT} />
           : <NameSuggestInput id="item-model" field="model" brand={brand} group={group} template={term.key} value={model} onChange={setModel} className={INPUT} placeholder="Galaxy S24 Ultra" />}</Cell>
       <Cell name="passcode" className={HALF} label={`${term.asset === "Asset" ? "Device" : term.asset} passcode`} htmlFor="intake-passcode"
-        mark={codeField?.required && !item ? <Star /> : codeField?.require === "close" ? closeTag : null}>
+        mark={codeField?.required && !item?.has_passcode ? <Star /> : codeField?.require === "close" ? closeTag : null}>
         <div className="relative">
           <M n="lock" c="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base text-ink-tertiary" />
           <input id="intake-passcode" type={showPass ? "text" : "password"} autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)}
@@ -531,7 +543,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   return (
     <>
     <Drawer label={`New ${noun}`} onClose={leave} size="form" z={45} flush
-      aside={<HistoryPanel known={known} draft={client ? null : draft} name={client?.name} deviceId={deviceId} onUse={isShown("asset") ? useDevice : undefined} folded={folded} onFold={fold} />}
+      aside={<HistoryPanel known={known} draft={chosen ? null : draft} name={chosen?.name} deviceId={deviceId} onUse={isShown("asset") ? useDevice : undefined} folded={folded} onFold={fold} />}
       header={
         <header className="shrink-0 px-7 pt-5 max-sm:px-4">
           <div className="mb-5 flex items-center justify-between gap-3">
@@ -577,8 +589,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         </div>
     </Drawer>
     {annoPhoto && <PhotoAnnotator src={annoPhoto.url} onSave={(d) => saveMarkup(annoPhoto.id, d)} onClose={() => setAnnoPhoto(null)} />}
-    {historyOpen && client && (
-      <Drawer title={client.name} label="Customer history" onClose={() => setHistoryOpen(false)} size="sm" z={55} flush>
+    {historyOpen && chosen && (
+      <Drawer title={chosen.name} label="Customer history" onClose={() => setHistoryOpen(false)} size="sm" z={55} flush>
         <div className="px-5 pb-8"><HistoryBody known={known} draft={null} deviceId={deviceId} onUse={isShown("asset") ? useDevice : undefined} /></div>
       </Drawer>
     )}

@@ -29,6 +29,7 @@ export type Draft = {
   dueAt?: string | null;            // shop-local wall clock "YYYY-MM-DDTHH:mm" (the API stores due times that way)
   typeId?: string | null;
   customData?: Record<string, unknown>;
+  codeKeys?: string[];              // the answers that are unlock codes: locked on the device when the job has one
   condition?: string;               // the device's condition at drop-off (new device only)
   lines?: QuoteLine[];
 };
@@ -45,7 +46,10 @@ export function orderBody(d: Draft): Record<string, unknown> {
   if (d.priority) body.priority = d.priority;
   if (d.dueAt) body.due_at = d.dueAt.length === 16 ? `${d.dueAt}:00` : d.dueAt;
   if (d.typeId) body.type_id = d.typeId;
-  const cd = Object.fromEntries(Object.entries(d.customData || {}).filter(([, v]) => !isBlank(v)));
+  const onDevice = !!d.clientId && (!!d.deviceId || Object.values(d.newDevice || {}).some((v) => v.trim()));
+  const codes = onDevice ? (d.codeKeys || []).filter((k) => !isBlank(d.customData?.[k])) : [];
+  if (codes.length === 1) body.device_passcode = String(d.customData![codes[0]]).trim();     // several go by name, and the server locks them all
+  const cd = Object.fromEntries(Object.entries(d.customData || {}).filter(([k, v]) => !isBlank(v) && !(codes.length === 1 && k === codes[0])));
   if (Object.keys(cd).length) body.custom_data = cd;
   if (d.lines?.length) {
     body.lines = d.lines.map((l) => ({
@@ -90,11 +94,12 @@ export function duePresets(now: Date): { label: string; value: string }[] {
 }
 
 /** A shop-defined intake field (from GET /forms/layout?form=order). */
-export type IntakeField = { key: string; label: string; field_type: string; options: string[]; required: boolean };
+export type IntakeField = { key: string; label: string; field_type: string; options: string[]; required: boolean; locked?: boolean };   // locked: an unlock code, kept locked on the device
 
-/** Labels of required intake fields still empty (yes/no fields can't be "missing", like the server). */
-export function missingFields(fields: IntakeField[], values: Record<string, unknown>): string[] {
-  return fields.filter((f) => f.required && f.field_type !== "bool" && isBlank(values[f.key])).map((f) => f.label);
+/** Labels of required intake fields still empty (yes/no fields can't be "missing", like the server).
+ *  A device on file may have its passcode already; the server knows, and says so when it doesn't. */
+export function missingFields(fields: IntakeField[], values: Record<string, unknown>, onFile = false): string[] {
+  return fields.filter((f) => f.required && !(f.locked && onFile) && f.field_type !== "bool" && isBlank(values[f.key])).map((f) => f.label);
 }
 
 export const quoteTotal = (lines: QuoteLine[]) => lines.reduce((s, l) => s + l.qty * l.unit_price, 0);

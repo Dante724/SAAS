@@ -14,7 +14,7 @@ import { useMe } from "../context/Me";
 export type ItemMatch = {
   id: string; brand?: string | null; model?: string | null; asset_type?: string | null; color?: string | null;
   serial?: string | null; imei?: string | null; vin?: string | null; hin?: string | null;
-  is_generated_serial?: boolean; watch_out?: string | null; image_url?: string | null; owner_type?: string;
+  is_generated_serial?: boolean; has_passcode?: boolean; watch_out?: string | null; image_url?: string | null; owner_type?: string;
   client?: { id: string; name?: string; phone?: string | null } | null; owner_hidden?: boolean; same_client: boolean; exact: boolean; jobs: number;
   warranty_until?: string | null; recent_jobs: { id: string; order_number: string; status?: string; created_at?: string }[];
 };

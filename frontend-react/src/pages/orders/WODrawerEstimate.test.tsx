@@ -19,6 +19,7 @@ beforeEach(() => {
     if (init?.method === "POST") {
       posts.push(url);
       if (url.endsWith("/send-estimate")) { order = { ...order, status: "est_sent" }; return reply({ ok: true }); }
+      if (url.endsWith("/public-link")) { order = { ...order, status: "est_sent", estimate_shared_revision: 1 }; return reply({ token: "tk", path: "/track/tk" }); }
       return reply({ ok: true, order_id: "e1" });
     }
     if (url.includes("/statuses")) return reply({ items: statuses });
@@ -35,7 +36,7 @@ const show = async (extra: object = {}) => {
   await screen.findByRole("button", { name: "Convert to work order" });
   return userEvent.setup();
 };
-const DRAFT = "Not sent yet. The customer can approve it once you send it.";
+const DRAFT = "Not sent yet. The customer can approve it once you send it or copy its link.";
 
 describe("an open estimate", () => {
   it("a draft says it isn't sent, and sending it moves it on", async () => {
@@ -44,6 +45,24 @@ describe("an open estimate", () => {
     await u.click(screen.getByRole("button", { name: "Send estimate" }));
     expect(await screen.findByText("The customer can approve it from their tracking link.")).toBeInTheDocument();
     expect(screen.queryByText(DRAFT)).toBeNull();
+  });
+
+  it("copying the link shares it", async () => {
+    const u = await show(); await screen.findByText(DRAFT);
+    await u.click(screen.getByRole("button", { name: "More actions" }));
+    await u.click(await screen.findByRole("menuitem", { name: /tracking link/i }));
+    expect(await screen.findByText("Link copied. The customer can approve from it.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(DRAFT)).toBeNull());
+  });
+
+  it("a new version says it still has to be sent", async () => {
+    await show({ status: "est_sent", estimate_revision: 2, estimate_shared_revision: 1 });
+    expect(await screen.findByText("Revision 2 not sent yet. The customer can approve it once you send it or copy its link.")).toBeInTheDocument();
+  });
+
+  it("one shared earlier can be approved in any open status", async () => {
+    await show({ estimate_shared_revision: 1 });
+    expect(await screen.findByText("The customer can approve it from their tracking link.")).toBeInTheDocument();
   });
 
   it("prints as an estimate", async () => {

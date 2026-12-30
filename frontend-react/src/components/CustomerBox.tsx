@@ -3,7 +3,7 @@ import { ExternalLink, Plus } from "lucide-react";
 import { idempotencyKey } from "../api/client";
 import NewClientDrawer from "./NewClientDrawer";
 import { Btn, Finder, TextField, cardLook, typedKind, type SearchState } from "./customerBox/parts";
-import { refusalOf, type Block, type ChangeCheck, type ContactsServer, type Customer, type Hit, type JobLink, type OpenTarget } from "./customerBox/server";
+import { refusalOf, type Block, type ChangeCheck, type ContactsServer, type Customer, type Hit, type JobLink, type NewCustomer, type OpenTarget } from "./customerBox/server";
 
 export type { Customer } from "./customerBox/server";
 
@@ -48,8 +48,12 @@ type Props = {
 export type Draft = { name: string; phone: string; email: string; taken: boolean };
 /** What a form that holds the box can ask of it. */
 export type CustomerBoxHandle = {
-  /** Saves the person being typed in. Null when a field needs fixing or the save failed: the box says why. */
-  saveDraft: () => Promise<Customer | null>;
+  /** The person being typed in, checked. Null when a field needs fixing: the box says which. */
+  readDraft: () => NewCustomer | null;
+  /** The server refused the person typed in: the box says why, and offers the one on file or more fields. */
+  refused: (e: unknown) => void;
+  /** Words left in the search with nobody chosen from it. */
+  searchText: () => string;
   focus: () => void;
 };
 
@@ -212,8 +216,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
     } finally { lock.current = false; setBusy(""); }
   }
 
-  async function saveNew(): Promise<Customer | null> {
-    if (lock.current) return null;
+  function readNew(): NewCustomer | null {
     const v = { name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim() };
     const errs: Partial<typeof EMPTY> = {};
     if (!v.name) errs.name = "Enter the customer's name.";
@@ -222,28 +225,31 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
     if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) errs.email = "That email doesn't look right. Check it.";
     setBad(errs);
     if (errs.name || errs.phone || errs.email) { (errs.name ? nameRef : errs.phone ? phoneRef : emailRef).current?.focus(); return null; }
+    return v;
+  }
+  function refusedNew(err: unknown) {
+    const r = refusalOf(err);
+    if (r.status === 409 && r.existingId) setOwner({ id: r.existingId, name: r.existingName, refused: r.message });
+    else { setError(r.message || "Couldn't add the customer. Try again."); setOfferFull(r.status === 422); }
+  }
+  async function submitAdd(e: FormEvent) {
+    e.preventDefault();
+    if (lock.current) return;
+    const v = readNew();
+    if (!v) return;
     const sig = JSON.stringify(v);
     let c = made.current?.sig === sig ? made.current.c : null;
     if (!c) {
       if (addKey.current?.sig !== sig) addKey.current = { sig, key: idempotencyKey() };
       lock.current = true; setBusy("create"); setError(null); setOfferFull(false);
       try { c = await server.create(v, addKey.current.key); made.current = { sig, c }; }
-      catch (err) {
-        const r = refusalOf(err);
-        if (r.status === 409 && r.existingId) setOwner({ id: r.existingId, name: r.existingName, refused: r.message });
-        else { setError(r.message || "Couldn't add the customer. Try again."); setOfferFull(r.status === 422); }
-        return null;
-      } finally { lock.current = false; setBusy(""); }
+      catch (err) { refusedNew(err); return; }
+      finally { lock.current = false; setBusy(""); }
     }
-    return c;
-  }
-  async function submitAdd(e: FormEvent) {
-    e.preventDefault();
-    const c = await saveNew();
-    if (c) await choose(c, "add");
+    await choose(c, "add");
   }
 
-  // The form chose someone another way (from the item, or by saving the person typed here): show them.
+  // The form chose someone another way (from the item, or by saving the job with the person typed here): show them.
   useEffect(() => {
     if (frame === "form" && customer) reset();
     if (choseHere.current && customer) { choseHere.current = false; changeRef.current?.focus(); }   // the box they typed in is gone
@@ -251,7 +257,9 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
   }, [customer?.id]);
 
   useImperativeHandle(handle, () => ({
-    saveDraft: saveNew,
+    readDraft: () => { setError(null); setOfferFull(false); return readNew(); },
+    refused: refusedNew,
+    searchText: () => term,
     focus: () => (mode === "add" ? (form.name.trim() ? phoneRef : nameRef) : findRef).current?.focus(),
   }));
   const taken = !!owner;

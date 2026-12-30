@@ -33,6 +33,8 @@ const SYS_HINT: Record<string, string> = { client: "Search by name or phone", as
 
 export default function FormCustomizer({ form, typeId, title }: { form: FormKey; typeId?: string | null; title?: string }) {
   const [items, setItems] = useState<Item[] | null>(null);
+  // The start of the "a job needs a customer" rule for this shop, while it still has a say (Customer not decided yet).
+  const undecided = useRef(false);
   const [sugg, setSugg] = useState<Sugg[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [addAt, setAddAt] = useState<number | null>(null);
@@ -44,15 +46,17 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
 
   // QA 12-13 bug 17: a job form belongs to a job type. With none there is nothing to load or add to.
   const noType = form === "order" && !typeId;
-  const load = () => api.get<{ items: Item[]; suggestions: Sugg[] }>(`/forms/layout?${q}`)
-    .then((r) => { setItems(r.items || []); setSugg(r.suggestions || []); }).catch(() => setItems([]));
+  const load = () => api.get<{ items: Item[]; suggestions: Sugg[]; customer_required_from?: string | null }>(`/forms/layout?${q}`)
+    .then((r) => { undecided.current = !!r.customer_required_from; setItems(r.items || []); setSugg(r.suggestions || []); }).catch(() => setItems([]));
   useEffect(() => { setItems(null); setSel(null); setAddAt(null); if (!noType) load(); /* eslint-disable-next-line */ }, [form, typeId]);
   useEffect(() => { api.get<any>("/directories").then((r) => setDirs(r.items || [])).catch(loadFailed("lists")); }, []);
 
   async function persist(next: Item[]) {
     setItems(next); setState("saving");
     try {
-      await api.put("/forms/layout", { form, type_id: typeId || null, items: next.map((i) => ({ ref: i.ref, visible: i.visible, required: i.require })) });
+      await api.put("/forms/layout", { form, type_id: typeId || null, items: next.map((i) => ({ ref: i.ref, visible: i.visible,
+        // Moving other fields isn't an answer about Customer: leave that one out until they give it.
+        ...(undecided.current && i.ref === "sys:client" && i.visible && !i.require ? {} : { required: i.require }) })) });
       setState("saved"); setTimeout(() => setState((s) => (s === "saved" ? "" : s)), 1800);
     } catch { setState("error"); }
   }
@@ -209,7 +213,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
           <FieldPanel key={selected.ref} it={selected} dirs={dirs} form={form}
             onLabel={(v) => selected.field && saveField(selected, { field_label: v })}
             onField={(p) => saveField(selected, p)}
-            onRequired={(v) => patch(selected.ref, { require: v, required: v === "intake" })}
+            onRequired={(v) => { if (selected.ref === "sys:client") undecided.current = false; patch(selected.ref, { require: v, required: v === "intake" }); }}
             onHide={() => { patch(selected.ref, { visible: false, required: false, require: "" }); setSel(null); }}
             onDelete={() => remove(selected)} />
         )}

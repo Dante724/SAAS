@@ -176,7 +176,7 @@ export default function NewJob() {
       toast({ title: adding ? "Finish adding the customer" : "Choose a customer first", body: adding ? "Tap Add customer, or go back and search." : "Search by name or phone, or add a new one.", tone: "warn" });
       return;
     }
-    const gaps = missingFields(fields, values);
+    const gaps = missingFields(fields, values, !!deviceId);
     setMissing(new Set(gaps));
     if (gaps.length) { toast({ title: "A few check-in questions are needed", body: gaps.join(", "), tone: "warn" }); return; }
     if (!depositOk) { toast({ title: "Check the deposit amount", body: `"${deposit.trim()}" isn't an amount we can read exactly. Use digits, e.g. 1500 or 12.50.`, tone: "warn" }); return; }
@@ -187,7 +187,7 @@ export default function NewJob() {
     try {
       const body = orderBody({
         isEstimate, clientId: client?.id, deviceId, newDevice, complaint, assignedToId: who === "me" ? me?.id : who || null,
-        priority, dueAt: dueAt || null, typeId, customData: values, condition, lines,
+        priority, dueAt: dueAt || null, typeId, customData: values, codeKeys: fields.filter((f) => f.locked).map((f) => f.key), condition, lines,
       });
       const o = await api.postOnce<{ id: string; order_number: string }>("/orders", body, jobKey.current);
       if (photos.length) {
@@ -400,7 +400,7 @@ export default function NewJob() {
       {fields.length > 0 && (
         <section className="mb-5">
           <Label>Check-in questions</Label>
-          <IntakeFields fields={fields} values={values} missing={missing}
+          <IntakeFields fields={fields} values={values} missing={missing} onDevice={!!deviceId || (!!client && !!newDevice)}
             onChange={(k, v) => { setValues((cur) => ({ ...cur, [k]: v })); setMissing((m) => { const n = new Set(m); const f = fields.find((x) => x.key === k); if (f) n.delete(f.label); return n; }); }} />
         </section>
       )}

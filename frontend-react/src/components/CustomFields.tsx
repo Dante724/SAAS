@@ -29,7 +29,10 @@ export function isVisible(f: Pick<Field, "show_when_field_key" | "show_when_op" 
   return op === "gt" ? n > w : op === "lt" ? n < w : false;
 }
 
-export default function CustomFields({ entity, typeId, value, onChange, creating, autofillCtx, inputSize = "xs", only, bare, closeIds, cells, onAutofill }: {
+/** Stands for an unlock code kept locked on the item: a rule can see that there is one, not what it is. */
+export const HELD = "\u2022";
+
+export default function CustomFields({ entity, typeId, value, onChange, creating, autofillCtx, inputSize = "xs", only, bare, closeIds, cells, onAutofill, held, codeHere }: {
   entity?: "product" | "client" | "device" | "lead"; typeId?: string; value: Record<string, any>; onChange: (v: Record<string, any>) => void; creating: boolean;
   autofillCtx?: { device_id?: string; client_id?: string };
   /** Match the host drawer's inputs: compact drawers use 12px ("xs"), the work-order drawer 14px ("sm"). */
@@ -38,6 +41,10 @@ export default function CustomFields({ entity, typeId, value, onChange, creating
   only?: string[];
   /** No "Custom fields" box or title — the fields sit directly in the form. */
   bare?: boolean;
+  /** The item has an unlock code: rules that depend on the shop's own passcode field see it as filled in. */
+  held?: boolean;
+  /** No item to lock an unlock code on, so the shop's own field asks for it here, masked. */
+  codeHere?: boolean;
   /** Fields the form marks "Before closing" — tagged so staff know they're needed to close. */
   closeIds?: string[];
   /** Lay the fields straight into the create form's six-column grid. "checks": only the yes/no ones,
@@ -103,7 +110,7 @@ export default function CustomFields({ entity, typeId, value, onChange, creating
   // An unlock code belongs in the item's locked field: one written here before still shows, to be moved.
   const blank = (v: any) => v === undefined || v === null || String(v).trim() === "";
   const shown = (only ? fields.filter((f) => only.includes(f.id)) : fields)
-    .filter((f) => !f.locked_code || (!creating && !blank((value || {})[f.field_key])))
+    .filter((f) => !f.locked_code || codeHere || (!creating && !blank((value || {})[f.field_key])))
     .filter((f) => !cells || cells === "all" || (f.field_type === "bool") === (cells === "checks"));
   if (!shown.length) return null;
 
@@ -115,7 +122,8 @@ export default function CustomFields({ entity, typeId, value, onChange, creating
     ? "glass-input h-9 w-full px-3 rounded-xl text-ink-primary text-sm font-semibold"
     : "glass-input h-9 w-full px-3 rounded-xl text-ink-primary text-xs";
 
-  const list = shown.filter((f) => isVisible(f, value)).map((f) => {
+  const seen = held ? { ...(value || {}), ...Object.fromEntries(fields.filter((f) => f.locked_code).map((f) => [f.field_key, HELD])) } : value;
+  const list = shown.filter((f) => isVisible(f, seen)).map((f) => {
         const v = (value || {})[f.field_key] ?? "";
         const locked = f.lock_after_create && !creating;
         const closeTag = closeIds?.includes(f.id) && <span className="ml-1.5 px-1.5 py-px rounded bg-amber-50 text-xs font-semibold text-amber-700">Needed to close</span>;
@@ -138,7 +146,7 @@ export default function CustomFields({ entity, typeId, value, onChange, creating
               : f.field_type === "link" ? <input id={fid} disabled={locked} type="url" value={v} onChange={(e) => set(f.field_key, e.target.value)} placeholder={f.placeholder || "https://"} className={`${field} disabled:opacity-60`} />
               : f.field_type === "date" || f.field_type === "datetime"
                 ? <DateField mode={f.field_type === "date" ? "date" : "datetime"} disabled={locked} value={v || ""} onChange={(d) => set(f.field_key, d)} label={f.field_label} />
-                            : <input id={fid} disabled={locked} type={f.field_type === "number" ? "number" : "text"} value={v} onChange={(e) => set(f.field_key, e.target.value)} placeholder={f.placeholder || ""} className={`${field} disabled:opacity-60`} />}
+                            : <input id={fid} disabled={locked} type={f.field_type === "number" ? "number" : f.locked_code && creating ? "password" : "text"} autoComplete={f.locked_code ? "off" : undefined} value={v} onChange={(e) => set(f.field_key, e.target.value)} placeholder={f.placeholder || ""} className={`${field} disabled:opacity-60`} />}
             {f.directory_key && !locked && (f.field_type === "select" || f.field_type === "multiselect") &&
               <button type="button" onClick={() => addToDir(f)} className={`mt-1 ${cells ? "hit44 text-label font-medium" : "text-xs font-semibold"} text-primary hover:underline`}>+ Add {f.field_label.toLowerCase()}</button>}
           </div>

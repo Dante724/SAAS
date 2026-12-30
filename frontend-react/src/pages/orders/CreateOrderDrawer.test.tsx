@@ -28,15 +28,15 @@ const HISTORY = { id: "c1", name: "Ana Ruiz", since: "2025-03-02T10:00:00Z", job
   past_jobs: [{ id: "o2", order_number: "WO-2", what: "Battery replaced", item: "Apple MacBook", total: 4200, created_at: "2026-08-12T10:00:00Z" }] };
 const MAC = { id: "d1", brand: "Apple", model: "MacBook", serial: "SN1", client: ANA, owner_type: "client", same_client: true, exact: false, jobs: 1, recent_jobs: [] };
 
-let layout: any = { items: [NEEDS, ...REST] }, bodies: any[] = [], added: any[] = [], owner: any = null, contactFails: Response | null = null, orderFails = 0, historyFails = false;
+let layout: any = { items: [NEEDS, ...REST] }, bodies: any[] = [], added: any[] = [], owner: any = null, contactFails: Response | null = null, orderFails = 0, historyFails = false, orderRefusal: Response | null = null;
 beforeEach(() => {
-  layout = { items: [NEEDS, ...REST] }; bodies = []; added = []; owner = null; contactFails = null; orderFails = 0; historyFails = false; perms.off.clear(); localStorage.clear();
+  layout = { items: [NEEDS, ...REST] }; bodies = []; added = []; owner = null; contactFails = null; orderFails = 0; historyFails = false; orderRefusal = null; perms.off.clear(); localStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const post = init?.method === "POST" ? JSON.parse(String(init.body || "{}")) : null;
-    if (post && url === "/api/orders") { bodies.push(post); if (orderFails) { orderFails--; return reply({ detail: "Down for a moment." }, 500); } return reply({ id: "o1", order_number: "WO-31" }); }
+    if (post && url === "/api/orders") { bodies.push(post); if (orderRefusal) return orderRefusal; if (orderFails) { orderFails--; return reply({ detail: "Down for a moment." }, 500); } return reply({ id: "o1", order_number: "WO-31", ...(post.new_client ? { client: { id: "new1", name: post.new_client.name } } : {}) }); }
     if (post && url === "/api/clients") { added.push(post); return contactFails || reply({ id: "new1", name: post.name }, 201); }
     if (url === "/api/assets/generate-serial") return reply({ serial: "DEV-000001" });
-    if (url === "/api/forms/types") return reply({ items: [{ id: "t1", name: "Repair", default_asset_type: "Vehicle" }, { id: "t2", name: "Check-up" }] });
+    if (url === "/api/forms/types") return reply({ items: [{ id: "t1", name: "Repair", default_asset_type: "Vehicle", sched_default_duration: 90 }, { id: "t2", name: "Check-up" }] });
     if (url.startsWith("/api/forms/layout")) return reply(layout);
     if (url.startsWith("/api/forms/types/")) return reply({ items: layout.items.filter((i: any) => i.field).map((i: any) => i.field) });
     if (url.startsWith("/api/clients/by-phone")) return reply({ match: owner, in_use: !!owner });
@@ -110,7 +110,7 @@ describe("someone new", () => {
     await u.type(screen.getByLabelText(/^Name/), "Rohan Mehta");
   };
 
-  it("is saved with the job in one press; a retry never adds them twice", async () => {
+  it("goes with the job in one request; a retry is the same request", async () => {
     orderFails = 1;
     const { u, onCreated } = show(); await ready(); await typeNew(u); await generate(u);
     expect(within(panel()).getByText("Rohan Mehta")).toBeInTheDocument();
@@ -119,8 +119,64 @@ describe("someone new", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Down for a moment.");
     await create(u);
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
-    expect(added).toHaveLength(1);
-    expect(bodies.map((b) => b.client_id)).toEqual(["new1", "new1"]);
+    expect(added).toHaveLength(0);                 // nobody is saved on their own before the job is
+    expect(bodies).toHaveLength(2); expect(bodies[1]).toEqual(bodies[0]);
+    expect(bodies[0]).toMatchObject({ client_id: null, new_client: { name: "Rohan Mehta", phone: "5550199", email: null } });
+  });
+
+  it("typed over a chosen customer, is who the job is for", async () => {
+    const { u } = show({ prefillClient: ANA }); await ready(); await generate(u);
+    await u.click(screen.getByRole("button", { name: "Change" })); await typeNew(u);
+    expect(within(panel()).getByText("Rohan Mehta")).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "Save and create another" }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ client_id: null, new_client: { name: "Rohan Mehta" } });
+    // the same after "Save and create another", which keeps the last customer
+    expect(await screen.findByRole("button", { name: "Change" })).toBeInTheDocument();
+    await generate(u); await create(u);
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1].client_id).toBe("new1"); expect(bodies[1]).not.toHaveProperty("new_client");
+  });
+
+  it("going back to the chosen customer sends that one", async () => {
+    const { u } = show({ prefillClient: ANA }); await ready(); await generate(u);
+    await u.click(screen.getByRole("button", { name: "Change" })); await typeNew(u);
+    await u.click(screen.getByRole("button", { name: "Search instead" }));
+    await u.click(screen.getByRole("button", { name: "Keep Ana Ruiz" }));
+    await create(u);
+    await waitFor(() => expect(bodies[0]?.client_id).toBe("c1"));
+    expect(bodies[0]).not.toHaveProperty("new_client");
+  });
+
+  it("an item on file doesn't replace the person being typed in", async () => {
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (url.startsWith("/api/assets/lookup") ? reply({ items: [MAC], more: false }) : real(url, init))));
+    const { u } = show(); await ready(); await typeNew(u);
+    await u.type(document.getElementById("item-number")!, "SN1"); await u.click(await screen.findByRole("option", { name: /Apple MacBook/ }));
+    expect(screen.getByLabelText(/^Name/)).toHaveValue("Rohan Mehta");
+    await u.click(screen.getByLabelText("Rohan Mehta is the new owner"));
+    await create(u);
+    await waitFor(() => expect(bodies[0]).toMatchObject({ device_id: "d1", asset_new_owner: true, new_client: { name: "Rohan Mehta" } }));
+  });
+
+  it("a number the shop allows only once offers the person on file, and the job isn't made", async () => {
+    orderRefusal = reply({ detail: { about: "customer", message: "Ana Ruiz already has this number.", existing_id: "c1", existing_name: "Ana Ruiz" } }, 409);
+    const { u } = show(); await ready(); await typeNew(u); await generate(u); await create(u);
+    expect(await screen.findByText("Ana Ruiz already has this number.")).toBeInTheDocument();
+    orderRefusal = null;
+    await u.click(screen.getByRole("button", { name: "Use this customer" })); await create(u);
+    await waitFor(() => expect(bodies.at(-1)).toMatchObject({ client_id: "c1" }));
+  });
+
+  it.each([true, false])("words left in the search are asked about, not dropped (already chosen: %s)", async (has) => {
+    layout = { items: [sys("client"), ...REST] };
+    const { u } = show(has ? { prefillClient: ANA } : {}); await screen.findByText("Optional", { selector: "h3 *" }); await generate(u);
+    if (has) await u.click(screen.getByRole("button", { name: "Change" }));
+    await u.type(find(), "Zed Unknown"); await create(u);
+    expect(screen.getByRole("alert")).toHaveTextContent('Choose "Zed Unknown" from the list');
+    expect(bodies).toHaveLength(0);
+    await u.clear(find()); await create(u);
+    await waitFor(() => expect(bodies[0]?.client_id).toBe(has ? "c1" : null));
   });
 
   it("an unfinished one stops the job and says what is missing", async () => {
@@ -210,6 +266,35 @@ describe("the form", () => {
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0].device_passcode).toBe("2580");
     expect(JSON.stringify(bodies[0].custom_data)).not.toContain("2580");
+  });
+
+  it("a question that depends on the passcode shows once there is one", async () => {
+    const tested = { id: "f3", field_key: "tested", field_label: "Unlock tested", field_type: "text", required: true, show_when_field_key: "passcode", show_when_op: "filled" };
+    layout = { items: [NEEDS, REST[0], cf({ ...CODE, required: false }), cf(tested), ...REST.slice(1)] };
+    const { u } = show({ prefillClient: ANA }); await ready(); await generate(u);
+    expect(screen.queryByLabelText(/^Unlock tested/)).toBeNull();
+    await u.type(screen.getByLabelText(/^Device passcode/), "2580");
+    await u.click(screen.getByRole("button", { name: "Create work order" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Fill in Unlock tested");
+    await u.type(await screen.findByLabelText(/^Unlock tested/), "yes"); await create(u);
+    await waitFor(() => expect(bodies[0]?.custom_data).toEqual({ tested: "yes" }));
+  });
+
+  it("a form without the item part asks for the passcode itself, masked", async () => {
+    layout = { items: [NEEDS, { ...REST[0], visible: false }, cf(CODE), ...REST.slice(1)] };
+    const { u } = show({ prefillClient: ANA }); await ready();
+    const box = await screen.findByLabelText(/^Passcode/);
+    expect(box).toHaveAttribute("type", "password");
+    await create(u); expect(screen.getByRole("alert")).toHaveTextContent("Fill in Passcode");
+    await u.type(box, "2580"); await create(u);
+    await waitFor(() => expect(bodies[0]?.custom_data).toEqual({ passcode: "2580" }));
+  });
+
+  it("the duration is the job type's own until changed", async () => {
+    const { u } = show({ prefillClient: ANA }); await ready(); await generate(u);
+    expect(screen.getByLabelText("Hours")).toHaveValue(1); expect(screen.getByLabelText("Minutes")).toHaveValue("30");
+    await create(u);
+    await waitFor(() => expect(bodies[0]?.duration_min).toBe(90));
   });
 
   it("tabs keep what was typed, and chosen checklists go with the job", async () => {
