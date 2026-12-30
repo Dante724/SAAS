@@ -70,6 +70,21 @@ async def refund_cap_error(db, order, amount: float) -> str | None:
     return f"Cannot refund more than was paid ({paid:g})"
 
 
+async def payout_room(db, order) -> tuple[float, float]:
+    """(the most that can be paid out on this job, how much of that leaves its total alone): the
+    same limits /returns/refunds enforces, for the Payout window to show before anyone types."""
+    from backend.routers.returns import refundable_without_discount
+    from backend.services.ledger import hand_credit, overpayment_spent
+    from backend.services.revenue import dropped_keys
+    room = await refund_room(db, order)
+    if order.client_id and room > 0:
+        hand = (await hand_credit(db, order.org_id, order.client_id))[1].get(order.id, 0.0)
+        room = q2(max(0.0, room - max(hand, await overpayment_spent(db, order), 0.0)))
+    if order.status in await dropped_keys(db, order.org_id):
+        return room, room       # a dropped job keeps its bill
+    return room, q2(min(room, await refundable_without_discount(db, order)))
+
+
 async def _credit_not_money(db, order, amount: float, room: float) -> str | None:
     """The part of what was paid that can't go out as money, whatever the account: credit added by
     hand (it goes back as credit), and an overpayment that already paid something else."""

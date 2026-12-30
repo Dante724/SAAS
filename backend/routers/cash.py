@@ -1033,7 +1033,10 @@ async def order_payment_context(
 ):
     """What the close-order payment window needs: order total, and the accounts
     available per payment method. Open to anyone who can take payments, not only finance."""
-    if not (await has_perm(db, current, "can_take_payments") or await has_perm(db, current, "can_view_finance")):
+    may_pay_out = await has_perm(db, current, "can_create_returns") and (
+        await has_perm(db, current, "can_make_client_payments") or await has_perm(db, current, "can_view_finance"))
+    if not (may_pay_out or await has_perm(db, current, "can_take_payments")
+            or await has_perm(db, current, "can_view_finance")):
         raise permission_refused("can_take_payments")
     o = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not o:
@@ -1051,7 +1054,14 @@ async def order_payment_context(
         select(func.coalesce(func.sum(Payment.amount), 0)).select_from(Payment)
         .where(Payment.order_id == order_id, Payment.kind == "prepayment")
     )).scalar() or 0
+    payout = {}
+    if may_pay_out:
+        from backend.services.refunds import payout_room
+        most, off_nothing = await payout_room(db, o)
+        # `keeps_total`: past it, a payout also takes the rest off the job's total (returns._create_refund)
+        payout = {"payout_max": most, "payout_keeps_total": off_nothing}
     return {
+        **payout,
         "order_total": o.total or 0,
         "location_id": o.location_id,
         "item_cost": (o.labour_total or 0) + (o.parts_total or 0),
@@ -1278,6 +1288,7 @@ class PrepayIn(BaseModel):
     amount: float
     account_id: str
     method: str = "cash"
+    comment: Optional[str] = Field(None, max_length=200)      # why: kept on the payment, or as the refund's reason
     approval_id: Optional[str] = Field(None, max_length=64)   # PR C1: refund only (cash back for card money)
 
     _method = field_validator("method")(classmethod(lambda cls, v: _allowed_method(v, _PREPAY_METHODS)))
@@ -1336,11 +1347,12 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
     if not keyed:
         await _refuse_double_click(db, current.org_id, o.id, acc.id, data.amount)
     _pushes: list = []
-    await record_prepayment(db, current, o, acc, data.amount, data.method, push_later=_pushes)
+    fee = await record_prepayment(db, current, o, acc, data.amount, data.method, comment=data.comment,
+                                  push_later=_pushes)
     await db.commit()
     from backend.services.push import dispatch_deferred
     await dispatch_deferred(db, _pushes)
-    return {"ok": True, "prepaid": o.prepayment_total}
+    return {"ok": True, "prepaid": o.prepayment_total, "fee": fee}
 
 
 async def prepay_new_order(db: AsyncSession, current: Employee, o: Order, account_id: str, amount: float,
@@ -1357,18 +1369,20 @@ async def prepay_new_order(db: AsyncSession, current: Employee, o: Order, accoun
 
 
 async def record_prepayment(db: AsyncSession, current: Employee, o: Order, acc: Account, amount: float,
-                            method: str, *, push_later: list) -> None:
-    """The money of one prepayment: the cashbox, the Payment, the job's paid-in-advance total, its
+                            method: str, *, push_later: list, comment: Optional[str] = None) -> float:
+    """The money of one prepayment: the cashbox (and what the card service keeps), the Payment, the job's paid-in-advance total, its
     invoice, the customer's balance and the messages. The caller holds the job's lock and commits,
-    then sends `push_later`."""
+    then sends `push_later`. Returns the processing fee."""
     sales = (await db.execute(select(CashFlowItem).where(CashFlowItem.org_id == current.org_id, CashFlowItem.name == "Sales"))).scalar_one_or_none()
     await post_transaction(db, current.org_id, acc.id, "invoice_payment", abs(amount),
                            cash_flow_item_id=sales.id if sales else None,
                            comment=f"Prepayment for {o.order_number}", ref_type="order",
                            ref_id=o.id, employee_id=current.id)
+    fee = await post_processing_fee(db, current.org_id, acc, amount, ref_type="order", ref_id=o.id,
+                                    number=o.order_number, actor_id=current.id)
     pay = Payment(invoice_id=None, order_id=o.id, client_id=o.client_id, method=method,
                   kind="prepayment", account_id=acc.id, amount=amount, received_by_id=current.id,
-                  reference="Prepayment",
+                  reference=(comment or "").strip()[:200] or "Prepayment",
                   shift_id=await open_drawer_shift(db, current.org_id, acc) if method == "cash" else None)
     db.add(pay)
     o.prepayment_total = (o.prepayment_total or 0) + amount
@@ -1390,6 +1404,7 @@ async def record_prepayment(db: AsyncSession, current: Employee, o: Order, acc: 
     await cancel_open_pay_links(db, o)
     from backend.services.notification_rules import queue_payment_received
     await queue_payment_received(db, current.org_id, [o.id], current.id, push_later=push_later)   # WO-08
+    return fee
 
 
 @router.post("/orders/{order_id}/refund", status_code=201)
@@ -1453,7 +1468,9 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
         from backend.routers.returns import refuse_double_refund
         await refuse_double_refund(db, current.org_id, o.id, acc.id, data.amount)
     what = "Overpayment refund" if data.amount <= excess + 0.005 else "Deposit refund"
-    refund = await book_refund(db, current, o, acc, data.amount, reason=what, reference=what)
+    why = (data.comment or "").strip()
+    refund = await book_refund(db, current, o, acc, data.amount, reason=why or what,
+                               reference=f"{what}: {why}" if why else what)
     if approval is not None:
         from backend.services import till_rights
         await till_rights.link(db, approval, "refund", refund.id, actor_id=current.id,
@@ -1526,10 +1543,30 @@ async def list_order_invoices(
         .order_by(Invoice.created_at))).scalars().all()
     pays = (await db.execute(select(Payment).where(
         Payment.order_id == order_id, Payment.org_id == current.org_id))).scalars().all()
+    from backend.models import Refund
+    from backend.services.batching import names_by_id
+    from backend.services.job_activity import payment_note
+    boxes = {a.id: a for a in (await db.execute(select(Account).where(
+        Account.org_id == current.org_id, Account.id.in_({p.account_id for p in pays if p.account_id})))).scalars()}
+    who = await names_by_id(db, Employee.id, Employee.name, [p.received_by_id for p in pays],
+                            org_col=Employee.org_id, org_id=current.org_id)
+    why = await names_by_id(db, Refund.id, Refund.reason, [p.refund_id for p in pays],
+                            org_col=Refund.org_id, org_id=current.org_id)
+    pays = sorted(pays, key=lambda p: p.paid_at or datetime.min, reverse=True)
+    from backend.services.invoice_money import billed_on
+    whole, billed = await billed_on(db, order_id)
     return {
+        # What is invoiced already: the whole job on one invoice, or these lines of it.
+        "whole": whole.invoice_number if whole else None,
+        "billed_lines": {line_id: inv.invoice_number for line_id, inv in billed.items()},
         "invoices": [{"id": i.id, "invoice_number": i.invoice_number, "total": i.total,
                       "amount_paid": i.amount_paid, "status": i.status} for i in invs],
-        "payments": [{"id": p.id, "kind": p.kind, "method": p.method, "amount": p.amount,
+        "payments": [{"id": p.id, "kind": p.kind, "amount": p.amount,
+                      # money back is stored as "refund" when no drawer was open: name how it went out
+                      "method": getattr(boxes.get(p.account_id), "payment_option", None) or p.method
+                      if p.method == "refund" else p.method,
+                      "account": getattr(boxes.get(p.account_id), "name", None), "by": who.get(p.received_by_id),
+                      "comment": payment_note(p, why),
                       "paid_at": p.paid_at.isoformat() if p.paid_at else None} for p in pays],
     }
 
