@@ -1338,6 +1338,8 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
     await db.refresh(o)
     from backend.services.order_money import refuse_archived
     refuse_archived(o)
+    if o.is_estimate:
+        raise HTTPException(422, "An estimate takes its deposit when the customer approves it, not now.")
     if data.amount <= 0:
         raise HTTPException(400, "Amount must be positive")
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()

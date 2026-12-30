@@ -1,5 +1,7 @@
 """The job's Billing tab: a payout with its reason, a prepayment's card fee and comment, and the
 older job endpoints following the same rights as the job's Activity."""
+from datetime import date, timedelta
+
 import pytest
 from sqlalchemy import func, select
 
@@ -7,7 +9,7 @@ from backend.models import Transaction
 from backend.tests.test_job_activity import PHONE, _activity, _busy_job, _customer_says
 from backend.tests.test_job_activity import _job as _activity_job
 from backend.tests.test_job_activity import _order as _row
-from backend.tests.test_p1_money_audit import _acct, _balance, _job, _staff
+from backend.tests.test_p1_money_audit import _acct, _balance, _client, _job, _staff
 
 pytestmark = pytest.mark.asyncio
 
@@ -289,3 +291,118 @@ async def test_a_job_tells_what_its_customer_owes_or_prepaid_only_with_view_pric
     made = await client.post("/api/orders", headers=desk, json={"client_id": job["client"]["id"], "complaint": "Screen"})
     assert made.status_code == 201, made.text
     assert (made.json()["client"]["balance"], made.json()["prepayment_total"]) == (None, None)
+
+
+async def _two_invoices(client, h):
+    """A job of 200 with its two lines on an invoice each."""
+    oid = await _job(client, h, price=100)
+    r = await client.post(f"/api/orders/{oid}/lines", headers=h,
+                          json={"kind": "custom", "description": "Clean", "qty": 1, "unit_price": 100})
+    assert r.status_code in (200, 201), r.text
+    ids = []
+    for line in (await client.get(f"/api/orders/{oid}", headers=h)).json()["lines"]:
+        r = await client.post(f"/api/cash/orders/{oid}/invoices", json={"line_ids": [line["id"]]}, headers=h)
+        assert r.status_code == 201, r.text
+        ids.append(r.json()["invoice_id"])
+    return oid, ids
+
+
+async def _listed(client, h, oid):
+    """The amounts on the Billing tab and in Activity: always the same list."""
+    acts = (await client.get(f"/api/orders/{oid}/activity?only=payments", headers=h)).json()["items"]
+    amounts = sorted(p["amount"] for p in await _money(client, h, oid))
+    assert sorted(a["amount"] for a in acts) == amounts
+    return amounts
+
+
+@pytest.mark.parametrize("ref", [None, "cheque 12"])
+async def test_two_payments_dated_the_same_day_stay_two(client, tenant, ref):
+    """Backdated payments all carry the same time of day, so they can match in everything."""
+    till = await _acct(client, tenant, "Till")
+    oid, invoices = await _two_invoices(client, tenant)
+    day = (date.today() - timedelta(days=3)).isoformat()
+    for inv, amount in zip(invoices, (60, 25), strict=True):
+        r = await client.post(f"/api/finance/invoices/{inv}/pay", headers=tenant, json={
+            "amount": amount, "method": "cash", "account_id": till, "paid_at": day, "reference": ref})
+        assert r.status_code < 300, r.text
+    assert await _listed(client, tenant, oid) == [25, 60]
+
+
+async def test_one_payment_over_two_invoices_is_listed_once(client, tenant):
+    till = await _acct(client, tenant, "Till")
+    oid, _ = await _two_invoices(client, tenant)
+    r = await client.post(f"/api/cash/orders/{oid}/pay", headers=tenant,
+                          json={"amount": 150, "account_id": till, "method": "cash"})
+    assert r.status_code == 200, r.text
+    assert await _listed(client, tenant, oid) == [150]
+    r = await client.post(f"/api/cash/orders/{oid}/pay", headers=tenant,
+                          json={"amount": 50, "account_id": till, "method": "cash"})
+    assert r.status_code == 200, r.text
+    assert await _listed(client, tenant, oid) == [50, 150]
+    r = await client.post("/api/returns/refunds", headers=tenant, json={
+        "order_id": oid, "account_id": till, "amount": 120, "reason": "Changed their mind"})
+    assert r.status_code == 201, r.text
+    assert await _listed(client, tenant, oid) == [50, 120, 150]      # one payout off both invoices
+
+
+async def _gift(client, h, cid, oid, value):
+    code = (await client.post("/api/giftcards", json={"value": value, "client_id": cid}, headers=h)).json()["code"]
+    r = await client.post(f"/api/orders/{oid}/redeem-giftcard", json={"code": code}, headers=h)
+    assert r.status_code < 300, r.text
+    return code
+
+
+@pytest.mark.parametrize("option", ["cash", "card"])
+async def test_a_payout_never_offers_what_a_gift_card_paid(client, tenant, option):
+    """That part goes back to the card, so the window offers exactly what the server pays out."""
+    acc = await (_acct(client, tenant, "Till") if option == "cash" else _card(client, tenant, 0))
+    cid = await _client(client, tenant)
+    oid = await _job(client, tenant, cid, price=100)
+    await _gift(client, tenant, cid, oid, 30)
+    ctx = await _ctx(client, tenant, oid)
+    assert (ctx["already_paid"], ctx["payout_max"], ctx["payout_keeps_total"]) == (30, 0, 0)
+    await _prepay(client, tenant, oid, acc, 50, option)
+    ctx = await _ctx(client, tenant, oid)
+    assert ctx["payout_max"] == 50
+
+    async def pay_out(amount):
+        return await client.post("/api/returns/refunds", headers=tenant, json={
+            "order_id": oid, "account_id": acc, "amount": amount, "reason": "Changed their mind"})
+    assert (await pay_out(ctx["payout_max"] + 1)).status_code == 409
+    assert (await pay_out(ctx["payout_max"])).status_code == 201
+    assert (await _ctx(client, tenant, oid))["payout_max"] == 0
+
+
+async def test_an_estimate_takes_no_prepayment(client, tenant):
+    till = await _acct(client, tenant, "Till")
+    r = await client.post("/api/orders", headers=tenant, json={"complaint": "x", "is_estimate": True})
+    assert r.status_code == 201, r.text
+    r = await client.post(f"/api/cash/orders/{r.json()['id']}/prepay", headers=tenant,
+                          json={"amount": 20, "account_id": till})
+    assert r.status_code == 422 and "deposit" in r.json()["detail"], r.text
+
+
+async def test_money_back_is_said_once_and_only_to_those_who_see_payments(client, tenant):
+    """A deposit handed back, an overpayment handed back and money returned to a gift card."""
+    till = await _acct(client, tenant, "Till")
+    cid = await _client(client, tenant)
+    oid = await _job(client, tenant, cid, price=100)
+    code = await _gift(client, tenant, cid, oid, 30)
+    await _prepay(client, tenant, oid, till, 90)
+
+    async def back(amount):
+        r = await client.post(f"/api/cash/orders/{oid}/refund", headers=tenant,
+                              json={"amount": amount, "account_id": till, "comment": "Asked for it"})
+        assert r.status_code == 201, r.text
+    await back(20)      # the overpayment
+    await back(10)      # part of the deposit
+    r = await client.post(f"/api/orders/{oid}/giftcard-refund", headers=tenant, json={"code": code, "amount": 5})
+    assert r.status_code < 300, r.text
+    items = (await _activity(client, tenant, oid))["items"]
+    assert sorted(e["amount"] for e in items if e["kind"] == "refund") == [5, 10, 20]
+    said = [e["text"] for e in items if e["kind"] != "refund" and e["text"]]
+    assert not [t for t in said if "refund" in t.lower() or "given back" in t]
+    staff = await _staff(client, tenant, deny=("can_view_invoices_tab", "can_view_finance"))
+    seen = (await _activity(client, staff, oid))["items"]
+    assert not [e for e in seen if e["kind"] in ("payment", "refund") or "refund" in (e["text"] or "").lower()
+                or "given back" in (e["text"] or "")]

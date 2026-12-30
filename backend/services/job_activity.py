@@ -54,7 +54,9 @@ _SAME_SEND = timedelta(seconds=30)
 _SAME_NOTE = timedelta(seconds=120)
 
 _PAYMENT_LINES = ("Payment ", "Prepayment ", "Paid from customer credit", "Card reader payment",
-                  "Card reader refund", "Refund ", "Paid on a cancelled payment link")
+                  "Card reader refund", "Refund ", "Deposit refund ", "Overpayment refund ",
+                  "Paid on a cancelled payment link")
+_GIFT_CARD_BACK = re.compile(r"^Gift card .+ given back$")
 # These say more than the payment row does, so they are never folded into it.
 _PAYMENT_WARNINGS = ("Paid on a cancelled payment link", " deleted", "sale was deleted")
 _PRICE_LINES = ("Amount changed:", "Job total changed by")
@@ -178,17 +180,19 @@ def contact_masker(known: list):
 
 def as_taken(payments) -> list[tuple[Payment, float]]:
     """Each payment as it was taken, with its amount. Putting money on an invoice can split one
-    payment into rows on different invoices; to staff it is still the one payment."""
-    groups: dict = {}
+    payment into rows on different invoices, which then share a split_id; to staff it is still the
+    one payment. Rows are never joined by looking alike: two real payments can match in everything."""
+    at: dict = {}
     out: list = []
     for p in payments:
-        key = (p.kind, p.method, p.account_id, p.received_by_id, p.reference, p.provider_ref, p.paid_at)
-        same = groups.get(key)
-        if p.kind != "refund" and p.paid_at and not p.voided_at and same and p.invoice_id not in same["on"]:
-            same["on"].add(p.invoice_id)
-            out[same["at"]] = (out[same["at"]][0], round(out[same["at"]][1] + float(p.amount or 0), 2))
+        together = p.refund_id if p.kind == "refund" else p.split_id     # one payout can come off two invoices too
+        key = (together, p.order_id, p.voided_at is not None) if together else None
+        if key in at:
+            first, sofar = out[at[key]]
+            out[at[key]] = (first, round(sofar + float(p.amount or 0), 2))
             continue
-        groups[key] = {"at": len(out), "on": {p.invoice_id}}
+        if key:
+            at[key] = len(out)
         out.append((p, float(p.amount or 0)))
     return out
 
@@ -243,12 +247,17 @@ def _amounts_in(text: str) -> list:
     return [float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", text)]
 
 
+def _is_payment_line(body: str) -> bool:
+    return body.startswith(_PAYMENT_LINES) or bool(_GIFT_CARD_BACK.match(body))
+
+
 def _paid_row(paid: list, body: str, at: datetime):
     """The payment a system sentence repeats: same kind, same moment, same amount if one has it."""
-    refund = "refund" in body.lower()
-    near = [p for p in paid if (p.kind == "refund") == refund and _near(p.paid_at, at, _SAME_ACTION)]
+    refund = "refund" in body.lower() or bool(_GIFT_CARD_BACK.match(body))
+    near = [(p, taken) for p, taken in paid
+            if (p.kind == "refund") == refund and _near(p.paid_at, at, _SAME_ACTION)]
     said = _amounts_in(body)
-    return next((p for p in near if any(abs(abs(float(p.amount or 0)) - n) < 0.005 for n in said)),
+    return next((p for p in near if any(abs(p[1] - n) < 0.005 for n in said)),
                 near[0] if near else None)
 
 
@@ -428,7 +437,7 @@ def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of
 
     paid: list = []
     for p, taken in as_taken(rows["payments"]):
-        paid.append(p)
+        paid.append((p, abs(taken)))
         entries.append(_entry("payment", p.id, "refund" if p.kind == "refund" else "payment", p.paid_at,
                               who=names.get(p.received_by_id), by="staff" if p.received_by_id else "auto",
                               text=payment_note(p, rows["reasons"]),
@@ -527,7 +536,7 @@ def _build(order: Order, rows: dict, names: dict, status_names: dict, changes_of
                 if send is not None:
                     send["label"], send["_labelled"] = _before_colon(body), True
                     e["_covered_by"] = send["id"]
-            elif body.startswith(_PAYMENT_LINES):
+            elif _is_payment_line(body):
                 row = None if any(w in body for w in _PAYMENT_WARNINGS) else _paid_row(paid, body, at)
                 if row is not None:
                     paid.remove(row)        # one sentence per payment
@@ -644,7 +653,7 @@ async def screen(db, viewer, order: Order, rows: list) -> tuple[Rights, dict]:
         body = (text or "").strip()
         as_kind = _ROW_KIND.get(kind) or ("note" if person or kind not in ("system", "status") else "event")
         extra = {}
-        if as_kind == "event" and body.startswith(_PAYMENT_LINES):
+        if as_kind == "event" and _is_payment_line(body):
             as_kind = "payment"
         elif as_kind == "event" and body.startswith(_PRICE_LINES):
             extra["_needs_prices"] = True
@@ -684,10 +693,12 @@ async def read(db, viewer, order: Order, *, limit: int = PAGE_DEFAULT, cursor: O
     limit = max(1, min(int(limit), PAGE_MAX))
     page, more = listed[:limit], len(listed) > limit
 
-    channel = None
+    channel, channels = None, []
     if client is not None:
-        from backend.services.customer_messages import pick_channel
+        from backend.services.customer_messages import pick_channel, reachable_on
         channel = await pick_channel(db, order.org_id, client)
+        channels = [{"channel": ch, "address": to if rights.contact else None}
+                    for ch, to in reachable_on(client)]
     return {
         "items": [_public(e) for e in page],
         "next_cursor": encode_cursor(page[-1]["_at"], page[-1]["id"]) if more else None,
@@ -698,7 +709,8 @@ async def read(db, viewer, order: Order, *, limit: int = PAGE_DEFAULT, cursor: O
         "customer": None if client is None else {
             "name": client.name, "first_name": _first_name(client.name), "channel": channel,
             "address": ((client.email if channel == "email" else client.phone) or None)
-            if (rights.contact and channel) else None},
+            if (rights.contact and channel) else None,
+            "channels": channels},      # the ways a message can be sent, for staff who choose one
         "can": {
             "see_messages": rights.chats,
             "message": bool(client is not None and rights.reply

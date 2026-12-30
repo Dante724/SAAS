@@ -40,6 +40,11 @@ def _usable(client: Optional[Client], channel: str) -> bool:
     return bool(_contact(client, channel)) and channel_consented(client, channel)
 
 
+def reachable_on(client: Optional[Client]) -> list[tuple[str, str]]:
+    """(channel, address) for each way this customer can be written to, a text first."""
+    return [(ch, _contact(client, ch)) for ch in ("sms", "email") if _usable(client, ch)]
+
+
 async def _email_connection(db: AsyncSession, org_id: str):
     from backend.models import EmailConnection
     return (await db.execute(select(EmailConnection).where(

@@ -73,13 +73,19 @@ async def refund_cap_error(db, order, amount: float) -> str | None:
 async def payout_room(db, order) -> tuple[float, float]:
     """(the most that can be paid out on this job, how much of that leaves its total alone): the
     same limits /returns/refunds enforces, for the Payout window to show before anyone types."""
+    from backend.routers.engage import gift_card_paid
     from backend.routers.returns import refundable_without_discount
     from backend.services.ledger import hand_credit, overpayment_spent
+    from backend.services.order_money import net_paid
     from backend.services.revenue import dropped_keys
     room = await refund_room(db, order)
     if order.client_id and room > 0:
         hand = (await hand_credit(db, order.org_id, order.client_id))[1].get(order.id, 0.0)
         room = q2(max(0.0, room - max(hand, await overpayment_spent(db, order), 0.0)))
+    # What a gift card paid goes back to the card, never out of an account (refund_payments).
+    by_card = await gift_card_paid(db, order.id)
+    if by_card > 0:
+        room = q2(max(0.0, min(room, await net_paid(db, order.id) - by_card)))
     if order.status in await dropped_keys(db, order.org_id):
         return room, room       # a dropped job keeps its bill
     return room, q2(min(room, await refundable_without_discount(db, order)))

@@ -334,6 +334,7 @@ async def test_without_contact_info_numbers_and_emails_are_left_out(client, db):
     blob = str(data)
     assert PHONE not in blob and "ananya@example.com" not in blob and "7946" not in blob
     assert data["customer"]["address"] is None and data["customer"]["name"] == "Ananya Iyer"
+    assert data["customer"]["channels"] and all(c["address"] is None for c in data["customer"]["channels"])
     sent = next(e for e in data["items"] if e["kind"] == "notification")
     assert "to" not in sent and job_activity.EMAIL_HIDDEN in sent["text"]
     owner = next(e for e in (await _activity(client, H, oid, limit=100))["items"] if e["kind"] == "notification")
@@ -597,3 +598,16 @@ async def test_a_page_link_with_a_time_zone_is_refused(client, tenant):
     cursor = base64.urlsafe_b64encode(b'["2026-01-01T00:00:00+00:00", "x"]').decode()
     r = await client.get(f"/api/orders/{oid}/activity", params={"cursor": cursor}, headers=tenant)
     assert r.status_code == 422
+
+
+async def test_staff_are_offered_only_the_ways_a_customer_can_be_reached(client, tenant):
+    """A phone, an email, or both; never one they opted out of. The address follows the contact right."""
+    async def ways(**person):
+        r = await client.post("/api/clients", headers=tenant, json={"name": "Asha Rao", **person})
+        assert r.status_code == 201, r.text
+        o = await client.post("/api/orders", headers=tenant, json={"complaint": "x", "client_id": r.json()["id"]})
+        assert o.status_code == 201, o.text
+        return [(c["channel"], c["address"]) for c in (await _activity(client, tenant, o.json()["id"]))["customer"]["channels"]]
+    assert await ways(phone="+12025550143", email="asha@example.com") == [("sms", "+12025550143"), ("email", "asha@example.com")]
+    assert await ways(email="asha2@example.com") == [("email", "asha2@example.com")]
+    assert await ways(phone="+12025550144", email="asha3@example.com", consent_phone=False) == [("email", "asha3@example.com")]
