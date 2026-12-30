@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
-import { api } from "../../api/client";
+import { api, idempotencyKey } from "../../api/client";
+import { useMe } from "../../context/Me";
 import { loadFailed } from "../../lib/notice";
 import { buttonClass } from "../../components/Button";
 import Drawer from "../../components/Drawer";
@@ -32,6 +33,26 @@ const OPEN = ["draft", "ordered", "partial"];
 const day = (iso?: string | null) => dayDate(iso)?.toLocaleDateString(undefined, { month: "short", day: "numeric" }) ?? "";
 const daysUntil = (iso: string) => Math.round((new Date(iso).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
 const HOLD_PRESETS = [7, 14, 30];
+type Named = { id: string; name: string };
+type RaisedPO = {
+  po_number: string | null; line_count: number; created_parts?: Named[]; linked_parts?: Named[];
+  delivery?: { status: "sent" | "no_contact" | "not_set_up" | "failed" | "needs_approval"; message: string } | null;
+};
+type Msg = { text: string; tone?: "warn" | "bad" };
+const TONE = { ok: "bg-emerald-50 border-emerald-100 text-emerald-800", warn: "bg-amber-50 border-amber-200 text-amber-900", bad: "bg-rose-50 border-rose-100 text-rose-700" };
+const nameList = (names: string[]) => [...new Set(names)].join(", ");
+
+/** What happened, in plain words: the order, the catalog, and what really became of the email. */
+export function raisedText(r: RaisedPO): Msg {
+  const linked = r.linked_parts?.length ? `Matched to your catalog: ${nameList(r.linked_parts.map((p) => p.name))}.` : "";
+  if (!r.line_count) return { text: [linked, "Nothing to order: it's in stock or already on order."].filter(Boolean).join(" ") };
+  const placed = r.delivery && r.delivery.status !== "needs_approval" ? " and marked ordered" : "";
+  return {
+    text: [`${r.po_number} raised for ${r.line_count} part${r.line_count === 1 ? "" : "s"}${placed}.`, r.delivery?.message,
+      r.created_parts?.length ? `Added to your catalog: ${nameList(r.created_parts.map((p) => p.name))}.` : "", linked].filter(Boolean).join(" "),
+    tone: r.delivery && r.delivery.status !== "sent" ? "warn" : undefined,
+  };
+}
 const n = (x: number) => (Number.isInteger(x) ? String(x) : x.toFixed(2));
 
 function Eta({ po }: { po: LinkedPO }) {
@@ -80,7 +101,10 @@ export default function PartsPOPanel({ orderId, lines, canBuy, isEstimate, onClo
   const [autoSend, setAutoSend] = useState(false);
   const [holdDays, setHoldDays] = useState(7);
   const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [msg, setMsg] = useState<Msg | null>(null);
+  const { can } = useMe();
+  // One key per choice until it goes through: a retry after a lost connection can't order or email twice.
+  const poKey = useRef<{ body: string; key: string } | null>(null);
 
   const load = () => {
     api.get<any>(`/orders/${orderId}/purchase-orders`).then((r) => setPos(r.items || [])).catch(() => setPos([]));
@@ -91,22 +115,35 @@ export default function PartsPOPanel({ orderId, lines, canBuy, isEstimate, onClo
   useEffect(() => { if (canBuy && !isEstimate) api.get<any>("/suppliers").then((r) => setSuppliers(r.items || r || [])).catch(loadFailed("suppliers")); }, [canBuy, isEstimate]);
 
   const changed = () => { load(); onChanged(); };
-  const run = async (key: string, fn: () => Promise<string>) => {
+  const run = async (key: string, fn: () => Promise<string | Msg>) => {
+    if (busy) return;
     setBusy(key); setMsg(null);
-    try { setMsg({ text: await fn() }); changed(); }
-    catch (e: any) { setMsg({ text: e?.message || "Something went wrong", bad: true }); }
+    try { const m = await fn(); setMsg(typeof m === "string" ? { text: m } : m); changed(); }
+    catch (e: any) { setMsg({ text: e?.message || "Something went wrong", tone: "bad" }); }
     finally { setBusy(null); }
   };
   const raisePO = () => {
-    if (!supplier) { setMsg({ text: "Pick a supplier first", bad: true }); return; }
+    if (!supplier) { setMsg({ text: "Pick a supplier first", tone: "bad" }); return; }
     run("po", async () => {
-      const r = await api.post<any>(`/orders/${orderId}/create-po`, { supplier_id: supplier, only_shortfall: onlyShort, auto_send: autoSend });
-      return r.line_count ? `${r.po_number} raised for ${r.line_count} part${r.line_count === 1 ? "" : "s"}${r.sent ? " and sent to the supplier" : ""}` : "Nothing is short of stock";
+      const body = { supplier_id: supplier, only_shortfall: onlyShort, auto_send: autoSend };
+      const same = JSON.stringify(body);
+      if (poKey.current?.body !== same) poKey.current = { body: same, key: idempotencyKey() };
+      try {
+        const r = await api.postOnce<RaisedPO>(`/orders/${orderId}/create-po`, body, poKey.current.key);
+        poKey.current = null;
+        return raisedText(r);
+      } catch (e: any) {
+        load();   // the answer can be lost after the order was saved: show what is there
+        throw e;
+      }
     });
   };
   const reserve = () => run("hold", async () => {
     const r = await api.post<any>(`/orders/${orderId}/reserve-stock`, { hold_days: holdDays });
     const held = (r.reserved || []).reduce((s: number, x: any) => s + (x.qty || 0), 0);
+    const loose: string[] = r.not_in_catalog || [];
+    const note = loose.length ? `Not in the catalog, so there's no stock to hold: ${nameList(loose)}.` : "";
+    if (note) return { text: held ? `Holding ${held} unit${held === 1 ? "" : "s"} for ${r.hold_days} days. ${note}` : `${note} Order ${loose.length === 1 ? "it" : "them"} instead.`, tone: "warn" };
     return held ? `Holding ${held} unit${held === 1 ? "" : "s"} for ${r.hold_days} days${(r.short || []).length ? ". Some parts are short, so order those" : ""}` : "Nothing in stock to hold. Order the parts instead";
   });
   const writeOff = (l: JobLine) => run(`w${l.id}`, async () => {
@@ -190,7 +227,7 @@ export default function PartsPOPanel({ orderId, lines, canBuy, isEstimate, onClo
           </div>
         </div>}>
         <div className="min-h-full bg-slate-50 p-5 space-y-6">
-          {msg && <div className={`rounded-xl text-xs px-3 py-2 border ${msg.bad ? "bg-rose-50 border-rose-100 text-rose-700" : "bg-emerald-50 border-emerald-100 text-emerald-800"}`}>{msg.text}</div>}
+          {msg && <div role="status" className={`rounded-xl text-xs px-3 py-2 border break-words ${TONE[msg.tone || "ok"]}`}>{msg.text}</div>}
 
           {owed.length > 0 && (
             <section className="space-y-2">
@@ -260,7 +297,7 @@ export default function PartsPOPanel({ orderId, lines, canBuy, isEstimate, onClo
                 </div>
                 <div className="flex flex-wrap gap-x-4 gap-y-1">
                   <label className="flex items-center gap-1.5 text-xs text-ink-secondary cursor-pointer"><input type="checkbox" checked={onlyShort} onChange={(e) => setOnlyShort(e.target.checked)} />Only what's short</label>
-                  <label className="flex items-center gap-1.5 text-xs text-ink-secondary cursor-pointer"><input type="checkbox" checked={autoSend} onChange={(e) => setAutoSend(e.target.checked)} />Mark ordered and tell the supplier</label>
+                  {can("can_create_purchase_orders") && <label className="flex items-center gap-1.5 text-xs text-ink-secondary cursor-pointer"><input type="checkbox" checked={autoSend} onChange={(e) => setAutoSend(e.target.checked)} />Mark ordered and email the supplier</label>}
                 </div>
               </div>
               <div className="p-4 space-y-2.5 border-t border-slate-100 bg-slate-50/50">
