@@ -300,15 +300,27 @@ async def encrypt_plain_passcodes() -> None:
     from backend.db.secret_json import encrypt_plain_rows
     from backend.services import locked_codes
 
-    async with AsyncSessionLocal() as db:
-        moved = await locked_codes.sweep(db)
+    # Two steps, each on its own: whatever stops the first, the second still encrypts. Errors are
+    # named, not quoted: a database error's text can carry the values it was given.
+    failed = []
+    try:
+        async with AsyncSessionLocal() as db:
+            moved = await locked_codes.sweep(db)
         if moved:
             log.info("passcode-encrypt-sweep: moved the code of %d job(s) to the item", moved)
-        conn = await db.connection()
-        done = await conn.run_sync(encrypt_plain_rows)
-        await db.commit()
+    except Exception as e:  # noqa: BLE001
+        failed.append(f"moving codes to the item ({type(e).__name__})")
+    try:
+        async with AsyncSessionLocal() as db:
+            conn = await db.connection()
+            done = await conn.run_sync(encrypt_plain_rows)
+            await db.commit()
         if done:
             log.info("passcode-encrypt-sweep: encrypted %d record(s)", done)
+    except Exception as e:  # noqa: BLE001
+        failed.append(f"encrypting ({type(e).__name__})")
+    if failed:      # the runner still sees the job as failed
+        raise RuntimeError("passcode-encrypt-sweep: " + ", ".join(failed)) from None
 
 
 @job_runner.every(24 * 3600, "customer-rule-notice")

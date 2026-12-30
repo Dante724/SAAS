@@ -117,7 +117,30 @@ def _norm(v):
     return str(v)
 
 
-def _mask(table: str, values: dict) -> dict:
+def code_keys_q(org_ids):
+    """The typed custom fields of these shops, to find the ones that ask for an unlock code."""
+    from backend.models import CustomField
+    f = CustomField.__table__.c
+    return select(f.org_id, f.field_key, f.field_label, f.field_type).where(f.org_id.in_(sorted(org_ids)))
+
+
+def code_keys_from(rows) -> dict:
+    """{org_id: keys of its unlock-code fields} from code_keys_q's rows."""
+    from backend.services.locked_codes import is_code_field
+    out: dict = {}
+    for org_id, key, label, kind in rows:
+        if is_code_field(label, kind):
+            out.setdefault(org_id, set()).add(key)
+    return out
+
+
+def _code_keys(session: Session, changes: list) -> dict:
+    orgs = {c["org_id"] for c in changes if c.get("org_id") and policy.has_form_values(c["before"], c["after"])}
+    return code_keys_from(session.connection().execute(code_keys_q(orgs))) if orgs else {}
+
+
+def _mask(table: str, values: dict, code_keys=frozenset()) -> dict:
+    values = policy.mask_codes(values, code_keys)
     out = {}
     pii = policy.PII_COLUMNS.get(table, ()) if policy.MASK_PII else ()
     for k, v in values.items():
@@ -342,7 +365,8 @@ def claim(session: Session, entity_type: str, entity_id) -> dict | None:
         return {"before": None, "after": None, "location_id": None, "subject": None, "pay_keys": None,
                 "_segments": mine}
     locs = _resolve_locations(session, [merged])
-    before, after = _mask(table, merged["before"]), _mask(table, merged["after"])
+    codes = _code_keys(session, [merged]).get(merged.get("org_id"), frozenset())
+    before, after = _mask(table, merged["before"], codes), _mask(table, merged["after"], codes)
     pay = policy.pay_keys_for(table, set(before) | set(after))
     return {"before": before or None, "after": after or None, "location_id": locs[0],
             "subject": merged["subject"], "pay_keys": pay or None, "_segments": mine}
@@ -586,6 +610,7 @@ def _rows(session: Session, segs: list) -> list[dict]:
     if not changes:
         return []
     locs = _resolve_locations(session, changes)
+    codes = _code_keys(session, changes)
     ctx = context_columns(session)
     if ctx.get("actor_id") in gone_people:
         ctx["actor_id"] = None
@@ -595,7 +620,8 @@ def _rows(session: Session, segs: list) -> list[dict]:
     rows = []
     for c, loc in zip(changes, locs):
         table = c["table"]
-        before, after = _mask(table, c["before"]), _mask(table, c["after"])
+        mine = codes.get(c["org_id"], frozenset())
+        before, after = _mask(table, c["before"], mine), _mask(table, c["after"], mine)
         word = KIND_WORD[c["kind"]]
         action = f"{c['entity']}.bulk_{word}" if c.get("bulk") else f"{c['entity']}.{word}"
         note = _note_for(session, c)

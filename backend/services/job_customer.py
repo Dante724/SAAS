@@ -344,7 +344,8 @@ async def _leave(db: AsyncSession, current, order: Order, plan: Plan) -> None:
     decided = (await db.execute(select(DocumentSignature.id).where(
         DocumentSignature.order_id == order.id, DocumentSignature.revision == (order.estimate_revision or 1))
         .limit(1))).first()
-    if order.is_estimate and (decided or order.estimate_approved_at or await _was_sent(db, order)):
+    shared = order.estimate_shared_revision == (order.estimate_revision or 1)
+    if order.is_estimate and (decided or shared or order.estimate_approved_at or await _was_sent(db, order)):
         await start_estimate_version(db, current, order, "Customer changed")
     elif decided:
         order.estimate_revision = (order.estimate_revision or 1) + 1    # one answer per version, one per customer

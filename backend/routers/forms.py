@@ -170,7 +170,7 @@ def _ser_type(t: WorkOrderType, *, start: Optional[str] = None) -> dict:
 def _ser_field(f: CustomField, item_shown: bool = False) -> dict:
     return {
         # asks for an unlock code: the item's locked field takes it, so forms leave this one out
-        "locked_code": item_shown and locked_codes.is_code_field(f.field_label, f.field_type, f.field_key),
+        "locked_code": item_shown and locked_codes.is_code_field(f.field_label, f.field_type),
         "id": f.id, "type_id": f.type_id, "field_key": f.field_key,
         "field_label": f.field_label, "field_type": f.field_type,
         "required": f.required, "lock_after_create": getattr(f, "lock_after_create", False),
@@ -233,6 +233,22 @@ def _apply_upsell_cfg(f: CustomField, data) -> None:
     f.gate_threshold = getattr(data, "gate_threshold", None)
 
 
+LOCKED_VALUE = "•"       # stands for a code that is on the item, where only "is it filled?" matters
+
+
+async def order_values(db, order, *, code: bool = False) -> dict:
+    """A job's own fields for its rules: an unlock-code field counts as filled when the item has a
+    code. `code`: with the code itself, for a rule that compares values. Never for showing."""
+    values = dict(order.custom_data or {})
+    empty = [k for k in await locked_codes.code_fields(db, order.org_id, order.type_id) if _is_empty(values.get(k))]
+    if empty and order.device_id:
+        item = (await db.execute(select(Device).where(
+            Device.id == order.device_id, Device.org_id == order.org_id))).scalar_one_or_none()
+        if held := locked_codes.code_of(item):
+            values.update({k: held if code else LOCKED_VALUE for k in empty})
+    return values
+
+
 async def status_gate_block(db, org_id: str, order, target_key: str) -> Optional[str]:
     """144gr — is any order-type field configured to block entering `target_key`,
     and does its current value trigger the gate? Returns a message if blocked."""
@@ -244,7 +260,7 @@ async def status_gate_block(db, org_id: str, order, target_key: str) -> Optional
     if not fields:
         return None
     from backend.services.field_rules import numeric_rule_triggered
-    values = order.custom_data or {}
+    values = await order_values(db, order, code=True)
     for f in fields:
         if not f.gate_comparator:
             continue
@@ -335,7 +351,7 @@ async def sync_order_field_upsells(db, org_id: str, order, actor=None) -> None:
     fields = (await db.execute(select(CustomField).where(
         CustomField.org_id == org_id, CustomField.type_id == order.type_id,
         CustomField.entity_type == "order"))).scalars().all()
-    values = order.custom_data or {}
+    values = await order_values(db, order)
     for f in fields:
         if not (f.upsell_ref_id or f.upsell_price is not None) or not f.upsell_comparator:
             continue
@@ -547,7 +563,7 @@ async def _refuse_code_field(db, org_id: str, entity: str, type_id: Optional[str
     """No new readable passcode fields where the item's locked one is there to use."""
     if entity not in ("order", "device") or not locked_codes.is_code_field(data.field_label, data.field_type):
         return
-    if was is not None and locked_codes.is_code_field(was.field_label, was.field_type, was.field_key):
+    if was is not None and locked_codes.is_code_field(was.field_label, was.field_type):
         return          # one the shop already had: it can still be edited or deleted
     if entity == "device" or await locked_codes.item_is_shown(db, org_id, type_id):
         raise HTTPException(422, locked_codes.REFUSED)
@@ -728,7 +744,8 @@ async def autofill_values(
             CustomField.org_id == current.org_id, CustomField.type_id == type_id))).scalars().all()
     else:
         fields = await load_entity_fields(db, current.org_id, entity)
-    fields = [f for f in fields if getattr(f, "autofill_source", None)]
+    fields = [f for f in fields if getattr(f, "autofill_source", None)
+              and not locked_codes.is_code_field(f.field_label, f.field_type)]
     if not fields:
         return {"values": {}}
 
@@ -741,7 +758,9 @@ async def autofill_values(
         last = (await db.execute(select(Order).where(
             Order.org_id == current.org_id, Order.client_id == client_id)
             .order_by(Order.created_at.desc()))).scalars().first()
-        last_cd = (last.custom_data or {}) if last else {}
+        # an unlock code never travels from one job to the next
+        last_cd = locked_codes.without_codes(last.custom_data, await locked_codes.code_fields(
+            db, current.org_id, last.type_id)) if last else {}
 
     out: dict = {}
     for f in fields:
@@ -967,7 +986,7 @@ async def missing_before_close(db, org_id: str, order) -> list[str]:
     Fields hidden in Customize, or hidden by their own show-rule, never block."""
     if not order.type_id or getattr(order, "is_estimate", False):
         return []
-    values = order.custom_data or {}
+    values = await order_values(db, order)
     out = []
     for it in await build_layout(db, org_id, "order", order.type_id):
         if not it["visible"] or it.get("require") != "close":
@@ -1000,11 +1019,13 @@ async def shown_values(db, org_id: str, flag: str, order=None, device=None, clie
     for form, rec, type_id in sources:
         if rec is None or (form == "order" and not type_id):
             continue
-        values = rec.custom_data or {}
+        values = await order_values(db, rec) if form == "order" else rec.custom_data or {}
         hidden = await hidden_field_ids(db, org_id, form, type_id)
         for f in (await db.execute(_layout_custom_q(org_id, form, type_id).order_by(CustomField.sort_order))).scalars().all():
             if f.field_type == "header" or f.id in hidden or not getattr(f, flag, False) or not _field_visible(f, values):
                 continue
+            if locked_codes.is_code_field(f.field_label, f.field_type):
+                continue        # an unlock code is never printed and never on the customer's page
             v = values.get(f.field_key)
             if v is None or v == [] or (isinstance(v, str) and not v.strip()):
                 continue
@@ -1047,18 +1068,21 @@ async def missing_at_intake(db, org_id: str, type_id: Optional[str], data) -> li
     empty. The form checks this too; this keeps API callers and stale forms honest."""
     if not type_id:
         return []
-    values = data.custom_data or {}
+    values = dict(data.custom_data or {})
     item = (await db.execute(select(Device).where(
         Device.id == data.device_id, Device.org_id == org_id))).scalar_one_or_none() if data.device_id else None
-    has_code = bool((getattr(data, "device_passcode", None) or "").strip() or (item is not None and item.passcode_enc))
+    has_code = bool((getattr(data, "device_passcode", None) or "").strip() or locked_codes.code_of(item))
     filled = {
         "client": bool(data.client_id) or _our_own(item), "complaint": not _is_empty(data.complaint), "priority": True,
         "manager": bool(data.manager_id), "assignee": bool(data.assigned_to_id), "scheduled_for": bool(data.scheduled_for),
         "asset": bool(data.device_id or data.asset_brand or data.asset_model or data.asset_serial
                       or data.asset_imei or data.asset_vin or data.asset_hin or getattr(data, "asset_generate", False)),
     }
+    layout = await build_layout(db, org_id, "order", type_id)
+    if has_code:
+        values.update({it["key"]: LOCKED_VALUE for it in layout if it["kind"] == "custom" and it["field"]["locked_code"]})
     out = []
-    for it in await build_layout(db, org_id, "order", type_id):
+    for it in layout:
         if not it["visible"] or it.get("require") != "intake":
             continue
         if it["kind"] == "system":
@@ -1066,8 +1090,6 @@ async def missing_at_intake(db, org_id: str, type_id: Optional[str], data) -> li
                 out.append(it["label"])
         elif it["kind"] == "custom":
             fld = it["_row"]
-            if it["field"]["locked_code"] and has_code:
-                continue
             if fld.field_type != "bool" and _field_visible(fld, values) and not _cf_filled(fld, values.get(fld.field_key)):
                 out.append(it["label"])
     return out
@@ -1119,7 +1141,7 @@ async def _saved_customer_choice(db, org_id: str, type_id: Optional[str]) -> boo
 class LayoutItemIn(BaseModel):
     ref: str
     visible: bool = True
-    required: Union[bool, str] = False   # False/"" · True/"intake" · "close" (work orders only)
+    required: Union[bool, str, None] = None   # False/"" · True/"intake" · "close" (work orders only); left out = nothing decided
 
 
 class LayoutSaveIn(BaseModel):
@@ -1138,7 +1160,8 @@ async def save_layout(
         raise HTTPException(400, "form must be order, client, device, product or lead")
     customs = {f.id: f for f in (await db.execute(_layout_custom_q(current.org_id, data.form, data.type_id))).scalars().all()}
     sys_keys = {k for k, _ in SYSTEM_FIELDS.get(data.form, [])}
-    # Changing something else on the form before the customer rule starts doesn't opt out of it.
+    # Before the customer rule starts, what the shop says about Customer is its own choice and stays,
+    # optional included. A save that doesn't say (`required` left out) decides nothing.
     undecided = data.form == "order" and await customer_rule_from(db, current.org_id) \
         and not await _saved_customer_choice(db, current.org_id, data.type_id)
     clean, order = [], 0
@@ -1148,7 +1171,7 @@ async def save_layout(
         if it.ref.startswith("sys:") and it.ref[4:] in sys_keys:
             if it.ref[4:] in _NO_REQUIRE.get(data.form, set()):
                 lvl = ""
-            keep = {} if undecided and it.ref == "sys:client" and it.visible and not lvl else {"required": lvl}
+            keep = {} if undecided and it.ref == "sys:client" and it.visible and it.required is None else {"required": lvl}
             clean.append({"ref": it.ref, "visible": it.visible, **keep})
         elif it.ref.startswith("cf:") and it.ref[3:] in customs:
             f = customs[it.ref[3:]]

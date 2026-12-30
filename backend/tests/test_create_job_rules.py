@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
-from backend.models import Client, CustomField, Device, NotificationLog, Order, Organisation, StaffNotification
+from backend.models import Client, CustomField, Device, Order, Organisation, StaffNotification
 from backend.services import locked_codes
 from backend.services.dates import now_utc
 
@@ -104,8 +104,8 @@ async def test_a_shop_that_was_here_first_gets_notice(client, tenant, db):
                                                              StaffNotification.org_id == org.id))).scalars().all()
     assert len(told) == 1 and "need a customer" in told[0].title
     assert await send_notices(db) == 0          # once
-    # changing something else on the form doesn't opt out of the rule
-    await _set_customer(client, tenant, tid, "")
+    # changing something else on the form, without a word about Customer, doesn't opt out of the rule
+    await _set_customer(client, tenant, tid, None)
     assert (await _layout(client, tenant, tid))["customer_required_from"]
     org.customer_rule_from = now_utc().date() - timedelta(days=1)
     await db.commit()
@@ -115,6 +115,62 @@ async def test_a_shop_that_was_here_first_gets_notice(client, tenant, db):
     assert (await client.post("/api/orders", json={"type_id": tid}, headers=tenant)).status_code == 422
 
 
+async def test_optional_chosen_during_the_notice_stays_after_the_start_date(client, tenant, db):
+    tid = await _type(client, tenant)
+    org = await _org(db)
+    org.customer_rule_from = now_utc().date() + timedelta(days=14)
+    await db.commit()
+    await _set_customer(client, tenant, tid, "")            # what the notice tells the owner to do
+    assert (await _layout(client, tenant, tid))["customer_required_from"] is None
+    org.customer_rule_from = now_utc().date() - timedelta(days=1)
+    await db.commit()
+    assert (await client.post("/api/orders", json={"type_id": tid}, headers=tenant)).status_code == 201
+
+
+# ── A new customer is saved with the job, or not at all ──────────────────────
+async def _names(client, H):
+    return [c["name"] for c in (await client.get("/api/clients", headers=H)).json()["items"]]
+
+
+async def test_a_new_customer_is_saved_with_the_job(client, tenant):
+    tid = await _type(client, tenant)
+    who = {"name": "Meera Nair", "phone": "+14165550177", "email": "meera@example.com"}
+    H = {**tenant, "Idempotency-Key": "job-1"}
+    r = await client.post("/api/orders", json={"type_id": tid, "new_client": who, "asset_serial": "N1", "is_estimate": True}, headers=H)
+    assert r.status_code == 201, r.text
+    assert r.json()["client"]["name"] == "Meera Nair"
+    again = await client.post("/api/orders", json={"type_id": tid, "new_client": who, "asset_serial": "N1", "is_estimate": True}, headers=H)
+    assert again.json()["id"] == r.json()["id"] and await _names(client, tenant) == ["Meera Nair"]
+
+
+async def test_a_refused_job_leaves_no_customer_behind(client, tenant):
+    tid = await _type(client, tenant)
+    who = {"name": "Meera Nair", "phone": "+14165550177"}
+    r = await client.post("/api/orders", json={"type_id": tid, "new_client": who, "asset_serial": "N1",
+                                               "device_passcode": "9" * 65}, headers=tenant)
+    assert r.status_code == 422 and await _names(client, tenant) == []
+
+
+async def test_a_new_customer_follows_the_rules_of_adding_one(client, tenant, db):
+    tid, cid = await _type(client, tenant), await _person(client, tenant)
+    who = {"name": "Meera Nair", "phone": "(416) 555-0100"}
+    r = await client.post("/api/orders", json={"type_id": tid, "client_id": cid, "new_client": who}, headers=tenant)
+    assert r.status_code == 422
+    (await _org(db)).prohibit_dup_phone = True
+    await db.commit()
+    r = await client.post("/api/orders", json={"type_id": tid, "new_client": who}, headers=tenant)
+    assert r.status_code == 409
+    assert r.json()["detail"]["about"] == "customer" and r.json()["detail"]["existing_id"] == cid
+    from backend.tests.test_sec_e_scope import _person as _staff
+    from backend.tests.test_sec_e_scope import _role
+    from backend.tests.test_wo_visibility_campaign_right import _shop
+    org, loc = await _shop(client, tenant)
+    rid = await _role(db, org, "NoAdd", permissions={"can_create_tickets": True, "can_create_clients": False})
+    _, kim, _ = await _staff(client, db, org, loc, rid, "Kim")
+    r = await client.post("/api/orders", json={"type_id": tid, "new_client": {"name": "X", "phone": "+14165550199"}}, headers=kim)
+    assert r.status_code == 403
+
+
 # ── Unlock codes ─────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("label,secret", [
     ("Passcode", True), ("Device passcode", True), ("Login password", True), ("Pattern lock", True), ("PIN", True),
@@ -122,7 +178,7 @@ async def test_a_shop_that_was_here_first_gets_notice(client, tenant, db):
     ("Accessories received", False), ("Block heater", False)])
 async def test_which_fields_ask_for_an_unlock_code(label, secret):
     assert locked_codes.is_code_field(label, "text") is secret
-    assert locked_codes.is_code_field(label, "bool") is False
+    assert locked_codes.is_code_field(label, "bool") is False and locked_codes.is_code_field(label, "select") is False
 
 
 async def test_no_new_readable_passcode_fields(client, tenant):
@@ -182,7 +238,8 @@ async def test_codes_saved_before_move_to_the_item_and_none_is_lost(client, tena
     assert rows[0].custom_data == {"note": "n"} and rows[1].custom_data == {"note": "n"}
     assert rows[2].custom_data["passcode_0"] == "loose-3"       # no item to lock it on: left where it was
     d = await db.get(Device, dev, populate_existing=True)
-    assert crypto.decrypt(d.passcode_enc) == "new-1, Passcode (WO-90002): old-2"
+    assert crypto.decrypt(d.passcode_enc) == "new-1"
+    assert locked_codes.earlier(d) == [{"code": "old-2", "label": "Passcode", "job": "WO-90002"}]
     assert await locked_codes.sweep(db) == 0
 
 
@@ -201,8 +258,7 @@ async def _estimate(client, H):
     tid, cid = await _type(client, H), await _person(client, H)
     o = (await client.post("/api/orders", json={"type_id": tid, "client_id": cid, "is_estimate": True, "lines": [
         {"line_type": "labour", "kind": "service", "description": "Battery", "qty": 1, "unit_price": 50}]}, headers=H)).json()
-    tok = (await client.post(f"/api/orders/{o['id']}/public-link", headers=H)).json()["token"]
-    return o["id"], tok
+    return o["id"], o["public_token"]
 
 
 async def test_a_draft_estimate_cannot_be_approved_until_it_is_sent(client, tenant):
@@ -235,12 +291,82 @@ async def test_a_message_that_did_not_go_out_leaves_the_draft(client, tenant):
     assert (await client.get(f"/api/orders/{oid}", headers=tenant)).json()["status"] == "est_draft"
 
 
-async def test_an_estimate_sent_before_this_rule_can_still_be_answered(client, tenant, db):
+async def _answerable(client, tok):
+    return (await client.get(f"/api/public/track/{tok}")).json()["awaiting_approval"]
+
+
+async def _status(client, H, oid, key=None):
+    if key:
+        assert (await client.patch(f"/api/orders/{oid}/status", json={"status": key}, headers=H)).status_code == 200
+    return (await client.get(f"/api/orders/{oid}", headers=H)).json()["status"]
+
+
+async def test_copying_the_link_shares_the_estimate(client, tenant):
     oid, tok = await _estimate(client, tenant)
-    o = await db.get(Order, oid)
-    db.add(NotificationLog(org_id=o.org_id, channel="sms", order_id=oid, body="Your estimate", trigger_event="estimate_sent", status="sent"))
+    assert not await _answerable(client, tok)
+    assert (await client.post(f"/api/orders/{oid}/public-link", headers=tenant)).json()["token"] == tok
+    assert await _status(client, tenant, oid) == "est_sent" and await _answerable(client, tok)
+
+
+async def test_a_shared_estimate_stays_answerable_when_staff_move_it(client, tenant):
+    for share in ("link", "status"):
+        oid, tok = await _estimate(client, tenant)
+        if share == "link":
+            await client.post(f"/api/orders/{oid}/public-link", headers=tenant)
+        else:
+            await _status(client, tenant, oid, "est_sent")
+        await _status(client, tenant, oid, "est_draft")
+        assert await _answerable(client, tok), share
+
+
+async def test_a_new_version_has_to_be_shared_again(client, tenant):
+    oid, tok = await _estimate(client, tenant)
+    await client.post(f"/api/orders/{oid}/public-link", headers=tenant)
+    assert (await client.post(f"/api/orders/{oid}/estimate/revisions", json={}, headers=tenant)).status_code == 201
+    assert not await _answerable(client, tok)
+    r = await client.post(f"/api/public/track/{tok}/respond", json={"decision": "accept", "name": "A"})
+    assert r.status_code == 403
+    await client.post(f"/api/orders/{oid}/public-link", headers=tenant)
+    assert await _answerable(client, tok)
+
+
+async def test_an_estimate_from_before_the_release_stays_answerable(client, tenant, db):
+    """crf01 marks every estimate there is as shared: its link may be out in ways nothing recorded."""
+    oid, tok = await _estimate(client, tenant)
+    (await db.get(Order, oid)).estimate_shared_revision = 1
     await db.commit()
-    assert (await client.get(f"/api/public/track/{tok}")).json()["awaiting_approval"] is True
+    assert await _status(client, tenant, oid) == "est_draft" and await _answerable(client, tok)
+    assert (await client.post(f"/api/public/track/{tok}/respond", json={"decision": "accept", "name": "A"})).status_code == 200
+
+
+async def test_the_link_in_a_message_shares_the_estimate(client, tenant, monkeypatch):
+    from backend.services import customer_messages as cm
+
+    async def ok(*a, **k):
+        return "sent", None
+    monkeypatch.setattr(cm, "transport", ok)
+    oid, tok = await _estimate(client, tenant)
+    await client.post(f"/api/orders/{oid}/thread", json={"body": "We are working on it"}, headers=tenant)
+    assert not await _answerable(client, tok)
+    r = await client.post(f"/api/orders/{oid}/thread", json={"body": f"Here it is: https://shop.test/track/{tok}"}, headers=tenant)
+    assert r.status_code in (200, 201), r.text
+    assert await _status(client, tenant, oid) == "est_sent" and await _answerable(client, tok)
+
+
+@pytest.mark.parametrize("allowed,after", [("est_draft", "est_draft"), ("est_draft,est_sent", "est_sent"), ("est_sent", "est_sent")])
+async def test_sharing_never_takes_the_answer_away(client, tenant, db, monkeypatch, allowed, after):
+    from backend.services import customer_messages as cm
+
+    async def ok(*a, **k):
+        return "sent", None
+    monkeypatch.setattr(cm, "transport", ok)
+    made = [await _estimate(client, tenant) for _ in range(2)]
+    (await _org(db)).oe_approval_statuses = allowed
+    await db.commit()
+    await client.post(f"/api/orders/{made[0][0]}/public-link", headers=tenant)
+    assert (await client.post(f"/api/orders/{made[1][0]}/send-estimate", json={"channel": "sms"}, headers=tenant)).json()["ok"] is True
+    for oid, tok in made:
+        assert await _status(client, tenant, oid) == after and await _answerable(client, tok)
 
 
 # ── Checklists and history ───────────────────────────────────────────────────
@@ -282,6 +408,25 @@ async def test_history_hides_money_and_other_peoples_jobs(client, tenant, db):
     h = (await client.get(f"/api/clients/{cid}/job-history", headers=kim)).json()
     assert h["jobs"] == 0 and h["past_jobs"] == [] and h["balance"] is None
     assert (await client.get(f"/api/clients/{cid}/job-history", headers=tenant)).json()["jobs"] == 1
+
+
+async def test_history_follows_the_role(client, tenant, db):
+    from backend.tests.test_sec_e_scope import _person as _staff
+    from backend.tests.test_sec_e_scope import _role
+    from backend.tests.test_wo_visibility_campaign_right import _shop
+    org, loc = await _shop(client, tenant)
+    tid, cid = await _type(client, tenant), await _person(client, tenant)
+    await client.post("/api/orders", json={"type_id": tid, "client_id": cid, "lines": [
+        {"line_type": "labour", "kind": "service", "description": "Battery", "qty": 1, "unit_price": 50}]}, headers=tenant)
+    no = {"can_create_tickets": False, "can_create_estimates": False}
+    rid = await _role(db, org, "NoPrices", permissions={**no, "can_view_client_info": True, "can_view_item_prices": False})
+    _, kim, _ = await _staff(client, db, org, loc, rid, "Kim")
+    h = (await client.get(f"/api/clients/{cid}/job-history", headers=kim)).json()
+    assert h["jobs"] == 1 and h["past_jobs"][0]["total"] is None
+    assert (await client.get(f"/api/clients/{cid}/job-history", headers=tenant)).json()["past_jobs"][0]["total"] == 50
+    rid = await _role(db, org, "Neither", permissions={**no, "can_view_client_info": False})
+    _, lee, _ = await _staff(client, db, org, loc, rid, "Lee")
+    assert (await client.get(f"/api/clients/{cid}/job-history", headers=lee)).status_code == 403
 
 
 async def test_another_shops_customer_is_not_found(client, tenant):

@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import Checkin, CheckinPoint, Device, Employee, Lead, Location, WorkOrderType
 from backend.services import checkin as svc
+from backend.services import locked_codes
 from backend.services.auth import assert_perm, check_location_access, get_current_employee, has_perm, require_perm
 
 router = APIRouter(prefix="/api/checkins", tags=["checkins"])
@@ -68,7 +69,10 @@ async def _location_for(db: AsyncSession, current: Employee, location_id: Option
 
 
 async def _item(db: AsyncSession, c: Checkin, lead: Lead, points: dict) -> dict:
-    ans, dec = c.answers or {}, c.decoded or {}
+    # an unlock code the customer typed waits here for the job: the queue never shows it
+    ans = locked_codes.without_codes(c.answers, await locked_codes.code_fields(db, c.org_id, c.job_type_id)) \
+        if c.answers else {}
+    dec = c.decoded or {}
     asset = " ".join(str(x) for x in [ans.get("year") or dec.get("model_year"),
                                        ans.get("make") or ans.get("brand") or dec.get("make") or dec.get("manufacturer"),
                                        ans.get("model") or dec.get("model")] if x)

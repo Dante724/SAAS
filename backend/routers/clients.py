@@ -73,7 +73,7 @@ class DeviceIn(BaseModel):
     custom_data: Optional[dict] = None
 
 # The columns a contact's asset list never shows: the photo and the encrypted passcode.
-_DEVICE_LIGHT = (defer(Device.image_data), defer(Device.passcode_enc))
+_DEVICE_LIGHT = (defer(Device.image_data), defer(Device.passcode_enc), defer(Device.passcode_earlier_enc))
 
 
 # "View the client info": without it a contact shows its name and what a job needs (devices,
@@ -299,6 +299,15 @@ async def create_client(
 
 
 async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
+    client = await add_client(data, db, current)
+    await db.commit()
+    await db.refresh(client)
+    return {"id": client.id, "name": client.name}
+
+
+async def add_client(data: ClientIn, db: AsyncSession, current: Employee) -> Client:
+    """A new contact in the caller's transaction: every rule of adding one, and no commit, so a job
+    and its new customer are saved together or not at all."""
     from backend.models import Organisation
     org = (await db.execute(select(Organisation).where(
         Organisation.id == current.org_id))).scalar_one()
@@ -322,13 +331,10 @@ async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
     db.add(client)
     await db.flush()
     await _sync_supplier(db, current.org_id, client)   # Build 114: mirror to PO-facing Supplier
-    await db.commit()
-    await db.refresh(client)
     from backend.services.audit import record as _audit
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="client.create",
                  entity_type="client", entity_id=client.id, diff={"name": client.name})
-    await db.commit()
-    return {"id": client.id, "name": client.name}
+    return client
 
 
 @router.get("/by-phone")
@@ -1454,13 +1460,17 @@ async def client_job_history(
 ):
     """What to know about a customer while booking them in: how long they have come here, their past
     jobs, what is still under warranty and the watch-out note. Only jobs this person may open, and
-    no money for a role that doesn't see contact info. For whoever may create jobs or see contacts."""
+    no money for a role that doesn't see contact info, or item prices."""
     from backend.models import Order, OrderLine
     from backend.services import scoping
     from backend.services.auth import has_perm
     from backend.services.dates import shop_today
     c = await scoping.require_pickable_client(db, current, client_id)
+    if not any([await has_perm(db, current, p) for p in
+                (CLIENT_INFO_PERM, "can_create_tickets", "can_create_estimates")]):
+        raise HTTPException(403, "Your role can't see a customer's past jobs")
     show = await has_perm(db, current, CLIENT_INFO_PERM)
+    prices = show and await has_perm(db, current, "can_view_item_prices")
     role = await scoping.role_for(db, current)
     mine = scoping.scope_orders(select(Order).where(
         Order.org_id == current.org_id, Order.client_id == c.id, Order.archived.is_not(True),
@@ -1498,7 +1508,7 @@ async def client_job_history(
         "warranties": [{"order_id": o.id, "order_number": o.order_number, "until": o.warranty_until.isoformat(),
                         "device_id": o.device_id, "item": item(o), "what": what(o, True)} for o in covered],
         "past_jobs": [{"id": o.id, "order_number": o.order_number, "status": o.status, "what": what(o), "item": item(o),
-                       "total": float(o.total or 0) if show else None,
+                       "total": float(o.total or 0) if prices else None,
                        "created_at": o.created_at.isoformat() if o.created_at else None} for o in recent]}
 
 

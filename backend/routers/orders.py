@@ -184,8 +184,16 @@ class LineIn(BaseModel):
                 raise ValueError("line_type (labour|part|fee) or kind (service|product|custom) is required")
         return self
 
+class NewCustomerIn(BaseModel):
+    """Someone new, typed on the job: added to Contacts in the same transaction as the job."""
+    name: str = Field(min_length=1, max_length=200)
+    phone: Optional[str] = Field(None, max_length=40)
+    email: Optional[str] = Field(None, max_length=254)
+
+
 class OrderIn(BaseModel):
     client_id: Optional[str] = None
+    new_client: Optional[NewCustomerIn] = None     # instead of client_id
     device_id: Optional[str] = None
     location_id: Optional[str] = None   # Build 144df: default to the org's first location if omitted
     complaint: Optional[str] = None
@@ -418,6 +426,7 @@ def _serialize_order_scalars(o: Order, now_wall: Optional[datetime] = None) -> d
         # E5 — estimate terms and the customer's answer
         "estimate_valid_until": o.estimate_valid_until.isoformat() if getattr(o, "estimate_valid_until", None) else None,
         "estimate_revision": getattr(o, "estimate_revision", None) or 1,
+        "estimate_shared_revision": getattr(o, "estimate_shared_revision", None),   # the version the customer was given
         "estimate_decline_reason": getattr(o, "estimate_decline_reason", None),
         "converted_order_id": o.converted_order_id,
         "converted_from_id": o.converted_from_id,
@@ -1652,7 +1661,25 @@ async def _item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> N
     data.device_id = item.id
 
 
+async def _add_new_customer(data: OrderIn, db: AsyncSession, current: Employee) -> None:
+    """The job's new customer, by the same rules as adding a contact. Not committed here: a job that
+    is refused leaves no contact behind. A refusal says it is about the customer."""
+    if data.client_id:
+        raise HTTPException(422, "Send either client_id or new_client, not both")
+    from backend.routers.clients import ClientIn, add_client
+    await assert_perm(db, current, "can_create_clients")
+    try:
+        client = await add_client(ClientIn(name=data.new_client.name.strip(), phone=data.new_client.phone,
+                                           email=data.new_client.email, client_type="person"), db, current)
+    except HTTPException as e:
+        detail = e.detail if isinstance(e.detail, dict) else {"message": str(e.detail)}
+        raise HTTPException(e.status_code, {**detail, "about": "customer"})
+    data.client_id = client.id
+
+
 async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
+    if data.new_client is not None:
+        await _add_new_customer(data, db, current)
     await _item_on_file(data, db, current)
     # Build 144df: location is optional from the client — default to the org's
     # first active location, creating a "Main" one if the org has none yet, so a
@@ -1804,15 +1831,14 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     # J3 — the unlock code the customer gives at intake, stored encrypted on the device. One typed in
     # a field of the shop's own goes there too, never onto the job where anyone could read it.
     _custom = data.custom_data or {}
-    if device_id and ((data.device_passcode or "").strip() or locked_codes.take(_custom)[1]):
+    _codes = await locked_codes.code_fields(db, current.org_id, data.type_id) if device_id else {}
+    if device_id and ((data.device_passcode or "").strip() or locked_codes.take(_custom, _codes)[1]):
         from backend.models import Device as _Dev
-        from backend.routers.assets import store_passcode
+        from backend.routers.assets import typed_passcode
         _dev = (await db.execute(select(_Dev).where(
             _Dev.id == device_id, _Dev.org_id == current.org_id))).scalar_one_or_none()
         if _dev:
-            if (data.device_passcode or "").strip():
-                store_passcode(_dev, data.device_passcode)      # refuses one that is too long
-            _custom = locked_codes.lock_new(_dev, _custom, data.device_passcode)
+            _custom = locked_codes.lock_new(_dev, _custom, _codes, typed_passcode(data.device_passcode))
 
     # Item 1 / Q27: optionally forbid an asset being on more than one open ticket.
     if not data.is_estimate:
@@ -2709,6 +2735,8 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
         OrderStatus.record_type == _rt))).scalars().first() or False
     _prev_status = order.status
     order.status = data.status
+    if target and (target.shows_accept or target.status_group in ("pending", "ready")):
+        mark_shared(order)      # staff say it is with the customer: later moves don't take their answer away
     if target and (target.status_group or "") == "dropped" and (data.reason or "").strip():
         order.cancel_reason = data.reason.strip()[:120]
     if (is_closing or is_dropping) and not order.is_estimate:
@@ -4136,9 +4164,12 @@ async def _notify_order_customer(order_id: str, data: NotifyIn, db: AsyncSession
         delivery = "twilio"
     err = (await db.execute(select(NotificationLog.error, NotificationLog.last_error).where(
         NotificationLog.id == log.id))).first()
-    return {"ok": status == "sent", "status": status, "channel": data.channel, "recipient": recipient,
-            "delivery": delivery, "message_id": log.id,
-            "error": (err.error or err.last_error) if err and status != "sent" else None}
+    out = {"ok": status == "sent", "status": status, "channel": data.channel, "recipient": recipient,
+           "delivery": delivery, "message_id": log.id,
+           "error": (err.error or err.last_error) if err and status != "sent" else None}
+    if out["ok"]:
+        await _shared_in_message(db, current, o, data.body)
+    return out
 
 
 class SendDocIn(BaseModel):
@@ -4205,28 +4236,57 @@ async def send_estimate(
                                       saved=False)
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", o.id, f"Estimate sent to customer: {delivery['message']}")
+    ok = delivery["status"] == "sent"
+    if ok:
+        mark_shared(o)
     await db.commit()
-    out = {"ok": delivery["status"] == "sent", "delivery": delivery}
-    if out["ok"] and (sent := await _sent_status(db, o)):
+    if ok:
+        await _move_to_sent(db, current, o)
+    return {"ok": ok, "delivery": delivery}
+
+
+def mark_shared(order: Order) -> None:
+    """The customer has been given this version of the estimate, so they may answer it
+    (public._may_answer). A new version is theirs to answer only once it is shared too."""
+    if order.is_estimate:
+        order.estimate_shared_revision = order.estimate_revision or 1
+
+
+async def _move_to_sent(db, current, order: Order) -> None:
+    """A shared draft becomes Sent. Its own step after the sharing is saved: when the shop's status
+    rules say no, the customer can still answer and only the status stays as it was."""
+    if sent := await _sent_status(db, order):
         try:
-            await _apply_status_change(db, current, o, sent)
+            await _apply_status_change(db, current, order, sent)
         except HTTPException:
-            # The shop's own status rules said no. The message has gone out, and the customer can
-            # still answer it (public._sent_since_status): only the status stays as it was.
             await db.rollback()
-    return out
+
+
+async def _shared_in_message(db, current, order: Order, body: str) -> None:
+    """A message staff wrote themselves counts as sharing the estimate when its link is in it."""
+    if order.is_estimate and order.public_token and f"/track/{order.public_token}" in (body or ""):
+        mark_shared(order)
+        await db.commit()
+        await _move_to_sent(db, current, order)
 
 
 async def _sent_status(db, order) -> Optional[str]:
     """The status an estimate moves to once the customer has it, or None when it is past a draft
-    already (or the shop has no such status)."""
+    already (or the shop has no such status). With a list of statuses customers may approve in
+    (Settings), only one of those, and never away from one: sending must not take the answer away."""
+    raw = (await db.execute(select(Organisation.oe_approval_statuses).where(
+        Organisation.id == order.org_id))).scalar_one_or_none() or ""
+    allowed = {k.strip() for k in raw.split(",") if k.strip()}
     rows = (await db.execute(select(OrderStatus).where(
         OrderStatus.org_id == order.org_id, OrderStatus.record_type == "estimate",
         OrderStatus.active == True).order_by(OrderStatus.sort_order))).scalars().all()  # noqa: E712
     now = next((s for s in rows if s.key == order.status), None)
-    if now is not None and (now.shows_accept or now.status_group not in ("new", "in_progress")):
+    if now is not None and now.status_group not in ("new", "in_progress"):
         return None
-    waiting = [s for s in rows if s.shows_accept and s.status_group in ("pending", "ready")]
+    if now is not None and now.shows_accept and not allowed:
+        return None
+    waiting = [s for s in rows if s.status_group in ("pending", "ready")
+               and (s.key in allowed if allowed else s.shows_accept)]
     return next((s.key for s in waiting if s.key == "est_sent"), waiting[0].key if waiting else None)
 
 
@@ -4340,7 +4400,8 @@ async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSessi
         type_id=src.type_id,
         # an unlock code stays with the item, it isn't copied from job to job
         template_key=src.template_key,
-        custom_data=locked_codes.take(src.custom_data)[0] if src.device_id else dict(src.custom_data or {}),
+        custom_data=locked_codes.without_codes(src.custom_data, await locked_codes.code_fields(
+            db, current.org_id, src.type_id)),
         status=initial_status, is_estimate=src.is_estimate,
         scheduled_for=sched_for, scheduled_to=sched_to,
         labour_total=labour, parts_total=parts, total=labour + parts,
@@ -4374,7 +4435,8 @@ async def ensure_public_link(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_edit_tickets")),
 ):
-    """Return the public tracking link for an order, minting a cryptographically
+    """Return the public tracking link for an order, to give to the customer: for an estimate that
+    is sharing it, so they may answer this version and a draft becomes Sent. Mints a cryptographically
     secure token the first time it's requested. Older or seeded orders may not
     have a token yet; this makes "Copy public link" always work. The token is
     unguessable (``secrets.token_urlsafe``) so the link can be shared with the
@@ -4390,7 +4452,16 @@ async def ensure_public_link(
         order.public_token = await unique_public_token(db)   # 144cu — collision-checked; clears a revoke
         await _link_note(db, current, order, "order.track_link_created", was_revoked)
         await db.commit()
-    return {"token": order.public_token, "path": f"/track/{order.public_token}"}
+    out = {"token": order.public_token, "path": f"/track/{order.public_token}"}
+    from backend.routers.public import _already_decided
+    if order.is_estimate and not await _already_decided(db, order):
+        if order.estimate_shared_revision != (order.estimate_revision or 1):
+            mark_shared(order)
+            from backend.routers.feed import log_system_event
+            await log_system_event(db, current.org_id, "order", order.id, "Estimate link copied to share with the customer")
+            await db.commit()
+        await _move_to_sent(db, current, order)
+    return out
 
 
 async def _link_note(db, current: Employee, order: Order, action: str, was_revoked: bool) -> None:
@@ -5645,19 +5716,24 @@ async def save_custom_data(
     fields = (await db.execute(select(CustomField).where(
         CustomField.org_id == current.org_id, CustomField.type_id == order.type_id,
         CustomField.entity_type == "order"))).scalars().all() if order.type_id else []
-    cur = dict(order.custom_data or {})
+    was = order.custom_data or {}
+    cur = dict(was)
     for f in fields:
         if f.field_type == "header" or f.field_key not in data.custom_data:
             continue
         if f.lock_after_create and cur.get(f.field_key) not in (None, "", []):
             continue
         cur[f.field_key] = data.custom_data[f.field_key]
-    codes = {k: cur[k] for k in data.custom_data if k in cur and locked_codes.is_code_key(k)}
+    # Only a code typed now goes to the item: the form sends every field back, and an old code it
+    # merely carries along must never replace the one the item has. The daily sweep moves that one.
+    code_fields = await locked_codes.code_fields(db, current.org_id, order.type_id)
+    codes = {k: cur[k] for k in code_fields if k in cur and cur[k] != was.get(k)}
     if codes and order.device_id:
         from backend.models import Device
         dev = (await db.execute(select(Device).where(
-            Device.id == order.device_id, Device.org_id == current.org_id))).scalar_one_or_none()
-        kept = locked_codes.lock_new(dev, codes)
+            Device.id == order.device_id, Device.org_id == current.org_id).with_for_update(key_share=True)
+            .execution_options(populate_existing=True))).scalar_one_or_none()
+        kept = locked_codes.lock_new(dev, codes, code_fields, job=order.order_number)
         cur = {k: v for k, v in cur.items() if k not in codes or k in kept}
     order.custom_data = cur
     from backend.routers.forms import sync_order_field_upsells
@@ -7460,8 +7536,11 @@ async def post_customer_message(db, current, order_id: str, body: str, channel: 
     if pushes:
         from backend.services.push import dispatch_deferred
         await dispatch_deferred(db, pushes)
-    return {"id": c.id, "from": "staff", "who": current.name, "body": c.body,
-            "at": c.created_at.isoformat(), "delivery": delivery}
+    out = {"id": c.id, "from": "staff", "who": current.name, "body": c.body,
+           "at": c.created_at.isoformat(), "delivery": delivery}
+    if delivery["status"] == "sent":
+        await _shared_in_message(db, current, order, body)
+    return out
 
 
 async def _atomic_add(db, obj, attr, delta, *, round_to=None):

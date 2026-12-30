@@ -24,7 +24,7 @@ from backend.services.dates import now_utc
 
 MAX_ITEMS = 10
 ENTITY = "asset"
-FILL = ("brand", "model", "color", "condition", "watch_out", "image_data", "passcode_enc", "purchase_date",
+FILL = ("brand", "model", "color", "condition", "watch_out", "image_data", "passcode_enc", "passcode_earlier_enc", "purchase_date",
         "asset_group_id", "template_key", "vin", "hin", "imei", "client_id")
 DT = Device.__table__
 NT = AssetNumber.__table__
@@ -106,7 +106,7 @@ async def preview(db, org_id: str, target_id: str, source_ids: list) -> dict:
     fills = _filled(target, sources)
     return {"target_id": target["id"], "jobs": counts.get("orders", 0) + counts.get("order_items", 0),
             "other_records": sum(n for k, n in counts.items() if k not in ("orders", "order_items")),
-            "fills": [f for f in fills if f not in ("is_generated_serial", "passcode_enc", "template_key", "asset_status")],
+            "fills": [f for f in fills if f not in ("is_generated_serial", "passcode_enc", "passcode_earlier_enc", "template_key", "asset_status")],
             "different_owners": len(owners) > 1}
 
 
@@ -164,6 +164,7 @@ async def merge(db, org_id: str, actor_id: str, target_id: str, source_ids: list
     fills = _filled(target, sources)
     if not passcode:
         fills.pop("passcode_enc", None)
+        fills.pop("passcode_earlier_enc", None)
     await db.execute(update(NT).where(NT.c.device_id.in_(sids)).values(device_id=target_id, current=False))
     await db.execute(delete(DT).where(DT.c.id.in_(sids)))
     if fills:

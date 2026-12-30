@@ -182,8 +182,16 @@ async def list_activity(db, viewer, *, entity_type=None, entity_id=None, action=
     currency = (await db.execute(select(Organisation.currency_code).where(
         Organisation.id == org_id))).scalar_one_or_none() if rows else None
 
+    # Unlock codes in form values are masked when a row is written; rows from before that are masked
+    # here, on the way out. The stored row is never touched.
+    from backend.db import activity
+    policy = activity.policy
+    codes = activity.code_keys_from((await db.execute(activity.code_keys_q({org_id}))).all()).get(org_id, frozenset()) \
+        if any(policy.has_form_values(r.before, r.after, r.diff) for r in rows) else frozenset()
+
     items = []
     for r in rows:
+        r_diff, r_before, r_after = (policy.mask_codes(v, codes) for v in (r.diff, r.before, r.after))
         pay_keys = r.pay_keys or []
         hidden = bool(pay_keys) and not can_pay
         # A role without the purchase-price right must not read costs back out of an audit snapshot.
@@ -192,7 +200,7 @@ async def list_activity(db, viewer, *, entity_type=None, entity_id=None, action=
         # viewer with neither the price nor the finance right loses supplier-owed money too. A sell-side
         # order/sale/invoice total is left alone.
         if can_cost:
-            diff_v, before_v, after_v = r.diff, r.before, r.after
+            diff_v, before_v, after_v = r_diff, r_before, r_after
         else:
             fields = set(_DOC_MONEY) if r.entity_type in _COST_DOC_TYPES else set()
             fields |= _DOC_COST_FIELDS.get(r.entity_type, frozenset())
@@ -210,9 +218,9 @@ async def list_activity(db, viewer, *, entity_type=None, entity_id=None, action=
                     # a customer payment (ref_type "client") is not and stays.
                     if (isinstance(snap, dict) and snap.get("ref_type") == "supplier_payment") or "supplier_id" in diff:
                         fields |= _SUPPLIER_MONEY["transaction"]
-            diff_v = _strip_costs(r.diff, fields)
-            before_v = _strip_costs(r.before, fields)
-            after_v = _strip_costs(r.after, fields)
+            diff_v = _strip_costs(r_diff, fields)
+            before_v = _strip_costs(r_before, fields)
+            after_v = _strip_costs(r_after, fields)
         items.append({
             "id": r.id, "action": r.action, "entity_type": r.entity_type, "entity_id": r.entity_id,
             "actor_id": r.actor_id,

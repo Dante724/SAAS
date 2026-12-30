@@ -3,7 +3,16 @@
 A shop's own "Passcode", "Login password" or "Pattern lock" field on a job was readable by anyone
 who could open the job. Codes typed there now go to the item (devices.passcode_enc: encrypted, shown
 only to roles that may see it, every look logged), and the daily sweep moves the ones saved before.
-A job with no item keeps its value where it is: there is nowhere locked to put it."""
+A job with no item keeps its value where it is: there is nowhere locked to put it.
+
+What counts is the field as the shop has it now: its type and its label. The key is only the label
+it was first given, so a field renamed to "Case colour" is no code, and a "Screen lock" list is a
+choice, not a code.
+
+An item has one code. A different one found on an older job, or replaced from a job's old field, is
+kept beside it in devices.passcode_earlier_enc: as locked as the code, shown with it."""
+import json
+import logging
 import re
 from typing import Optional
 
@@ -15,6 +24,7 @@ _CODE = re.compile(
     r"(^|_)(passcode|pass_code|password|pattern_lock|lock_pattern|screen_lock|unlock_code|unlock_pattern)(_\d+)?$"
     r"|^((device|phone|tablet|screen|unlock|lock|login)_)?pin(_code|_number)?(_\d+)?$")
 _TYPED = {"text", "textarea", "number"}
+log = logging.getLogger("tekly.locked_codes")
 MAX = 100      # what fits devices.passcode_enc once encrypted
 REFUSED = ("Passcodes have their own locked field on the item, so they can't be kept in an ordinary one. "
            "Staff see it when they create the job and on the open job.")
@@ -28,52 +38,148 @@ def is_code_key(key) -> bool:
     return isinstance(key, str) and bool(_CODE.search(_slug(key)))
 
 
-def is_code_field(label: Optional[str], field_type: Optional[str], key: Optional[str] = None) -> bool:
+def is_code_field(label: Optional[str], field_type: Optional[str]) -> bool:
     """A typed field that asks for an unlock code. A yes/no or a picked option isn't one."""
-    return field_type in _TYPED and (is_code_key(label or "") or is_code_key(key or ""))
+    return field_type in _TYPED and is_code_key(label or "")
 
 
-def _label(key: str) -> str:
-    return re.sub(r"_\d+$", "", _slug(key)).replace("_", " ").capitalize()
+class Codes(dict):
+    """{field_key: label} of a shop's unlock-code fields. `known`: every key that has a field now."""
+    known: frozenset = frozenset()
 
 
-def merged(current: str, codes: list[tuple[str, str]], *, note: str = "") -> Optional[str]:
-    """The locked field's text with `codes` added, or None when they don't fit. One code alone is
-    kept bare, so it can be typed straight in; any further one says what it is."""
-    out = (current or "").strip()
-    for label, value in codes:
-        value = value.strip()
-        if not value or value == out or value in [p.split(": ", 1)[-1] for p in out.split(", ")]:
-            continue
-        out = value if not out else f"{out}, {label}{note}: {value}"
-    return out if len(out) <= MAX else None
+def _codes(found: dict, rows) -> Codes:
+    out = Codes(found)
+    out.known = frozenset(r.field_key for r in rows)
+    return out
 
 
-def take(custom: Optional[dict]) -> tuple[dict, list[tuple[str, str]]]:
+def _codes_among(rows, type_id: Optional[str]) -> Codes:
+    """{field_key: label} of the unlock-code fields a job of this type can hold: the type's own
+    fields, and for a value left from another type, what that key is everywhere else in the shop."""
+    own, other = {}, {}
+    for r in rows:
+        (own if r.type_id == type_id else other).setdefault(r.field_key, []).append(r)
+    return _codes({k: rs[0].field_label for k, rs in {**other, **own}.items()
+                   if all(is_code_field(r.field_label, r.field_type) for r in rs)}, rows)
+
+
+def _fields_q(org_id: str):
+    return select(CustomField.type_id, CustomField.field_key, CustomField.field_label, CustomField.field_type).where(
+        CustomField.org_id == org_id, CustomField.entity_type == "order")
+
+
+async def code_fields(db, org_id: str, type_id: Optional[str]) -> Codes:
+    return _codes_among((await db.execute(_fields_q(org_id))).all(), type_id)
+
+
+def without_codes(custom: Optional[dict], fields: Codes) -> dict:
+    """A record's fields for somewhere a code must never go (a copy, a print, an export, the API):
+    also without what a deleted code field left behind."""
+    return {k: v for k, v in (custom or {}).items()
+            if k not in fields and (k in fields.known or not is_code_key(k))}
+
+
+async def code_keys(db, org_id: str, entity: str) -> Codes:
+    """{field_key: label} of the unlock-code fields on contacts, items or inquiries."""
+    rows = (await db.execute(select(CustomField.field_key, CustomField.field_label, CustomField.field_type).where(
+        CustomField.org_id == org_id, CustomField.entity_type == entity))).all()
+    return _codes({r.field_key: r.field_label for r in rows if is_code_field(r.field_label, r.field_type)}, rows)
+
+
+def _held(text: str) -> set:
+    """Every code in a locked field's text: "4821, Pattern lock: L" holds two."""
+    return {text} | {p.split(": ", 1)[-1] for p in text.split(", ")} if text else set()
+
+
+def take(custom: Optional[dict], fields: dict) -> tuple[dict, list[tuple[str, str]]]:
     """`custom` without its unlock codes, and the codes, the plain passcode first."""
+    from backend.services import crypto
     rest, codes = {}, []
     for k, v in (custom or {}).items():
         typed = isinstance(v, (str, int, float)) and not isinstance(v, bool)
-        if typed and str(v).strip() and is_code_key(k):
-            codes.append((_label(k), str(v)))
+        # one that can't be decrypted (its key is gone) stays where it is
+        if k in fields and typed and str(v).strip() and not crypto.is_encrypted(v):
+            codes.append((fields[k], str(v).strip()))
         else:
             rest[k] = v
     codes.sort(key=lambda c: "passcode" not in c[0].lower())
     return rest, codes
 
 
-def lock_new(device: Optional[Device], custom: Optional[dict], given: Optional[str] = None) -> dict:
-    """For a job being saved: put its codes (and `given`, typed in the locked field) on the item and
-    return the fields without them. What is typed now replaces the item's older code."""
+def code_of(device: Optional[Device]) -> str:
+    """The item's code; one too long for the locked field is only among the earlier ones."""
     from backend.services import crypto
-    rest, codes = take(custom)
+    if device is None:
+        return ""
+    if device.passcode_enc:
+        return crypto.decrypt(device.passcode_enc).strip()
+    old = (device.custom_data or {}).get("passcode")        # saved before the locked field existed
+    return str(old or "").strip() or next((e["code"] for e in earlier(device)), "")
+
+
+def earlier(device: Device) -> list[dict]:
+    """Other codes known for this item: [{"code", "label", "job"}], in the order they were found."""
+    from backend.services import crypto
+    try:
+        got = json.loads(crypto.decrypt(device.passcode_earlier_enc) or "[]")
+    except ValueError:      # the key it was locked with is gone
+        return []
+    return got if isinstance(got, list) else []
+
+
+def _keep(device: Device, label: str, code: str, job: Optional[str]) -> None:
+    from backend.services import crypto
+    if crypto.is_encrypted(device.passcode_earlier_enc) and not earlier(device):
+        raise ValueError("the item's earlier codes can't be read")      # never write over them
+    kept = earlier(device)
+    if code and code not in {e.get("code") for e in kept}:
+        device.passcode_earlier_enc = crypto.encrypt(json.dumps([*kept, {"code": code, "label": label, "job": job}]))
+
+
+def _lock(device: Device, codes: list[tuple[str, str]], *, replace: bool, job: Optional[str],
+          keep_old: bool = True) -> None:
+    """Put `codes` on the item. Its own code changes only when it has none, or with `replace` (the
+    code was typed just now); whatever isn't its code after that is kept as an earlier one."""
+    from backend.services import crypto
+    now = code_of(device)
+    codes = [c for i, c in enumerate(codes) if c[1] not in {x[1] for x in codes[:i]}]
+    new = [c for c in codes if c[1] not in _held(now)]
+    if not new:
+        return
+    if now and not replace:
+        for label, code in new:
+            _keep(device, label, code, job)
+        return
+    text, over = "", []
+    for label, code in codes:
+        longer = f"{text}, {label}: {code}" if text else code     # one code alone is kept bare
+        if len(longer) <= MAX:
+            text = longer
+        else:
+            over.append((label, code))
+    if text:
+        if now and keep_old and now not in _held(text):
+            _keep(device, "Passcode", now, None)
+        device.passcode_enc = crypto.encrypt(text)
+        if "passcode" in (device.custom_data or {}):
+            device.custom_data = {k: v for k, v in device.custom_data.items() if k != "passcode"}
+    for label, code in over:
+        _keep(device, label, code, job)
+
+
+def lock_new(device: Optional[Device], custom: Optional[dict], fields: dict, given: Optional[str] = None,
+             job: Optional[str] = None) -> dict:
+    """For a job being saved: put its codes (and `given`, typed in the locked field) on the item and
+    return the fields without them. What is typed now is the item's code. One typed in the locked
+    field replaces the old code, as it does on the item; through a job's own field the old is kept."""
+    rest, codes = take(custom, fields)
     given = (given or "").strip()
-    if device is None or not (codes or given):
+    if given:
+        codes.insert(0, ("Passcode", given))
+    if device is None or not codes:
         return dict(custom or {})
-    text = merged(given, codes)
-    if text is None:
-        return dict(custom or {})
-    device.passcode_enc = crypto.encrypt(text)
+    _lock(device, codes, replace=True, job=job, keep_old=not given)
     return rest
 
 
@@ -89,41 +195,67 @@ async def item_is_shown(db, org_id: str, type_id: Optional[str]) -> bool:
 
 async def sweep(db, batch: int = 500) -> int:
     """Move codes still sitting in jobs' own fields to the item. Newest job first, so its code is the
-    item's; an older, different one is kept beside it with its job number. Returns jobs changed."""
-    from backend.routers.feed import log_system_event
-    from backend.services import crypto
-    fields = (await db.execute(select(CustomField.org_id, CustomField.field_key, CustomField.field_label,
-                                      CustomField.field_type).where(CustomField.entity_type == "order")
-                               .execution_options(skip_tenant_filter=True))).all()
-    orgs = {f.org_id for f in fields if is_code_field(f.field_label, f.field_type, f.field_key)}
+    item's; an older, different one is kept beside it with its job number. Each job is its own
+    transaction, read again under its lock: one that fails is logged (never its values, which an
+    error's text can carry) and tried again tomorrow. Returns jobs changed."""
+    orgs = (await db.execute(select(CustomField.org_id).where(CustomField.entity_type == "order").distinct()
+                             .execution_options(skip_tenant_filter=True))).scalars().all()
+    await db.commit()
     done = 0
     for org_id in sorted(orgs):
-        after = None
-        while True:
-            q = select(Order).where(Order.org_id == org_id, Order.device_id.is_not(None),
-                                    Order.custom_data.is_not(None))
-            if after:
-                q = q.where(or_(Order.created_at < after[0], (Order.created_at == after[0]) & (Order.id < after[1])))
-            rows = (await db.execute(q.order_by(Order.created_at.desc(), Order.id.desc()).limit(batch)
-                                     .execution_options(skip_tenant_filter=True))).scalars().all()
-            if not rows:
-                break
-            after = (rows[-1].created_at, rows[-1].id)
-            for o in rows:
-                rest, codes = take(o.custom_data)
-                if not codes:
-                    continue
-                dev = (await db.execute(select(Device).where(Device.id == o.device_id, Device.org_id == org_id)
-                                        .execution_options(skip_tenant_filter=True))).scalar_one_or_none()
-                if dev is None:
-                    continue
-                now = crypto.decrypt(dev.passcode_enc) if dev.passcode_enc else ""
-                text = merged(now, codes, note=f" ({o.order_number})" if now else "")
-                if text is None:
-                    continue
-                dev.passcode_enc = crypto.encrypt(text)
-                o.custom_data = rest
-                await log_system_event(db, org_id, "order", o.id, "Passcode moved to the item's locked field")
-                done += 1
-            await db.commit()
+        try:
+            done += await _sweep_shop(db, org_id, batch)
+        except Exception as e:  # noqa: BLE001
+            await db.rollback()
+            log.warning("passcode sweep: shop %s stopped (%s)", org_id, type(e).__name__)
     return done
+
+
+async def _sweep_shop(db, org_id: str, batch: int) -> int:
+    rows = (await db.execute(_fields_q(org_id).execution_options(skip_tenant_filter=True))).all()
+    if not any(is_code_field(r.field_label, r.field_type) for r in rows):
+        return 0
+    by_type: dict = {}
+    after, done = None, 0
+    while True:
+        q = select(Order.id, Order.created_at, Order.type_id, Order.custom_data).where(
+            Order.org_id == org_id, Order.device_id.is_not(None), Order.custom_data.is_not(None))
+        if after:
+            q = q.where(or_(Order.created_at < after[0], (Order.created_at == after[0]) & (Order.id < after[1])))
+        page = (await db.execute(q.order_by(Order.created_at.desc(), Order.id.desc()).limit(batch)
+                                 .execution_options(skip_tenant_filter=True))).all()
+        await db.commit()       # nothing is held while the page is worked through
+        if not page:
+            return done
+        after = (page[-1].created_at, page[-1].id)
+        for o in page:
+            if o.type_id not in by_type:
+                by_type[o.type_id] = _codes_among(rows, o.type_id)
+            if not take(o.custom_data, by_type[o.type_id])[1]:
+                continue
+            try:
+                done += await _sweep_job(db, org_id, o.id, rows)
+                await db.commit()
+            except Exception as e:  # noqa: BLE001
+                await db.rollback()
+                log.warning("passcode sweep: job %s left as it is (%s)", o.id, type(e).__name__)
+
+
+async def _sweep_job(db, org_id: str, order_id: str, rows) -> int:
+    from backend.routers.feed import log_system_event
+    from backend.services.invoice_money import lock_order
+    fresh = {"skip_tenant_filter": True, "populate_existing": True}
+    await lock_order(db, order_id)
+    o = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == org_id)
+                          .execution_options(**fresh))).scalar_one_or_none()
+    if o is None or not o.device_id:
+        return 0
+    rest, codes = take(o.custom_data, _codes_among(rows, o.type_id))
+    dev = (await db.execute(select(Device).where(Device.id == o.device_id, Device.org_id == org_id)
+                            .with_for_update(key_share=True).execution_options(**fresh))).scalar_one_or_none()
+    if dev is None or not codes:
+        return 0
+    _lock(dev, codes, replace=False, job=o.order_number)
+    o.custom_data = rest
+    await log_system_event(db, org_id, "order", o.id, "Passcode moved to the item's locked field")
+    return 1

@@ -659,6 +659,7 @@ class Device(OrgScoped, Base):
     # in the work-order list (thumb + hover-enlarge), and on the general-info page.
     image_data: Mapped[Optional[str]] = mapped_column(Text)
     passcode_enc: Mapped[Optional[str]] = mapped_column(String(255))
+    passcode_earlier_enc: Mapped[Optional[str]] = mapped_column(Text)   # crf01: other codes known for it (services/locked_codes), as locked
     purchase_date: Mapped[Optional[date]] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     client: Mapped["Client"] = relationship(back_populates="devices")
@@ -809,6 +810,7 @@ class Order(OrgScoped, Base):
     # versions sent (history in estimate_revisions); a new one re-opens the customer's decision.
     estimate_valid_until: Mapped[Optional[date]] = mapped_column(Date)
     estimate_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    estimate_shared_revision: Mapped[Optional[int]] = mapped_column(Integer)   # crf01: the version the customer was last given (sent, or its link copied); none = never shared
     estimate_decline_reason: Mapped[Optional[str]] = mapped_column(Text)   # what the customer wrote when declining
     signature_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"))             # client e-signature on accept
     priority: Mapped[int] = mapped_column(Integer, default=0)  # 0=normal 1=urgent 2=VIP

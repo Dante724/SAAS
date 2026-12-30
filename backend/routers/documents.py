@@ -21,6 +21,7 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from backend.services import locked_codes
 from backend.services.html_clean import clean_template_html
 from backend.db.database import get_db
 from backend.models import (
@@ -188,6 +189,13 @@ async def _custom_field_defs(db, org_id):
         CustomField.org_id == org_id,
         CustomField.entity_type.in_(("order", "client", "device")),
         CustomField.field_type != "header"))).scalars().all()
+
+
+def _cf_value(f, rec):
+    """This field's value for a document. An unlock code is never printed, whatever the template asks."""
+    if rec is None or locked_codes.is_code_field(f.field_label, f.field_type):
+        return None
+    return (getattr(rec, "custom_data", None) or {}).get(f.field_key)
 
 
 def _cf_varname(f) -> str:
@@ -629,7 +637,8 @@ async def list_templates(
     groups = [{"group": g, "items": [v for v in items_ if v not in hidden]} for g, items_ in VARIABLE_GROUPS]
     flat = [v for v in AVAILABLE_VARIABLES if v not in hidden]
     # 144ho — surface the org's own custom fields as pickable {…} variables.
-    cf_names = sorted({_cf_varname(f) for f in await _custom_field_defs(db, current.org_id)})
+    cf_names = sorted({_cf_varname(f) for f in await _custom_field_defs(db, current.org_id)
+                       if not locked_codes.is_code_field(f.field_label, f.field_type)})
     if cf_names:
         groups.append({"group": "Custom fields", "items": cf_names})
         flat += [v for v in cf_names if v not in flat]
@@ -1552,7 +1561,7 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
     # setdefault so a custom field labelled like a built-in never clobbers it.
     for f in await _custom_field_defs(db, org_id):
         src = {"order": order, "client": client, "device": dev}.get(f.entity_type)
-        val = (getattr(src, "custom_data", None) or {}).get(f.field_key) if src else None
+        val = _cf_value(f, src)
         doc.setdefault(_cf_varname(f), _fmt_cf(val))
     doc["{Custom Fields}"] = await _custom_fields_block(db, org_id, order=order, device=dev, client=client)
     # QA 21 Dec 2026 (L2): the job's newest invoice (not cancelled), so a job layout can print its
@@ -2289,7 +2298,7 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
     for f in await _custom_field_defs(db, org_id):
         if f.entity_type != "client":
             continue
-        val = (getattr(client, "custom_data", None) or {}).get(f.field_key) if client else None
+        val = _cf_value(f, client)
         doc.setdefault(_cf_varname(f), _fmt_cf(val))
     _first = inv.order_id or next(iter(inv_orders), None)
     _inv_order = (await db.execute(select(Order).where(Order.id == _first, Order.org_id == org_id)
@@ -2310,8 +2319,7 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
     })
     for f in await _custom_field_defs(db, org_id):    # {Order <label>} for every job custom field
         if f.entity_type == "order":
-            doc.setdefault(_cf_varname(f), _fmt_cf((getattr(jo, "custom_data", None) or {}).get(f.field_key)
-                                                   if jo else None))
+            doc.setdefault(_cf_varname(f), _fmt_cf(_cf_value(f, jo)))
     # QA 21 Dec 2026 (L3): a job layout printed against an invoice left {Order Status}, {Asset Brand},
     # {Barcode}… on the page. An invoice that bills one job fills every job field from it (Orderry
     # does the same); the invoice's own figures and lines win, and its table stands for the job's.
