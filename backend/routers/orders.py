@@ -4259,17 +4259,19 @@ def mark_shared(order: Order) -> None:
         order.estimate_shared_revision = order.estimate_revision or 1
 
 
-async def _move_to_sent(db, current, order: Order) -> None:
-    """A shared draft becomes Sent. Its own step after the sharing is saved: when the shop's status
-    rules say no, the customer can still answer and only the status stays as it was."""
+async def _move_to_sent(db, current, order_id: str) -> None:
+    """A shared draft becomes Sent, by someone who could move it there themselves. Called through
+    estimate_sharing.move_to_sent, in a session of its own: a refusal raises HTTPException."""
     from backend.routers.public import _already_decided
-    if await _already_decided(db, order):
+    if not await has_perm(db, current, "can_edit_tickets"):     # what PATCH /{order_id}/status asks for
+        return
+    order = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id).options(
+        selectinload(Order.client), selectinload(Order.device), selectinload(Order.assigned_to),
+        selectinload(Order.manager), selectinload(Order.lines)))).scalar_one_or_none()
+    if order is None or order.archived or await _already_decided(db, order):
         return
     if sent := await _sent_status(db, order):
-        try:
-            await _apply_status_change(db, current, order, sent)
-        except HTTPException:
-            await db.rollback()
+        await _apply_status_change(db, current, order, sent)
 
 
 async def _sent_status(db, order) -> Optional[str]:
@@ -4462,7 +4464,8 @@ async def ensure_public_link(
             from backend.routers.feed import log_system_event
             await log_system_event(db, current.org_id, "order", order.id, "Estimate link copied to share with the customer")
             await db.commit()
-        await _move_to_sent(db, current, order)
+        from backend.services.estimate_sharing import move_to_sent
+        await move_to_sent(db, current.org_id, current.id, order.id)
     return out
 
 

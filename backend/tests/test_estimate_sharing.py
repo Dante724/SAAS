@@ -1,9 +1,9 @@
 """An estimate the shop gave to the customer is the customer's to answer, whichever way it went out;
 one that didn't go out, or was only looked at, is not."""
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from backend.models import DocumentTemplate, NotificationRule, NotificationTemplate, Order
+from backend.models import DocumentTemplate, NotificationRule, NotificationTemplate, Order, OrderStatus
 from backend.services import notification_rules as nr
 from backend.tests.test_create_job_rules import _answerable, _estimate, _org, _status
 
@@ -75,12 +75,38 @@ async def test_a_chat_message_with_the_link_shares_it(client, tenant, monkeypatc
     assert r.json()["status"] == "sent" and await _status(client, tenant, oid) == "est_sent" and await _accepts(client, tok)
 
 
-async def test_a_campaign_with_the_link_shares_it(client, tenant):
-    oid, tok = await _estimate(client, tenant)
-    c = (await client.post("/api/comms/campaigns", json={"name": "A", "channel": "sms", "body": f"/track/{tok}", "segment": "all"}, headers=tenant))
+async def _campaign(client, H, tok):
+    c = await client.post("/api/comms/campaigns", json={"name": "A", "channel": "sms", "body": f"/track/{tok}", "segment": "all"}, headers=H)
     assert c.status_code == 201, c.text
-    r = await client.post(f"/api/comms/campaigns/{c.json()['id']}/send", headers=tenant)
+    return f"/api/comms/campaigns/{c.json()['id']}/send"
+
+
+async def test_a_campaign_with_the_link_shares_it_once_a_message_went_out(client, tenant, monkeypatch):
+    from backend.services import notifications
+    said = []
+
+    class Provider:
+        async def send(self, **k):
+            got = said.pop(0)
+            if got is None:
+                raise TimeoutError
+            return {"status": got, "error": None}
+    monkeypatch.setattr(notifications, "_adapter_for", lambda *a, **k: Provider())
+    oid, tok = await _estimate(client, tenant)
+    await client.post("/api/clients", json={"name": "Bo", "phone": "+14165550101"}, headers=tenant)
+    send = await _campaign(client, tenant, tok)
+    said[:] = ["failed", None]
+    r = await client.post(send, headers=tenant)
+    assert r.status_code == 502 and "wasn't sent" in r.json()["detail"] and not await _answerable(client, tok)
+    said[:] = ["failed", "sent"]        # it can be sent again: nobody had it
+    r = await client.post(send, headers=tenant)
     assert r.json()["recipients"] == 1 and await _answerable(client, tok)
+
+
+async def test_a_campaign_with_no_provider_set_up_gives_nothing(client, tenant):
+    oid, tok = await _estimate(client, tenant)
+    r = await client.post(await _campaign(client, tenant, tok), headers=tenant)
+    assert r.json()["recipients"] == 1 and not await _answerable(client, tok)
 
 
 # ── On paper ─────────────────────────────────────────────────────────────────
@@ -216,3 +242,117 @@ async def test_another_shops_link_shares_nothing(client, tenant, db):
     assert await given(db, "another-shop", f"/track/{tok} /portal/x", order_id=oid) == []
     await db.commit()
     assert not await _answerable(client, tok)
+
+
+# ── What happens after it went out never fails the request ───────────────────
+async def _sent_needs_a_comment(db):
+    await db.execute(update(OrderStatus).where(OrderStatus.key == "est_sent").values(require_comment=True))
+    await db.commit()
+
+
+def _broken(monkeypatch, name):
+    from backend.routers import orders
+
+    async def fail(*a, **k):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(orders, name, fail)
+
+
+@pytest.mark.parametrize("why", ["rule", "error"])
+async def test_a_text_with_two_estimates_goes_out_once_when_neither_can_move(client, tenant, db, monkeypatch, why):
+    texts = []
+
+    async def send(*a, **k):
+        texts.append(1)
+        return {"status": "sent"}
+    monkeypatch.setattr(nr, "_send", send)
+    (a, ta), (b, tb) = [await _estimate(client, tenant) for _ in range(2)]
+    if why == "rule":
+        await _sent_needs_a_comment(db)
+    else:
+        _broken(monkeypatch, "_apply_status_change")
+    r = await client.post(f"/api/orders/{a}/notify", json={"channel": "sms", "body": f"/track/{ta} and /track/{tb}"}, headers=tenant)
+    assert r.status_code == 200 and r.json()["ok"] is True and len(texts) == 1
+    for oid, tok in ((a, ta), (b, tb)):
+        assert await _status(client, tenant, oid) == "est_draft" and await _answerable(client, tok)
+
+
+@pytest.mark.parametrize("why", ["rule", "error", "first one only"])
+async def test_a_batch_of_invoices_prints_when_estimates_cannot_move(client, tenant, db, monkeypatch, why):
+    tid, made, invs = await _tpl(db, "{Invoice Payment URL}", "invoice"), [], []
+    for _ in range(3):
+        made.append(await _estimate(client, tenant))
+        invs.append((await client.post("/api/finance/invoices", json={"order_id": made[-1][0]}, headers=tenant)).json()["id"])
+    if why == "rule":
+        await _sent_needs_a_comment(db)
+    elif why == "error":
+        _broken(monkeypatch, "_apply_status_change")
+    else:
+        from fastapi import HTTPException
+
+        from backend.routers import orders
+        real, seen = orders._apply_status_change, []
+
+        async def once(*a, **k):
+            seen.append(1)
+            if len(seen) == 1:
+                raise HTTPException(409, "no")
+            return await real(*a, **k)
+        monkeypatch.setattr(orders, "_apply_status_change", once)
+    r = await client.post("/api/documents/render-invoice-batch", json={"template_id": tid, "invoice_ids": invs}, headers=tenant)
+    assert r.status_code == 200 and r.json()["count"] == 3, r.text
+    now = [await _status(client, tenant, oid) for oid, _ in made]
+    assert sorted(now) == (["est_draft", "est_sent", "est_sent"] if why == "first one only" else ["est_draft"] * 3)
+    assert all([await _answerable(client, tok) for _, tok in made])
+
+
+@pytest.mark.parametrize("way", ["notify", "thread", "campaign"])
+async def test_a_message_that_went_out_is_never_an_error_when_sharing_fails(client, tenant, monkeypatch, outbox_sends, way):
+    from backend.services import customer_messages, estimate_sharing, notifications
+
+    async def fail(*a, **k):
+        raise RuntimeError("boom")
+
+    async def sent(*a, **k):
+        return "sent", None
+
+    class Provider:
+        async def send(self, **k):
+            return {"status": "sent"}
+    monkeypatch.setattr(estimate_sharing, "_record", fail)
+    monkeypatch.setattr(customer_messages, "transport", sent)
+    oid, tok = await _estimate(client, tenant)
+    if way == "campaign":
+        monkeypatch.setattr(notifications, "_adapter_for", lambda *a, **k: Provider())
+        r = await client.post(await _campaign(client, tenant, tok), headers=tenant)
+    else:
+        r = await client.post(f"/api/orders/{oid}/{way}", json={"channel": "sms", "body": f"/track/{tok}"}, headers=tenant)
+    assert r.status_code in (200, 201), r.text
+
+
+# ── Who may move it, and which ones move ─────────────────────────────────────
+async def test_printing_moves_nothing_for_someone_who_cannot_change_a_status(client, tenant, db):
+    from backend.tests.test_sec_e_scope import _person as _staff
+    from backend.tests.test_sec_e_scope import _role
+    from backend.tests.test_wo_visibility_campaign_right import _shop
+    org, loc = await _shop(client, tenant)
+    tid = await _tpl(db, APPROVE)
+    for rights, after in (({}, "est_draft"), ({"can_edit_tickets": True}, "est_sent")):
+        oid, tok = await _estimate(client, tenant)
+        rid = await _role(db, org, f"Role {after}", permissions={"can_view_tickets": True, "can_edit_tickets": False, **rights})
+        _, kim, _ = await _staff(client, db, org, loc, rid, f"Kim {after}")
+        assert (await client.get(f"/api/documents/render/{oid}/{tid}", headers=kim)).status_code == 200
+        assert await _status(client, tenant, oid) == after and await _answerable(client, tok)
+        own = await client.patch(f"/api/orders/{oid}/status", json={"status": "est_sent"}, headers=kim)
+        assert own.status_code == (200 if rights else 403)
+
+
+async def test_an_archived_draft_stays_a_draft_when_printed(client, tenant, db):
+    oid, tok = await _estimate(client, tenant)
+    tid = await _tpl(db, APPROVE)
+    await db.execute(update(Order).where(Order.id == oid).values(archived=True))
+    await db.commit()
+    assert (await client.get(f"/api/documents/render/{oid}/{tid}", headers=tenant)).status_code == 200
+    db.expunge_all()
+    o = await db.get(Order, oid)
+    assert (o.status, o.estimate_shared_revision) == ("est_draft", 1)

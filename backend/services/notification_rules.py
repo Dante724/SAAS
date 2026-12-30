@@ -777,12 +777,8 @@ async def _deliver_one(db: AsyncSession, org_id: str, log_id: str, now: datetime
     outcome = _record(log, result)
     if outcome == "sent" and log.scope == "client":
         from backend.services.estimate_sharing import given
-        try:
-            async with db.begin_nested():
-                await given(db, org_id, text, order_id=log.order_id,
-                            how="The customer got this estimate's link in a message")
-        except Exception:  # noqa: BLE001 — the message is out: its row must still say so
-            log_.exception("notification %s: the estimate in it wasn't marked as shared", log_id)
+        await given(db, org_id, text, order_id=log.order_id,
+                    how="The customer got this estimate's link in a message")
     await db.commit()
     if outcome != "sent":
         log_.warning("notification %s (org %s, %s) %s after attempt %d: %s", log_id, org_id,
