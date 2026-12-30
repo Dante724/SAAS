@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 // The app's one tab control, in three looks:
 //   underline: page sections (Finance › Overview / Profit & loss …)
+//   underline with `sub`: a job's own tabs, each with a second line saying what is in it
 //   segmented: view switches (Table / Board, Agenda / Scheduler)
 //   chips:     filters with counts (All 5 · New 1 · Done 2)
 // The selected tab changes colour only, never weight or size, and tabs never shrink below their
 // label (a long row scrolls sideways with no visible scrollbar), so switching never moves anything.
 // An underline row that doesn't fit fades out at the edge with more tabs past it, so a cut-off
 // tab reads as "scroll for more", not as clipped.
-export type TabItem<T extends string> = { id: T; label: ReactNode; count?: number | null; icon?: ReactNode; disabled?: boolean; title?: string };
+export type TabItem<T extends string> = { id: T; label: ReactNode; sub?: string; count?: number | null; icon?: ReactNode; disabled?: boolean; title?: string };
 
 export default function Tabs<T extends string>({ tabs, value, onChange, look = "underline", label, className = "", itemClassName = "" }: {
   tabs: TabItem<T>[];
@@ -19,7 +20,9 @@ export default function Tabs<T extends string>({ tabs, value, onChange, look = "
   className?: string;
   itemClassName?: string; // added to every tab (e.g. a 32px segment inside a 36px toolbar)
 }) {
-  const row = look === "underline" ? "flex gap-6 overflow-x-auto no-scrollbar border-b border-slate-200"
+  const two = look === "underline" && tabs.some((t) => t.sub);
+  const row = two ? "grid grid-cols-4 gap-x-6 border-b border-hairline max-sm:flex max-sm:gap-x-4 max-sm:overflow-x-auto no-scrollbar"
+    : look === "underline" ? "flex gap-6 overflow-x-auto no-scrollbar border-b border-slate-200"
     : look === "segmented" ? "inline-flex rounded-xl bg-slate-100 p-1 gap-0.5 max-w-full overflow-x-auto no-scrollbar"
     : "flex flex-wrap items-center gap-2";
   const isTabs = look === "underline";
@@ -32,14 +35,31 @@ export default function Tabs<T extends string>({ tabs, value, onChange, look = "
     if (!el || !isTabs || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(measure); ro.observe(el);
     return () => ro.disconnect();
-  }, [measure, isTabs, tabs.length]);
+  }, [measure, isTabs, tabs.length, tabs.map((t) => t.sub).join()]);
+  // Arrow keys (and Home, End) move along a row of tabs and open the one they land on.
+  const onKeyDown = (e: KeyboardEvent) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1, Home: 0, End: 0 }[e.key];
+    const els = [...(ref.current?.querySelectorAll<HTMLElement>('[role="tab"]:not(:disabled)') || [])];
+    const at = els.indexOf(e.target as HTMLElement);
+    if (step === undefined || at < 0) return;
+    e.preventDefault();
+    const to = els[e.key === "Home" ? 0 : e.key === "End" ? els.length - 1 : (at + step + els.length) % els.length];
+    to.focus(); to.click();
+  };
   const mask = FADE_MASK[fade];
   return (
     <div ref={ref} role={isTabs ? "tablist" : "group"} aria-label={label} className={`${row} ${className}`}
-      onScroll={isTabs ? measure : undefined} data-fade={isTabs ? fade : undefined}
+      onKeyDown={isTabs ? onKeyDown : undefined} onScroll={isTabs ? measure : undefined} data-fade={isTabs ? fade : undefined}
       style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}>
       {tabs.map((t) => {
         const on = t.id === value;
+        if (two) return (
+          <button key={t.id} type="button" role="tab" id={`tab-${t.id}`} aria-selected={on} disabled={t.disabled} title={t.title} onClick={() => onChange(t.id)}
+            className={`shrink-0 whitespace-nowrap pb-3 text-left transition-shadow ${on ? "shadow-[inset_0_-2px_0_rgb(var(--c-primary-text))]" : ""} ${itemClassName}`}>
+            <span className={`block text-sm leading-5 font-medium ${on ? "text-primary" : "text-ink-primary"}`}>{t.label}</span>
+            <span className="block text-label text-ink-tertiary">{t.sub || "\u00a0"}</span>
+          </button>
+        );
         const cls = look === "underline"
           ? `-mb-px py-3 border-b-2 text-sm ${on ? "text-primary border-primary" : "text-ink-secondary border-transparent hover:text-ink-primary"}`
           : look === "segmented"

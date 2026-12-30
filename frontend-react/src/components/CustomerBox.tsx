@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ExternalLink, Plus } from "lucide-react";
 import { idempotencyKey } from "../api/client";
 import NewClientDrawer from "./NewClientDrawer";
@@ -35,17 +35,29 @@ type Props = {
   onWide?: (wide: boolean) => void;
   touch?: boolean;           // 44px controls everywhere (Tekly Go)
   /** "wide": no card of its own until it takes the full row (a sheet that already draws its sections). "none": never (inside a dialog). */
-  frame?: "card" | "wide" | "none";
+  frame?: "card" | "wide" | "none" | "form";
+  /** "form" only: the person being typed in, and who already has that number, as it changes. Null when nobody is being added. */
+  onDraft?: (d: Draft | null) => void;
+  /** "form" only: "work order" or "estimate", for the line under the new customer's fields. */
+  savedWith?: string;
   /** Changes when something outside sends the user here: focus moves to the search box or Change. */
   focusSignal?: number;
   className?: string;
+};
+
+export type Draft = { name: string; phone: string; email: string; taken: boolean };
+/** What a form that holds the box can ask of it. */
+export type CustomerBoxHandle = {
+  /** Saves the person being typed in. Null when a field needs fixing or the save failed: the box says why. */
+  saveDraft: () => Promise<Customer | null>;
+  focus: () => void;
 };
 
 const EMPTY = { name: "", phone: "", email: "" };
 const digits = (s: string) => s.replace(/\D/g, "");
 const STALE = "Someone else saved this job while you had it open. It has been reloaded with their changes.";
 
-export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, server, job, onChanged, onStale, onOpenContact, onOpen, money, onWide, touch, frame = "card", focusSignal, className = "" }: Props) {
+export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ customer, canEdit, canCreate, infoHidden, server, job, onChanged, onStale, onOpenContact, onOpen, money, onWide, touch, frame = "card", focusSignal, className = "", onDraft, savedWith = "job" }, handle) {
   const [mode, setMode] = useState<Mode>("rest");
   const [backTo, setBackTo] = useState<Mode>("rest");
   const [busy, setBusy] = useState<"" | "check" | "create" | "attach">("");
@@ -113,6 +125,7 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
 
   // Focus follows the step: the box to type in, or the heading of what just appeared.
   const mounted = useRef(false);
+  const choseHere = useRef(false);
   useEffect(() => {
     if (!mounted.current) { mounted.current = true; return; }
     const el = mode === "find" ? findRef.current : mode === "add" ? nameRef.current
@@ -164,7 +177,7 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
   async function choose(c: Customer, from: Mode) {
     if (lock.current) return;
     setPicked(c); setError(null); setNotice(null);
-    if (!job) { await onChanged(c, { added: !customer }); reset(); return; }
+    if (!job) { choseHere.current = true; await onChanged(c, { added: !customer }); reset(); return; }
     // A contact made in the add form is saved already: Back must not return to a form that could make it again.
     setBackTo(from === "add" ? (customer ? "find" : "rest") : from);
     lock.current = true; setBusy("check");
@@ -199,9 +212,8 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
     } finally { lock.current = false; setBusy(""); }
   }
 
-  async function submitAdd(e: FormEvent) {
-    e.preventDefault();
-    if (lock.current) return;
+  async function saveNew(): Promise<Customer | null> {
+    if (lock.current) return null;
     const v = { name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim() };
     const errs: Partial<typeof EMPTY> = {};
     if (!v.name) errs.name = "Enter the customer's name.";
@@ -209,7 +221,7 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
     else if (digits(v.phone).length < 4) errs.phone = "That number looks too short. Check it.";
     if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) errs.email = "That email doesn't look right. Check it.";
     setBad(errs);
-    if (errs.name || errs.phone || errs.email) { (errs.name ? nameRef : errs.phone ? phoneRef : emailRef).current?.focus(); return; }
+    if (errs.name || errs.phone || errs.email) { (errs.name ? nameRef : errs.phone ? phoneRef : emailRef).current?.focus(); return null; }
     const sig = JSON.stringify(v);
     let c = made.current?.sig === sig ? made.current.c : null;
     if (!c) {
@@ -220,11 +232,33 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
         const r = refusalOf(err);
         if (r.status === 409 && r.existingId) setOwner({ id: r.existingId, name: r.existingName, refused: r.message });
         else { setError(r.message || "Couldn't add the customer. Try again."); setOfferFull(r.status === 422); }
-        return;
+        return null;
       } finally { lock.current = false; setBusy(""); }
     }
-    await choose(c, "add");
+    return c;
   }
+  async function submitAdd(e: FormEvent) {
+    e.preventDefault();
+    const c = await saveNew();
+    if (c) await choose(c, "add");
+  }
+
+  // The form chose someone another way (from the item, or by saving the person typed here): show them.
+  useEffect(() => {
+    if (frame === "form" && customer) reset();
+    if (choseHere.current && customer) { choseHere.current = false; changeRef.current?.focus(); }   // the box they typed in is gone
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customer?.id]);
+
+  useImperativeHandle(handle, () => ({
+    saveDraft: saveNew,
+    focus: () => (mode === "add" ? (form.name.trim() ? phoneRef : nameRef) : findRef).current?.focus(),
+  }));
+  const taken = !!owner;
+  useEffect(() => {
+    onDraft?.(mode === "add" ? { ...form, taken } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, form, taken]);
 
   // Inside a host that already titles it "Customer" (a sheet), the empty card doesn't say it again.
   const label = frame === "none" && !customer ? null
@@ -233,10 +267,64 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
   const problem = error && <p role="alert" className="mt-3 text-label text-rose-700">{error}</p>;
   const finder = (
     <Finder ref={findRef} q={q} onQ={setQ} hits={hits} state={found} open={listOpen} onOpen={setListOpen} active={active} onActive={setActive}
-      onPick={(h) => choose({ id: h.id, name: h.name, phone: h.phone, email: h.email }, mode)} onAdd={canCreate ? startAdd : undefined} touch={touch}
+      onPick={(h) => choose({ id: h.id, name: h.name, phone: h.phone, email: h.email }, mode)} onAdd={canCreate ? startAdd : undefined} touch={touch} floating={frame === "form"}
       busy={busy === "check" ? "Checking this job…" : busy === "attach" && picked ? `Adding ${picked.name}…` : undefined} />
   );
   const addButton = canCreate && <Btn touch={touch} icon={<Plus size={16} className="text-ink-tertiary" aria-hidden />} onClick={startAdd}>Customer</Btn>;
+
+  /** The fields of someone new, shared by the card and the form. */
+  function newFields() {
+    const same = owner?.id ? { id: owner.id, name: owner.name || "This customer", phone: form.phone.trim() } : null;
+    const type = (k: keyof typeof EMPTY) => (e: { target: { value: string } }) => { setForm({ ...form, [k]: e.target.value }); if (bad[k]) setBad({ ...bad, [k]: undefined }); };
+    const whose = owner && (
+      <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-label">
+        <span role="status" className={owner.refused ? "text-rose-700" : "text-ink-secondary"}>
+          {owner.refused || (owner.hidden ? "This number is already in use." : `${owner.name} already has this number.`)}
+        </span>
+        {same && <Btn touch={touch} disabled={!!busy} onClick={() => choose(same, "add")}>Use this customer</Btn>}
+      </div>
+    );
+    return { whose,
+      name: <TextField ref={nameRef} label="Name" required touch={touch} value={form.name} error={bad.name} autoCapitalize="words" onChange={type("name")} />,
+      phone: (below: ReactNode) => <TextField ref={phoneRef} label="Phone" required touch={touch} type="tel" inputMode="tel" value={form.phone} error={bad.phone} onChange={type("phone")} below={below} />,
+      email: <TextField ref={emailRef} label="Email" touch={touch} type="email" inputMode="email" placeholder="Optional" value={form.email} error={bad.email} onChange={type("email")} />,
+    };
+  }
+
+  /** In a form: one row to search, three fields to add someone, or the person chosen. The form's own button saves. */
+  function formBody() {
+    if (mode === "add") {
+      const f = newFields();
+      return <>
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 sm:grid-cols-3">{f.name}{f.phone(null)}<div className="max-sm:col-span-2">{f.email}</div></div>
+        {f.whose}
+        {error && <p role="alert" className="mt-2 text-label text-rose-700">{error}</p>}
+        <div className="mt-3 flex items-center justify-between gap-3 text-label">
+          <span className="text-ink-tertiary">Saved to Contacts with this {savedWith}.</span>
+          <span className="flex shrink-0 items-center gap-4">
+            {offerFull && <button type="button" onClick={() => setFullForm(true)} className="hit44 rounded font-medium text-primary hover:underline">More details</button>}
+            <button type="button" disabled={!!busy} onClick={back} className="hit44 rounded font-medium text-primary hover:underline">Search instead</button>
+          </span>
+        </div>
+      </>;
+    }
+    if (customer && mode !== "find") return (
+      <div className={`${cardLook} flex items-center justify-between gap-3 px-3.5 py-2`}>
+        <div className="min-w-0">
+          <p ref={headRef} tabIndex={-1} className="truncate text-md font-semibold leading-5 text-ink-primary outline-none">{customer.name}</p>
+          {!infoHidden && <p className="mt-0.5 text-label tabular-nums text-ink-secondary">{customer.phone || "No phone"}</p>}
+        </div>
+        <span className="flex shrink-0 items-center gap-4 text-label">
+          {!infoHidden && money}
+          {canEdit && <button ref={changeRef} type="button" onClick={startChange} className="hit44 rounded text-sm font-medium text-primary hover:underline">Change</button>}
+        </span>
+      </div>
+    );
+    return <>
+      <div className="relative flex gap-2.5"><div className="min-w-0 flex-1">{finder}</div>{addButton}</div>
+      {customer && <button type="button" onClick={back} className="hit44 mt-2.5 rounded text-label font-medium text-primary hover:underline">Keep {customer.name}</button>}
+    </>;
+  }
 
   let body: ReactNode;
   if (mode === "blocked" && block) {
@@ -284,26 +372,15 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
         <Btn touch={touch} disabled={!!busy} onClick={back}>Back</Btn>
       </div>
     </>;
+  } else if (frame === "form") {
+    body = formBody();
   } else if (mode === "add") {
-    const same = owner?.id ? { id: owner.id, name: owner.name || "This customer", phone: form.phone.trim() } : null;
+    const f = newFields();
     body = <>
       {label}
       <h4 ref={headRef} tabIndex={-1} className={`mt-1.5 ${title}`}>Add a customer</h4>
       <form onSubmit={submitAdd} noValidate className="mt-3 flex flex-col gap-3">
-        <TextField ref={nameRef} label="Name" required touch={touch} value={form.name} error={bad.name} autoCapitalize="words"
-          onChange={(e) => { setForm({ ...form, name: e.target.value }); if (bad.name) setBad({ ...bad, name: undefined }); }} />
-        <TextField ref={phoneRef} label="Phone" required touch={touch} type="tel" inputMode="tel" value={form.phone} error={bad.phone}
-          onChange={(e) => { setForm({ ...form, phone: e.target.value }); if (bad.phone) setBad({ ...bad, phone: undefined }); }}
-          below={owner && (
-            <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-label">
-              <span role="status" className={owner.refused ? "text-rose-700" : "text-ink-secondary"}>
-                {owner.refused || (owner.hidden ? "This number is already in use." : `${owner.name} already has this number.`)}
-              </span>
-              {same && <Btn touch={touch} disabled={!!busy} onClick={() => choose(same, "add")}>Use this customer</Btn>}
-            </div>
-          )} />
-        <TextField ref={emailRef} label="Email" touch={touch} type="email" inputMode="email" placeholder="Optional" value={form.email} error={bad.email}
-          onChange={(e) => { setForm({ ...form, email: e.target.value }); if (bad.email) setBad({ ...bad, email: undefined }); }} />
+        {f.name}{f.phone(f.whose)}{f.email}
         {error && <p role="alert" className="text-label text-rose-700">{error}</p>}
         <div className="mt-1 flex flex-wrap items-center gap-2.5">
           <Btn main type="submit" touch={touch} busy={busy === "create" || busy === "check" || busy === "attach"}>Add customer</Btn>
@@ -361,7 +438,7 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
   }
 
   return (
-    <section aria-label="Customer" onKeyDown={onKeyDown} className={`min-w-0 ${frame === "none" ? "" : wide ? `${cardLook} p-5 max-sm:p-4` : frame === "card" ? `${cardLook} p-4` : ""} ${className}`}>
+    <section aria-label="Customer" onKeyDown={onKeyDown} className={`min-w-0 ${frame === "none" || frame === "form" ? "" : wide ? `${cardLook} p-5 max-sm:p-4` : frame === "card" ? `${cardLook} p-4` : ""} ${className}`}>
       {body}
       {fullForm && (
         <NewClientDrawer prefillName={form.name.trim()} prefillPhone={form.phone.trim()} prefillEmail={form.email.trim()}
@@ -369,4 +446,4 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
       )}
     </section>
   );
-}
+});

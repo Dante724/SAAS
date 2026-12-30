@@ -3,7 +3,7 @@
 import { api, ApiError } from "../../api/client";
 
 export type Customer = { id: string; name: string; phone?: string | null; email?: string | null };
-export type Hit = Customer & { order_count?: number | null };
+export type Hit = Customer & { order_count?: number | null; devices?: { brand?: string | null; model?: string | null }[] };
 export type NewCustomer = { name: string; phone: string; email: string };
 export type PhoneOwner = { match: { id: string; name: string; phone?: string | null } | null; in_use: boolean };
 
