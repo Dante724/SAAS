@@ -1,7 +1,8 @@
 // QA 18 Dec 2026 (M4-M6), owner rule 22 Dec 2026: money controls on a job's Invoices and payments
 // tab are left out for a role that can't use them (like Orderry) — never greyed, never a silent 403.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 const allowed = { set: new Set<string>() };
@@ -67,5 +68,53 @@ describe("InvoicesTab money rights", () => {
     allowed.set = new Set(["can_view_invoices_tab", "can_view_invoices"]);
     render(<InvoicesTab orderId="o1" total={100} onFlash={vi.fn()} />);
     expect(await screen.findByText("No invoices or payments yet.")).toBeInTheDocument();
+  });
+});
+
+describe("InvoicesTab prepayment", () => {
+  const prepay = () => screen.queryByRole("button", { name: /Take prepayment/ });
+
+  it("is offered to whoever takes payments, not to someone who only sees finance", async () => {
+    allowed.set = new Set(["can_view_invoices_tab", "can_take_payments"]);
+    const { unmount } = render(<InvoicesTab orderId="o1" total={100} onFlash={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: /Take prepayment/ })).toBeEnabled();
+    unmount();
+    allowed.set = new Set(["can_view_invoices_tab", "can_view_finance"]);
+    render(<InvoicesTab orderId="o1" total={100} onFlash={vi.fn()} />);
+    await screen.findByText(/collected/);
+    expect(prepay()).toBeNull();
+  });
+
+  it("can be taken on an open work order with nothing priced yet, without Take payment or a link", async () => {
+    allowed.set = new Set(["can_view_invoices_tab", "can_take_payments", "can_create_payment_links"]);
+    const { unmount } = render(<InvoicesTab orderId="o1" total={0} takesAdvance onFlash={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: /Take prepayment/ })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Take payment/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Payment link/ })).toBeNull();
+    unmount();
+    render(<InvoicesTab orderId="o1" total={0} onFlash={vi.fn()} />);   // an estimate or a closed job
+    await screen.findByText("Nothing to pay yet");
+    expect(prepay()).toBeNull();
+  });
+
+  it("sends the chosen method, and says what was paid in advance", async () => {
+    allowed.set = new Set(["can_view_invoices_tab", "can_view_invoices", "can_take_payments"]);
+    const sent: any[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") { sent.push(JSON.parse(String(init.body))); return reply({ ok: true }); }
+      if (url.includes("/payment-context")) return reply({ order_total: 0, already_paid: 0, prepaid: 0, remaining: 0, accounts_by_method: {
+        cash: [{ id: "till", name: "Till", payment_option: "cash" }], card: [{ id: "cards", name: "Card account", payment_option: "card" }] } });
+      if (url.includes("/invoices")) return reply({ invoices: [], payments: sent.length ? [{ id: "p1", kind: "prepayment", method: "card", amount: 30 }] : [] });
+      return reply({});
+    }));
+    const u = userEvent.setup();
+    render(<InvoicesTab orderId="o1" total={0} takesAdvance onFlash={vi.fn()} />);
+    await u.click(await screen.findByRole("button", { name: /Take prepayment/ }));
+    expect(await screen.findByText(/Nothing is priced yet/)).toBeInTheDocument();
+    await u.type(screen.getAllByRole("spinbutton").at(-1)!, "30");
+    await u.selectOptions(screen.getByDisplayValue("Cash"), "card");
+    await u.click(screen.getByRole("button", { name: "Record prepayment" }));
+    await waitFor(() => expect(sent).toEqual([{ amount: 30, account_id: "cards", method: "card" }]));
+    expect(await screen.findByText(/paid in advance/)).toBeInTheDocument();
   });
 });

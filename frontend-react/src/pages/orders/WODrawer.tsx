@@ -942,7 +942,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             </div>
           )}
           {tab === "checklists" && <ChecklistsTab orderId={order.id} typeId={(d as any).type_id} deviceId={d.device?.id} viewOnly={viewOnly} lock={checklistLock} onChanged={checklistsChanged} />}
-          {tab === "invoices" && <InvoicesTab askPay={askPay} onAsked={() => setAskPay(false)} onChanged={reload} orderId={order.id} total={d.total} writtenOff={(d as any).written_off || 0} nothingDone={!!(d as any).nothing_done} deposit={(d as any).deposit_amount} currencyCode={(d as any).currency_code} fxRate={(d as any).fx_rate} currencySymbol={(d as any).currency_symbol} onCurrencyChange={(code, rate, symbol) => setD({ ...d, currency_code: code, fx_rate: rate, currency_symbol: symbol } as any)} onFlash={flash} />}
+          {tab === "invoices" && <InvoicesTab takesAdvance={!isEst && !isClosed} askPay={askPay} onAsked={() => setAskPay(false)} onChanged={reload} orderId={order.id} total={d.total} writtenOff={(d as any).written_off || 0} nothingDone={!!(d as any).nothing_done} deposit={(d as any).deposit_amount} currencyCode={(d as any).currency_code} fxRate={(d as any).fx_rate} currencySymbol={(d as any).currency_symbol} onCurrencyChange={(code, rate, symbol) => setD({ ...d, currency_code: code, fx_rate: rate, currency_symbol: symbol } as any)} onFlash={flash} />}
           {/* G3 — one customer conversation: ActivityTab shows the shared thread and its message box */}
           {tab === "activity" && (
             <ActivityTab orderId={order.id} clientName={c.name} clientPhone={c.phone} onFlash={flash}
@@ -2203,8 +2203,9 @@ type PayCtx = { order_total: number; already_paid: number; prepaid: number; rema
 const ctxAccounts = (c: PayCtx | null): PayAccount[] =>
   c ? Object.entries(c.accounts_by_method || {}).flatMap(([k, list]) => (list || []).map((a) => ({ ...a, payment_option: a.payment_option || k }))) : [];
 
-export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = false, deposit, currencyCode, fxRate, currencySymbol, onCurrencyChange, onFlash, onChanged, askPay, onAsked }: { orderId: string; total?: number; writtenOff?: number; nothingDone?: boolean; deposit?: number; currencyCode?: string; fxRate?: number; currencySymbol?: string; onCurrencyChange?: (code: string, rate: number, symbol: string) => void; onFlash: Flash; onChanged?: () => void;
-  /** The job just moved to an "Ask for payment" status: open Take payment if money is owed. */ askPay?: boolean; onAsked?: () => void }) {
+export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = false, deposit, currencyCode, fxRate, currencySymbol, onCurrencyChange, onFlash, onChanged, askPay, onAsked, takesAdvance = false }: { orderId: string; total?: number; writtenOff?: number; nothingDone?: boolean; deposit?: number; currencyCode?: string; fxRate?: number; currencySymbol?: string; onCurrencyChange?: (code: string, rate: number, symbol: string) => void; onFlash: Flash; onChanged?: () => void;
+  /** The job just moved to an "Ask for payment" status: open Take payment if money is owed. */ askPay?: boolean; onAsked?: () => void;
+  /** An open work order (not an estimate) can take money before its work is priced. */ takesAdvance?: boolean }) {
   const { base, opts: curOpts, multi: multiCurrency } = useCurrencies();
   const { can } = useMe();
   const changeCurrency = async (code: string) => {
@@ -2298,7 +2299,7 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
     payBusyRef.current = true; setPayBusy(true);
     const amt = parseFloat(amount);
     try {
-      if (modal === "prepay") await api.postOnce(`/cash/orders/${orderId}/prepay`, { amount: amt, account_id: account }, payKey.current);
+      if (modal === "prepay") await api.postOnce(`/cash/orders/${orderId}/prepay`, { amount: amt, account_id: account, method }, payKey.current);
       else await api.postOnce(`/cash/orders/${orderId}/pay`, { amount: amt, account_id: account, method }, payKey.current);
       payKey.current = idempotencyKey();
       setModal(null); onFlash("Payment recorded"); load();
@@ -2310,6 +2311,7 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
   // A dropped job's unpaid part was written off (orders.written_off), so it isn't owed any more.
   const t = total ?? 0; const due = Math.max(t - paid - (writtenOff || 0), 0);
   const settled = t > 0 && due <= 0;   // fully paid: no payment or deposit actions to offer
+  const advance = t <= 0 && takesAdvance && mayPay;   // a deposit at drop-off, before anything is priced
   const allAccts = ctxAccounts(ctx);
   // A cashbox made from the dialog's inline "Set up a cashbox" form joins its method's list.
   const addAccount = (a: PayAccount) => setCtx((c) => c && ({ ...c, accounts_by_method: { ...c.accounts_by_method, [a.payment_option || method]: [...(c.accounts_by_method[a.payment_option || method] || []), a] } }));
@@ -2336,6 +2338,7 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
               <p className="flex flex-wrap items-center gap-x-2 text-sm">
                 <span aria-hidden="true" className={`size-2 rounded-full ${tone.dot}`} />
                 <span className="font-semibold text-ink-primary">{state === "settled" ? "Paid in full" : tone.label}</span>
+                {state === "empty" && paid > 0 && <span className="text-ink-tertiary tabular-nums">{money(paid)} paid in advance</span>}
                 {state === "written_off" && !nothingDone && <span className="text-ink-tertiary tabular-nums">{money(writtenOff)} written off</span>}
                 {state === "written_off" && nothingDone && <span className="text-ink-tertiary">Nothing was done, so nothing is owed</span>}
               </p>
@@ -2373,11 +2376,11 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
             </TeklySelect>
           </div>
         )}
-        {((!settled && t > 0) || link) && (
+        {((!settled && t > 0) || link || advance) && (
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            {!settled && can("can_take_payments") && <button onClick={() => openPay("pay")} className={btnPrimary}><M n="credit_card" c="text-sm" />Take payment</button>}
-            {!settled && can("can_view_finance") && <button onClick={() => openPay("prepay")} className={btnSecondary}><M n="savings" c="text-sm" />Take prepayment</button>}
-            {!link ? !settled && can("can_create_payment_links") && (
+            {!settled && t > 0 && mayPay && <button onClick={() => openPay("pay")} className={btnPrimary}><M n="credit_card" c="text-sm" />Take payment</button>}
+            {!settled && mayPay && <button onClick={() => openPay("prepay")} className={t > 0 ? btnSecondary : btnPrimary}><M n="savings" c="text-sm" />Take prepayment</button>}
+            {!link ? !settled && t > 0 && can("can_create_payment_links") && (
               <button onClick={() => createLink(false)} className={btnSecondary}><M n="link" c="text-sm" />Payment link</button>
             ) : (
               <div className="flex flex-wrap items-center gap-1 pl-2.5 pr-1 h-9 rounded-xl border border-slate-200 bg-slate-50 text-xs">
@@ -2458,7 +2461,9 @@ export function InvoicesTab({ orderId, total, writtenOff = 0, nothingDone = fals
         <Dialog title={modal === "prepay" ? "Take prepayment" : "Take payment"} onClose={() => setModal(null)}
           footer={<><button onClick={submit} disabled={payBusy || !account} className={btnPrimary}>{payBusy ? "Recording…" : `Record ${modal === "prepay" ? "prepayment" : "payment"}`}</button><button onClick={() => setModal(null)} className={btnSecondary}>Cancel</button></>}>
             {modal === "pay" && <CheckoutOffer orderId={orderId} onJoined={() => { onChanged?.(); openPay("pay"); onFlash("Plan added to this job"); }} />}
-            <div className="text-xs text-ink-secondary">Remaining balance: <b className="tabular-nums">{money(ctx.remaining)}</b></div>
+            {modal === "prepay" && t <= 0
+              ? <div className="text-xs text-ink-secondary">Nothing is priced yet. This comes off the total later.</div>
+              : <div className="text-xs text-ink-secondary">Remaining balance: <b className="tabular-nums">{money(ctx.remaining)}</b></div>}
             <div><label className="block text-xs font-medium text-ink-secondary mb-1">{isForeign && base?.code ? `Amount (${base.code})` : "Amount"}</label><input value={amount} onChange={(e) => setAmount(e.target.value)} type="number" className="glass-input h-9 w-full px-3 text-sm font-semibold tabular-nums rounded-xl" />
               {isForeign && amount && !isNaN(parseFloat(amount)) && (
                 <p className="mt-1 text-xs text-ink-tertiary tabular-nums">≈ {money(conv(parseFloat(amount)), currencySymbol)} {currencyCode} <span className="text-ink-tertiary">at the document rate</span></p>
