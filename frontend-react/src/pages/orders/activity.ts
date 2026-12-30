@@ -25,7 +25,8 @@ export type Waiting = { on: "us" | "customer"; since: string; text: string | nul
 export type Activity = {
   items: ActivityEntry[]; next_cursor: string | null; total: number; counts: Record<Group, number>;
   waiting: Waiting | null; unread: number;
-  customer: { name: string; first_name: string | null; channel: string | null; address: string | null } | null;
+  customer: { name: string; first_name: string | null; channel: string | null; address: string | null;
+    /** Each way this customer can be written to. */ channels?: { channel: string; address: string | null }[] } | null;
   can: { see_messages: boolean; message: boolean; note: boolean; mark_read: boolean };
 };
 

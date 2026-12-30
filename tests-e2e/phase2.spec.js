@@ -129,7 +129,7 @@ test('a team note shows on the job and never reaches the customer portal', async
 
   await openJob(page, order.order_number);
   await page.getByPlaceholder('Add a note for your team…').fill(note);
-  await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await page.getByRole('button', { name: 'Add note for your team', exact: true }).click();
   await expect(page.getByTestId('team-note').filter({ hasText: note })).toBeVisible();
   await expect(page.getByText('Team notes can be shown to the customer if they ask for their data.')).toBeVisible();
 

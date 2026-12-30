@@ -181,7 +181,7 @@ describe("ActivityPanel", () => {
     const save = screen.getByRole("button", { name: "Add note" });
     expect(save).toBeDisabled();
     await u.type(box, "Order the keyboard today");
-    await u.upload(screen.getByLabelText("Attach photos"), new File([new Uint8Array([137, 80, 78, 71])], "top-row.png", { type: "image/png" }));
+    await u.upload(screen.getByLabelText("Attach photo or file"), new File([new Uint8Array([137, 80, 78, 71])], "top-row.png", { type: "image/png" }));
     expect(screen.getByText("top-row.png")).toBeInTheDocument();
     const before = calls.filter((c) => c.method === "GET").length;
     await u.click(save);
@@ -221,6 +221,39 @@ describe("ActivityPanel", () => {
     expect(sent("/orders/o1/thread")[0].body).toEqual({ body: "On it", channel: "auto" });
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("lets staff choose email or text, only when the customer has both", async () => {
+    const u = userEvent.setup();
+    const person = { name: "Ananya Iyer", first_name: "Ananya", channel: "sms", address: "+91-9777888999" };
+    const text = { channel: "sms", address: "+91-9777888999" }, email = { channel: "email", address: "ananya@example.com" };
+    routes["POST /api/orders/o1/thread"] = () => ({ id: "m1", delivery: { status: "sent" } });
+    const one = show(activity({ customer: { ...person, channels: [text] } }));
+    await u.click(await screen.findByRole("button", { name: "Text Ananya" }));
+    expect(screen.queryByRole("button", { name: /^Send as/ })).toBeNull();
+    one.unmount();
+    show(activity({ customer: { ...person, channels: [text, email] } }));
+    await u.click(await screen.findByRole("button", { name: "Text Ananya" }));
+    await u.type(screen.getByRole("textbox"), "Your invoice");
+    await u.click(screen.getByRole("button", { name: "Send as email" }));
+    expect(screen.getByText("Email to ananya@example.com")).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "Send as text" }));
+    expect(screen.getByText("Text to +91-9777888999")).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "Send as email" }));
+    await u.click(screen.getByRole("button", { name: "Send email to Ananya" }));
+    await waitFor(() => expect(sent("/orders/o1/thread")).toHaveLength(1));
+    expect(sent("/orders/o1/thread")[0].body).toEqual({ body: "Your invoice", channel: "email" });
+  });
+
+  it("attaches any file to a team note, seen by the team only", async () => {
+    const u = userEvent.setup();
+    show(activity());
+    await u.click(await screen.findByRole("button", { name: "Add note" }));
+    expect(screen.getByText("Photo or file")).toBeInTheDocument();
+    await u.upload(screen.getByLabelText("Attach photo or file"), new File(["%PDF-1.4"], "quote.pdf", { type: "application/pdf" }));
+    await u.click(screen.getByRole("button", { name: "Add note" }));
+    await waitFor(() => expect(sent("/feed/order/o1")).toHaveLength(1));
+    expect(sent("/feed/order/o1")[0].body).toMatchObject({ item_type: "file", media_name: "quote.pdf", media_mime: "application/pdf", visibility: "private" });
   });
 
   it("shows the server's sentence when a message was saved but not sent", async () => {
@@ -310,9 +343,9 @@ describe("late answers and retries", () => {
     routes["POST /api/feed/order/o1"] = (b: any) => (b.item_type === "photo" && ++photos === 1 ? { __status: 413, body: { detail: "That file is too large." } } : { id: "x" });
     await u.click(await screen.findByRole("button", { name: "Add note" }));
     await u.type(screen.getByRole("textbox"), "Liquid damage");
-    await u.upload(screen.getByLabelText("Attach photos"), new File(["x"], "a.png", { type: "image/png" }));
+    await u.upload(screen.getByLabelText("Attach photo or file"), new File(["x"], "a.png", { type: "image/png" }));
     await u.click(screen.getByRole("button", { name: "Add note" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Your note is saved, but not every photo. That file is too large.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your note is saved, but not every file. That file is too large.");
     await u.click(screen.getByRole("button", { name: "Add note" }));
     await waitFor(() => expect(photos).toBe(2));
     expect(sent("/feed/order/o1").filter((c) => c.body.item_type === "comment")).toHaveLength(1);

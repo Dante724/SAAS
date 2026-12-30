@@ -13,7 +13,8 @@ import { humanize } from "../../lib/humanize";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Section, { sectionCard } from "../../components/Section";
-import ActivityPanel from "./ActivityPanel";
+import ActivityPanel, { newActivityDraft, unsavedActivity } from "./ActivityPanel";
+import { newDraft, useDraft, type Draft } from "../../lib/draft";
 import BillingTab from "./BillingTab";
 import { JobSummary, ShareWithCustomer } from "./JobExtras";
 import { Choice, Fact, SheetLine, SheetSection, TAG, Value } from "./jobSheet";
@@ -167,6 +168,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // unsaved, so "Save and close" can save them and a plain close can warn first.
   const pending = useRef(new Map<string, () => Promise<boolean>>());
   const setPending = (key: string, save: (() => Promise<boolean>) | null) => { if (save) pending.current.set(key, save); else pending.current.delete(key); };
+  // What is being typed on this job, kept here so a tab change, a fold or a narrower window never loses it.
+  const [drafts] = useState(() => ({ activity: newActivityDraft(), team: newDraft({ text: "" }), bench: newDraft<BenchDraft>({}) }));
   const [saving, setSaving] = useState(false);
   const [emps, setEmps] = useState<Emp[]>([]);
   const [timing, setTiming] = useState<Timing | null>(null);
@@ -366,8 +369,19 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   }
   // Save and close never touches the status (that's the status menu in the header):
   // it commits fields that save when you leave them, saves pending notes/warnings, then closes.
+  // A half-written note or message is never saved or sent by closing: only its own button does that.
+  async function leaveDrafts(alsoChanges = false) {
+    const wrote = unsavedActivity(drafts.activity);
+    const note = wrote === "note" || !!drafts.team.get().text.trim();
+    if (wrote !== "message" && !note && !alsoChanges) return true;
+    const [title, text, confirmLabel] = wrote === "message"
+      ? ["Message not sent", `Your message to the customer hasn't been sent${note || alsoChanges ? ", and you have changes that aren't saved yet" : ""}. Close without sending it?`, "Close without sending"]
+      : ["Unsaved changes", alsoChanges ? "You have changes that aren't saved yet. Close without saving them?" : "Your note isn't saved yet. Close without saving it?", "Close without saving"];
+    return confirmDialog(text, { title, confirmLabel });
+  }
   async function saveAndClose() {
     (document.activeElement as HTMLElement | null)?.blur?.();
+    if (!(await leaveDrafts())) return;
     setSaving(true);
     try {
       for (const save of [...pending.current.values()]) if (!(await save())) return;   // stay open on a failed save
@@ -375,8 +389,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     } finally { setSaving(false); }
   }
   async function tryClose() {
-    if (pending.current.size && !(await confirmDialog("You have changes that aren't saved yet. Close without saving them?", { title: "Unsaved changes", confirmLabel: "Close without saving" }))) return;
-    onClose();
+    if (await leaveDrafts(pending.current.size > 0)) onClose();
   }
   async function del() {
     // Archiving refunds any payments taken on the job, so say so before asking for the reason.
@@ -589,7 +602,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             </Fact>
             <Fact label="Booked for">
               {viewOnly ? <span className={d.scheduled_for ? "truncate" : "font-normal text-ink-tertiary"}>{d.scheduled_for ? fmtWall(d.scheduled_for) : "Not booked"}</span>
-                : <DateField plain mode="datetime" value={d.scheduled_for ? d.scheduled_for.slice(0, 16) : ""} onChange={(v) => reschedule(v)} />}
+                : <DateField plain mode="datetime" label="Booked for" value={d.scheduled_for ? d.scheduled_for.slice(0, 16) : ""} onChange={(v) => reschedule(v)} />}
             </Fact>
             <Fact label={due?.[1] ? <>Due <span className="font-medium text-rose-700">{due[0].replace(/^Due /, "")}</span></> : "Due"}>
               <span title={due?.[0]} className={`truncate ${due?.[1] ? "text-rose-700" : d.due_at ? "" : "font-normal text-ink-tertiary"}`}>{d.due_at ? fmtWall(d.due_at) : "No due date"}</span>
@@ -698,7 +711,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   return (
     <>
     <Drawer label={`Work order ${d.order_number || ""}`.trim()} onClose={tryClose} size="form" z={40} flush
-      aside={wide ? <ActivityPanel orderId={order.id} layout="rail" refreshKey={activityKey} onChanged={() => { void fetchJob(); }} /> : undefined}
+      aside={wide ? <ActivityPanel orderId={order.id} layout="rail" draft={drafts.activity} refreshKey={activityKey} onChanged={() => { void fetchJob(); }} /> : undefined}
       header={<>
 
         {/* A thin edge in the job's own status colour (from Settings) says where it stands at a glance;
@@ -813,7 +826,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             <button onClick={tryClose} className={btnSecondary}>Close</button>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 sm:ml-auto">
-            <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={can("can_view_invoices") && can("can_view_invoices_tab")} onSticker={printWO}
+            <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={!!me && can("can_view_invoices") && can("can_view_invoices_tab")} onSticker={printWO}
               onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={isEst ? "estimate" : "work_order"}
               onPrinted={estPrinted}
               autoPrint={isEst ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />
@@ -912,8 +925,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             </SheetSection>
 
             <SheetSection title="Notes">
-              <NotesEditor readOnly={viewOnly} initTech={d.tech_notes || ""} initConcl={d.conclusion || ""} onSave={saveNotes} onPending={(f) => setPending("notes", f)}
-                teamNotes={<TeamNotes sheet orderId={order.id} readOnly={viewOnly} onChanged={bump} />} />
+              <NotesEditor readOnly={viewOnly} initTech={d.tech_notes || ""} initConcl={d.conclusion || ""} onSave={saveNotes} draft={drafts.bench} onPending={(f) => setPending("notes", f)}
+                teamNotes={<TeamNotes sheet draft={drafts.team} orderId={order.id} readOnly={viewOnly} onChanged={bump} />} />
             </SheetSection>
 
             <div className="mt-7">
@@ -942,7 +955,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             orderId={order.id} customer={c.name} lines={d.lines} total={d.total} paid={d.job_paid} writtenOff={(d as any).written_off || 0} nothingDone={!!(d as any).nothing_done}
             deposit={(d as any).deposit_amount} currencyCode={(d as any).currency_code} fxRate={(d as any).fx_rate} currencySymbol={(d as any).currency_symbol}
             onCurrencyChange={(code, rate, symbol) => setD({ ...d, currency_code: code, fx_rate: rate, currency_symbol: symbol } as any)} onFlash={flash} />}
-          {shown === "activity" && <ActivityPanel orderId={order.id} layout="tab" refreshKey={activityKey} onChanged={() => { void fetchJob(); }} />}
+          {shown === "activity" && <ActivityPanel orderId={order.id} layout="tab" draft={drafts.activity} refreshKey={activityKey} onChanged={() => { void fetchJob(); }} />}
         </div>
 
         {toast && <div role="status" className={`absolute bottom-20 left-1/2 -translate-x-1/2 max-w-[90%] text-label font-medium px-4 py-2 rounded-md shadow-menu z-20 ${toast.tone === "warn" ? "bg-amber-50 text-amber-900 border border-amber-300 flex items-start gap-1.5" : "bg-ink-primary text-white"}`}>{toast.tone === "warn" && <M n="info" c="text-sm" />}{toast.m}</div>}
@@ -1222,13 +1235,20 @@ const empOptions = (emps: Emp[], current: { id?: string; name?: string } | null 
 /* ---- Notes editor ---- */
 // Owner decision 2026-12-11: team notes take the place of "Manager notes" (orders.diagnosis, now
 // copied into team notes by migration ch02); the bench notes and the conclusion are unchanged.
-export function NotesEditor({ initTech, initConcl, teamNotes, onSave, onPending, readOnly = false }: { initTech: string; initConcl: string; teamNotes: React.ReactNode; onSave: (t: string, c: string) => Promise<boolean>; onPending?: (save: (() => Promise<boolean>) | null) => void; readOnly?: boolean }) {
-  const [tech, setTech] = useState(initTech);
-  const [concl, setConcl] = useState(initConcl);
-  useEffect(() => { setTech(initTech); setConcl(initConcl); }, [initTech, initConcl]);
+type BenchDraft = { tech?: string; concl?: string };
+export function NotesEditor({ initTech, initConcl, teamNotes, draft, onSave, onPending, readOnly = false }: { initTech: string; initConcl: string; teamNotes: React.ReactNode; /** Kept by the job, so typed notes survive a tab change. */ draft?: Draft<BenchDraft>; onSave: (t: string, c: string) => Promise<boolean>; onPending?: (save: (() => Promise<boolean>) | null) => void; readOnly?: boolean }) {
+  const [own] = useState(() => newDraft<BenchDraft>({}));
+  const box = draft ?? own;
+  const typed = useDraft(box);
+  const tech = typed.tech ?? initTech, concl = typed.concl ?? initConcl;
+  // Once the job holds the same words nothing is unsaved, and a later change made elsewhere shows here.
+  useEffect(() => {
+    if (typed.tech === initTech) box.set({ tech: undefined });
+    if (typed.concl === initConcl) box.set({ concl: undefined });
+  }, [box, typed, initTech, initConcl]);
   const dirty = tech !== initTech || concl !== initConcl;
   useEffect(() => { onPending?.(dirty ? () => onSave(tech, concl) : null); }, [dirty, tech, concl]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => onPending?.(null), []);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { if (!draft) onPending?.(null); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const heading = "text-label font-medium text-ink-secondary";
   const read = (v: string) => <p className={`mt-1 whitespace-pre-wrap break-words text-sm leading-[22px] ${v ? "text-ink-primary" : "text-ink-tertiary"}`}>{v || "—"}</p>;
   return (
@@ -1242,8 +1262,8 @@ export function NotesEditor({ initTech, initConcl, teamNotes, onSave, onPending,
       ) : (
         <div className="min-w-0">
           <div className={heading}>Technician bench notes</div>
-          <textarea value={tech} onChange={(e) => setTech(e.target.value)} rows={2} aria-label="Technician working notes" className="glass-input mt-1.5 block w-full" placeholder="Working notes…" />
-          <textarea value={concl} onChange={(e) => setConcl(e.target.value)} rows={2} aria-label="Conclusion the customer sees" className="glass-input mt-2.5 block w-full" placeholder="Conclusion the customer sees…" />
+          <textarea value={tech} onChange={(e) => box.set({ tech: e.target.value })} rows={2} aria-label="Technician working notes" className="glass-input mt-1.5 block w-full" placeholder="Working notes…" />
+          <textarea value={concl} onChange={(e) => box.set({ concl: e.target.value })} rows={2} aria-label="Conclusion the customer sees" className="glass-input mt-2.5 block w-full" placeholder="Conclusion the customer sees…" />
           <button type="button" onClick={() => onSave(tech, concl)} className={`mt-3 ${btnSecondary}`}>Save notes</button>
         </div>
       )}

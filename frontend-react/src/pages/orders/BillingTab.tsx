@@ -172,7 +172,16 @@ export default function BillingTab({ orderId, customer, lines = [], total, paid:
   const settled = t > 0 && due <= 0;   // fully paid: no payment or deposit actions to offer
   const state = t <= 0 ? "empty" : !settled ? "due" : writtenOff > 0 ? "written_off" : "paid";
   const pct = (n: number) => (t > 0 ? Math.min(100, Math.max(0, (n / t) * 100)) : 0);
-  const canPayOut = payoutMethods.length > 0 && paid > 0.004;
+  // The server says how much can go back: money a gift card paid, or credit already spent, can't.
+  const [mostBack, setMostBack] = useState(0);
+  const asksBack = !!data && payoutMethods.length > 0 && paid > 0.004;
+  useEffect(() => {
+    if (!asksBack) { setMostBack(0); return; }
+    let live = true;
+    api.get<PayCtx>(`/cash/orders/${orderId}/payment-context`).then((r) => { if (live) setMostBack(Number(r?.payout_max) || 0); }).catch(() => { if (live) setMostBack(0); });
+    return () => { live = false; };
+  }, [orderId, asksBack, data, total]);
+  const canPayOut = asksBack && mostBack > 0.004;
   const first = customer?.trim().split(/\s+/)[0] || "The customer";
   const beside = state === "due" ? `${money(paid)} of ${money(t)} paid${writtenOff > 0 && !nothingDone ? `, ${money(writtenOff)} written off` : ""}`
     : state === "empty" ? (paid > 0 ? `${money(paid)} paid in advance` : "Nothing to pay yet")
@@ -211,7 +220,7 @@ export default function BillingTab({ orderId, customer, lines = [], total, paid:
         )}
         <div className="mt-5 grid grid-cols-2 gap-2.5 empty:hidden sm:flex sm:flex-wrap">
           {state === "due" && mayPay && <ControlButton variant="main" className={TOUCH} icon={<M n="credit_card" c="text-base" />} onClick={() => openPay("pay")}>Take payment</ControlButton>}
-          {((state === "due" && mayPay) || advance) && <ControlButton variant={advance ? "main" : "plain"} className={TOUCH} icon={<M n="savings" c={`text-base ${advance ? "" : "text-ink-tertiary"}`} />} onClick={() => openPay("prepay")}>Prepayment</ControlButton>}
+          {((state === "due" && mayPay && !isEstimate) || advance) && <ControlButton variant={advance ? "main" : "plain"} className={TOUCH} icon={<M n="savings" c={`text-base ${advance ? "" : "text-ink-tertiary"}`} />} onClick={() => openPay("prepay")}>Prepayment</ControlButton>}
           {canPayOut && <ControlButton className={TOUCH} icon={<M n="undo" c="text-base text-ink-tertiary" />} onClick={() => openPay("payout")}>Payout</ControlButton>}
           {canLink && <ControlButton className={TOUCH} icon={<M n="link" c="text-base text-ink-tertiary" />} onClick={() => createLink(false)}>Payment link</ControlButton>}
         </div>

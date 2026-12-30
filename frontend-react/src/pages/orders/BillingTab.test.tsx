@@ -173,6 +173,25 @@ describe("BillingTab payout", () => {
     expect(screen.queryByRole("button", { name: "Payout" })).toBeNull();
   });
 
+  it("is left out when nothing can be paid out, as when a gift card paid it all", async () => {
+    allowed.set = new Set([...PAYOUT, "can_refund_cash"]); server(undefined, { payout_max: 0 });
+    render(<BillingTab orderId="o1" customer="Ananya Iyer" total={100} onFlash={vi.fn()} />);
+    await screen.findByText("Payments");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes("/payment-context"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("button", { name: "Payout" })).toBeNull();
+  });
+
+  it("an estimate takes a payment or a deposit request, never a prepayment", async () => {
+    allowed.set = new Set(["can_view_invoices_tab", "can_take_payments"]); server();
+    const { unmount } = render(<BillingTab orderId="o1" total={100} isEstimate onFlash={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Take payment" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Prepayment" })).toBeNull();
+    unmount();
+    render(<BillingTab orderId="o1" total={100} onFlash={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Prepayment" })).toBeInTheDocument();
+  });
+
   it("says when part of it also lowers the job's total", async () => {
     allowed.set = new Set([...PAYOUT, "can_refund_cash"]); server(undefined, { payout_keeps_total: 50 }); const u = userEvent.setup();
     render(<BillingTab orderId="o1" customer="Ananya Iyer" total={100} onFlash={vi.fn()} />);

@@ -10,6 +10,7 @@ import FloatingMenu from "../../components/FloatingMenu";
 import { M } from "../../components/Shell";
 import { useMe } from "../../context/Me";
 import { newKey } from "../../go/lib/photos";
+import { newDraft, useDraft, type Draft } from "../../lib/draft";
 import { dataUrlMime, fileForUpload } from "../../lib/media";
 import { useShopTz } from "../../lib/shopTime";
 import {
@@ -32,6 +33,8 @@ type Props = {
   layout?: Layout;
   /** Something was written here or the unread count was cleared: the job may want to reload. */
   onChanged?: () => void;
+  /** What is being written, kept by the job so it survives a tab change or a fold. */
+  draft?: ActivityDraft;
 };
 
 const foldKey = (personId?: string) => `tekly:activity-folded:${personId || "me"}`;
@@ -177,64 +180,82 @@ function Loading() {
 }
 
 type Mode = "note" | "message" | null;
+type Writing = {
+  mode: Mode; text: string; files: File[];
+  /** Text or email, once staff chose one. Otherwise the shop's own order decides. */ channel: string | null;
+  busy: boolean; problem: string; result: string;
+  /** Goes up each time something was written, so the list loads again. */ saved: number;
+  /** One key per thing written: trying again after a lost connection never saves or sends it twice. */ keys: Map<unknown, string>;
+};
+export type ActivityDraft = Draft<Writing>;
+export const newActivityDraft = (): ActivityDraft =>
+  newDraft<Writing>({ mode: null, text: "", files: [], channel: null, busy: false, problem: "", result: "", saved: 0, keys: new Map() });
+/** What would be lost if the job closed now. */
+export const unsavedActivity = (draft: ActivityDraft): "message" | "note" | null => {
+  const { mode, text, files } = draft.get();
+  if (mode === "message") return text.trim() ? "message" : null;
+  return mode && (text.trim() || files.length) ? "note" : null;
+};
 
-function Composer({ orderId, data, touch, aside, onSaved }: { orderId: string; data: Activity; touch: boolean; aside?: ReactNode; onSaved: () => void }) {
-  const [mode, setMode] = useState<Mode>(null);
-  const [text, setText] = useState("");
-  const [photos, setPhotos] = useState<File[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState("");
-  const [result, setResult] = useState("");
+function Composer({ orderId, data, touch, aside, draft, onSaved }: { orderId: string; data: Activity; touch: boolean; aside?: ReactNode; draft: ActivityDraft; onSaved: () => void }) {
+  const { mode, text, files, channel, busy, problem, result, keys } = useDraft(draft);
   const area = useRef<HTMLTextAreaElement>(null);
-  const opener = useRef<Mode>(null);
+  const opened = useRef(false);
   const noteBtn = useRef<HTMLButtonElement>(null);
   const messageBtn = useRef<HTMLButtonElement>(null);
   const labelId = useId();
-  const target = data.customer && data.can.message ? messageTarget(data.customer) : null;
+  const person = data.customer && data.can.message ? data.customer : null;
+  const target = person ? messageTarget(person) : null;
+  // Staff can pick the other way to reach the customer; only ways this customer has are offered.
+  const chosen = person?.channels?.find((c) => c.channel === channel);
+  const message = mode === "message" && person ? messageTarget(chosen ? { ...person, ...chosen } : person) : null;
+  const other = message && person!.channels?.find((c) => c.channel !== (chosen?.channel ?? person!.channel));
 
-  useEffect(() => { if (mode) area.current?.focus(); }, [mode]);
-  // One key per thing written: trying again after a lost connection never saves or sends it twice.
-  const keys = useRef(new Map<unknown, string>());
+  // The box takes the focus when it was just opened, not when a tab brings it back.
+  useEffect(() => { if (mode && opened.current) { opened.current = false; area.current?.focus(); } }, [mode]);
   const keyFor = (what: unknown) => {
-    if (!keys.current.has(what)) keys.current.set(what, newKey());
-    return keys.current.get(what)!;
+    if (!keys.has(what)) keys.set(what, newKey());
+    return keys.get(what)!;
   };
 
-  const start = (m: Mode) => { opener.current = m; setProblem(""); setResult(""); setMode(m); };
+  const start = (m: Mode) => { opened.current = true; draft.set({ mode: m, channel: null, problem: "", result: "" }); };
   const close = () => {
-    setMode(null); setText(""); setPhotos([]); setProblem(""); keys.current.clear();
-    const back = opener.current === "message" ? messageBtn : noteBtn;
+    const back = draft.get().mode === "message" ? messageBtn : noteBtn;
+    keys.clear();
+    draft.set({ mode: null, text: "", files: [], channel: null, problem: "" });
     requestAnimationFrame(() => back.current?.focus());
   };
+  const written = () => { draft.set({ saved: draft.get().saved + 1 }); onSaved(); };
 
   async function save() {
     const body = text.trim();
-    if (busy || (!body && !photos.length)) return;
-    setBusy(true); setProblem("");
+    if (busy || (!body && (message || !files.length))) return;
+    draft.set({ busy: true, problem: "" });
     let noteSaved = false;
     try {
-      if (mode === "message") {
-        const r = await api.postOnce<{ delivery?: { status?: string; message?: string } }>(`/orders/${orderId}/thread`, { body, channel: "auto" }, keyFor(`message:${body}`));
-        setResult(r?.delivery?.status && r.delivery.status !== "sent" ? r.delivery.message || "Saved on the job, but not sent to the customer."
-          : data.can.see_messages ? "" : `Sent to ${data.customer?.first_name || "the customer"}.`);
+      if (message) {
+        const by = chosen?.channel ?? "auto";
+        const r = await api.postOnce<{ delivery?: { status?: string; message?: string } }>(`/orders/${orderId}/thread`, { body, channel: by }, keyFor(`message:${by}:${body}`));
+        draft.set({ result: r?.delivery?.status && r.delivery.status !== "sent" ? r.delivery.message || "Saved on the job, but not sent to the customer."
+          : data.can.see_messages ? "" : `Sent to ${data.customer?.first_name || "the customer"}.` });
       } else {
         if (body) {
           await api.postOnce(`/feed/order/${orderId}`, { item_type: "comment", body, visibility: "private" }, keyFor(`note:${body}`));
-          noteSaved = true; setText("");
+          noteSaved = true; draft.set({ text: "" });
         }
-        for (const f of photos) {
+        for (const f of files) {
           const media = await fileForUpload(f);
           await api.postOnce(`/feed/order/${orderId}`, { item_type: f.type.startsWith("image/") ? "photo" : "file", media_data: media,
             media_name: f.name, media_mime: dataUrlMime(media, f.type) || undefined, visibility: "private" }, keyFor(f));
-          setPhotos((left) => left.filter((p) => p !== f));
+          draft.set({ files: draft.get().files.filter((p) => p !== f) });
         }
       }
-      close(); onSaved();
+      close(); written();
     } catch (err: any) {
-      const why = err?.message || (mode === "message" ? "The message wasn't sent. Try again." : noteSaved ? "Try again." : "The note wasn't saved. Try again.");
-      setProblem(noteSaved ? `Your note is saved, but not every photo. ${why}` : why);
-      if (mode === "note") onSaved();      // part of it may have been saved before the failure
-    } finally { setBusy(false); }
+      const why = err?.message || (message ? "The message wasn't sent. Try again." : noteSaved ? "Try again." : "The note wasn't saved. Try again.");
+      draft.set({ problem: noteSaved ? `Your note is saved, but not every file. ${why}` : why });
+      if (!message) written();      // part of it may have been saved before the failure
+    } finally { draft.set({ busy: false }); }
   }
 
   if (!mode) {
@@ -249,37 +270,41 @@ function Composer({ orderId, data, touch, aside, onSaved }: { orderId: string; d
       </div>
     );
   }
-  const message = mode === "message" && target;
   return (
-    <form onSubmit={(e) => { e.preventDefault(); save(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!text.trim() && !photos.length) close(); } }}>
+    <form onSubmit={(e) => { e.preventDefault(); save(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!text.trim() && !files.length) close(); } }}>
       <div className={`overflow-hidden rounded-lg bg-white ${message ? "-m-px border-2 border-primary" : "shadow-control focus-within:ring-2 focus-within:ring-primary"}`}>
         <div id={labelId} className={`px-3.5 ${message ? "bg-primary py-2.5 text-white" : "pt-3 text-ink-secondary"}`}>
           {message
             ? <><div className="text-md font-semibold">{data.customer!.name} will see this</div><div className="break-words text-label">{message.where}</div></>
             : <div className="text-label font-medium">Only your team sees this</div>}
         </div>
-        <textarea ref={area} value={text} onChange={(e) => setText(e.target.value)} aria-labelledby={labelId} maxLength={message ? 2000 : 4000}
+        <textarea ref={area} value={text} onChange={(e) => draft.set({ text: e.target.value })} aria-labelledby={labelId} maxLength={message ? 2000 : 4000}
           className={`block h-[100px] w-full resize-none border-0 bg-transparent px-3.5 text-md text-ink-primary outline-none focus:ring-0 ${message ? "py-3" : "pt-1.5"}`} />
       </div>
-      {photos.length > 0 && (
+      {!message && files.length > 0 && (
         <ul className="mt-2 flex flex-col gap-1">
-          {photos.map((f, i) => (
+          {files.map((f, i) => (
             <li key={`${f.name}-${i}`} className="flex items-center justify-between gap-2 text-label text-ink-secondary">
               <span className="truncate">{f.name}</span>
-              <button type="button" onClick={() => setPhotos(photos.filter((_, j) => j !== i))} aria-label={`Remove ${f.name}`} className={`shrink-0 ${TEXT_BUTTON}`}>Remove</button>
+              <button type="button" onClick={() => draft.set({ files: files.filter((_, j) => j !== i) })} aria-label={`Remove ${f.name}`} className={`shrink-0 ${TEXT_BUTTON}`}>Remove</button>
             </li>
           ))}
         </ul>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2.5">
-        <ControlButton type="submit" variant="main" touch={touch} busy={busy} disabled={!text.trim() && !photos.length}>{message ? message.send : "Add note"}</ControlButton>
+        <ControlButton type="submit" variant="main" touch={touch} busy={busy} disabled={!text.trim() && (!!message || !files.length)}>{message ? message.send : "Add note"}</ControlButton>
         <ControlButton touch={touch} onClick={close} disabled={busy}>Cancel</ControlButton>
         {!message && (
           <label className={`hit44 ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded text-label font-medium text-ink-secondary hover:text-ink-primary focus-within:ring-2 focus-within:ring-primary ${touch ? "min-h-11" : ""}`}>
-            <input type="file" accept="image/*" multiple className="sr-only" aria-label="Attach photos"
-              onChange={(e) => { setPhotos([...photos, ...Array.from(e.target.files || [])]); e.currentTarget.value = ""; }} />
-            <M n="attach_file" c="text-base text-ink-tertiary" />Photo
+            <input type="file" multiple className="sr-only" aria-label="Attach photo or file"
+              onChange={(e) => { draft.set({ files: [...files, ...Array.from(e.target.files || [])] }); e.currentTarget.value = ""; }} />
+            <M n="attach_file" c="text-base text-ink-tertiary" />Photo or file
           </label>
+        )}
+        {other && (
+          <button type="button" disabled={busy} onClick={() => draft.set({ channel: other.channel, problem: "" })} className={`ml-auto ${TEXT_BUTTON} ${touch ? "min-h-11" : ""}`}>
+            {other.channel === "email" ? "Send as email" : "Send as text"}
+          </button>
         )}
       </div>
       {problem && <p role="alert" className="mt-3 text-label text-rose-700">{problem}</p>}
@@ -293,7 +318,10 @@ export default function ActivityPanel(props: Props) {
   return <JobActivity key={props.orderId} {...props} />;
 }
 
-function JobActivity({ orderId, refreshKey, layout, onChanged }: Props) {
+function JobActivity({ orderId, refreshKey, layout, onChanged, draft: kept }: Props) {
+  const [own] = useState(newActivityDraft);
+  const draft = kept ?? own;
+  const saved = useDraft(draft, (d) => d.saved);
   const { me } = useMe();
   const tz = useShopTz();
   const phone = usePhone();
@@ -330,7 +358,7 @@ function JobActivity({ orderId, refreshKey, layout, onChanged }: Props) {
   }, [path]);
 
   useEffect(() => () => { asked.current += 1; }, []);      // closed: late answers are dropped
-  useEffect(() => { load(); }, [load, refreshKey]);
+  useEffect(() => { load(); }, [load, refreshKey, saved]);
 
   async function older() {
     if (!data?.next_cursor || moreBusy) return;
@@ -439,7 +467,7 @@ function JobActivity({ orderId, refreshKey, layout, onChanged }: Props) {
       {data && (
         <>
           {(data.can.note || (data.customer && data.can.message)) && (
-            <div className="py-6"><Composer orderId={orderId} data={data} touch={tab} aside={tab ? filterButton : undefined} onSaved={() => { load(); changed.current?.(); }} /></div>
+            <div className="py-6"><Composer orderId={orderId} data={data} touch={tab} aside={tab ? filterButton : undefined} draft={draft} onSaved={() => changed.current?.()} /></div>
           )}
           {failed && (
             <div role="alert" className="mb-5 flex items-center justify-between gap-3 text-label text-ink-secondary">

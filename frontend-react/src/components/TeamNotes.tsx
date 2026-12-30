@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { confirmDialog } from "../lib/dialog";
+import { newDraft, useDraft, type Draft } from "../lib/draft";
 import { fmtServerTime } from "../lib/serverTime";
 import { fmtAt, useShopTz } from "../lib/shopTime";
 import { buttonClass } from "./Button";
@@ -34,11 +35,14 @@ export function TeamNoteEntry({ note, when, onDelete }: { note: TeamNote; /** Th
   );
 }
 
-export default function TeamNotes({ orderId, clientId, readOnly = false, sheet = false, onChanged }: { orderId?: string; clientId?: string; readOnly?: boolean;
-  /** On an open job: the box, the hint, then the button under them. */ sheet?: boolean; onChanged?: () => void }) {
+export default function TeamNotes({ orderId, clientId, readOnly = false, sheet = false, draft, onChanged }: { orderId?: string; clientId?: string; readOnly?: boolean;
+  /** On an open job: the box, the hint, then the button under them. */ sheet?: boolean;
+  /** Kept by the job, so half a note survives a tab change. */ draft?: Draft<{ text: string }>; onChanged?: () => void }) {
   const tz = useShopTz();
   const [notes, setNotes] = useState<TeamNote[] | null>(null);
-  const [text, setText] = useState("");
+  const [own] = useState(() => newDraft({ text: "" }));
+  const box = draft ?? own;
+  const { text } = useDraft(box);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const q = orderId ? `order_id=${encodeURIComponent(orderId)}` : `client_id=${encodeURIComponent(clientId || "")}`;
@@ -59,7 +63,7 @@ export default function TeamNotes({ orderId, clientId, readOnly = false, sheet =
     try {
       const n = await api.post<TeamNote>("/chats/notes", orderId ? { order_id: orderId, body } : { client_id: clientId, body });
       setNotes((cur) => [n, ...(cur || [])]);
-      setText(""); onChanged?.();
+      box.set({ text: "" }); onChanged?.();
     } catch (e) {
       setErr((e as Error)?.message || "Couldn't save the note. Try again.");
     } finally { setBusy(false); }
@@ -81,12 +85,12 @@ export default function TeamNotes({ orderId, clientId, readOnly = false, sheet =
       <div className={sheet ? "text-label font-medium text-ink-secondary" : "text-xs font-medium text-ink-secondary"}>Team notes <span className="font-normal text-ink-tertiary">(only your team sees these)</span></div>
       {!readOnly && (
         <div className={sheet ? "" : "flex items-start gap-2"}>
-          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={sheet ? 3 : 2} maxLength={4000}
+          <textarea value={text} onChange={(e) => box.set({ text: e.target.value })} rows={sheet ? 3 : 2} maxLength={4000}
             aria-label="Team note" placeholder="Add a note for your team…"
             onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void add(); } }}
             className={sheet ? "glass-input block w-full" : "glass-input rounded-xl px-3 py-2 text-sm w-full resize-none"} />
           {sheet && <p className="mt-2 text-xs text-ink-tertiary">{TEAM_NOTE_HINT}</p>}
-          <button type="button" onClick={add} disabled={busy || !text.trim()} className={sheet ? controlClass("plain", false, "mt-3 max-sm:h-11") : buttonClass("secondary", "md")}>Add note</button>
+          <button type="button" onClick={add} disabled={busy || !text.trim()} aria-label="Add note for your team" className={sheet ? controlClass("plain", false, "mt-3 max-sm:h-11") : buttonClass("secondary", "md")}>Add note</button>
         </div>
       )}
       {!(sheet && !readOnly) && <p className="text-xs text-ink-tertiary">{TEAM_NOTE_HINT}</p>}
