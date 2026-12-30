@@ -465,6 +465,12 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // A role without "Edit work orders" sees a view-only drawer: edit controls are hidden, not greyed
   // (Dec 22 rule), and every value reads as plain text. Roles that can edit see no change.
   const viewOnly = !can("can_edit_tickets");
+  // Same rule as the server (orders.py _guard_editable), so nothing looks clickable and is then refused.
+  const closedToMe = (isClosed || closedForEdit) && !can("can_edit_closed_ticket");
+  const statusLock = !!statuses.find((st) => st.key === d.status)?.locks_edits;
+  const linesLock = closedToMe ? "This job is closed. Your role can't change a closed job."
+    : viewOnly ? "Your role can view this job but not change it."
+    : statusLock ? "This status locks the job. Change the status to edit it." : undefined;
   const canOpenClient = !!c.id && can("can_view_client_info");
   const canOpenAsset = can("can_view_asset_info");
   const canArchive = can("can_delete_orders") || can("can_delete_tickets");
@@ -898,7 +904,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             <div className="space-y-4">
               <ServicesTab orderId={order.id} locationId={(d as any).location_id} deviceId={d.device?.id} lines={d.lines} total={d.total} tax={d.tax} onFlash={flash} onChanged={reload}
                 labor={labor} onClockIn={viewOnly ? undefined : (lineId) => startTimer(lineId)} isEstimate={isEst} emps={emps}
-                locked={viewOnly || (isClosed && !can("can_edit_closed_ticket"))} />
+                locked={!!linesLock} lockNote={linesLock} recsLocked={closedToMe || statusLock} />
               {(d as any).profit_line && <ProfitLine data={(d as any).profit_line} />}
             </div>
           )}
@@ -1487,7 +1493,7 @@ export function displayName(description: string, kitName?: string | null): strin
   return description.endsWith(suffix) && description.length > suffix.length ? description.slice(0, -suffix.length) : description;
 }
 const lineKindLabel = (l: Line) => LINE_KIND[(l.kind || l.line_type || "").toLowerCase()] || humanize(l.kind || l.line_type) || "Item";
-export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, onFlash, onChanged, labor, onClockIn, isEstimate, emps, locked }: { orderId: string; locationId?: string; deviceId?: string; lines?: Line[]; total?: number; tax?: number; onFlash: (m: string) => void; onChanged?: () => void; labor?: any; onClockIn?: (lineId: string) => void; isEstimate?: boolean; emps?: { id: string; name: string }[]; locked?: boolean }) {
+export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, onFlash, onChanged, labor, onClockIn, isEstimate, emps, locked, lockNote, recsLocked }: { orderId: string; locationId?: string; deviceId?: string; lines?: Line[]; total?: number; tax?: number; onFlash: (m: string) => void; onChanged?: () => void; labor?: any; onClockIn?: (lineId: string) => void; isEstimate?: boolean; emps?: { id: string; name: string }[]; locked?: boolean; lockNote?: string; recsLocked?: boolean }) {
   const { can } = useMe();
   const seePrices = can("can_view_item_prices");   // off: the API leaves line prices out
   const [recsVersion, setRecsVersion] = useState(0);   // bumped when a deferred item becomes a draft
@@ -1644,6 +1650,16 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
     const discTxt = l.discount && !onPlan ? (l.discount_type === "pct" ? `−${l.discount}%` : `−${money(Number(l.discount))}`) : "";
     const amountTxt = [seePrices ? `${qtyN} × ${money(l.unit_price)}` : `Qty ${qtyN}`, seePrices ? discTxt : ""].filter(Boolean).join(" · ");
     const editable = !locked && (l as any).kind !== "membership" && !onPlan;
+    const taggable = !locked && (l as any).kind !== "membership" && !(l as any).bundle_group_id;   // a kit's lines stay with the kit
+    const tagged = jobItems.find((it) => it.id === l.order_item_id);
+    const techName = <>
+      {co.length > 1 ? (
+        <span className="flex -space-x-1.5">{co.map((c) => <span key={c.employee_id} className="rounded-full ring-1 ring-white"><Avatar name={empAvatarName(c.employee_id)} personId={c.employee_id} size={18} /></span>)}</span>
+      ) : (
+        <Avatar name={empAvatarName(l.technician_id)} personId={l.technician_id} size={18} />
+      )}
+      <span className="font-medium text-ink-secondary">{co.length > 1 ? `${co.length} techs · split` : empName(l.technician_id)}</span>
+    </>;
     return (
       <div key={l.id} className={`group/row ${rowGrid} px-4 py-3 min-h-[56px] gap-y-1.5 hover:bg-slate-50/50 transition-colors`}>
         <div className="min-w-0">
@@ -1652,7 +1668,8 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
             {editable ? <span {...clickable(() => setQtyOpen(l.id))} className="cursor-pointer hover:text-ink-primary">{amountTxt}</span> : amountTxt}
             {binsOn && !!l.bins?.length && ` · From ${l.bins.join(", ")}`}
             {onPlan && (l as any).kind !== "membership" && <Badge tone="info" size="sm" className="ml-1.5 gap-1"><M n="workspace_premium" c="text-xs" />{Number(l.discount) >= 100 ? "Covered by plan" : `Plan ${l.discount}% off`}</Badge>}</p>
-          {tagging && (
+          {tagging && !taggable && <p className="text-xs text-ink-secondary">For: {tagged ? itemName(tagged) : "whole job"}</p>}
+          {tagging && taggable && (
             <TeklySelect value={l.order_item_id || ""} onChange={(e) => patchLine(l.id, { order_item_id: e.target.value })} aria-label={`Which item ${l.description || "this line"} is for`}
               className={`mt-1.5 max-w-[240px] ${houseInput}`}>
               <option value="">For: whole job</option>{jobItems.map((it) => <option key={it.id} value={it.id}>For: {itemName(it)}</option>)}
@@ -1701,17 +1718,14 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
           <div className="col-start-1 col-span-4 -mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-secondary">
             {/* #1 assignee chip + #3 any co-techs */}
             <div>
+              {locked ? <span className="flex items-center gap-1.5 h-8">{techName}</span> : (
               <button type="button" data-assign-for={l.id} aria-haspopup="menu" aria-expanded={openPick} onClick={() => { setAssignOpen(openPick ? null : l.id); setSplitOpen(false); setTechQuery(""); }}
                 className="-ml-1 flex items-center gap-1.5 h-8 pl-1 pr-1.5 rounded-lg hover:bg-slate-100">
-                {co.length > 1 ? (
-                  <span className="flex -space-x-1.5">{co.map((c) => <span key={c.employee_id} className="rounded-full ring-1 ring-white"><Avatar name={empAvatarName(c.employee_id)} personId={c.employee_id} size={18} /></span>)}</span>
-                ) : (
-                  <Avatar name={empAvatarName(l.technician_id)} personId={l.technician_id} size={18} />
-                )}
-                <span className="font-medium text-ink-secondary">{co.length > 1 ? `${co.length} techs · split` : empName(l.technician_id)}</span>
+                {techName}
                 <M n="expand_more" c="text-sm text-ink-tertiary" />
               </button>
-              {openPick && (
+              )}
+              {openPick && !locked && (
                 <FloatingMenu anchorSel={`[data-assign-for="${l.id}"]`} onClose={() => setAssignOpen(null)} width={264}>
                   {(() => {
                     const pickTech = (id: string | null) => { patchLine(l.id, { technician_id: id, co_technicians: [] }); setAssignOpen(null); };
@@ -1783,7 +1797,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
               )}
             </div>
             {/* #2 booked vs actual — booked reads as text until clicked; the box opens on demand. */}
-            {bookedEdit === l.id ? (
+            {locked ? booked > 0 && <span className="tabular-nums">Booked {hrs(booked)}</span> : bookedEdit === l.id ? (
               <label className="flex items-center gap-1.5 text-xs text-ink-secondary">Booked
                 <span className="glass-input h-9 w-20 rounded-xl flex items-center pr-2.5 focus-within:ring-2 focus-within:ring-primary/30">
                   <input type="number" min={0} step={0.25} defaultValue={booked || ""} placeholder="0" aria-label={`Booked hours for ${l.description || "this line"}`} autoFocus
@@ -1841,7 +1855,7 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
             </div>
           </div>
         ) : locked ? (
-          <p className="text-xs text-ink-tertiary">This job is closed. Your role can't change a closed job.</p>
+          <p className="text-xs text-ink-tertiary">{lockNote || "This job can't be changed."}</p>
         ) : custom ? (
           <CustomLineForm orderId={orderId} forItem={tagging ? forItem : ""} kitId={intoKit?.id} onFlash={onFlash} onClose={() => setCustom(false)} onAdded={() => { setCustom(false); setIntoKit(null); onChanged?.(); }} />
         ) : (
@@ -1888,9 +1902,9 @@ export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, 
         </div>
       ))}
 
-      <DeferredWork orderId={orderId} onFlash={onFlash} onChanged={() => { setRecsVersion((v) => v + 1); onChanged?.(); }} />
-      <ServiceDue orderId={orderId} onFlash={onFlash} onChanged={() => { setRecsVersion((v) => v + 1); onChanged?.(); }} />
-      <RecommendationsPanel key={recsVersion} orderId={orderId} items={tagging ? jobItems.map((it) => ({ id: it.id, name: itemName(it) })) : []} onFlash={onFlash} onChanged={onChanged} />
+      {!recsLocked && <DeferredWork orderId={orderId} onFlash={onFlash} onChanged={() => { setRecsVersion((v) => v + 1); onChanged?.(); }} />}
+      {!recsLocked && <ServiceDue orderId={orderId} onFlash={onFlash} onChanged={() => { setRecsVersion((v) => v + 1); onChanged?.(); }} />}
+      <RecommendationsPanel locked={recsLocked} key={recsVersion} orderId={orderId} items={tagging ? jobItems.map((it) => ({ id: it.id, name: itemName(it) })) : []} onFlash={onFlash} onChanged={onChanged} />
 
       <MarginNote orderId={orderId} refreshKey={total} />
       <div className={`${sectionCard} p-4 space-y-2`}>

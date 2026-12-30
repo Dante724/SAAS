@@ -7,7 +7,7 @@ import { api } from "../../api/client";
 import AuthedImage from "../../components/AuthedImage";
 import { confirmDialog, promptDialog } from "../../lib/dialog";
 import { fileForUpload } from "../../lib/media";
-import { Gate, useMe } from "../../context/Me";
+import { useMe } from "../../context/Me";
 import { currencySymbol, money } from "./types";
 import { flashDelivery, type Flash } from "../../lib/delivery";
 import { serverDate } from "../../lib/serverTime";
@@ -59,10 +59,11 @@ function Segmented({ label, value, onChange, options }: {
   );
 }
 
-export default function RecommendationsPanel({ orderId, items, onFlash, onChanged }: {
-  orderId: string; items: Item[]; onFlash: Flash; onChanged?: () => void;
+export default function RecommendationsPanel({ orderId, items, locked, onFlash, onChanged }: {
+  orderId: string; items: Item[]; locked?: boolean; onFlash: Flash; onChanged?: () => void;
 }) {
-  const { can } = useMe();
+  const { can: allowed } = useMe();
+  const can = (code: string) => !locked && allowed(code);   // a locked job reads as plain text
   const [recs, setRecs] = useState<RecRow[] | null>(null);
   const [form, setForm] = useState<null | { title: string; price: string; qty: string; kind: string; urgency: string; note: string; photo: string | null; item: string }>(null);
   const [busy, setBusy] = useState(false);
@@ -107,15 +108,11 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
           <p className="text-xs text-ink-tertiary">Extra work they can choose to add on their tracking page.</p>
         </div>
         <div className="flex items-center gap-2">
-          <Gate perm="can_recommend">
-            {!form && <button onClick={() => setForm({ title: "", price: "", qty: "1", kind: "service", urgency: "", note: "", photo: null, item: "" })}
+          {can("can_recommend") && !form && <button onClick={() => setForm({ title: "", price: "", qty: "1", kind: "service", urgency: "", note: "", photo: null, item: "" })}
               className="hit44 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:brightness-110"><M n="add" c="text-sm" />Add</button>}
-          </Gate>
-          {drafts.length > 1 && (
-            <Gate perm="can_publish_recommend">
+          {drafts.length > 1 && can("can_publish_recommend") && (
               <button disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/publish-all`, {}), (r) => flashDelivery(onFlash, r?.delivery, `${Array.isArray(r?.published) ? r.published.length : (r?.published ?? drafts.length)} shown on the customer's tracking page`))}
                 className="hit44 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50">Send all {drafts.length}</button>
-            </Gate>
           )}
         </div>
       </div>
@@ -123,7 +120,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
         <div className="mx-4 mt-3 rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-800">Customers can't see recommendations: they're switched off in Settings › Public pages.</div>
       )}
 
-      {form && (() => {
+      {form && !locked && (() => {
         const price = priceOf(form.price);
         const total = (price ?? 0) * (Math.max(1, Number(form.qty) || 1));
         const photoInput = <input type="file" accept="image/*" capture="environment" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { const photo = await shrinkPhoto(f); setForm((cur) => cur && { ...cur, photo }); } }} />;
@@ -198,7 +195,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
 
       <div className="px-4 pb-4 pt-3">
         {recs === null && <div className="text-xs text-ink-tertiary">Loading…</div>}
-        {recs && recs.length === 0 && !form && <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-ink-tertiary">Nothing recommended yet. Found something else that needs doing? Add it, and the customer can choose it from their phone.</div>}
+        {recs && recs.length === 0 && !form && <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-ink-tertiary">{can("can_recommend") ? "Nothing recommended yet. Found something else that needs doing? Add it, and the customer can choose it from their phone." : "Nothing was recommended on this job."}</div>}
         <ul className="divide-y divide-slate-100">
           {sorted.map((r) => {
             const st = STATUS[r.status] || STATUS.draft;
@@ -235,7 +232,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                       <button disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/unpublish`, {}), "Taken back to draft")}
                         className="hit44 h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Unsend</button>
                     )}
-                    {(r.status === "sent" || r.status === "declined" || r.status === "draft") && can("can_approve_rec_for_customer") && (
+                    {(r.status === "sent" || r.status === "declined" || r.status === "draft") && can("can_approve_rec_for_customer") && can("can_edit_tickets") && (
                       <button disabled={busy} onClick={async () => {
                         const name = await promptDialog("Who said yes? (the customer's name)", { title: "Customer said yes", confirmLabel: `Add ${money(total)} to the job` });
                         if (name === null) return;

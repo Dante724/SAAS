@@ -165,6 +165,23 @@ async def match_for_import(db, org_id: str, *, name=None, sku=None, barcode=None
     return (await db.execute(base.where(Part.name == name))).scalars().first()
 
 
+async def only_match(db, org_id: str, text: Optional[str]) -> Optional[Part]:
+    """The one active product a typed line plainly means: `text` is its SKU, barcode or code, or its
+    name (any case, extra spaces ignored). None when nothing matches, or more than one does."""
+    want = " ".join((text or "").split())
+    if not want:
+        return None
+    squeezed = func.lower(func.replace(Part.name, " ", ""))
+    found = (await db.execute(select(Part).where(
+        Part.org_id == org_id, Part.active == True,  # noqa: E712
+        or_(matches_code(org_id, want), squeezed == want.replace(" ", "").lower())))).scalars().unique().all()
+    # the SQL ignores every space; "Screen A 1" and "Screen A1" are still two names
+    code_ids = set((await db.execute(select(Part.id).where(
+        Part.org_id == org_id, Part.id.in_([p.id for p in found]), matches_code(org_id, want)))).scalars()) if found else set()
+    hits = [p for p in found if p.id in code_ids or " ".join((p.name or "").split()).lower() == want.lower()]
+    return hits[0] if len(hits) == 1 else None
+
+
 # ── keep product_barcodes in step with parts.barcode / parts.active ──────────────────────────────
 @event.listens_for(Session, "before_flush")
 def _sync_main_barcodes(session: Session, flush_context, instances) -> None:
