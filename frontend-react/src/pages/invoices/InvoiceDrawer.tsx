@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { M } from "../../components/Shell";
 import { api, openAuthedDoc } from "../../api/client";
 import { alertDialog } from "../../lib/dialog";
@@ -6,7 +6,7 @@ import { humanize } from "../../lib/humanize";
 import { useMe } from "../../context/Me";
 import RecordPaymentDrawer from "./RecordPaymentDrawer";
 import CreditNoteDrawer from "./CreditNoteDrawer";
-import { DISPLAY_MODES, Drawer, ErrorNote, StatusPill, btnGhost, btnPrimary, cash, daysLate, fmtDate, isVoid, lateText, round2, sendInvoice, type InvoiceDetail } from "./billing";
+import { DISPLAY_MODES, Drawer, ErrorNote, StatusPill, btnGhost, btnPrimary, cash, daysLate, fmtDate, isVoid, lateText, round2, sendInvoice, type InvoiceDetail, type InvoiceReminders } from "./billing";
 import SendMenu, { type SendWay } from "../../components/SendMenu";
 
 /* The invoice view, read like a statement: the lines (in the chosen display mode), the total,
@@ -149,10 +149,82 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
             <p className="rounded-xl border border-slate-200 px-4 py-3 text-sm text-ink-secondary whitespace-pre-wrap">{inv.comment}</p>
           </div>
         ) : null}
+
+        {inv.reminders && can("can_manage_payment_reminders") && (
+          <ReminderPanel id={inv.id} r={inv.reminders} settled={voided || due <= 0} onSaved={changed} />
+        )}
       </Drawer>
       {paying && <RecordPaymentDrawer invoice={inv} onClose={() => setPaying(false)} onPaid={() => { setPaying(false); changed(); }} />}
       {newNote && <CreditNoteDrawer invoice={inv} onClose={() => setNewNote(false)} onChanged={changed} />}
       {noteId && <CreditNoteDrawer id={noteId} onClose={() => setNoteId(null)} onChanged={changed} />}
     </>
+  );
+}
+
+/* The invoice's payment-reminder state and the holds the desk can put on it: stop them for this
+   invoice, pause them, or record that the customer promised to pay by a date. Shown only to a role
+   that can manage payment reminders. */
+function ReminderPanel({ id, r, settled, onSaved }: { id: string; r: InvoiceReminders; settled: boolean; onSaved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [promiseOpen, setPromiseOpen] = useState(false);
+  const [promise, setPromise] = useState("");
+  const today = new Date().toISOString().slice(0, 10);
+
+  async function patch(body: Record<string, unknown>) {
+    setBusy(true); setErr(null);
+    try { await api.patch(`/finance/invoices/${id}/reminders`, body); onSaved(); }
+    catch (e: any) { setErr(e?.message || "Could not change the reminders"); }
+    finally { setBusy(false); setPromiseOpen(false); }
+  }
+  const pauseTwoWeeks = () => {
+    const d = new Date(); d.setDate(d.getDate() + 14);
+    patch({ paused_until: d.toISOString().slice(0, 10) });
+  };
+
+  const paused = !!r.paused_until && r.paused_until >= today;
+  const promised = !!r.promise_date && r.promise_date >= today;
+  const held = r.opted_out || paused || promised;
+
+  let status: ReactNode;
+  if (settled) status = <span className="text-ink-tertiary">This invoice is settled, so no more reminders will go out.</span>;
+  else if (r.opted_out) status = <span className="text-ink-secondary">Reminders are stopped for this invoice.</span>;
+  else if (paused) status = <span className="text-ink-secondary">Paused until {fmtDate(r.paused_until)}.</span>;
+  else if (promised) status = <span className="text-ink-secondary">Marked as promised to pay by {fmtDate(r.promise_date)}. No reminders until then.</span>;
+  else if (r.next_at) status = <span className="text-ink-primary">Next reminder on <span className="font-medium">{fmtDate(r.next_at)}</span>.</span>;
+  else status = <span className="text-ink-tertiary">No reminder scheduled right now.</span>;
+
+  return (
+    <section aria-label="Payment reminders" className="rounded-2xl border border-slate-200 p-4">
+      <div className="flex items-center gap-2 mb-1.5">
+        <M n="notifications_active" c="text-base text-ink-tertiary" />
+        <h3 className="text-sm font-semibold text-ink-primary">Payment reminders</h3>
+      </div>
+      <p className="text-sm">{status}</p>
+      {!settled && r.next_subject && !held && <p className="text-xs text-ink-tertiary italic mt-0.5 truncate">“{r.next_subject}”</p>}
+      {r.count_sent > 0 && <p className="text-xs text-ink-tertiary mt-0.5">{r.count_sent} sent{r.last_sent_at ? ` · last ${fmtDate(r.last_sent_at)}` : ""}</p>}
+
+      {!settled && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {held ? (
+            <button disabled={busy} onClick={() => patch({ opted_out: false, clear_pause: true, clear_promise: true })} className={btnGhost}>Turn reminders on</button>
+          ) : (
+            <>
+              <button disabled={busy} onClick={pauseTwoWeeks} className={btnGhost}>Pause 2 weeks</button>
+              <button disabled={busy} onClick={() => setPromiseOpen((v) => !v)} className={btnGhost}>Promised to pay…</button>
+              <button disabled={busy} onClick={() => patch({ opted_out: true })} className={btnGhost}>Stop reminders</button>
+            </>
+          )}
+        </div>
+      )}
+      {promiseOpen && !held && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <label className="text-sm text-ink-secondary">Pay by</label>
+          <input type="date" value={promise} min={today} onChange={(e) => setPromise(e.target.value)} className="glass-input h-9 rounded-xl px-3 text-sm" />
+          <button disabled={busy || !promise} onClick={() => patch({ promise_date: promise })} className={btnPrimary}>Save</button>
+        </div>
+      )}
+      {err && <div className="mt-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
+    </section>
   );
 }
