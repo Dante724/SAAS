@@ -315,7 +315,7 @@ async def test_a_job_paid_with_hand_added_credit_is_not_refunded_in_money(client
     await _pay_from_credit(client, tenant, oid, 60)
     await _pay_cash(client, tenant, oid, till, 40)
     async def refund(amount):
-        return await client.post("/api/returns/refunds", json={"order_id": oid, "account_id": acc, "amount": amount},
+        return await client.post("/api/returns/refunds", json={"order_id": oid, "account_id": acc, "amount": amount, "reason": "Goodwill"},
                                  headers=_key(tenant))
     r = await refund(41)
     assert r.status_code == 400 and "credit note" in r.json()["detail"], r.text
@@ -330,7 +330,7 @@ async def test_the_customers_own_credit_can_still_be_refunded_to_the_bank(client
     cid = await _credit(client, tenant, till, 50)
     oid = await _job(client, tenant, cid, price=50)
     await _pay_from_credit(client, tenant, oid, 50)
-    r = await client.post("/api/returns/refunds", json={"order_id": oid, "account_id": bank, "amount": 50},
+    r = await client.post("/api/returns/refunds", json={"order_id": oid, "account_id": bank, "amount": 50, "reason": "Goodwill"},
                           headers=_key(tenant))
     assert r.status_code == 201, r.text
 

@@ -671,6 +671,14 @@ def _hide_client_contact(row: dict) -> dict:
     return row
 
 
+def _hide_customer_money(row: dict) -> dict:
+    """Without "View prices" a job says nothing of what its customer owes, has in credit or prepaid."""
+    if row.get("client"):
+        row["client"] = {**row["client"], "balance": None}
+    row["prepayment_total"] = None
+    return row
+
+
 async def _devices_with_images(db, device_ids) -> set:
     """Which of these devices carry a photo — one query, without reading the photo bytes."""
     from backend.models import Device
@@ -762,11 +770,14 @@ async def list_orders(
     with_img = await _devices_with_images(db, [o.device_id for o in orders])
     wall_now = await wall_now_for(db, current.org_id)
     show_info = await has_perm(db, current, "can_view_client_info")
+    show_money = await has_perm(db, current, "can_view_item_prices")
     items = []
     for o in orders:
         row = _serialize_order_row(o, o.device_id in with_img, wall_now(o.location_id))
         row["invoice_status"] = inv_status.get(o.id)  # None = not invoiced
         row["checklists_pending"] = o.id in pending_cl
+        if not show_money:
+            _hide_customer_money(row)
         items.append(row if show_info else _hide_client_contact(row))
     out = {"total": total, "items": items, "skip": skip, "limit": limit}
     if facets:
@@ -2004,6 +2015,8 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
     )
     created = result.scalar_one()
     row = _serialize_order(created, (await wall_now_for(db, current.org_id))(created.location_id))
+    if not await has_perm(db, current, "can_view_item_prices"):
+        _hide_customer_money(row)
     return row if await has_perm(db, current, "can_view_client_info") else _hide_client_contact(row)
 
 @router.get("/board")
@@ -2230,6 +2243,7 @@ async def get_order(
         for ln in data["lines"]:
             for k in LINE_PRICE_KEYS:
                 ln.pop(k, None)
+        _hide_customer_money(data)
     if not await has_perm(db, current, "can_view_client_info"):
         _hide_client_contact(data)
     # Comments and status notes: the same rights as the job's Activity.
@@ -2272,14 +2286,16 @@ async def get_order(
     # QA L6: a reopened, paid job read "Credit ₹7,328" on its client card. Closing bills the job;
     # reopening reverses the bill and keeps the payments, so that money is this job's prepayment,
     # not credit. Split the client's credit: what this job holds (its own ledger rows: the money
-    # taken for it less what it was charged; 0 for a job paid from credit or billed at close),
+    # taken for it, less what was paid back, less what it was charged; 0 for a job paid from credit or billed at close),
     # and what is really free (not held for any open job, the figure "Pay from balance" spends).
-    if order.client_id and float(getattr(order.client, "balance", 0) or 0) < 0:
-        from backend.models import ClientLedgerEntry as _CLE, Payment as _Pay
+    if see_money and order.client_id and float(getattr(order.client, "balance", 0) or 0) < 0:
+        from backend.models import ClientLedgerEntry as _CLE, Payment as _Pay, Refund as _Ref
         from backend.services.ledger import available_credit as _free
         own = float((await db.execute(select(func.coalesce(func.sum(_CLE.amount), 0)).where(
             _CLE.client_id == order.client_id,
             ((_CLE.ref_type == "payment") & _CLE.ref_id.in_(select(_Pay.id).where(_Pay.order_id == order.id)))
+            | (_CLE.ref_type.in_(("refund", "refund_void"))
+               & _CLE.ref_id.in_(select(_Ref.id).where(_Ref.order_id == order.id)))
             | ((_CLE.ref_type == "order") & (_CLE.ref_id == order.id))))).scalar() or 0)
         data["client_held_here"] = q2(max(0.0, -own))
         data["client_credit_free"] = await _free(db, current.org_id, order.client_id)

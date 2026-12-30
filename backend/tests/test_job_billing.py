@@ -244,3 +244,48 @@ async def test_a_prepayment_split_over_an_invoice_is_still_one_payment(client, t
     assert [(p["kind"], p["amount"], p["comment"]) for p in await _money(client, tenant, oid)] == [("prepayment", 80, "First part")]
     acts = (await client.get(f"/api/orders/{oid}/activity?only=payments", headers=tenant)).json()["items"]
     assert [a["amount"] for a in acts] == [80]
+
+
+async def test_what_a_job_holds_for_its_customer_is_less_after_a_payout(client, tenant):
+    till = await _acct(client, tenant, "Till")
+    oid = await _job(client, tenant, price=100)
+    await _prepay(client, tenant, oid, till, 80)
+    job = (await client.get(f"/api/orders/{oid}", headers=tenant)).json()
+    assert (job["client_held_here"], job["job_paid"]) == (80, 80)
+    r = await client.post("/api/returns/refunds", headers=tenant,
+                          json={"account_id": till, "amount": 30, "order_id": oid, "reason": "Too much taken"})
+    assert r.status_code == 201, r.text
+    job = (await client.get(f"/api/orders/{oid}", headers=tenant)).json()
+    assert (job["client_held_here"], job["job_paid"], job["client"]["balance"]) == (50, 50, -50)
+    assert (await client.delete(f"/api/returns/refunds/{r.json()['id']}?reason=mistake", headers=tenant)).status_code == 200
+    job = (await client.get(f"/api/orders/{oid}", headers=tenant)).json()
+    assert (job["client_held_here"], job["job_paid"]) == (80, 80)
+
+
+async def test_a_payout_needs_a_reason(client, tenant):
+    till = await _acct(client, tenant, "Till")
+    oid = await _job(client, tenant, price=100)
+    await _prepay(client, tenant, oid, till, 80)
+    for reason in ({}, {"reason": None}, {"reason": "   "}):
+        r = await client.post("/api/returns/refunds", headers=tenant,
+                              json={"account_id": till, "amount": 30, "order_id": oid, **reason})
+        assert r.status_code == 400 and "Say why" in r.json()["detail"], r.text
+    assert [p["kind"] for p in await _money(client, tenant, oid)] == ["prepayment"]
+
+
+async def test_a_job_tells_what_its_customer_owes_or_prepaid_only_with_view_prices(client, tenant):
+    till = await _acct(client, tenant, "Till")
+    oid = await _job(client, tenant, price=100)
+    await _prepay(client, tenant, oid, till, 80)
+    desk = await _staff(client, tenant, deny=("can_view_item_prices",))
+    for who, sees in ((tenant, True), (desk, False)):
+        job = (await client.get(f"/api/orders/{oid}", headers=who)).json()
+        row = next(o for o in (await client.get("/api/orders", headers=who)).json()["items"] if o["id"] == oid)
+        for got in (job, row):
+            assert got["client"]["balance"] == (-80 if sees else None)
+            assert got["prepayment_total"] == (80 if sees else None)
+            assert got["client"]["name"]
+        assert ("client_held_here" in job, "client_credit_free" in job) == (sees, sees)
+    made = await client.post("/api/orders", headers=desk, json={"client_id": job["client"]["id"], "complaint": "Screen"})
+    assert made.status_code == 201, made.text
+    assert (made.json()["client"]["balance"], made.json()["prepayment_total"]) == (None, None)
