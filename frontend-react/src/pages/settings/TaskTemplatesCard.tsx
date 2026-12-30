@@ -52,12 +52,10 @@ export default function TaskTemplatesCard() {
   const input = "glass-input h-9 w-full px-3 text-sm text-ink-primary rounded-xl";
   return (
     <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card">
-      <div className="px-5 pt-4 pb-3 flex items-start gap-3">
-        <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-ink-primary">Your task templates</h3>
-          <p className="text-xs text-ink-tertiary">Reusable task boilerplate. Drop one onto a task from the task panel; applying it replaces the title and description.</p>
-        </div>
-        {editing === null && <Button variant="primary" className="ml-auto flex-shrink-0" onClick={() => open(null)}><M n="add" c="text-sm" />New template</Button>}
+      <div className="px-5 pt-4 pb-3">
+        <h3 className="text-sm font-semibold text-ink-primary">Your task templates</h3>
+        <p className="text-xs text-ink-tertiary">Reusable task boilerplate. Drop one onto a task from the task panel; applying it replaces the title and description.</p>
+        {editing === null && <Button variant="primary" className="mt-2.5" onClick={() => open(null)}><M n="add" c="text-sm" />New template</Button>}
       </div>
       <div className="px-5 pb-5">
         {editing !== null && (
