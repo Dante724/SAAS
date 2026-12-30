@@ -25,7 +25,7 @@ _CODE = re.compile(
     r"|^((device|phone|tablet|screen|unlock|lock|login)_)?pin(_code|_number)?(_\d+)?$")
 _TYPED = {"text", "textarea", "number"}
 log = logging.getLogger("tekly.locked_codes")
-MAX = 100      # what fits devices.passcode_enc once encrypted
+MAX_BYTES = 127     # the most text whose encrypted form (255 characters) fits devices.passcode_enc
 REFUSED = ("Passcodes have their own locked field on the item, so they can't be kept in an ordinary one. "
            "Staff see it when they create the job and on the open job.")
 
@@ -41,6 +41,12 @@ def is_code_key(key) -> bool:
 def is_code_field(label: Optional[str], field_type: Optional[str]) -> bool:
     """A typed field that asks for an unlock code. A yes/no or a picked option isn't one."""
     return field_type in _TYPED and is_code_key(label or "")
+
+
+def fits(code: str) -> bool:
+    """Whether the item's locked field can hold it. Its length once encrypted goes by bytes, and a
+    Hindi letter or an arrow is three. A longer one is kept among the earlier codes (a Text column)."""
+    return len(code.encode()) <= MAX_BYTES
 
 
 class Codes(dict):
@@ -170,6 +176,10 @@ def _keep(device: Device, label: str, code: str, job: Optional[str]) -> None:
         device.passcode_earlier_enc = _joined([*kept, {"code": code, "label": label, "job": job}], shut)
 
 
+def keep_earlier(device: Device, code: str) -> None:
+    _keep(device, "Passcode", code, None)
+
+
 def set_aside(device: Device) -> None:
     """Before a new code is written: one that can't be read is never written over, only moved."""
     if unreadable(device):
@@ -186,7 +196,7 @@ def merged(target: dict, sources: list[dict]) -> dict:
     def own(r) -> str:          # as stored, or from before the locked field existed
         return r["passcode_enc"] or str((r["custom_data"] or {}).get("passcode") or "").strip()
     theirs = [own(r) for r in sources if own(r)]
-    now = own(target) or next((c for c in theirs if _open(c) is not None and len(_open(c)) <= MAX), "")
+    now = own(target) or next((c for c in theirs if _open(c) is not None and fits(_open(c))), "")
     known, shut = _parts(target["passcode_earlier_enc"])
     has, codes = {c.get("code") for c in known} | {(_open(now) or "").strip()}, []
     for r in sources:
@@ -222,7 +232,7 @@ def _lock(device: Device, codes: list[tuple[str, str]], *, replace: bool, job: O
     text, over = "", []
     for label, code in codes:
         longer = f"{text}, {label}: {code}" if text else code     # one code alone is kept bare
-        if len(longer) <= MAX:
+        if fits(longer):
             text = longer
         else:
             over.append((label, code))

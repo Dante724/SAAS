@@ -406,8 +406,8 @@ async def identify(
 
 def typed_passcode(passcode: Optional[str]) -> str:
     code = (passcode or "").strip()
-    if len(code) > 64:
-        raise HTTPException(422, "Passcode is too long")
+    if len(code) > 64 or not locked_codes.fits(code):
+        raise HTTPException(422, "This passcode is too long to keep. Use a shorter one.")
     return code
 
 
@@ -420,15 +420,20 @@ def store_passcode(d: Device, passcode: Optional[str]) -> None:
     d.passcode_enc = crypto.encrypt(code) if code else None
 
 
-def absorb_custom_passcode(d: Device) -> None:
+def absorb_custom_passcode(d: Device, typed: bool = True) -> None:
     """The phone template's "Passcode" field used to land in custom_data as plain text. Move it
-    into the encrypted store (J3) so it never sits in clear or rides along in API responses."""
+    into the encrypted store (J3) so it never sits in clear or rides along in API responses.
+    `typed`: the code came with this request. One saved long ago never stops another change: when it
+    is too long for the locked field it is kept among the item's earlier codes."""
     cd = dict(d.custom_data or {})
     if "passcode" not in cd:
         return
     code = cd.pop("passcode")
-    if str(code or "").strip():
-        store_passcode(d, str(code))
+    code = str(code or "").strip()
+    if code and not typed and not locked_codes.fits(code):
+        locked_codes.keep_earlier(d, code)
+    elif code:
+        store_passcode(d, code)
     d.custom_data = cd
 
 
@@ -812,7 +817,7 @@ async def update_asset(
         await change_owner(db, current, d, to if payload.pop("owner_type", "client" if to else d.owner_type) == "client" else None)
     for k, v in payload.items():
         setattr(d, k, v)
-    absorb_custom_passcode(d)
+    absorb_custom_passcode(d, typed="custom_data" in payload)
     _ids.tidy_device(d)
     if "brand" in payload or "model" in payload:
         d.brand, d.model = await _cat.canonical(db, current.org_id, d.template_key, d.brand, d.model)

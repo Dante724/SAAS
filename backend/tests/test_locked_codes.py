@@ -1,10 +1,10 @@
 """Unlock codes stay locked: what counts as one, when the item's code may change, the daily sweep,
 the rules that ask whether a code is filled in, and every place a code must never show."""
 import json
-import sqlite3
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import inspect, literal_column, select, table, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import AuditLog, Client, CustomField, Device, Order
 from backend.services import crypto, locked_codes
@@ -129,18 +129,16 @@ async def test_the_sweep_reads_the_job_again_before_it_writes(client, tenant, db
     tid, cid = await _setup(client, tenant, db)
     o = await _job(client, tenant, tid, cid)
     await _old_values(db, o["id"], {"passcode_0": "55", "note": "before"})
-    path, real, done = str(db.get_bind().url.database), locked_codes.take, []
+    real, done = locked_codes._sweep_job, []
 
-    def take(custom, *a):
-        if not done:        # someone saves the job while the sweep is working through its page
+    async def sweep_job(*a):
+        if not done:        # someone saves the job after the sweep read its page, before it takes this job
             done.append(1)
-            con = sqlite3.connect(path, timeout=5)
-            con.execute("UPDATE orders SET custom_data = ? WHERE id = ?", (json.dumps({"passcode_0": "55", "note": "typed by staff"}), o["id"]))
-            con.commit()
-            con.close()
-        return real(custom, *a)
-    monkeypatch.setattr(locked_codes, "take", take)
-    assert await locked_codes.sweep(db) == 1
+            async with AsyncSession(db.bind) as other:
+                await _old_values(other, o["id"], {"passcode_0": "55", "note": "typed by staff"})
+        return await real(*a)
+    monkeypatch.setattr(locked_codes, "_sweep_job", sweep_job)
+    assert await locked_codes.sweep(db) == 1 and done
     assert await _values(db, o["id"]) == {"note": "typed by staff"}
 
 
@@ -257,10 +255,16 @@ async def test_no_code_is_written_to_any_table(client, tenant, db):
     assert await locked_codes.sweep(db) == 1
     await _job(client, tenant, tid, cid, "S2", custom_data={"passcode_0": "ZQXSECRET3", "notes_1": "ZQXSECRET4"})
     await client.patch(f"/api/orders/{old['id']}/custom-data", json={"custom_data": {"notes_1": "ZQXSECRET5"}}, headers=tenant)
-    con = sqlite3.connect(str(db.get_bind().url.database))
-    found = {t for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
-             for row in con.execute(f'SELECT * FROM "{t}"').fetchall() if "ZQXSECRET" in str(row)}
-    con.close()
+    found, looked = set(), 0
+    async with AsyncSession(db.bind) as other:
+        conn = await other.connection()
+        cols = await conn.run_sync(lambda c: {t: [x["name"] for x in inspect(c).get_columns(t)] for t in inspect(c).get_table_names()})
+        for t, names in cols.items():       # every column as the database has it, not as the models read it
+            rows = (await conn.execute(select(*(literal_column(f'"{n}"') for n in names)).select_from(table(t)))).all()
+            looked += len(rows)
+            if "ZQXSECRET" in str(rows):
+                found.add(t)
+    assert looked and "orders" in cols
     assert found == {"devices"}      # the locked fields (plain here only because tests have no key)
 
 
@@ -460,3 +464,63 @@ async def test_a_stored_retry_answer_holds_no_code_and_the_retry_still_gets_it(c
     assert (await client.post("/api/orders", json=body, headers=H)).json() == first
     await _old_values(db, first["id"], {"case": "Red"})         # the code has moved to an item since
     assert (await client.post("/api/orders", json=body, headers=H)).json()["custom_data"] == {"case": "Red"}
+
+
+# ── A code that is too long once locked ──────────────────────────────────────
+@pytest.mark.parametrize("letter,most", [("a", 127), ("é", 63), ("→", 42), ("प", 42)])
+async def test_what_fits_goes_by_the_length_once_encrypted(keys, letter, most):
+    assert locked_codes.fits(letter * most) and len(crypto.encrypt(letter * most)) <= 255
+    assert not locked_codes.fits(letter * (most + 1)) and len(crypto.encrypt(letter * 64 * 2)) > 255
+
+
+async def _enc(db, dev):
+    db.expunge_all()
+    return (await db.get(Device, dev)).passcode_enc
+
+
+async def test_a_typed_code_that_is_too_long_is_refused(client, tenant, db, keys):
+    tid, cid = await _setup(client, tenant, db)
+    o = await _job(client, tenant, tid, cid, device_passcode="→" * 42)
+    dev = o["device"]["id"]
+    assert len(await _enc(db, dev)) <= 255
+    for long in ("→" * 43, "प" * 64, "a" * 65):
+        r = await client.put(f"/api/assets/{dev}/passcode", json={"passcode": long}, headers=tenant)
+        assert r.status_code == 422 and "too long" in r.json()["detail"]
+        for more in ({"device_passcode": long}, {"asset_custom_data": {"passcode": long}}):
+            r = await client.post("/api/orders", json={"type_id": tid, "client_id": cid, "asset_serial": "S2", **more}, headers=tenant)
+            assert r.status_code == 422 and "too long" in r.json()["detail"]
+    assert (await _code(client, tenant, dev))["passcode"] == "→" * 42
+
+
+async def test_an_older_code_that_is_too_long_is_kept_as_an_earlier_one(client, tenant, db, keys):
+    tid, cid = await _setup(client, tenant, db)
+    await _field(db, tid, "pattern_lock_1", "Pattern lock")
+    a, b, c = [await _job(client, tenant, tid, cid, s) for s in ("A1", "B1", "C1")]
+    long = "→" * 60
+    await _old_values(db, a["id"], {"passcode_0": long})
+    await _old_values(db, b["id"], {"passcode_0": "प" * 30, "pattern_lock_1": "→" * 20})     # each fits, both don't
+    assert await locked_codes.sweep(db) == 2
+    got = await _code(client, tenant, a["device"]["id"])
+    assert got["passcode"] is None and [e["code"] for e in got["earlier"]] == [long]
+    got = await _code(client, tenant, b["device"]["id"])
+    assert got["passcode"] == "प" * 30 and [e["code"] for e in got["earlier"]] == ["→" * 20]
+    assert len(await _enc(db, b["device"]["id"])) <= 255
+    # one saved on the item itself, before the locked field: another change to the item still saves
+    dev = c["device"]["id"]
+    await db.execute(text("UPDATE devices SET custom_data = :c WHERE id = :i"), {"c": json.dumps({"passcode": long}), "i": dev})
+    await db.commit()
+    assert (await client.put(f"/api/assets/{dev}", json={"color": "Red"}, headers=tenant)).status_code == 200
+    assert [e["code"] for e in (await _code(client, tenant, dev))["earlier"]] == [long]
+    db.expunge_all()
+    assert "passcode" not in ((await db.get(Device, dev)).custom_data or {})
+
+
+async def test_joining_items_never_overfills_the_locked_field(client, tenant, db, keys):
+    tid, cid = await _setup(client, tenant, db)
+    a, b = [(await _job(client, tenant, tid, cid, s))["device"]["id"] for s in ("A1", "B1")]
+    await db.execute(text("UPDATE devices SET custom_data = :c WHERE id = :i"), {"c": json.dumps({"passcode": "→" * 60}), "i": b})
+    await db.commit()
+    r = await client.post("/api/assets/merge", json={"target_id": a, "source_ids": [b]}, headers=tenant)
+    assert r.status_code == 200, r.text
+    assert await _enc(db, a) is None
+    assert [e["code"] for e in (await _code(client, tenant, a))["earlier"]] == ["→" * 60]
