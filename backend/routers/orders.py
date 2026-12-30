@@ -2610,19 +2610,21 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
             if _owed_now > 0:
                 if via_api:
                     raise HTTPException(409, f"'{target.name}' requires the order to be fully paid first.")
+                from backend.services.currency import org_money
+                _owed = (await org_money(db, current.org_id))(_owed_now)
                 if not order.client_id:
                     # Nobody to owe it: the item would leave with no name against the debt.
-                    raise _gate("unpaid_no_customer", f"This job still has {group_amount(_owed_now)} to pay and no "
+                    raise _gate("unpaid_no_customer", f"This job still has {_owed} to pay and no "
                                 "customer. Add the customer or take the payment first.", owed=_owed_now, can_override=False)
                 from backend.services.auth import has_perm as _hp
                 _mgr = await _hp(db, current, "can_view_finance")
                 if not data.allow_unpaid:
                     _who = ("Take the payment first, or move it on unpaid if the customer will pay later."
                             if _mgr else "Take the payment first, or ask a manager to move it on unpaid.")
-                    raise _gate("unpaid", f"This job still has {group_amount(_owed_now)} to pay before '{target.name}'. {_who}",
+                    raise _gate("unpaid", f"This job still has {_owed} to pay before '{target.name}'. {_who}",
                                 owed=_owed_now, can_override=_mgr)
                 if not _mgr:
-                    raise _gate("unpaid", f"This job still has {group_amount(_owed_now)} to pay. Only a manager can move it "
+                    raise _gate("unpaid", f"This job still has {_owed} to pay. Only a manager can move it "
                                           f"to '{target.name}' unpaid.", status_code=403, owed=_owed_now, can_override=False)
 
     # Completion gate: when closing, enforce required checklist items + (optional)

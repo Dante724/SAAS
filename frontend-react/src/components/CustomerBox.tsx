@@ -228,9 +228,9 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
 
   // Inside a host that already titles it "Customer" (a sheet), the empty card doesn't say it again.
   const label = frame === "none" && !customer ? null
-    : <p className="text-[13px] leading-5 text-ink-tertiary">{mode === "find" || (mode === "add" && customer) ? "Change customer" : "Customer"}</p>;
+    : <p className="text-label text-ink-tertiary">{mode === "find" || (mode === "add" && customer) ? "Change customer" : "Customer"}</p>;
   const title = "text-base font-semibold leading-6 text-ink-primary break-words outline-none";
-  const problem = error && <p role="alert" className="mt-3 text-[13px] leading-5 text-rose-700">{error}</p>;
+  const problem = error && <p role="alert" className="mt-3 text-label text-rose-700">{error}</p>;
   const finder = (
     <Finder ref={findRef} q={q} onQ={setQ} hits={hits} state={found} open={listOpen} onOpen={setListOpen} active={active} onActive={setActive}
       onPick={(h) => choose({ id: h.id, name: h.name, phone: h.phone, email: h.email }, mode)} onAdd={canCreate ? startAdd : undefined} touch={touch}
@@ -260,7 +260,7 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
       {check?.warnings.map((w) => <p key={w.code + w.message} className="mt-3 text-sm font-medium leading-[22px] text-amber-800">{w.message}</p>)}
       {check?.items && !adding && (
         <div role="radiogroup" aria-labelledby={`${radios}-q`} className="mt-5 border-t border-slate-200 pt-4">
-          <p id={`${radios}-q`} className="mb-3 text-[13px] font-medium text-ink-secondary">{many ? `Who owns the ${check.items.count} items on this job?` : `Who owns the ${check.items.label}?`}</p>
+          <p id={`${radios}-q`} className="mb-3 text-label font-medium text-ink-secondary">{many ? `Who owns the ${check.items.count} items on this job?` : `Who owns the ${check.items.label}?`}</p>
           <div className="grid gap-3 sm:grid-cols-2 sm:gap-6">
             {[
               { move: false, t: `${old} still owns ${many ? "them" : "it"}`, d: "Only this job changes." },
@@ -269,13 +269,13 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
               <label key={String(o.move)} className="flex min-h-[44px] cursor-pointer items-start gap-2.5">
                 <input type="radio" name={radios} checked={moveItems === o.move} onChange={() => setMoveItems(o.move)} className="mt-[3px] shrink-0" />
                 <span className="min-w-0"><span className="block text-sm font-medium leading-[22px] text-ink-primary break-words">{o.t}</span>
-                  <span className="block text-[13px] leading-5 text-ink-tertiary break-words">{o.d}</span></span>
+                  <span className="block text-label text-ink-tertiary break-words">{o.d}</span></span>
               </label>
             ))}
           </div>
         </div>
       )}
-      {notice && <p role="status" className="mt-4 text-[13px] leading-5 text-amber-800">{notice} Press {action} again.</p>}
+      {notice && <p role="status" className="mt-4 text-label text-amber-800">{notice} Press {action} again.</p>}
       {problem}
       <div className="mt-5 flex flex-wrap items-center gap-2.5">
         {check
@@ -295,7 +295,7 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
         <TextField ref={phoneRef} label="Phone" required touch={touch} type="tel" inputMode="tel" value={form.phone} error={bad.phone}
           onChange={(e) => { setForm({ ...form, phone: e.target.value }); if (bad.phone) setBad({ ...bad, phone: undefined }); }}
           below={owner && (
-            <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-[13px] leading-5">
+            <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-label">
               <span role="status" className={owner.refused ? "text-rose-700" : "text-ink-secondary"}>
                 {owner.refused || (owner.hidden ? "This number is already in use." : `${owner.name} already has this number.`)}
               </span>
@@ -304,20 +304,20 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
           )} />
         <TextField ref={emailRef} label="Email" touch={touch} type="email" inputMode="email" placeholder="Optional" value={form.email} error={bad.email}
           onChange={(e) => { setForm({ ...form, email: e.target.value }); if (bad.email) setBad({ ...bad, email: undefined }); }} />
-        {error && <p role="alert" className="text-[13px] leading-5 text-rose-700">{error}</p>}
+        {error && <p role="alert" className="text-label text-rose-700">{error}</p>}
         <div className="mt-1 flex flex-wrap items-center gap-2.5">
           <Btn main type="submit" touch={touch} busy={busy === "create" || busy === "check" || busy === "attach"}>Add customer</Btn>
           {offerFull && <Btn touch={touch} disabled={!!busy} onClick={() => setFullForm(true)}>More details</Btn>}
           <Btn touch={touch} disabled={!!busy} onClick={back}>Back</Btn>
         </div>
-        <p className="text-[13px] leading-5 text-ink-tertiary">{!job ? "Saved to Contacts." : customer ? "Saved to Contacts. You confirm the change next." : "Saved to Contacts and added to this job."}</p>
+        <p className="text-label text-ink-tertiary">{!job ? "Saved to Contacts." : customer ? "Saved to Contacts. You confirm the change next." : "Saved to Contacts and added to this job."}</p>
       </form>
     </>;
   } else if (mode === "find" && customer) {
     body = <>
       {label}
       <h4 className={`mt-1.5 ${title}`}>{customer.name}</h4>
-      <p className="mt-0.5 text-[13px] leading-5 text-ink-tertiary">Stays on the job until you confirm someone else.</p>
+      <p className="mt-0.5 text-label text-ink-tertiary">Stays on the job until you confirm someone else.</p>
       <div className="mt-3">{finder}</div>
       <div className="mt-3 flex flex-wrap items-center gap-2.5">{addButton}<Btn touch={touch} disabled={!!busy} onClick={back}>Back</Btn></div>
     </>;
@@ -339,7 +339,7 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
         ? <p className="mt-1 text-sm"><a href={`tel:${customer.phone.replace(/[^\d+]/g, "")}`} className="rounded tabular-nums text-ink-secondary hover:text-primary hover:underline">{customer.phone}</a></p>
         : <p className="mt-1 text-sm text-ink-tertiary">No phone</p>)}
       {!infoHidden && (
-        <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[13px] leading-5">
+        <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-label">
           {customer.email
             ? <a href={`mailto:${customer.email}`} className="min-w-0 truncate rounded text-ink-secondary hover:text-primary hover:underline">{customer.email}</a>
             : <span className="text-ink-tertiary">No email</span>}
@@ -356,7 +356,7 @@ export default function CustomerBox({ customer, canEdit, canCreate, infoHidden, 
         <div className="mt-3">{finder}</div>
         {addButton && <div className="mt-2.5 flex flex-wrap items-center gap-2.5">{addButton}</div>}
       </>}
-      {!infoHidden && money && <div className="mt-3 text-[13px] leading-5">{money}</div>}
+      {!infoHidden && money && <div className="mt-3 text-label">{money}</div>}
     </>;
   }
 

@@ -36,14 +36,14 @@ export const TextField = forwardRef<HTMLInputElement, TextProps>(function TextFi
   const id = useId();
   return (
     <div className="min-w-0">
-      <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-ink-secondary">
+      <label htmlFor={id} className="mb-1.5 block text-label font-medium text-ink-secondary">
         {label}{required && <span className="text-rose-600" aria-hidden> *</span>}
       </label>
       <div className={inputWrap(touch, !!error)}>
         <input ref={ref} id={id} aria-required={required || undefined} aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-err` : undefined}
           autoComplete="off" className={bareInput} {...rest} />
       </div>
-      {error && <p id={`${id}-err`} role="alert" className="mt-1.5 text-[13px] leading-5 text-rose-700">{error}</p>}
+      {error && <p id={`${id}-err`} role="alert" className="mt-1.5 text-label text-rose-700">{error}</p>}
       {below}
     </div>
   );
@@ -119,7 +119,7 @@ export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
       </div>
       {shown && (
         <div className="mt-2 overflow-hidden rounded-lg bg-white py-1.5 shadow-[0_0_0_1px_#d8e0eb,0_12px_28px_rgba(20,33,63,.14)] dark:shadow-[0_0_0_1px_rgb(var(--c-line-300))]">
-          {status && <p role={failed ? "alert" : "status"} className={`px-3.5 py-2.5 text-[13px] leading-5 ${failed ? "text-rose-700" : "text-ink-tertiary"}`}>{status}</p>}
+          {status && <p role={failed ? "alert" : "status"} className={`px-3.5 py-2.5 text-label ${failed ? "text-rose-700" : "text-ink-tertiary"}`}>{status}</p>}
           {count > 0 && (
             // The pointer keeps the box focused: a press that blurred it would close the list before the click lands.
             <ul id={`${id}-list`} role="listbox" aria-label="Customers" onMouseDown={(e) => e.preventDefault()}>
@@ -128,9 +128,9 @@ export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
                   className={`${row} ${i === active ? on : ""}`}>
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-medium text-ink-primary"><Marked text={h.name} q={typed} /></span>
-                    {h.phone && <span className="mt-0.5 block truncate text-[13px] tabular-nums text-ink-secondary">{h.phone}</span>}
+                    {h.phone && <span className="mt-0.5 block truncate text-label tabular-nums text-ink-secondary">{h.phone}</span>}
                   </span>
-                  <span className="shrink-0 text-[13px] text-ink-tertiary">{pastJobs(h.order_count)}</span>
+                  <span className="shrink-0 text-label text-ink-tertiary">{pastJobs(h.order_count)}</span>
                 </li>
               ))}
               {adds && (

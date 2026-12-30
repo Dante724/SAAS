@@ -781,7 +781,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                   <CustomerBox frame="wide" customer={c.id ? { id: String(c.id), name: c.name || "Customer", phone: c.phone, email: c.email } : null}
                     canEdit={!viewOnly} canCreate={can("can_create_clients")} infoHidden={infoHidden} server={contactsServer} job={customerJob}
                     onChanged={async (_c, how) => { await reload(); onChanged?.(); setThreadKey((k) => k + 1); flash(how.added ? "Customer added" : "Customer changed"); }}
-                    onStale={reload} onOpenContact={canOpenClient ? () => setSub("client") : undefined}
+                    onStale={async () => { await reload(); }} onOpenContact={canOpenClient ? () => setSub("client") : undefined}
                     onOpen={{ billing: can("can_view_invoices_tab") ? () => setTab("invoices") : undefined, work: () => setTab("services") }}
                     money={moneyLine} onWide={setCustomerWide} focusSignal={customerFocus} />
                 </div>
