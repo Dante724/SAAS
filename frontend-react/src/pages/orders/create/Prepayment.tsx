@@ -52,7 +52,7 @@ export default function Prepayment({ value, onChange, currency }: { value: Prepa
         <div className="relative">
           <span aria-hidden className={`pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 whitespace-pre text-sm max-sm:text-base ${on ? "text-ink-primary" : "text-ink-tertiary"}`}>{symbol}</span>
           <input id="prepay-amount" type="number" inputMode="decimal" min={0} step="any" placeholder="0" aria-label={on ? undefined : "Prepayment amount"} aria-describedby="prepay-note"
-            value={value.amount} onFocus={selectOnFocus} onChange={(e) => { const { value: amount, validity } = e.target; onChange((p) => ({ ...p, amount, bad: !!validity?.badInput })); }}
+            value={value.amount} onFocus={selectOnFocus} onWheel={(e) => e.currentTarget.blur() /* scrolling the form must not change the money */} onChange={(e) => { const { value: amount, validity } = e.target; onChange((p) => ({ ...p, amount, bad: !!validity?.badInput })); }}
             style={{ paddingLeft: `calc(.8rem + ${symbol.length}ch)` }} className={`${INPUT} tabular-nums`} />
         </div>
       </div>
