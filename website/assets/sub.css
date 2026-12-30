@@ -756,9 +756,9 @@
 @font-face { font-family: "Geist"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/assets/fonts/geist-latin-wght-normal.woff2) format("woff2-variations"); }
 @font-face { font-family: "Geist Mono"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/assets/fonts/geist-mono-latin-wght-normal.woff2) format("woff2-variations"); }
 .legacy { --display: "Geist", system-ui, sans-serif; --text: "Geist", system-ui, sans-serif; --blue: #1c5fd6; --cobalt: #164fb8; --link-active: #164fb8;
-  --ink: #0b1324; --ink-2: #26324a; --ink-muted: #5a6680; --line: #e1e6ef; --deep: #0a1f47; --caption: #9aa6c0; --ring: #5b8ff0; --r-md: 12px; --r-lg: 20px; }
+  --ink: #0b1324; --ink-2: #26324a; --ink-muted: #5a6680; --line: #e1e6ef; --deep: #071633; --caption: #9aa6c0; --ring: #5b8ff0; --r-md: 12px; --r-lg: 20px; }
 .legacy { font-feature-settings: "ss01", "cv11"; }
-.legacy .sub-hero { background: #0a1f47; margin: 12px; border-radius: 32px; }
+.legacy .sub-hero { background: #071633; margin: 12px; border-radius: 32px; }
 .legacy .sub-hero::before, .legacy .sub-hero::after { display: none; }
 .legacy .btn-brand:active { background: #0a2f8f; }
 .legacy ::selection { background: #d6e3ff; }

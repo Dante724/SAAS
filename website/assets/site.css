@@ -19,8 +19,8 @@
   --faint: #69738a;
   --line: #e6e9f0;
   --line-2: #cfd7e4;
-  --navy: #0a1f47; --navy-rgb: 10,31,71;
-  --navy-2: #102b5e;
+  --navy: #071633; --navy-rgb: 7,22,51;
+  --navy-2: #0d2149;
   --on-navy: #c4cee2;
   --sapphire: #1c5fd6;
   --sapphire-2: #0a2f8f;
@@ -1160,6 +1160,8 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .hero-4 { flex-direction: row; align-items: stretch; }
 .hero-4::before { display: none; }
 .hero-4 .hero-body { flex: 0 0 41%; margin: 0; display: flex; align-items: center; padding: 3rem 2.5rem; }
+/* The brand navy stays as it is; a faint sapphire wash tints it toward the photos */
+.hero-4 { background: linear-gradient(100deg, rgba(28,95,214,0) 0%, rgba(28,95,214,.16) 46%) var(--navy); }
 .hero-4 .hero-words { font-size: clamp(3.25rem, 6.4vw, 7.25rem); }
 .hero-4 .hero-foot { flex-direction: column; align-items: flex-start; gap: 2rem; }
 /* The bars are laid out once at full open width and overlap like cards. Opening one only slides
