@@ -32,6 +32,7 @@ SIG_ERROR = "We couldn't use that signature. Please clear it and sign again."
 
 async def _estimate_link(client, tenant):
     oid = (await client.post("/api/orders", json={"complaint": "x", "is_estimate": True}, headers=tenant)).json()["id"]
+    await client.patch(f"/api/orders/{oid}/status", json={"status": "est_sent"}, headers=tenant)   # a draft can't be answered
     tok = (await client.post(f"/api/orders/{oid}/public-link", headers=tenant)).json()["token"]
     return oid, tok
 
@@ -41,6 +42,7 @@ async def _portal_estimate(client, tenant):
     cid = (await client.post("/api/clients", json={"name": "Bob"}, headers=tenant)).json()["id"]
     oid = (await client.post("/api/orders", json={"client_id": cid, "complaint": "x", "is_estimate": True},
                              headers=tenant)).json()["id"]
+    await client.patch(f"/api/orders/{oid}/status", json={"status": "est_sent"}, headers=tenant)   # a draft can't be answered
     tok = (await client.post(f"/api/clients/{cid}/portal-link", headers=tenant)).json()["portal_token"]
     return oid, f"/api/public/portal/{tok}/order/{oid}/respond"
 

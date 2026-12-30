@@ -389,6 +389,9 @@ async def convert(db: AsyncSession, c: Checkin, *, actor=None) -> dict:
             data[c.reading_kind] = c.reading_value
         if c.key_tag:
             data["key_tag"] = c.key_tag
+        from backend.services import locked_codes
+        if order.device_id:      # a passcode the customer typed goes on the item, locked
+            data = locked_codes.lock_new(await db.get(Device, order.device_id), data)
         order.custom_data = data
         if c.photo_ids:
             order.intake_photos = list(order.intake_photos or []) + list(c.photo_ids)

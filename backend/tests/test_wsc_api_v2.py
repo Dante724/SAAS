@@ -304,6 +304,7 @@ async def test_estimate_accepted_fires_only_on_accept(client, tenant, db):
 
     async def estimate():
         oid = (await client.post("/api/orders", json={"complaint": "Quote", "is_estimate": True}, headers=tenant)).json()["id"]
+        await client.patch(f"/api/orders/{oid}/status", json={"status": "est_sent"}, headers=tenant)   # a draft can't be answered
         return (await client.post(f"/api/orders/{oid}/public-link", headers=tenant)).json()["token"]
     tok = await estimate()
     r = await client.post(f"/api/public/track/{tok}/respond", json={"decision": "decline", "name": "Jane"})

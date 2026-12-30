@@ -13,7 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.core import paging as _paging
 from backend.db.database import get_db
-from backend.services import bin_picks
+from backend.services import bin_picks, locked_codes
 from backend.services.currency import group_amount
 from backend.services.dates import parse_dt, parse_wall_dt
 from backend.models import (
@@ -219,6 +219,7 @@ class OrderIn(BaseModel):
     is_estimate: bool = False
     currency_code: Optional[str] = None   # Build 122: per-document currency override
     lines: List[LineIn] = []
+    checklist_template_ids: List[str] = Field(default_factory=list, max_length=20)   # put on the job as it is created
 
 class RescheduleIn(BaseModel):
     scheduled_for: Optional[str] = None
@@ -1685,8 +1686,22 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
     # Fields the work-order form requires at intake (Settings → Forms → Customize).
     from backend.routers.forms import missing_at_intake
     _missing = await missing_at_intake(db, current.org_id, data.type_id, data)
+    if _missing == ["Customer"]:
+        raise HTTPException(422, "Choose a customer first, or add a new one.")
     if _missing:
         raise HTTPException(422, f"Fill in {', '.join(_missing)} first.")
+
+    # Checklists picked on the form go on with the job (one set to attach by itself isn't added twice).
+    from backend.models import ChecklistTemplate
+    from backend.routers.checklists import instantiate_template
+    _checklists = []
+    if data.checklist_template_ids:
+        await assert_perm(db, current, "can_create_checklist")
+        _checklists = (await db.execute(select(ChecklistTemplate).where(
+            ChecklistTemplate.org_id == current.org_id, ChecklistTemplate.active == True,  # noqa: E712
+            ChecklistTemplate.id.in_(data.checklist_template_ids)).order_by(ChecklistTemplate.name))).scalars().all()
+        if len(_checklists) != len(set(data.checklist_template_ids)):
+            raise HTTPException(404, "One of the checklists is no longer there. Choose again.")
 
     # Industry template this order (and any asset auto-created with it) is stamped
     # with. Defaults to the org's active template; historical orders keep theirs.
@@ -1786,14 +1801,18 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
         await db.flush()
         device_id = new_asset.id
 
-    # J3 — the unlock code the customer gives at intake, stored encrypted on the device.
-    if device_id and (data.device_passcode or "").strip():
+    # J3 — the unlock code the customer gives at intake, stored encrypted on the device. One typed in
+    # a field of the shop's own goes there too, never onto the job where anyone could read it.
+    _custom = data.custom_data or {}
+    if device_id and ((data.device_passcode or "").strip() or locked_codes.take(_custom)[1]):
         from backend.models import Device as _Dev
         from backend.routers.assets import store_passcode
         _dev = (await db.execute(select(_Dev).where(
             _Dev.id == device_id, _Dev.org_id == current.org_id))).scalar_one_or_none()
         if _dev:
-            store_passcode(_dev, data.device_passcode)
+            if (data.device_passcode or "").strip():
+                store_passcode(_dev, data.device_passcode)      # refuses one that is too long
+            _custom = locked_codes.lock_new(_dev, _custom, data.device_passcode)
 
     # Item 1 / Q27: optionally forbid an asset being on more than one open ticket.
     if not data.is_estimate:
@@ -1847,7 +1866,7 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
         resource_id=data.resource_id or None,
         type_id=data.type_id,
         template_key=order_template_key,
-        custom_data=data.custom_data or {},
+        custom_data=_custom,
         intake_photos=_intake,
         status=initial_status,
         is_estimate=data.is_estimate,
@@ -1890,6 +1909,10 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
         if shortfall > 0:
             await log_system_event(db, current.org_id, "order", order.id,
                                    f"Added without deduction: {shortfall:g} unit(s) pending stock")
+
+    for t in _checklists:
+        if await instantiate_template(db, current.org_id, order.id, t, author_id=current.id):
+            await log_system_event(db, current.org_id, "order", order.id, f"Checklist attached: {t.name}")
 
     _pushes = await _queue_created_messages(db, current, order)   # WO-08: saved with the job
     await db.commit()
@@ -4183,7 +4206,28 @@ async def send_estimate(
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", o.id, f"Estimate sent to customer: {delivery['message']}")
     await db.commit()
-    return {"ok": delivery["status"] == "sent", "delivery": delivery}
+    out = {"ok": delivery["status"] == "sent", "delivery": delivery}
+    if out["ok"] and (sent := await _sent_status(db, o)):
+        try:
+            await _apply_status_change(db, current, o, sent)
+        except HTTPException:
+            # The shop's own status rules said no. The message has gone out, and the customer can
+            # still answer it (public._sent_since_status): only the status stays as it was.
+            await db.rollback()
+    return out
+
+
+async def _sent_status(db, order) -> Optional[str]:
+    """The status an estimate moves to once the customer has it, or None when it is past a draft
+    already (or the shop has no such status)."""
+    rows = (await db.execute(select(OrderStatus).where(
+        OrderStatus.org_id == order.org_id, OrderStatus.record_type == "estimate",
+        OrderStatus.active == True).order_by(OrderStatus.sort_order))).scalars().all()  # noqa: E712
+    now = next((s for s in rows if s.key == order.status), None)
+    if now is not None and (now.shows_accept or now.status_group not in ("new", "in_progress")):
+        return None
+    waiting = [s for s in rows if s.shows_accept and s.status_group in ("pending", "ready")]
+    return next((s.key for s in waiting if s.key == "est_sent"), waiting[0].key if waiting else None)
 
 
 class DuplicateOrderIn(BaseModel):
@@ -4234,6 +4278,10 @@ async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSessi
     if not src.is_estimate:
         from backend.services.billing import assert_can_add_job
         await assert_can_add_job(db, current.org_id)
+    # A copy is a new job, so it needs a customer where a new job does.
+    from backend.routers.forms import needs_customer
+    if await needs_customer(db, current.org_id, src.type_id, src.client_id, src.device_id):
+        raise HTTPException(422, f"New jobs need a customer. Add one to {src.order_number} first, then copy it.")
 
     number = await job_number(db, current.org_id, bool(src.is_estimate))
 
@@ -4290,7 +4338,9 @@ async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSessi
         priority=src.priority, complaint=src.complaint, diagnosis=src.diagnosis,
         assigned_to_id=_dup_assignee, manager_id=_dup_manager,
         type_id=src.type_id,
-        template_key=src.template_key, custom_data=dict(src.custom_data or {}),
+        # an unlock code stays with the item, it isn't copied from job to job
+        template_key=src.template_key,
+        custom_data=locked_codes.take(src.custom_data)[0] if src.device_id else dict(src.custom_data or {}),
         status=initial_status, is_estimate=src.is_estimate,
         scheduled_for=sched_for, scheduled_to=sched_to,
         labour_total=labour, parts_total=parts, total=labour + parts,
@@ -5602,6 +5652,13 @@ async def save_custom_data(
         if f.lock_after_create and cur.get(f.field_key) not in (None, "", []):
             continue
         cur[f.field_key] = data.custom_data[f.field_key]
+    codes = {k: cur[k] for k in data.custom_data if k in cur and locked_codes.is_code_key(k)}
+    if codes and order.device_id:
+        from backend.models import Device
+        dev = (await db.execute(select(Device).where(
+            Device.id == order.device_id, Device.org_id == current.org_id))).scalar_one_or_none()
+        kept = locked_codes.lock_new(dev, codes)
+        cur = {k: v for k, v in cur.items() if k not in codes or k in kept}
     order.custom_data = cur
     from backend.routers.forms import sync_order_field_upsells
     await sync_order_field_upsells(db, current.org_id, order, actor=current)

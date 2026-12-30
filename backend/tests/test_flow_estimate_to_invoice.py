@@ -68,6 +68,14 @@ async def test_estimate_to_paid_pickup(client):
     token = link.get("token") or (link.get("url") or "").rstrip("/").split("/")[-1]
     r = await client.post(f"/api/orders/{oid}/notify", json={"channel": "email", "body": "Your estimate is ready: please review and approve."}, headers=H)
     check(r.status_code in (200, 201, 202), "send estimate to customer (notify)", f"{r.status_code} {r.text[:150]}")
+    # a message alone leaves it a draft; sending the estimate is what lets the customer approve it
+    r = await client.post(f"/api/public/track/{token}/respond", json={"decision": "accept", "signature": PNG, "name": "Dana"})
+    check(r.status_code == 403, "a draft can't be approved", f"{r.status_code} {r.text[:150]}")
+    r = await client.post(f"/api/orders/{oid}/send-estimate", json={"channel": "email"}, headers=H)
+    check(r.status_code == 200, "send the estimate", f"{r.status_code} {r.text[:150]}")
+    # no email provider here, so nothing went out and it is still a draft: the shop marks it Sent by hand
+    r = await client.patch(f"/api/orders/{oid}/status", json={"status": "est_sent"}, headers=H)
+    check(r.status_code == 200, "mark the estimate as sent", f"{r.status_code} {r.text[:150]}")
 
     # ── 3. customer opens the page and approves with a signature ──
     r = await client.get(f"/api/public/track/{token}")
@@ -182,6 +190,7 @@ async def test_gap_staff_told_when_customer_approves(client):
                                                 "is_estimate": True}, headers=H)).json()
     await client.post(f"/api/orders/{o['id']}/lines", json={"kind": "custom", "line_type": "labour",
                                                             "description": "w", "qty": 1, "unit_price": 50}, headers=H)
+    await client.patch(f"/api/orders/{o['id']}/status", json={"status": "est_sent"}, headers=H)
     tok = (await client.post(f"/api/orders/{o['id']}/public-link", headers=H)).json()["token"]
     await client.post(f"/api/public/track/{tok}/respond", json={"decision": "accept", "signature": PNG, "name": "Dana"})
     items = (await client.get("/api/tech/notifications", headers=H)).json().get("items", [])

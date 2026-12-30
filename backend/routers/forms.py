@@ -5,10 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete as sa_delete
 from pydantic import BaseModel
+from datetime import date
 from typing import Optional, List, Union
 from backend.db.database import get_db
-from backend.models import WorkOrderType, CustomField, Employee, FormLayout
+from backend.models import WorkOrderType, CustomField, Device, Employee, FormLayout
 from backend.services.auth import get_current_employee, require_perm
+from backend.services import locked_codes
 from backend.services.owned import get_owned_or_404
 
 router = APIRouter(prefix="/api/forms", tags=["forms-editor"])
@@ -165,8 +167,10 @@ def _ser_type(t: WorkOrderType, *, start: Optional[str] = None) -> dict:
         "requires_signature": bool(t.requires_signature), "requires_checklist": bool(t.requires_checklist),
     }
 
-def _ser_field(f: CustomField) -> dict:
+def _ser_field(f: CustomField, item_shown: bool = False) -> dict:
     return {
+        # asks for an unlock code: the item's locked field takes it, so forms leave this one out
+        "locked_code": item_shown and locked_codes.is_code_field(f.field_label, f.field_type, f.field_key),
         "id": f.id, "type_id": f.type_id, "field_key": f.field_key,
         "field_label": f.field_label, "field_type": f.field_type,
         "required": f.required, "lock_after_create": getattr(f, "lock_after_create", False),
@@ -535,7 +539,18 @@ async def list_fields(
         .order_by(CustomField.sort_order)
     )
     hidden = await hidden_field_ids(db, current.org_id, "order", type_id)   # hidden in Customize
-    return {"items": [_ser_field(f) for f in result.scalars().all() if f.id not in hidden]}
+    shown = await locked_codes.item_is_shown(db, current.org_id, type_id)
+    return {"items": [_ser_field(f, shown) for f in result.scalars().all() if f.id not in hidden]}
+
+
+async def _refuse_code_field(db, org_id: str, entity: str, type_id: Optional[str], data, was: Optional[CustomField] = None) -> None:
+    """No new readable passcode fields where the item's locked one is there to use."""
+    if entity not in ("order", "device") or not locked_codes.is_code_field(data.field_label, data.field_type):
+        return
+    if was is not None and locked_codes.is_code_field(was.field_label, was.field_type, was.field_key):
+        return          # one the shop already had: it can still be edited or deleted
+    if entity == "device" or await locked_codes.item_is_shown(db, org_id, type_id):
+        raise HTTPException(422, locked_codes.REFUSED)
 
 
 @router.post("/types/{type_id}/fields", status_code=201)
@@ -550,6 +565,7 @@ async def add_field(
     t = (await db.execute(select(WorkOrderType).where(WorkOrderType.id == type_id, WorkOrderType.org_id == current.org_id))).scalar_one_or_none()
     if not t:
         raise HTTPException(404, "Type not found")
+    await _refuse_code_field(db, current.org_id, "order", type_id, data)
     count = (await db.execute(
         select(func.count()).select_from(CustomField).where(CustomField.type_id == type_id)
     )).scalar() or 0
@@ -584,6 +600,7 @@ async def update_field(
     f = (await db.execute(select(CustomField).where(CustomField.id == field_id, CustomField.org_id == current.org_id))).scalar_one_or_none()
     if not f:
         raise HTTPException(404, "Field not found")
+    await _refuse_code_field(db, current.org_id, f.entity_type, f.type_id, data, was=f)
     f.field_label = data.field_label
     f.field_type = data.field_type
     f.required = data.required
@@ -667,6 +684,7 @@ async def add_entity_field(
         raise HTTPException(400, "entity_type must be client, device, product or lead")
     if data.field_type not in VALID_FIELD_TYPES:
         raise HTTPException(400, "Invalid field type")
+    await _refuse_code_field(db, current.org_id, data.entity_type, None, data)
     count = (await db.execute(select(func.count()).select_from(CustomField).where(
         CustomField.org_id == current.org_id, CustomField.type_id.is_(None),
         CustomField.entity_type == data.entity_type))).scalar() or 0
@@ -796,21 +814,22 @@ _ENTITY_SYS_ATTRS = {
 _LEGACY_KEY = {"vehicle": "asset"}   # old SystemFieldsEditor keys
 
 # One-click suggestions for "+ Add a field", by industry template. Kept short and practical.
+# No passcodes here: they have a locked field of their own on the item (services/locked_codes).
 _SUG = lambda label, ftype="text", options=None: {"label": label, "field_type": ftype, "options": options or []}  # noqa: E731
 SUGGESTIONS: dict[str, dict[str, list[dict]]] = {
     "order": {
-        "mobile_phone": [_SUG("Passcode"), _SUG("Pattern lock"), _SUG("Battery health %", "number"),
+        "mobile_phone": [_SUG("Battery health %", "number"),
                          _SUG("Water damage", "bool"), _SUG("Accessories received", "multiselect",
                                                           ["Charger", "Case", "SIM card", "Memory card", "Box"]),
                          _SUG("Data backup needed", "bool"), _SUG("Approve repairs up to", "number")],
-        "computer": [_SUG("Login password"), _SUG("Charger received", "bool"), _SUG("Operating system", "select",
+        "computer": [_SUG("Charger received", "bool"), _SUG("Operating system", "select",
                      ["Windows 11", "Windows 10", "macOS", "ChromeOS", "Linux"]), _SUG("Data backup needed", "bool"),
                      _SUG("Approve repairs up to", "number")],
         "auto": [_SUG("Mileage in", "number"), _SUG("Fuel level", "select", ["Empty", "1/4", "1/2", "3/4", "Full"]),
                  _SUG("Keys received", "bool"), _SUG("Customer waiting", "bool"), _SUG("Approve repairs up to", "number")],
         "small_engine": [_SUG("Engine hours", "number"), _SUG("Fuel type", "select", ["Gas", "Diesel", "Mixed 50:1", "Battery"]),
                          _SUG("Pick-up / delivery", "bool"), _SUG("Approve repairs up to", "number")],
-        "_default": [_SUG("Passcode"), _SUG("Accessories received", "multiselect", ["Charger", "Case", "Cable", "Box"]),
+        "_default": [_SUG("Accessories received", "multiselect", ["Charger", "Case", "Cable", "Box"]),
                      _SUG("Condition notes", "textarea"), _SUG("Approve repairs up to", "number"),
                      _SUG("Preferred contact", "select", ["Call", "Text", "Email"])],
     },
@@ -855,6 +874,16 @@ def _level(v, form: str) -> str:
     return ""
 
 
+async def customer_rule_from(db, org_id: str) -> Optional[date]:
+    """The day new jobs start needing a customer, while it is still ahead; None once it applies.
+    Shops that were here before the rule get two weeks' notice; a newer shop has it from the start."""
+    from backend.models import Organisation
+    from backend.services.dates import shop_today
+    day = (await db.execute(select(Organisation.customer_rule_from).where(
+        Organisation.id == org_id))).scalar_one_or_none()
+    return day if day and await shop_today(db, org_id) < day else None
+
+
 async def build_layout(db, org_id: str, form: str, type_id: Optional[str]) -> list[dict]:
     customs = (await db.execute(_layout_custom_q(org_id, form, type_id).order_by(CustomField.sort_order))).scalars().all()
     system = SYSTEM_FIELDS.get(form, [])
@@ -866,6 +895,12 @@ async def build_layout(db, org_id: str, form: str, type_id: Optional[str]) -> li
         ref = i.get("ref") or (f"sys:{_LEGACY_KEY.get(i.get('key'), i.get('key'))}" if i.get("key") else None)
         if ref:
             saved.append({**i, "ref": ref})
+    # A new job needs a customer unless the shop's own form says otherwise. A form saved before the
+    # rule keeps what it said, also when it never named the customer.
+    need_customer = form == "order" and not (await customer_rule_from(db, org_id))
+    defaults = {"sys:client": "intake"} if need_customer else {}
+    # Unlock codes go in the item's locked field, so a job's own code field isn't drawn beside it.
+    locked = form == "order" and await locked_codes.item_is_shown(db, org_id, type_id)
     sys_by = {k: lbl for k, lbl in system}
     cf_by = {f.id: f for f in customs}
     out, seen = [], set()
@@ -878,7 +913,8 @@ async def build_layout(db, org_id: str, form: str, type_id: Optional[str]) -> li
         if ref.startswith("sys:") and ref[4:] in sys_by:
             k = ref[4:]
             requirable = k not in _NO_REQUIRE.get(form, set())
-            lvl = _level(cfg.get("required"), form) if visible and requirable else ""
+            wants = cfg["required"] if "required" in cfg else defaults.get(ref) if cfg or not saved else ""
+            lvl = _level(wants, form) if visible and requirable else ""
             out.append({"ref": ref, "kind": "system", "key": k, "label": sys_by[k], "visible": visible,
                         "required": lvl == "intake", "require": lvl, "requirable": requirable})
         elif ref.startswith("cf:") and ref[3:] in cf_by:
@@ -887,7 +923,7 @@ async def build_layout(db, org_id: str, form: str, type_id: Optional[str]) -> li
                 "intake" if fld.required else _level(cfg.get("required"), form))
             out.append({"ref": ref, "kind": "header" if fld.field_type == "header" else "custom", "key": fld.field_key,
                         "label": fld.field_label, "visible": visible, "requirable": fld.field_type != "header",
-                        "required": lvl == "intake", "require": lvl, "field": _ser_field(fld), "_row": fld})
+                        "required": lvl == "intake", "require": lvl, "field": _ser_field(fld, locked), "_row": fld})
         else:
             return
         seen.add(ref)
@@ -895,7 +931,11 @@ async def build_layout(db, org_id: str, form: str, type_id: Optional[str]) -> li
     for i in saved:
         add(i["ref"], i)
     if not saved:
-        # Never customised: keep today's look — the type's own fields first, then the built-ins.
+        # Never customised. A job reads customer, item, the type's own fields (what came with the
+        # item), then the job itself. Other forms start with their own fields.
+        if form == "order":
+            add("sys:client")
+            add("sys:asset")
         for f_ in customs:
             add(f"cf:{f_.id}")
     for k, _ in system:
@@ -986,14 +1026,33 @@ async def check_entity_required(db, org_id: str, form: str, data) -> None:
         raise HTTPException(422, f"Fill in {', '.join(missing)} first.")
 
 
+def _our_own(item: Optional[Device]) -> bool:
+    """The shop's own item (a loaner, a used phone being fixed up for sale): no customer to name."""
+    return item is not None and not item.client_id and (item.owner_type or "client") != "client"
+
+
+async def needs_customer(db, org_id: str, type_id: Optional[str], client_id: Optional[str], device_id: Optional[str]) -> bool:
+    """Whether a new job of this type is still missing the customer its form asks for."""
+    if client_id or not type_id:
+        return False
+    layout = await build_layout(db, org_id, "order", type_id)
+    if not any(i["ref"] == "sys:client" and i["visible"] and i["require"] == "intake" for i in layout):
+        return False
+    return not _our_own((await db.execute(select(Device).where(
+        Device.id == device_id, Device.org_id == org_id))).scalar_one_or_none() if device_id else None)
+
+
 async def missing_at_intake(db, org_id: str, type_id: Optional[str], data) -> list[str]:
     """Labels of fields the work-order form requires at intake that a create payload leaves
     empty. The form checks this too; this keeps API callers and stale forms honest."""
     if not type_id:
         return []
     values = data.custom_data or {}
+    item = (await db.execute(select(Device).where(
+        Device.id == data.device_id, Device.org_id == org_id))).scalar_one_or_none() if data.device_id else None
+    has_code = bool((getattr(data, "device_passcode", None) or "").strip() or (item is not None and item.passcode_enc))
     filled = {
-        "client": bool(data.client_id), "complaint": not _is_empty(data.complaint), "priority": True,
+        "client": bool(data.client_id) or _our_own(item), "complaint": not _is_empty(data.complaint), "priority": True,
         "manager": bool(data.manager_id), "assignee": bool(data.assigned_to_id), "scheduled_for": bool(data.scheduled_for),
         "asset": bool(data.device_id or data.asset_brand or data.asset_model or data.asset_serial
                       or data.asset_imei or data.asset_vin or data.asset_hin or getattr(data, "asset_generate", False)),
@@ -1007,6 +1066,8 @@ async def missing_at_intake(db, org_id: str, type_id: Optional[str], data) -> li
                 out.append(it["label"])
         elif it["kind"] == "custom":
             fld = it["_row"]
+            if it["field"]["locked_code"] and has_code:
+                continue
             if fld.field_type != "bool" and _field_visible(fld, values) and not _cf_filled(fld, values.get(fld.field_key)):
                 out.append(it["label"])
     return out
@@ -1039,7 +1100,20 @@ async def get_layout(
     tk = await _template_key(db, current.org_id)
     lib = SUGGESTIONS.get(form, {})
     sugg = [x for x in (lib.get(tk) or lib.get("_default") or []) if x["label"].lower() not in have]
-    return {"form": form, "type_id": type_id, "items": items, "suggestions": sugg}
+    soon = await customer_rule_from(db, current.org_id) if form == "order" else None
+    if soon and await _saved_customer_choice(db, current.org_id, type_id):
+        soon = None
+    return {"form": form, "type_id": type_id, "items": items, "suggestions": sugg,
+            # set while jobs of this type can still be saved without a customer, but soon can't
+            "customer_required_from": soon.isoformat() if soon else None}
+
+
+async def _saved_customer_choice(db, org_id: str, type_id: Optional[str]) -> bool:
+    """Whether the shop's saved form already says if a job needs a customer."""
+    row = await _layout_row(db, org_id, "order", type_id)
+    saved = [i for i in ((row.data or []) if row else []) if isinstance(i, dict)]
+    mine = next((i for i in saved if i.get("ref") == "sys:client" or i.get("key") == "client"), None)
+    return bool(saved) and (mine is None or "required" in mine)
 
 
 class LayoutItemIn(BaseModel):
@@ -1064,6 +1138,9 @@ async def save_layout(
         raise HTTPException(400, "form must be order, client, device, product or lead")
     customs = {f.id: f for f in (await db.execute(_layout_custom_q(current.org_id, data.form, data.type_id))).scalars().all()}
     sys_keys = {k for k, _ in SYSTEM_FIELDS.get(data.form, [])}
+    # Changing something else on the form before the customer rule starts doesn't opt out of it.
+    undecided = data.form == "order" and await customer_rule_from(db, current.org_id) \
+        and not await _saved_customer_choice(db, current.org_id, data.type_id)
     clean, order = [], 0
     for it in data.items:
         # A hidden field can't be required — it would block saving a form that doesn't show it.
@@ -1071,7 +1148,8 @@ async def save_layout(
         if it.ref.startswith("sys:") and it.ref[4:] in sys_keys:
             if it.ref[4:] in _NO_REQUIRE.get(data.form, set()):
                 lvl = ""
-            clean.append({"ref": it.ref, "visible": it.visible, "required": lvl})
+            keep = {} if undecided and it.ref == "sys:client" and it.visible and not lvl else {"required": lvl}
+            clean.append({"ref": it.ref, "visible": it.visible, **keep})
         elif it.ref.startswith("cf:") and it.ref[3:] in customs:
             f = customs[it.ref[3:]]
             f.sort_order = order

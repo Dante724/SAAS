@@ -886,6 +886,7 @@ async def _can_sign_many(db: AsyncSession, org, orders: list, statuses: dict) ->
         DocumentSignature.order_id, DocumentSignature.doc_type, DocumentSignature.revision).where(
         DocumentSignature.order_id.in_([o.id for o in orders])))).all())
     today_at: dict = {}
+    sent = await _sent_since_status(db, orders)
     out = {}
     for o in orders:
         doc_type = "estimate" if o.is_estimate else "work_order"
@@ -911,8 +912,34 @@ async def _can_sign_many(db: AsyncSession, org, orders: list, statuses: dict) ->
             out[o.id] = o.status in allowed
         else:
             st = statuses.get((doc_type, o.status))
-            out[o.id] = not (st and (st.is_terminal or st.status_group in ("closed", "dropped")))
+            out[o.id] = _open_to_answer(st, o, o.id in sent)
     return out
+
+
+def _open_to_answer(st, order: "Order", sent: bool) -> bool:
+    """With no list of statuses chosen in Settings: any open one, except that an estimate the shop
+    is still writing (a New or In progress status) can't be approved until it has been sent, or its
+    status is one marked "Let the customer accept or decline"."""
+    if st is None:
+        return True
+    if st.is_terminal or st.status_group in ("closed", "dropped"):
+        return False
+    draft = order.is_estimate and st.status_group in ("new", "in_progress")
+    return bool(not draft or st.shows_accept or sent)
+
+
+async def _sent_since_status(db: AsyncSession, orders: list) -> set:
+    """Estimates sent to the customer from Tekly while in the status they are in now: ones sent
+    before sending moved an estimate to Sent, and those of a shop with no such status."""
+    ids = [o.id for o in orders if o.is_estimate]
+    if not ids:
+        return set()
+    from backend.models import NotificationLog
+    entered = {o.id: o.status_entered_at for o in orders}
+    rows = (await db.execute(select(NotificationLog.order_id, NotificationLog.created_at).where(
+        NotificationLog.order_id.in_(ids), NotificationLog.trigger_event == "estimate_sent",
+        NotificationLog.status == "sent"))).all()
+    return {oid for oid, at in rows if not entered[oid] or (at and at >= entered[oid])}
 
 
 async def _client_by_portal(db: AsyncSession, token: str, *, action: bool = False) -> Client:
@@ -1102,7 +1129,7 @@ async def _can_sign(db: AsyncSession, order: "Order") -> bool:
         st = (await db.execute(select(_OS).where(
             _OS.org_id == order.org_id, _OS.key == order.status,
             _OS.record_type == ("estimate" if order.is_estimate else "work_order")))).scalars().first()
-        return not (st and (st.is_terminal or st.status_group in ("closed", "dropped")))
+        return _open_to_answer(st, order, order.id in await _sent_since_status(db, [order]))
     return order.status in allowed
 
 

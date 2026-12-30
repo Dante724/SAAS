@@ -294,16 +294,34 @@ async def purge_old_records() -> None:
 @job_runner.every(24 * 3600, "passcode-encrypt-sweep")
 async def encrypt_plain_passcodes() -> None:
     """Passcode-like custom fields saved before TOKEN_ENCRYPTION_KEY was set are encrypted
-    here rather than waiting for someone to edit the record. Without a key it does nothing."""
+    here rather than waiting for someone to edit the record. Without a key it does nothing.
+    First, unlock codes still kept in a job's own fields move to the item's locked one."""
     from backend.db.database import AsyncSessionLocal
     from backend.db.secret_json import encrypt_plain_rows
+    from backend.services import locked_codes
 
     async with AsyncSessionLocal() as db:
+        moved = await locked_codes.sweep(db)
+        if moved:
+            log.info("passcode-encrypt-sweep: moved the code of %d job(s) to the item", moved)
         conn = await db.connection()
         done = await conn.run_sync(encrypt_plain_rows)
         await db.commit()
         if done:
             log.info("passcode-encrypt-sweep: encrypted %d record(s)", done)
+
+
+@job_runner.every(24 * 3600, "customer-rule-notice")
+async def tell_shops_about_the_customer_rule() -> None:
+    """New jobs start needing a customer on the shop's date (organisations.customer_rule_from).
+    Everyone who can change the form is told once, in the bell, before then."""
+    from backend.db.database import AsyncSessionLocal
+    from backend.services.customer_rule import send_notices
+
+    async with AsyncSessionLocal() as db:
+        n = await send_notices(db)
+        if n:
+            log.info("customer-rule-notice: told %d person(s)", n)
 
 
 @job_runner.every(3600, "idempotency-sweep")

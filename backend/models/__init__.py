@@ -155,6 +155,9 @@ class Organisation(Base):
     currencies_json: Mapped[Optional[dict]] = mapped_column(JSON)   # [{code,symbol,rate,primary}]
     timezone: Mapped[str] = mapped_column(String(60), default="UTC")   # F9: neutral; sign-up sets the country's
     industry_template: Mapped[str] = mapped_column(String(30), default="generic")  # renames the asset entity app-wide (Orderry-style)
+    # The day new jobs start needing a customer here. Null = from the start (services: routers/forms
+    # customer_rule_from); shops that existed before the rule got a date two weeks after the update.
+    customer_rule_from: Mapped[Optional[date]] = mapped_column(Date)
     # Build 144al: customizable purchase-order charge types (labels the buyer can add to a PO)
     po_charge_types: Mapped[Optional[list]] = mapped_column(JSON)  # e.g. ["Shipping","In-transit","Customs"]
     # How many days to keep old records, by kind ({"notifications", "calls", "messages", "audit"});

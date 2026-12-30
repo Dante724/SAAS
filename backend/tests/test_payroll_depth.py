@@ -59,7 +59,8 @@ async def test_wo_type_condition(client, tenant, db):
                 calc_type="percent", percent_basis="total", amount=10, wo_type_id=warranty)
     key = await _closed_status(client, tenant, "done-t")
 
-    o1 = await _order(client, tenant, assigned_to_id=me["id"], type_id=warranty)
+    cid = (await client.post("/api/clients", json={"name": "Ana"}, headers=tenant)).json()["id"]
+    o1 = await _order(client, tenant, assigned_to_id=me["id"], type_id=warranty, client_id=cid)
     await _labour(client, tenant, o1["id"], 100, me["id"])
     await client.patch(f"/api/orders/{o1['id']}/status", json={"status": key}, headers=tenant)
     assert await _balance(client, tenant, me["id"]) == pytest.approx(10.0)
