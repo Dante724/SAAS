@@ -58,9 +58,9 @@ async def test_estimate_status_allowlist(client, tenant):
     assert t["awaiting_approval"] is False
     r = await client.post(f"/api/public/track/{tok}/respond", json={"decision": "accept"})
     assert r.status_code == 403
-    # blank list = any open status once it is sent; a draft still can't be approved
+    # blank list = any open status once it is shared (its link was copied); one nobody shared can't be approved
     await client.put("/api/staff/public-pages", json={"oe_approval_statuses": ""}, headers=tenant)
-    assert (await client.get(f"/api/public/track/{tok}")).json()["awaiting_approval"] is False
-    await client.patch(f"/api/orders/{oid}/status", json={"status": "est_sent"}, headers=tenant)
+    draft = (await client.post("/api/orders", json={"is_estimate": True, "complaint": "x"}, headers=tenant)).json()["public_token"]
+    assert (await client.get(f"/api/public/track/{draft}")).json()["awaiting_approval"] is False
     t2 = (await client.get(f"/api/public/track/{tok}")).json()
     assert t2["awaiting_approval"] is True

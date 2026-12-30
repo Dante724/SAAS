@@ -302,6 +302,10 @@ async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
     client = await add_client(data, db, current)
     await db.commit()
     await db.refresh(client)
+    from backend.services.audit import record as _audit
+    await _audit(db, org_id=current.org_id, actor_id=current.id, action="client.create",
+                 entity_type="client", entity_id=client.id, diff={"name": client.name})
+    await db.commit()
     return {"id": client.id, "name": client.name}
 
 
@@ -331,9 +335,6 @@ async def add_client(data: ClientIn, db: AsyncSession, current: Employee) -> Cli
     db.add(client)
     await db.flush()
     await _sync_supplier(db, current.org_id, client)   # Build 114: mirror to PO-facing Supplier
-    from backend.services.audit import record as _audit
-    await _audit(db, org_id=current.org_id, actor_id=current.id, action="client.create",
-                 entity_type="client", entity_id=client.id, diff={"name": client.name})
     return client
 
 

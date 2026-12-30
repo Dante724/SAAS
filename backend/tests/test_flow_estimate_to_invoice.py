@@ -62,20 +62,21 @@ async def test_estimate_to_paid_pickup(client):
     check(stock.get("total_available") == 5, "estimate does not take stock", str(stock.get("total_available")))
 
     # ── 2. send to customer ──
+    # nobody has been given it yet, so it can't be approved; copying its link is what shares it
+    token = (await client.get(f"/api/orders/{oid}", headers=H)).json()["public_token"]
+    r = await client.post(f"/api/public/track/{token}/respond", json={"decision": "accept", "signature": PNG, "name": "Dana"})
+    check(r.status_code == 403, "a draft can't be approved", f"{r.status_code} {r.text[:150]}")
     r = await client.post(f"/api/orders/{oid}/public-link", headers=H)
     check(r.status_code == 200, "customer link", r.text[:120])
     link = r.json()
     token = link.get("token") or (link.get("url") or "").rstrip("/").split("/")[-1]
     r = await client.post(f"/api/orders/{oid}/notify", json={"channel": "email", "body": "Your estimate is ready: please review and approve."}, headers=H)
     check(r.status_code in (200, 201, 202), "send estimate to customer (notify)", f"{r.status_code} {r.text[:150]}")
-    # a message alone leaves it a draft; sending the estimate is what lets the customer approve it
-    r = await client.post(f"/api/public/track/{token}/respond", json={"decision": "accept", "signature": PNG, "name": "Dana"})
-    check(r.status_code == 403, "a draft can't be approved", f"{r.status_code} {r.text[:150]}")
     r = await client.post(f"/api/orders/{oid}/send-estimate", json={"channel": "email"}, headers=H)
     check(r.status_code == 200, "send the estimate", f"{r.status_code} {r.text[:150]}")
-    # no email provider here, so nothing went out and it is still a draft: the shop marks it Sent by hand
-    r = await client.patch(f"/api/orders/{oid}/status", json={"status": "est_sent"}, headers=H)
-    check(r.status_code == 200, "mark the estimate as sent", f"{r.status_code} {r.text[:150]}")
+    # no email provider here, so nothing went out; copying the link had already made it Sent
+    r = await client.get(f"/api/orders/{oid}", headers=H)
+    check(r.json()["status"] == "est_sent", "a shared estimate is Sent", r.json()["status"])
 
     # ── 3. customer opens the page and approves with a signature ──
     r = await client.get(f"/api/public/track/{token}")

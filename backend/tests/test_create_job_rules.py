@@ -132,13 +132,16 @@ async def _names(client, H):
     return [c["name"] for c in (await client.get("/api/clients", headers=H)).json()["items"]]
 
 
-async def test_a_new_customer_is_saved_with_the_job(client, tenant):
+async def test_a_new_customer_is_saved_with_the_job(client, tenant, db):
     tid = await _type(client, tenant)
     who = {"name": "Meera Nair", "phone": "+14165550177", "email": "meera@example.com"}
     H = {**tenant, "Idempotency-Key": "job-1"}
     r = await client.post("/api/orders", json={"type_id": tid, "new_client": who, "asset_serial": "N1", "is_estimate": True}, headers=H)
     assert r.status_code == 201, r.text
     assert r.json()["client"]["name"] == "Meera Nair"
+    from backend.models import AuditLog
+    logged = (await db.execute(select(AuditLog).where(AuditLog.entity_id == r.json()["client"]["id"]))).scalars().all()
+    assert [x.action for x in logged] == ["client.created"]      # the contact has its own activity row
     again = await client.post("/api/orders", json={"type_id": tid, "new_client": who, "asset_serial": "N1", "is_estimate": True}, headers=H)
     assert again.json()["id"] == r.json()["id"] and await _names(client, tenant) == ["Meera Nair"]
 
