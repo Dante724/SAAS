@@ -290,6 +290,10 @@ async def _credit(db: AsyncSession, inv: Invoice, amount: float) -> None:
     settle_status(inv)
     if inv.status == "paid":
         await freeze_lines(db, inv)
+    # Cancel-on-pay (dunning): every money-in path for an order invoice converges here, so a cash,
+    # finance or card payment that clears the balance cancels its scheduled reminders.
+    from backend.services.invoice_reminders import on_invoice_settled
+    await on_invoice_settled(db, inv)
 
 
 async def _sync_plan_periods(db: AsyncSession, *, invoice_ids=(), order_ids=()) -> None:
