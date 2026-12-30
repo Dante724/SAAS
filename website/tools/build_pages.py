@@ -34,25 +34,25 @@ PAGES = [
         "slug": "phone-repair-software", "vs": [("repairdesk", "RepairDesk"), ("repairshopr", "RepairShopr"), ("orderry", "Orderry")], "noun": "Phone and computer repair",
         "template": "Electronics",
         "title": "Phone & Computer Repair Software | Tekly",
-        "desc": "Cell phone, tablet and computer repair shop software. IMEI or serial at intake, AI estimates, customer approvals by phone, parts and POS. From $29/mo.",
+        "desc": "Cell phone, tablet and computer repair shop software. IMEI or serial at check-in, customer approvals by phone and POS from $29/mo. AI estimates on Pro.",
         "h1": "Phone and computer repair software",
-        "lead": "One electronics template for phones, tablets, laptops and desktops. Tekly asks for the IMEI or the serial number depending on the device, drafts the estimate from the customer's words and gets their approval by phone.",
+        "lead": "For shops that fix phones, tablets, laptops and desktops. Record the IMEI or serial number at check-in, send the estimate and get each line approved on the customer's phone.",
         "fields": [("Device type", "Phone, tablet, laptop or desktop"), ("Brand and model", "e.g. iPhone 14 Pro"), ("IMEI or serial", "IMEI for phones and tablets, serial for computers"), ("Passcode", "Stored encrypted"), ("Storage", "e.g. 256 GB"), ("Condition photos", "Taken at the counter")],
         "features": [
-            ("AI estimates from the complaint", "“Dropped in water, won't charge” becomes draft lines for diagnostics, board cleaning and parts. You check each line and set your prices."),
-            ("Approval on the customer's phone", "Found a cracked back glass mid-repair? The customer ticks it and signs. Nothing is added unless they approve."),
-            ("Screens and batteries booked to the job", "Order parts from the ticket. When they arrive and you scan them, they're written off to the right repair."),
+            ("AI estimates from the complaint (Pro)", "“Dropped in water, won't charge” becomes draft lines for diagnostics, board cleaning and parts. You check each line and set your prices."),
+            ("Approval on the customer's phone", "Found a cracked back glass mid-repair? The customer ticks it and confirms. Nothing is added unless they approve."),
+            ("Screens and batteries booked to the job", "On Pro, order parts from the ticket. Scan them when they arrive and they're charged to the right repair."),
             ("Sell accessories and refurbs", "Quick POS for cases, chargers and refurbished devices, with AI-written product descriptions."),
-            ("Customers who never have to call", "A tracking link shows status, photos and the ready time — and lets them pay online."),
-            ("Know what each repair earns", "Parts cost, labour and technician commission post to every job automatically."),
+            ("Customers who never have to call", "A tracking link shows the status, photos and the ready time."),
+            ("Know what each repair earns", "Parts cost, labor and technician commission post to every job automatically."),
         ],
         "who": ["Cell phone repair stores", "Computer and laptop repair shops", "Tablet and console repair benches", "Refurbishers that sell devices too", "Repair chains with several stores", "Shops with a counter and a separate workshop"],
         "steps": [
             ("Check in", "Pick Phone, Tablet, Laptop or Desktop. Tekly asks for the IMEI or serial, stores the passcode encrypted and takes condition photos at the counter."),
-            ("Estimate", "On Pro, Tekly AI turns “dropped in the pool, won't charge” into draft labour and parts lines. You check the prices, then send."),
+            ("Estimate", "On Pro, Tekly AI turns “dropped in the pool, won't charge” into draft labor and parts lines. You check the prices, then send."),
             ("Approval", "The customer approves each line on their phone and signs. A cracked back glass found mid-repair waits for their tick."),
-            ("Parts", "Order the screen from the ticket. Scan the box when it arrives and it's charged to that repair, with the cost in the margin."),
-            ("Pickup and pay", "The tracking link says it's ready. They pay at the counter or online, and the technician's commission posts when the job closes."),
+            ("Parts", "On Pro, order the screen from the ticket. Scan the box when it arrives and it's charged to that repair, with the cost in the margin."),
+            ("Pickup and pay", "The tracking link says it's ready. They pay at the counter, and the technician's commission posts when the job closes."),
         ],
         "photo": ("iphone-mat", "An iPhone opened up for repair on a blue work mat", 'Photo: Unsplash (<a href="https://unsplash.com/license" rel="noopener license">Unsplash License</a>)'),
         "more_faq": [
@@ -70,27 +70,27 @@ PAGES = [
         "slug": "auto-repair-shop-software", "vs": [("shopmonkey", "Shopmonkey"), ("tekmetric", "Tekmetric"), ("orderry", "Orderry")], "noun": "Vehicle repair",
         "template": "Vehicles",
         "title": "Auto Repair Shop Software for Cars, Trucks & RVs | Tekly",
-        "desc": "Auto repair shop software for cars, trucks, RVs and bikes. VIN intake, AI estimates, digital approvals by text, parts and payroll. Plans from $29/mo.",
+        "desc": "Auto repair shop software for cars, trucks, RVs and bikes. VIN check-in and digital approvals by text from $29/mo. AI estimates and payroll on Pro.",
         "h1": "Auto repair shop software for cars, trucks, RVs and bikes",
-        "lead": "Auto repair software with one vehicle template, from a family hatchback to a fleet truck or an RV. Check vehicles in by VIN or plate, draft the estimate with AI, and let customers approve each line from their phone.",
+        "lead": "From a family hatchback to a fleet truck or an RV. Check vehicles in by VIN or plate, send the estimate, and let customers approve each line from their phone.",
         "fields": [("VIN", "Kept on the vehicle's history"), ("Year, make and model", "e.g. 2019 Honda CR-V"), ("Plate", "Find the vehicle by plate"), ("Mileage or hours", "Logged every visit"), ("Unit number", "For fleet vehicles"), ("Condition photos", "Taken at check-in")],
         "features": [
-            ("AI estimates from the complaint", "“Grinding when braking, pulls left” becomes an inspection, pads and rotors, and a caliper service. Lines that match your services and parts take your prices; you price the rest."),
+            ("AI estimates from the complaint (Pro)", "“Grinding when braking, pulls left” becomes an inspection, pads and rotors, and a caliper service. Lines that match your services and parts take your prices; you price the rest."),
             ("Digital approvals by text", "Customers approve each line from their phone and sign. Declined work is saved for the next visit."),
-            ("Parts booked to the job", "Order from the repair order. Received parts are written off to the right vehicle and costed into the margin."),
+            ("Parts booked to the job", "On Pro, order from the repair order. Received parts are written off to the right vehicle and costed into the margin."),
             ("Fleet-ready", "Unit numbers and account billing for trucks and fleets, with every service on the vehicle's history."),
             ("Bays that keep moving", "A job board shows what's waiting on parts, approval or a technician, with time in each stage."),
-            ("Payroll from closed jobs", "Technician commission and hours post when the job closes, ready for the pay run."),
+            ("Payroll from closed jobs (Pro)", "Technician commission and hours post when the job closes, ready for the pay run."),
         ],
-        "who": ["Independent auto repair shops", "Truck and fleet service shops", "RV service centres", "Motorcycle and e-bike workshops", "Tire, brake and quick-service shops", "Multi-bay and multi-location garages"],
+        "who": ["Independent auto repair shops", "Truck and fleet service shops", "RV service centers", "Motorcycle and e-bike workshops", "Tire, brake and quick-service shops", "Multi-bay and multi-location garages"],
         "steps": [
             ("Check in", "Find the vehicle by VIN or plate, log the mileage and take condition photos at the counter. Every visit stays on the vehicle's history."),
-            ("Estimate", "On Pro, Tekly AI turns “grinding when braking, pulls left” into an inspection, pads, rotors and labour, priced from your own services and parts. You price anything else, then send."),
+            ("Estimate", "On Pro, Tekly AI turns “grinding when braking, pulls left” into an inspection, pads, rotors and labor, priced from your own services and parts. You price anything else, then send."),
             ("Approval", "The customer approves each line on their phone and signs. Declined work is saved for the next visit."),
-            ("Parts", "Order from the repair order. Received parts are charged to the right vehicle and their cost lands in the job's margin."),
-            ("Pickup and pay", "Payment at the counter or by link. Technician commission and hours post when the job closes, ready for the pay run."),
+            ("Parts", "On Pro, order from the repair order. Received parts are charged to the right vehicle and their cost lands in the job's margin."),
+            ("Pickup and pay", "Record the payment at the counter. Technician commission and hours post when the job closes, ready for the pay run."),
         ],
-        "photo": ("mechanic-stool", "A mechanic on a low wooden stool working on the front brake of a raised pickup truck", 'Photo: <a href="https://commons.wikimedia.org/wiki/File:DSC_6745_A_mechanic_sitting_on_a_small_wooden_stool_working_on_the_front_suspension_of_a_raised_pickup_truck_in_a_garage.jpg" rel="noopener">PattayaPatrol</a>, CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0" rel="noopener license">licence</a>)'),
+        "photo": ("mechanic-stool", "A mechanic on a low wooden stool working on the front brake of a raised pickup truck", 'Photo: <a href="https://commons.wikimedia.org/wiki/File:DSC_6745_A_mechanic_sitting_on_a_small_wooden_stool_working_on_the_front_suspension_of_a_raised_pickup_truck_in_a_garage.jpg" rel="noopener">PattayaPatrol</a>, CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0" rel="noopener license">license</a>)'),
         "more_faq": [
             ("How much does auto repair shop software cost with Tekly?", "Plans start at $29 a month for up to 2 people. Shop is $69 a month for 4 people across your locations and adds inventory, scanning, the time clock and reports; Pro is $129 and adds purchase orders, payroll and commissions, AI estimate drafting and sending invoices to QuickBooks Online. Prices are published and month to month."),
             ("Can I switch from Shopmonkey or another shop system?", "Yes. Send an export from your current system or spreadsheets and we bring customers, vehicles and stock across, free on every plan."),
@@ -108,25 +108,25 @@ PAGES = [
         "title": "Small Engine & Power Tool Repair Software | Tekly",
         "desc": "Repair shop software for small engines and power tools: mowers, saws, generators and cordless tools. Intake, estimates, approvals, parts and POS.",
         "h1": "Small engine and power tool repair software",
-        "lead": "One template for outdoor power equipment and workshop tools. Capture engine hours or voltage at intake, separate warranty from paid work, and keep the seasonal rush moving.",
+        "lead": "For outdoor power equipment and workshop tools. Capture engine hours or voltage at intake, separate warranty from paid work, and keep the seasonal rush moving.",
         "fields": [("Item", "e.g. 21-inch push mower"), ("Brand and model", "Quick-pick common brands"), ("Serial number", "Kept on the item's history"), ("Engine model or voltage", "Engine for mowers, voltage for tools"), ("Hours", "For engines"), ("Warranty status", "Warranty or paid")],
         "features": [
-            ("AI estimates in seconds", "“Won't start after winter” becomes draft lines for a tune-up, carburettor clean and parts. You set the prices."),
+            ("AI estimates in seconds (Pro)", "“Won't start after winter” becomes draft lines for a tune-up, carburetor clean and parts. You set the prices."),
             ("Warranty and paid jobs side by side", "Mark each job warranty or paid and keep the paperwork straight."),
             ("Seasonal bookings", "Online booking with real time slots so tune-ups are scheduled before spring."),
             ("Approval on the customer's phone", "Customers approve extra work line by line. Nothing is added unless they choose it."),
-            ("Parts that know their job", "Order from the ticket and book received parts to the right repair automatically."),
+            ("Parts that know their job", "On Pro, order from the ticket and book received parts to the right repair automatically."),
             ("Sell parts and equipment", "Quick POS for blades, oil, filters and new equipment."),
         ],
-        "who": ["Lawn mower and outdoor power equipment shops", "Chainsaw and trimmer dealers with a service bench", "Generator repair and service", "Power tool repair centres", "Rental yards that service their own fleet", "Seasonal repair shops"],
+        "who": ["Lawn mower and outdoor power equipment shops", "Chainsaw and trimmer dealers with a service bench", "Generator repair and service", "Power tool repair centers", "Rental yards that service their own fleet", "Seasonal repair shops"],
         "steps": [
             ("Check in", "Record the item, serial and engine hours for small engines, or voltage for cordless tools, and mark the job warranty or paid."),
-            ("Estimate", "On Pro, Tekly AI turns “won't start after winter” into draft lines for a tune-up, carburettor clean and parts. You check the prices, then send."),
+            ("Estimate", "On Pro, Tekly AI turns “won't start after winter” into draft lines for a tune-up, carburetor clean and parts. You check the prices, then send."),
             ("Approval", "The customer approves extra work line by line on their phone. Nothing is added unless they choose it."),
-            ("Parts", "Order from the ticket. Received parts are booked to the right repair automatically, and low stock drafts the reorder."),
+            ("Parts", "On Pro, order from the ticket. Received parts are booked to the right repair automatically, and low stock drafts the reorder."),
             ("Pickup and pay", "The tracking link says it's ready. Sell blades, oil and filters at the same counter with the quick POS."),
         ],
-        "photo": ("generator-yard", "A small-engine portable generator in a tubular frame, outdoors on gravel", 'Photo: <a href="https://commons.wikimedia.org/wiki/File:Let%27s_Generate!_(29004208321).jpg" rel="noopener">Alan Levine</a>, CC BY 2.0 (<a href="https://creativecommons.org/licenses/by/2.0" rel="noopener license">licence</a>)'),
+        "photo": ("generator-yard", "A small-engine portable generator in a tubular frame, outdoors on gravel", 'Photo: <a href="https://commons.wikimedia.org/wiki/File:Let%27s_Generate!_(29004208321).jpg" rel="noopener">Alan Levine</a>, CC BY 2.0 (<a href="https://creativecommons.org/licenses/by/2.0" rel="noopener license">license</a>)'),
         "more_faq": [
             ("How much does small engine repair software cost?", "Tekly starts at $29 a month for up to 2 people. Shop is $69 a month and adds inventory, barcode scanning and reports; Pro is $129 and adds purchase orders, payroll and AI estimate drafting. Every trial includes all Pro features for 14 days, no card."),
             ("Can I track engine hours and serial numbers?", "Yes. The template records the serial and engine hours for small engines, or the voltage for power tools, and keeps them on the item's history."),
@@ -142,36 +142,36 @@ PAGES = [
         "slug": "marine-repair-software", "vs": [("shopmonkey", "Shopmonkey"), ("orderry", "Orderry")], "noun": "Marine repair",
         "template": "Marine",
         "title": "Marine Service & Boat Repair Software | Tekly",
-        "desc": "Marine service software for boatyards and outboard shops. HIN and engine serial intake, AI estimates, customer approvals, parts and payroll.",
+        "desc": "Marine service software for boatyards and outboard shops. Hull ID and engine serial at check-in, customer approvals by phone, parts and payroll.",
         "h1": "Marine service and boat repair software",
-        "lead": "Marine service software built for boatyards and outboard shops, from winterising to a full repower. Track the hull ID and each engine separately, draft estimates with AI and get approvals before the boat comes out of the water.",
-        "fields": [("HIN", "Hull identification number"), ("Engine serial", "Each engine tracked separately"), ("Make, model and year", "e.g. 19 ft centre console"), ("Length", "In feet"), ("Registration", "State or national"), ("Condition photos", "Taken at haul-out")],
+        "lead": "Marine service software built for boatyards and outboard shops, from winterizing to a full repower. Record the hull ID and engine serial, send estimates and get approvals before the boat comes out of the water.",
+        "fields": [("HIN", "Hull identification number"), ("Engine serial", "Kept on the boat's history"), ("Make, model and year", "e.g. 19 ft center console"), ("Length", "In feet"), ("Registration", "State or national"), ("Condition photos", "Taken at haul-out")],
         "features": [
-            ("AI estimates from the complaint", "“Won't idle, stalls in gear” becomes a diagnostic, fuel service and parts. Lines that match your services and parts take your rates; you price the rest."),
-            ("Every engine on its own record", "Twin outboards? Each engine keeps its own serial and service history under the vessel."),
+            ("AI estimates from the complaint (Pro)", "“Won't idle, stalls in gear” becomes a diagnostic, fuel service and parts. Lines that match your services and parts take your rates; you price the rest."),
+            ("Hull ID and engine serial on file", "Record both at check-in, and every job stays on the boat's history."),
             ("Approval before you start", "Owners approve each line from their phone, wherever they are."),
             ("Parts booked to the job", "Impellers, filters and lower-unit parts are written off to the right boat on arrival."),
-            ("Seasonal scheduling", "Winterising and spring commissioning booked online with reminders."),
-            ("Payroll from closed jobs", "Technician hours and commission post automatically when the job closes."),
+            ("Seasonal scheduling", "Winterizing and spring commissioning booked online with reminders."),
+            ("Payroll from closed jobs (Pro)", "Technician hours and commission post automatically when the job closes."),
         ],
-        "who": ["Boatyards and marinas with a service department", "Outboard and inboard engine shops", "Fibreglass and gelcoat repair shops", "Trailer service and repair", "Dealers with a service bench"],
+        "who": ["Boatyards and marinas with a service department", "Outboard and inboard engine shops", "Fiberglass and gelcoat repair shops", "Trailer service and repair", "Dealers with a service bench"],
         "steps": [
-            ("Check in", "Record the HIN, each engine's serial and the boat's length, with condition photos at haul-out."),
+            ("Check in", "Record the HIN, the engine serial and the boat's length, with condition photos at haul-out."),
             ("Estimate", "On Pro, Tekly AI turns “won't idle, stalls in gear” into a diagnostic, fuel service and parts, priced from your own services and parts. You price anything else, then send."),
             ("Approval", "Owners approve each line from their phone, wherever they are, and sign before you start."),
             ("Parts", "Impellers, filters and lower-unit parts are charged to the right boat when they arrive."),
-            ("Pickup and pay", "Payment at the dock office or by link. Technician hours and commission post when the job closes."),
+            ("Pickup and pay", "Record the payment at the dock office. Technician hours and commission post when the job closes."),
         ],
         "photo": ("boat-engine", "A mechanic working on an inflatable boat's outboard engine on the water", 'Photo: <a href="https://commons.wikimedia.org/wiki/File:Engineer_person_working_on_boat_engine.jpg" rel="noopener">Steve Hillebrand, U.S. Fish and Wildlife Service</a>, public domain'),
         "more_faq": [
             ("How much does marine service software cost?", "Tekly starts at $29 a month for up to 2 people. Shop is $69 a month and adds inventory, scanning and reports; Pro is $129 and adds purchase orders, payroll and AI estimate drafting. Extra locations are $49 on Shop and $79 on Pro."),
-            ("Can I run a marine shop and another trade in one account?", "Yes. Use the Marine template alongside Vehicles, Electronics or Tools & small engine in one account, with one login."),
+            ("Can I change my trade later?", "Yes. Change what you repair in Settings at any time. Existing jobs keep their own details."),
             ("Can I move my existing customer and boat records?", "Yes. Send an export or spreadsheet and we bring customers, vessels and stock across, free on every plan."),
         ],
         "faq": [
-            ("Can I track more than one engine per boat?", "Yes. Each engine has its own serial and history under the vessel's hull ID."),
+            ("Can I track more than one engine per boat?", "Tekly records the hull ID and one engine serial on the boat. For twin engines, add each engine as its own item."),
             ("Can owners approve work remotely?", "Yes. They approve each line and sign from a link on their phone."),
-            ("Does it handle winterising bookings?", "Yes. Online booking and reminders cover seasonal work like winterising and commissioning."),
+            ("Does it handle winterizing bookings?", "Yes. Online booking and reminders cover seasonal work like winterizing and commissioning."),
         ],
     },
 ]
@@ -259,7 +259,7 @@ def page(p):
     <div class="rv">
       <p class="eyebrow">Who it's for</p>
       <h2 class="h-section">Built for {e(p["noun"].lower())} shops of every size.</h2>
-      <p class="lede">From a one-person bench to several locations, on one {e(p["template"])} template. Shops that fix more than one kind of thing can add other templates to the same account.</p>
+      <p class="lede">From a one-person bench to several locations, on one {e(p["template"])} template.</p>
       <ul class="who">{who}</ul>
       <p class="fine-print">Switching from another system? {" · ".join(f'<a class="link" href="/compare/tekly-vs-{x}/">Tekly vs {e(n)}</a>' for x, n in p["vs"])}</p>
     </div>
@@ -328,7 +328,18 @@ def shell(p, url, main, ld):
     nav = "/compare/" if path.startswith("/compare/") else "/#industries" if p.get("slug") in {x["slug"] for x in PAGES} | {"multi-location-repair-shop-software"} else ""
     page = {"path": path, "title": html.unescape(p["title"]), "desc": html.unescape(p["desc"]), "nav": nav, "ld": ld if isinstance(ld, list) else [ld],
             "css": f'  <link rel="stylesheet" href="/assets/sub.css?v={build_site.ver("assets/sub.css")}">\n'}
-    return build_site.render(page, top + wrap_legacy(main))
+    out = build_site.render(page, top + wrap_legacy(main))
+    if p.get("slug") in TRACK:   # the closing panel shows a job from this trade
+        wo, thing, total = TRACK[p["slug"]]
+        assert "Your iPhone 14 Pro is ready" in out
+        a, b = out.split('id="start"', 1)
+        out = a + 'id="start"' + b.replace("WO-1042", wo).replace("Your iPhone 14 Pro is ready", f"Your {thing} is ready").replace("$482", total)
+    return out
+
+
+TRACK = {"auto-repair-shop-software": ("WO-1047", "2019 Honda CR-V", "$429"),
+         "small-engine-repair-software": ("WO-1051", "generator", "$184"),
+         "marine-repair-software": ("WO-1056", "19 ft center console", "$417")}
 
 
 def wrap_legacy(main):
@@ -570,12 +581,12 @@ MULTI = {
     "title": "Multi-Location Repair Shop Software | Tekly",
     "desc": "Run every repair shop location in one account: shared team seats, stock across sites, numbers for each location. Extra locations from $49/mo.",
     "h1": "Multi-location repair shop software",
-    "lead": "Two counters across town, a depot and a storefront, or a phone shop next to a boatyard: Tekly runs every location and every trade in one account, with one login.",
+    "lead": "Two counters across town, or a depot and a storefront: Tekly runs every location in one account, with one login.",
     "faq": [
         ("How is multi-location pricing worked out?", "You pay for the first location on your plan, then a flat price for each extra one: Shop is $69 a month plus $49 per extra location, Pro is $129 a month plus $79 per extra location. Solo covers one location."),
         ("Can my team work at more than one location?", "Yes. Team members are shared across all your locations: 4 on Shop and 8 on Pro, and each extra person is $6 a month."),
         ("Can I move stock between locations?", "Every location on Shop and Pro keeps its own stock, bins and serial numbers. Transfers between locations are on Pro."),
-        ("Can each location run a different trade?", "Yes. Use the Electronics, Vehicles, Tools & small engine and Marine templates side by side in one account."),
+        ("Can each location run a different trade?", "Not yet. Your account uses one trade template across all its locations. The general template suits shops with a mix of repairs."),
         ("Can I see each location's numbers separately?", "Yes. Profit per job, per technician and per location is always current, and roles limit who sees what."),
         ("What if I have ten or more locations?", "Shop and Pro add locations at the same flat price, as many as you need. Franchises, depots and fleets can ask us about custom terms."),
     ],
@@ -598,10 +609,10 @@ def multi_location_page():
                     f'<span data-trial>14</span>-day trial · no card · extra locations from ${shop["extraLocation"]}/mo') + f'''
 <section class="sec">
   <div class="wrap">
-    <div class="sec-head"><p class="eyebrow rv">One account</p><h2 class="h-section rv">Every location, every trade, one login.</h2>
+    <div class="sec-head"><p class="eyebrow rv">One account</p><h2 class="h-section rv">Every location, one login.</h2>
       <p class="lede rv">Add a location when you open one. Customers, jobs and history stay in the same account, so the owner sees the whole business and each counter sees its own work.</p></div>
     <div class="ai-grid" style="grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr))">
-      <article class="card rv"><h3>Several trades, one login</h3><p>Use the Electronics, Vehicles, Tools &amp; small engine and Marine templates side by side.</p></article>
+      <article class="card rv"><h3>One customer list</h3><p>Customers, jobs and history are shared, so a repeat customer is known at every counter.</p></article>
       <article class="card rv"><h3>Team seats that travel</h3><p>Shop's 4 team members and Pro's 8 are shared across your locations.</p></article>
       <article class="card rv"><h3>Stock per site</h3><p>Each location keeps its own stock, bins and serial numbers. Pro moves stock between them.</p></article>
       <article class="card rv"><h3>Numbers for each location</h3><p>Profit per job, per technician and per location, with roles that limit who sees what.</p></article>

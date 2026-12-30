@@ -42,7 +42,7 @@ window.TEKLY_SITE = {
     {
       id: "solo",
       name: "Solo",
-      tagline: "One technician and a helper, getting organised.",
+      tagline: "One technician and a helper, getting organized.",
       monthly: 29,
       unit: "per month",
       seats: "2 team members · 1 location · 150 new jobs a month",
@@ -50,11 +50,11 @@ window.TEKLY_SITE = {
       features: [
         "Work orders, estimates and invoices",
         "Line-by-line approval and signature on the customer's phone",
-        "Quick POS, payment links and customer portal",
+        "Quick POS, invoices and customer portal",
         "Online booking and live tracking link",
         "Tekly Go phone app for techs",
         "One-tap texts, WhatsApp and email",
-        "Intake templates, photos, checklists and labour timer",
+        "Intake templates, photos, checklists and labor timer",
         "Tekly AI job summaries and reply suggestions",
         "Tekly Sense suggestions and Morning Brief",
       ],

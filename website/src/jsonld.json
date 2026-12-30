@@ -107,13 +107,13 @@
   },
   "featureList": [
    "Work orders, estimates and invoices",
-   "AI estimate drafting",
+   "AI estimate drafting (Pro plan)",
    "Line-by-line customer approval and signature on the phone",
    "Intake templates for electronics (IMEI, serial), vehicles (VIN, plate), small engines and marine (HIN)",
-   "Several trade templates in one account",
+   "A general template for watches, jewelry and other repairs",
    "Multiple locations with shared team seats",
    "Inventory, purchase orders and stock transfers between locations",
-   "POS, payment links, Stripe and Square",
+   "Point of sale, cash drawer and invoices",
    "Payroll, commissions and time clock",
    "QuickBooks Online export",
    "Tekly Go technician phone app"
@@ -137,7 +137,7 @@
     "name": "Which kinds of repair shops is Tekly for?",
     "acceptedAnswer": {
      "@type": "Answer",
-     "text": "Tekly has four templates: Electronics (phones, tablets and computers), Vehicles (cars, trucks, RVs and bikes), Tools & small engine (power tools, mowers, saws and generators) and Marine (outboards, inboards and hulls). Shops that fix more than one kind of thing can use several templates in one account."
+     "text": "Phones and computers, cars, trucks, RVs and bikes, power tools and small engines, and boats each have their own check-in fields. A general template covers watches, jewelry, tailoring, bowling and other repairs. You pick your trade when you sign up and can change it in Settings."
     }
    },
    {
@@ -177,7 +177,7 @@
     "name": "Does Tekly work with QuickBooks, Stripe or Square?",
     "acceptedAnswer": {
      "@type": "Answer",
-     "text": "Yes. On Pro, Tekly sends invoices and payments to QuickBooks Online. It takes card payments through Stripe or Square, and sends customer updates by SMS, WhatsApp and email from Gmail or Outlook."
+     "text": "On Pro, Tekly sends invoices and payments to QuickBooks Online. Online card payments through Stripe and Square are coming; until then, take cards on your own terminal and record the payment in Tekly. Customer updates go out by SMS, WhatsApp and email from Gmail or Outlook."
     }
    },
    {
@@ -201,7 +201,7 @@
     "name": "What happens to my data if I leave?",
     "acceptedAnswer": {
      "@type": "Answer",
-     "text": "It's yours. Export everything to CSV or Excel at any time, including after you cancel."
+     "text": "It's yours. You can export your lists and reports to CSV or Excel. If you cancel, your account becomes read-only so you can still export."
     }
    }
   ]

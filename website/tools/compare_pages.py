@@ -20,18 +20,18 @@ COMPETITORS = [
         "title": "Tekly vs RepairDesk: Repair Shop Software Compared",
         "desc": "A RepairDesk alternative for phone and electronics repair shops: published prices, estimate approvals, trades covered, AI and payroll, side by side.",
         "lead": "Both are cloud repair shop software with POS, inventory and customer notifications. RepairDesk is built around phone, computer and specialty retail repair; Tekly covers electronics, vehicles, small engine and marine in one account, with line-by-line approvals on the customer's phone.",
-        "about": "RepairDesk describes itself as cloud-based point-of-sale software for small and medium-sized repair shops, and lists cell phone, computer, small engine, power tool, jewellery, watch, bicycle, drone, camera, heavy-duty and mail-in repair.",
+        "about": "RepairDesk describes itself as cloud-based point-of-sale software for small and medium-sized repair shops, and lists cell phone, computer, small engine, power tool, jewelry, watch, bicycle, drone, camera, heavy-duty and mail-in repair.",
         "rows": [
             ("Published starting price", "$29/mo (Solo, up to 2 people), billed monthly", "From $79/mo billed annually or $99/mo billed quarterly (Essential, 5 users, per store)", "https://www.repairdesk.co/pricing/"),
             ("A plan for 8 people", "$93/mo (Shop: 4 people included + 4 extra at $6) or $129/mo (Pro, 8 people)", "From $119/mo billed annually or $149/mo billed quarterly (Growth, 8 users)", "https://www.repairdesk.co/pricing/"),
             ("Free trial", "14 days, every Pro feature, no card", "Free trial offered; length not stated on the pricing page", "https://www.repairdesk.co/pricing/"),
             ("Customer estimate approval", "Line by line on the customer's phone, with a signature; extra work waits for their tick", "Customers can approve, decline or request changes to an estimate from email", "https://help.repairdesk.co/portal/en/kb/articles/how-can-i-create-and-manage-an-estimate"),
             ("Payroll", "Payroll and commissions from closed jobs (Pro)", "Employee management that can process payroll", "https://www.repairdesk.co/"),
-            ("AI", "Estimate drafting (Pro), job summaries, reply suggestions, call insights", "ARIA, an AI assistant that backs up missed calls", "https://www.repairdesk.co/"),
+            ("AI", "Estimate drafting (Pro), job summaries, reply suggestions", "ARIA, an AI assistant that backs up missed calls", "https://www.repairdesk.co/"),
             ("Trades", "Electronics, vehicles, small engine & tools, marine — several in one account", "Phones, computers and specialty retail repair, plus small engine and power tools", "https://www.repairdesk.co/"),
         ],
         "them_fits": [
-            "You repair jewellery, watches, drones or cameras — trades RepairDesk lists and Tekly has no template for.",
+            "You want check-in fields made for jewelry, watches, drones or cameras. RepairDesk lists those trades by name; Tekly handles them with its general template.",
             "You want an AI assistant that answers missed calls (RepairDesk's ARIA).",
         ],
         "tekly_fits": [
@@ -60,7 +60,7 @@ COMPETITORS = [
             "You'd like a longer trial: RepairShopr offers 30 days.",
         ],
         "tekly_fits": [
-            "You're a small shop: Tekly's Solo plan is $29 a month for 2 people, and Shop is $69 for 8.",
+            "You're a small shop: Tekly's Solo plan is $29 a month for 2 people, and Shop is $69 for 4.",
             "Customers should approve or decline each line of an estimate on their phone and sign.",
             "You fix boats as well as devices or vehicles, with intake fields for each trade (VIN, engine hours, HIN) in one account.",
             "Payroll and technician commissions come straight from closed jobs on Pro. If that matters, ask RepairShopr how they handle it.",
@@ -125,7 +125,7 @@ COMPETITORS = [
         "title": "Tekly vs Orderry: Repair Shop Software Compared",
         "desc": "An Orderry alternative: published prices, employees included, trial length, estimate approvals, payroll and AI for repair shops, side by side.",
         "lead": "Orderry and Tekly are both all-in-one systems for repair businesses with estimates, inventory, payroll and AI features. Orderry also covers field service and HVAC; Tekly focuses on bench repair with more people included in the price.",
-        "about": "Orderry describes itself as an all-in-one platform for small businesses, covering electronics and phone repair, auto and truck, small engines and power tools, marine, bicycle, jewellery, HVAC and contractors, field services and retail.",
+        "about": "Orderry describes itself as an all-in-one platform for small businesses, covering electronics and phone repair, auto and truck, small engines and power tools, marine, bicycle, jewelry, HVAC and contractors, field services and retail.",
         "rows": [
             ("Published starting price", "$29/mo (Solo, 2 people, 150 jobs a month)", "$39/mo (Hobby: 2 employees, 1 location, 100 work orders or sales per 30 days)", "https://orderry.com/pricing/"),
             ("Growing team", "$69/mo (Shop: 4 people included, $6 per extra person)", "From $69/mo (Startup: 3 employees included, $6 per extra employee, up to 15)", "https://orderry.com/pricing/"),
@@ -133,7 +133,7 @@ COMPETITORS = [
             ("Free trial", "14 days, every Pro feature, no card", "7 days, no card", "https://orderry.com/pricing/"),
             ("Customer estimate approval", "Line by line on the customer's phone, with a signature", "Estimates approved online with e-signature and converted to jobs", "https://orderry.com/pricing/"),
             ("Payroll", "Payroll and commissions from closed jobs (Pro)", "Payroll covering hours, commissions and bonuses", "https://orderry.com/pricing/"),
-            ("AI", "Estimate drafting (Pro), job summaries, reply suggestions, call insights", "Call and voicemail transcription, sentiment, suggested chat replies, products from photos", "https://orderry.com/pricing/"),
+            ("AI", "Estimate drafting (Pro), job summaries, reply suggestions", "Call and voicemail transcription, sentiment, suggested chat replies, products from photos", "https://orderry.com/pricing/"),
         ],
         "them_fits": [
             "You run field service, HVAC or contracting work — Orderry lists these and Tekly doesn't.",
@@ -156,14 +156,14 @@ GUIDE = {
     "h1": "How to choose repair shop software",
     "lead": "Repair shop software runs the whole job: check-in, the estimate, the customer's approval, parts, payment and the technician's pay. Here's what to check before you pick one — whichever vendor you choose.",
     "sections": [
-        ("Start with your intake", "The software should ask for what your trade needs the moment a job comes in: the IMEI or serial for phones and computers, the VIN or plate and mileage for vehicles, engine hours for small engines, the hull ID and each engine's serial for boats. Ask to see a real check-in screen for your trade, not a generic ticket.", None),
+        ("Start with your intake", "The software should ask for what your trade needs the moment a job comes in: the IMEI or serial for phones and computers, the VIN or plate and mileage for vehicles, engine hours for small engines, the hull ID and engine serial for boats. Ask to see a real check-in screen for your trade, not a generic ticket.", None),
         ("Check how customers approve work", "Approval is where repairs stall and where disputes start. Look for approval on the customer's phone, a signature, and the ability to approve some lines and decline others. Ask what happens when you find more work mid-repair: does the customer get a clear choice, and is declined work kept for next time?", None),
         ("Follow a part from order to job", "Order a part from a job, receive it, and see where its cost ends up. Good software charges the part to the right job automatically, so the job's margin is right without anyone re-typing it. If you sell retail too, check the POS and stock work from the same inventory.", None),
         ("Look at money and people together", "Payroll, technician commission, the cash drawer and accounting sync are often separate tools. If they're in one system, commissions come straight from closed jobs and refunds can claw them back. Check whether it syncs with QuickBooks or Xero if your accountant uses them.", None),
         ("Read the pricing page carefully", "Compare the total for your team, not the headline price. Check: how many people are included and what each extra person costs; what each extra location costs; whether prices are monthly or only quarterly or annual; setup or data-migration fees; and which features are paid add-ons. A free trial you can use without talking to sales is a good sign.", None),
         ("Make sure your data can leave", "You should be able to export customers, jobs, stock and finances to CSV or Excel at any time, including after you cancel. Ask the vendor to show you the export.", None),
         ("Plan the switch", "Ask who moves your data and what it costs. Many vendors import an export from your current system or spreadsheets; some charge for it. A single-location shop should expect to be running within a day or two.", None),
-        ("Be clear about AI", "AI can draft estimates, summarise a job or suggest a reply. Check that a person always decides what's sent to a customer, that your data isn't pooled with other shops, and that every AI step has a manual path.", None),
+        ("Be clear about AI", "AI can draft estimates, summarize a job or suggest a reply. Check that a person always decides what's sent to a customer, that your data isn't pooled with other shops, and that every AI step has a manual path.", None),
     ],
     "faq": [
         ("What is repair shop software?", "One system for everything a repair shop does: checking jobs in, estimates and customer approvals, ordering parts, the point of sale, invoices, inventory and payroll."),

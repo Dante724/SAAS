@@ -233,7 +233,7 @@ def head(p):
   <meta name="description" content="{e(p["desc"])}">
   <link rel="canonical" href="{url}">
   <meta name="robots" content="index, follow, max-image-preview:large">
-  <meta name="theme-color" content="#071633">
+  <meta name="theme-color" content="#0a1f47">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Tekly">
   <meta property="og:url" content="{url}">

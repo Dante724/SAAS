@@ -7,7 +7,7 @@
   <meta name="description" content="Every Tekly feature: IMEI, VIN or HIN intake, line-by-line approvals on the customer&#x27;s phone, parts booked to the job, POS, payroll and AI.">
   <link rel="canonical" href="https://tekly.app/product/">
   <meta name="robots" content="index, follow, max-image-preview:large">
-  <meta name="theme-color" content="#071633">
+  <meta name="theme-color" content="#0a1f47">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Tekly">
   <meta property="og:url" content="https://tekly.app/product/">
@@ -26,8 +26,8 @@
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="preload" href="/assets/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="modulepreload" href="/assets/site.js?v=781b52bc">
-  <link rel="stylesheet" href="/assets/site.css?v=3f33491e">
+  <link rel="modulepreload" href="/assets/site.js?v=5600dd42">
+  <link rel="stylesheet" href="/assets/site.css?v=425f888a">
   <script>document.documentElement.classList.add("js")</script>
   <script type="application/ld+json">
 [
@@ -100,9 +100,9 @@
           <a href="/auto-repair-shop-software/"><b>Auto repair</b><span>Cars, trucks, RVs and bikes by VIN or plate</span></a>
           <a href="/small-engine-repair-software/"><b>Small engine &amp; tools</b><span>Mowers, saws, generators, power tools</span></a>
           <a href="/marine-repair-software/"><b>Marine repair</b><span>Outboards, inboards and hulls by HIN</span></a>
-          <a href="/multi-location-repair-shop-software/"><b>Several locations</b><span>Every site and trade in one account</span></a>
+          <a href="/multi-location-repair-shop-software/"><b>Several locations</b><span>Every site in one account</span></a>
           <hr>
-          <a href="/#industries"><b>Every trade side by side</b><span>All four templates, and using several in one account</span></a>
+          <a href="/#industries"><b>Every trade side by side</b><span>Check-in fields for each, plus a general template</span></a>
         </div>
       </div>
       <div class="nav-item"><a class="nav-link" href="/pricing/">Pricing</a></div>
@@ -171,10 +171,10 @@
   <div class="flow">
     <div class="rows" id="steps" role="tablist" aria-label="Job stages" aria-orientation="vertical">
       <button class="row" role="tab" id="st-0" aria-controls="sc-0" aria-selected="true" tabindex="0" data-rise><span class="num">01</span><span><span class="t">Intake</span><span class="d">Intake asks for exactly what your trade needs — IMEI, VIN or HIN — with condition photos and passcodes stored encrypted.</span></span><span class="go" aria-hidden="true"><svg><use href="#arr"/></svg></span><span class="bar"><i></i></span></button>
-      <button class="row" role="tab" id="st-1" aria-controls="sc-1" aria-selected="false" tabindex="-1" data-rise><span class="num">02</span><span><span class="t">Estimate</span><span class="d">On Pro, Tekly AI drafts labour and parts lines from the customer's words. You check the prices, then send.</span></span><span class="go" aria-hidden="true"><svg><use href="#arr"/></svg></span><span class="bar"><i></i></span></button>
+      <button class="row" role="tab" id="st-1" aria-controls="sc-1" aria-selected="false" tabindex="-1" data-rise><span class="num">02</span><span><span class="t">Estimate</span><span class="d">On Pro, Tekly AI drafts labor and parts lines from the customer's words. You check the prices, then send.</span></span><span class="go" aria-hidden="true"><svg><use href="#arr"/></svg></span><span class="bar"><i></i></span></button>
       <button class="row" role="tab" id="st-2" aria-controls="sc-2" aria-selected="false" tabindex="-1" data-rise><span class="num">03</span><span><span class="t">Approval</span><span class="d">The customer approves line by line on their phone and signs. Declined work is saved for next time.</span></span><span class="go" aria-hidden="true"><svg><use href="#arr"/></svg></span><span class="bar"><i></i></span></button>
-      <button class="row" role="tab" id="st-3" aria-controls="sc-3" aria-selected="false" tabindex="-1" data-rise><span class="num">04</span><span><span class="t">Parts</span><span class="d">Scan the box when it arrives and the part is charged to the right job — and the customer's ready time updates.</span></span><span class="go" aria-hidden="true"><svg><use href="#arr"/></svg></span><span class="bar"><i></i></span></button>
-      <button class="row" role="tab" id="st-4" aria-controls="sc-4" aria-selected="false" tabindex="-1" data-rise><span class="num">05</span><span><span class="t">Paid</span><span class="d">Payment at the counter or by link. Revenue, margin and the technician's commission post the moment the job closes.</span></span><span class="go" aria-hidden="true"><svg><use href="#arr"/></svg></span><span class="bar"><i></i></span></button>
+      <button class="row" role="tab" id="st-3" aria-controls="sc-3" aria-selected="false" tabindex="-1" data-rise><span class="num">04</span><span><span class="t">Parts</span><span class="d">Scan the box when it arrives and the part is charged to the right job, and the technician gets an alert.</span></span><span class="go" aria-hidden="true"><svg><use href="#arr"/></svg></span><span class="bar"><i></i></span></button>
+      <button class="row" role="tab" id="st-4" aria-controls="sc-4" aria-selected="false" tabindex="-1" data-rise><span class="num">05</span><span><span class="t">Paid</span><span class="d">Record the payment at the counter. Revenue, margin and the technician's commission post the moment the job closes.</span></span><span class="go" aria-hidden="true"><svg><use href="#arr"/></svg></span><span class="bar"><i></i></span></button>
     </div>
 
     <div class="flow-screen" data-rise>
@@ -212,8 +212,8 @@
         <div class="scene" id="sc-1" role="tabpanel" aria-labelledby="st-1" hidden>
           <p class="scene-k"><span class="ai">AI</span>Drafted from the customer's words · check each price · tap a line to include or skip it</p>
           <ul class="lines" id="estLines">
-            <li><button type="button" class="line on" data-amt="49"><i><svg><use href="#check"/></svg></i><span>Liquid-damage diagnostic<em>Labour · 0.5 h</em></span><b>$49.00</b></button></li>
-            <li><button type="button" class="line on" data-amt="65"><i><svg><use href="#check"/></svg></i><span>Ultrasonic board clean<em>Labour · 0.75 h</em></span><b>$65.00</b></button></li>
+            <li><button type="button" class="line on" data-amt="49"><i><svg><use href="#check"/></svg></i><span>Liquid-damage diagnostic<em>Labor · 0.5 h</em></span><b>$49.00</b></button></li>
+            <li><button type="button" class="line on" data-amt="65"><i><svg><use href="#check"/></svg></i><span>Ultrasonic board clean<em>Labor · 0.75 h</em></span><b>$65.00</b></button></li>
             <li><button type="button" class="line on" data-amt="89"><i><svg><use href="#check"/></svg></i><span>Charging port flex<em>Part · 2 in stock</em></span><b>$89.00</b></button></li>
             <li><button type="button" class="line on" data-amt="279"><i><svg><use href="#check"/></svg></i><span>Display assembly, OEM grade<em>Part · order from supplier</em></span><b>$279.00</b></button></li>
           </ul>
@@ -236,7 +236,7 @@
             <ol class="tl">
               <li class="is-done"><b>Estimate sent</b><span>12:02 pm · text + email</span></li>
               <li class="is-done"><b>Opened by Chris</b><span>12:04 pm</span></li>
-              <li id="tlSign"><b>Waiting for signature</b><span>Tap the lines on her phone, then approve</span></li>
+              <li id="tlSign"><b>Waiting for signature</b><span>Tap the lines on the phone, then approve</span></li>
             </ol>
           </div>
         </div>
@@ -296,7 +296,7 @@
     <div class="feat-copy">
       <p class="eyebrow">Approvals</p>
       <h2 class="h3" data-reveal>Customers say yes on their phone, one line at a time.</h2>
-      <p class="lede" data-rise>Found two more things mid-repair? The customer ticks what they want and signs. Nothing is added unless they choose it, and the job moves on the moment they do.</p>
+      <p class="lede" data-rise>Found two more things mid-repair? The customer ticks what they want and confirms with their name. You see the answer on the job.</p>
       <ul class="checks" data-rise>
         <li><svg aria-hidden="true"><use href="#check"/></svg>Line-by-line approval with a signature</li>
         <li><svg aria-hidden="true"><use href="#check"/></svg>Declined work saved for the next visit</li>
@@ -314,7 +314,7 @@
           <tbody>
             <tr><td>Display assembly · iPhone 14 Pro</td><td class="r">1</td><td class="r hide-s">$118.40</td><td><span class="tag-b">WO-1042</span></td></tr>
             <tr><td>Charging port flex · iPhone 14 Pro</td><td class="r">2</td><td class="r hide-s">$31.20</td><td><span class="tag-b">WO-1042</span> <span class="tag-g">+1 stock</span></td></tr>
-            <tr><td>Front pads · CR-V 2019</td><td class="r">1</td><td class="r hide-s">$64.00</td><td><span class="tag-b">WO-1046</span></td></tr>
+            <tr><td>Front pads · CR-V 2019</td><td class="r">1</td><td class="r hide-s">$64.00</td><td><span class="tag-b">WO-1047</span></td></tr>
           </tbody>
         </table>
         <div class="ui-alert"><span class="dot-warn" aria-hidden="true"></span><span><b>6 parts below reorder point</b> — a draft purchase order is ready for review.</span><span class="lk">Review</span></div>
@@ -324,7 +324,7 @@
     <div class="feat-copy">
       <p class="eyebrow">Inventory</p>
       <h2 class="h3" data-reveal>Parts that know which job they're for.</h2>
-      <p class="lede" data-rise>Order from the work order and scan the box when it arrives. The part is charged to the right job, its cost lands in the margin, and the customer's ready time updates.</p>
+      <p class="lede" data-rise>Order from the work order and scan the box when it arrives. The part is charged to the right job, its cost goes into the margin, and the technician gets an alert.</p>
       <ul class="checks" data-rise>
         <li><svg aria-hidden="true"><use href="#check"/></svg>Multi-location stock, bins, transfers and serial numbers</li>
         <li><svg aria-hidden="true"><use href="#check"/></svg>Low-stock alerts that draft the reorder for you</li>
@@ -375,10 +375,10 @@
     <div class="feat-copy">
       <p class="eyebrow">Tekly Go</p>
       <h2 class="h2" id="goTitle" data-reveal>The whole bench, in every technician's pocket.</h2>
-      <p class="lede" data-rise>Tekly Go comes with every plan. Install it to the home screen straight from the browser — no app store. Technicians see today's jobs, run the labour timer, tick off checklists, scan parts and clock in, even when the Wi-Fi drops.</p>
+      <p class="lede" data-rise>Tekly Go comes with every plan. Install it to the home screen straight from the browser — no app store. Technicians see today's jobs, run the labor timer, tick off checklists, scan parts and clock in, even when the Wi-Fi drops.</p>
       <ul class="checks" data-rise>
         <li><svg aria-hidden="true"><use href="#check"/></svg>Today's jobs with customer, device and complaint</li>
-        <li><svg aria-hidden="true"><use href="#check"/></svg>Labour timer and step-by-step checklists on every job</li>
+        <li><svg aria-hidden="true"><use href="#check"/></svg>Labor timer and step-by-step checklists on every job</li>
         <li><svg aria-hidden="true"><use href="#check"/></svg>Scan parts, assets and QR labels with the camera</li>
         <li><svg aria-hidden="true"><use href="#check"/></svg>Time clock with breaks, approved on the desktop</li>
         <li><svg aria-hidden="true"><use href="#check"/></svg>Works offline and syncs when the connection is back</li>
@@ -387,7 +387,7 @@
     </div>
     <div class="go-stage" id="goStage" aria-label="Tekly Technician app screens">
       <figure class="tilt tilt-a" data-rise><div class="tilt-lift" data-spring="lift"><div class="tilt-rot"><img src="/assets/tech-jobs.webp" width="390" height="844" alt="Tekly Technician app: today's jobs with customer, device and complaint" loading="lazy" decoding="async"></div></div></figure>
-      <figure class="tilt tilt-b" data-rise><div class="tilt-lift" data-spring="lift"><div class="tilt-rot"><img src="/assets/tech-job.webp" width="390" height="844" alt="Tekly Technician app: a work order with the labour timer running and a checklist" loading="lazy" decoding="async"></div></div></figure>
+      <figure class="tilt tilt-b" data-rise><div class="tilt-lift" data-spring="lift"><div class="tilt-rot"><img src="/assets/tech-job.webp" width="390" height="844" alt="Tekly Technician app: a work order with the labor timer running and a checklist" loading="lazy" decoding="async"></div></div></figure>
     </div>
   </div>
 </section>
@@ -401,7 +401,7 @@
     <button class="btn btn-outline" type="button" data-open-demo data-spring="nudge">Book a demo <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></button>
   </div>
   <div class="stats">
-    <div class="stat" data-rise><b data-count="4">4</b><span>templates: electronics, vehicles, tools &amp; small engine, marine</span></div>
+    <div class="stat" data-rise><b data-count="4">4</b><span>trade groups, plus a general template for everything else</span></div>
     <div class="stat" data-rise><b data-count="29" data-prefix="$">$29</b><span>a month for the smallest plan, with approvals, POS, booking and Tekly Go</span></div>
     <div class="stat" data-rise><b data-count="0" data-prefix="$">$0</b><span>setup fees, contracts or data-migration charges</span></div>
     <div class="stat" data-rise><b data-count="14" data-trial>14</b><span>days free, every Pro feature, no card</span></div>
@@ -417,12 +417,11 @@
     </div>
   </div>
   <div class="rows">
-    <article class="ai-row" data-rise><span class="num">01</span><div><p class="what">Estimate drafting</p><h3>From the customer's words to a draft estimate.</h3></div><p>Draft labour and parts lines in seconds. You check every line and set the prices.</p><span class="tag">Pro</span></article>
-    <article class="ai-row" data-rise><span class="num">02</span><div><p class="what">Job summaries</p><h3>Catch up on any job in one read.</h3></div><p>Notes, status changes and messages, summarised for whoever picks it up next.</p><span class="tag ghost">All plans</span></article>
+    <article class="ai-row" data-rise><span class="num">01</span><div><p class="what">Estimate drafting</p><h3>From the customer's words to a draft estimate.</h3></div><p>Draft labor and parts lines in seconds. You check every line and set the prices.</p><span class="tag">Pro</span></article>
+    <article class="ai-row" data-rise><span class="num">02</span><div><p class="what">Job summaries</p><h3>Catch up on any job in one read.</h3></div><p>Notes, status changes and messages, summarized for whoever picks it up next.</p><span class="tag ghost">All plans</span></article>
     <article class="ai-row" data-rise><span class="num">03</span><div><p class="what">Reply suggestions</p><h3>Answer “is it ready?” in one tap.</h3></div><p>Replies that know the job's real status, written the way your shop talks.</p><span class="tag ghost">All plans</span></article>
-    <article class="ai-row" data-rise><span class="num">04</span><div><p class="what">Call insights</p><h3>Spot the unhappy call before the review.</h3></div><p>Calls transcribed, summarised and tagged positive, neutral or negative.</p><span class="tag ghost">All plans</span></article>
-    <article class="ai-row" data-rise><span class="num">05</span><div><p class="what">Parts recognition</p><h3>Paste a supplier list, get line items.</h3></div><p>Messy invoices and dictation become parts with quantities and prices.</p><span class="tag">Pro</span></article>
-    <article class="ai-row" data-rise><span class="num">06</span><div><p class="what">Your data</p><h3>Each shop's data stays in its own account.</h3></div><p>Never pooled into a shared model. Every AI screen also has a manual path.</p><span class="tag ghost">Always</span></article>
+    <article class="ai-row" data-rise><span class="num">04</span><div><p class="what">Parts recognition</p><h3>Paste a supplier list, get line items.</h3></div><p>Messy invoices and dictation become parts with quantities and prices.</p><span class="tag">Pro</span></article>
+    <article class="ai-row" data-rise><span class="num">05</span><div><p class="what">Your data</p><h3>Each shop's data stays in its own account.</h3></div><p>Never pooled into a shared model. Every AI screen also has a manual path.</p><span class="tag ghost">Always</span></article>
   </div>
 </section>
 
@@ -484,7 +483,7 @@
           <tr><th scope="row">Parts booked to the job on arrival</th><td><svg aria-hidden="true"><use href="#check"/></svg>Automatic</td><td class="dim">Re-keyed by hand</td></tr>
           <tr><th scope="row">Payroll and commissions from closed jobs</th><td><svg aria-hidden="true"><use href="#check"/></svg>Pro</td><td class="dim">Spreadsheet or a payroll add-on</td></tr>
           <tr><th scope="row">AI estimate drafting</th><td><svg aria-hidden="true"><use href="#check"/></svg>Pro, and in every trial</td><td class="dim">Typed up from notes</td></tr>
-          <tr><th scope="row">Phones, cars, boats, bikes and fleets</th><td><svg aria-hidden="true"><use href="#check"/></svg>4 templates</td><td class="dim">One system per trade</td></tr>
+          <tr><th scope="row">Phones, cars, boats, bikes and fleets</th><td><svg aria-hidden="true"><use href="#check"/></svg>Fields for each trade</td><td class="dim">The same form for everything</td></tr>
         </tbody>
       </table>
     </div>
@@ -496,7 +495,7 @@
         <div><dt>Roles</dt><dd>Permissions per screen and record, with limits on refunds and discounts.</dd></div>
         <div><dt>Audit log</dt><dd>Who changed a price, voided a sale or ran payroll — recorded and searchable.</dd></div>
         <div><dt>Sign-in</dt><dd>Two-factor for everyone, SSO on Pro, sign out every device in one click.</dd></div>
-        <div><dt>Export</dt><dd>Customers, jobs, stock and finances to CSV or Excel, any time — even after you leave.</dd></div>
+        <div><dt>Export</dt><dd>Lists and reports to CSV or Excel, including after you cancel.</dd></div>
       </dl>
     </div>
   </div>
@@ -512,11 +511,11 @@
   </div>
   <div class="fx-grid">
     <div class="fx-group" data-rise><h3>Front desk</h3><ul><li>Online booking with real time slots</li><li>Customer portal and live tracking link</li><li>SMS, WhatsApp and email in one inbox</li><li>Leads pipeline with response-time targets</li><li>Feedback requests and NPS</li><li>Automatic customer notifications<span class="fx-pro">Shop</span></li></ul></div>
-    <div class="fx-group" data-rise><h3>Workshop</h3><ul><li>Intake templates: IMEI, VIN, HIN, serial</li><li>Photo capture and annotation</li><li>Checklists with required steps</li><li>Labour timer and time in each status</li><li>Tasks linked to jobs and customers</li><li>Tekly Go phone app for techs</li></ul></div>
-    <div class="fx-group" data-rise><h3>Sales &amp; stock</h3><ul><li>Quick POS, cash drawer and shift counts</li><li>Payment links via Stripe or Square</li><li>Returns and refunds as separate documents</li><li>Inventory, stock and suppliers<span class="fx-pro">Shop</span></li><li>Barcodes, labels and scanning<span class="fx-pro">Shop</span></li><li>Purchase orders<span class="fx-pro biz">Pro</span></li></ul></div>
+    <div class="fx-group" data-rise><h3>Workshop</h3><ul><li>Intake templates: IMEI, VIN, HIN, serial</li><li>Photo capture and annotation</li><li>Checklists with required steps</li><li>Labor timer and time in each status</li><li>Tasks linked to jobs and customers</li><li>Tekly Go phone app for techs</li></ul></div>
+    <div class="fx-group" data-rise><h3>Sales &amp; stock</h3><ul><li>Quick POS, cash drawer and shift counts</li><li>Card, cash and split payments recorded at checkout</li><li>Returns and refunds as separate documents</li><li>Inventory, stock and suppliers<span class="fx-pro">Shop</span></li><li>Barcodes, labels and scanning<span class="fx-pro">Shop</span></li><li>Purchase orders<span class="fx-pro biz">Pro</span></li></ul></div>
     <div class="fx-group" data-rise><h3>Growth</h3><ul><li>Gift cards, coupons and loyalty points</li><li>Declined work saved for the next visit</li><li>Branded documents and warranty certificates</li><li>Tekly Sense suggestions and Morning Brief</li><li>Automations for overdue jobs and low stock<span class="fx-pro">Shop</span></li><li>Reports, analytics and custom reports<span class="fx-pro">Shop</span></li></ul></div>
     <div class="fx-group" data-rise><h3>Money &amp; people</h3><ul><li>Invoices, deposits and partial payments</li><li>Multi-currency with rate history</li><li>Time clock and timesheets<span class="fx-pro">Shop</span></li><li>Payroll and commissions<span class="fx-pro biz">Pro</span></li><li>Refunds claw back commission automatically<span class="fx-pro biz">Pro</span></li><li>QuickBooks Online export<span class="fx-pro biz">Pro</span></li></ul></div>
-    <div class="fx-group" data-rise><h3>Control</h3><ul><li>Role editor and approval limits</li><li>Full audit log and two-factor sign-in</li><li>Export everything, any time</li><li>Extra locations at $49 each<span class="fx-pro">Shop</span></li><li>Stock transfers between locations<span class="fx-pro biz">Pro</span></li><li>Single sign-on<span class="fx-pro biz">Pro</span></li><li>API keys<span class="fx-pro biz">Pro</span></li></ul></div>
+    <div class="fx-group" data-rise><h3>Control</h3><ul><li>Role editor and approval limits</li><li>Full audit log and two-factor sign-in</li><li>Export lists and reports to CSV or Excel</li><li>Extra locations at $49 each<span class="fx-pro">Shop</span></li><li>Stock transfers between locations<span class="fx-pro biz">Pro</span></li><li>Single sign-on<span class="fx-pro biz">Pro</span></li><li>API keys<span class="fx-pro biz">Pro</span></li></ul></div>
   </div>
 </section>
 
@@ -531,8 +530,8 @@
         <button class="btn btn-outline" type="button" data-open-demo>Book a demo</button>
       </div>
       <ul class="cta-list">
-        <li><svg aria-hidden="true"><use href="#check"/></svg>Pick your trade — fields and services are pre-filled</li>
-        <li><svg aria-hidden="true"><use href="#check"/></svg>Explore with sample jobs, then clear them in one click</li>
+        <li><svg aria-hidden="true"><use href="#check"/></svg>Pick your trade and the check-in fields are ready</li>
+        <li><svg aria-hidden="true"><use href="#check"/></svg>Take your first real job the day you sign up</li>
         <li><svg aria-hidden="true"><use href="#check"/></svg>Invite your team whenever you're ready</li>
       </ul>
       <ol class="agenda" aria-label="What a demo covers">
@@ -552,7 +551,7 @@
           <li><b>Parts arrived</b><span>Tue 2:14 pm</span></li>
           <li class="is-now"><b>Ready for pickup</b><span>Open until 6:00 pm today</span></li>
         </ol>
-        <div class="track-pay"><span>Balance due</span><b class="tnum">$482.00</b><span class="btn btn-solid">Pay now</span></div>
+        <div class="track-pay"><span>Balance due</span><b class="tnum">$482.00</b><span class="tag">Pay at pickup</span></div>
       </div>
       <p class="media-cap" style="color:#8d9bb8">What your customer sees · sample data</p>
     </div>
@@ -567,7 +566,7 @@
     <div><p class="foot-h">Company</p><ul><li><a href="/about/">About us</a></li><li><a href="#start" data-open-demo>Book a demo</a></li><li><a data-mail href="#start">Contact</a></li><li><a data-app="signin" href="#start">Sign in</a></li></ul></div>
   </footer>
   <div class="legal"><span>© <span id="yr">2026</span> Tekly</span><span><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a></span><span>Product screens show sample data.</span></div>
-  <details class="credits"><summary>Photo credits</summary><ul><li>Repair lab 1: <a href="https://commons.wikimedia.org/wiki/File:Repair_Lab_(48115787881).jpg" rel="noopener">Redaktion NdW</a>, CC BY 2.0 (<a href="https://creativecommons.org/licenses/by/2.0" rel="noopener license">licence</a>)</li><li>Repair lab 2: <a href="https://commons.wikimedia.org/wiki/File:Repair_Lab_(48115819418).jpg" rel="noopener">Redaktion NdW</a>, CC BY 2.0 (<a href="https://creativecommons.org/licenses/by/2.0" rel="noopener license">licence</a>)</li><li>Mechanic stool: <a href="https://commons.wikimedia.org/wiki/File:DSC_6745_A_mechanic_sitting_on_a_small_wooden_stool_working_on_the_front_suspension_of_a_raised_pickup_truck_in_a_garage.jpg" rel="noopener">PattayaPatrol</a>, CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0" rel="noopener license">licence</a>)</li><li>Generator red: <a href="https://commons.wikimedia.org/wiki/File:Portable_electrical_generator_side.jpg" rel="noopener">Wikimedia Commons</a>, CC BY-SA 3.0 (<a href="http://creativecommons.org/licenses/by-sa/3.0/" rel="noopener license">licence</a>)</li><li>Generator yard: <a href="https://commons.wikimedia.org/wiki/File:Let%27s_Generate!_(29004208321).jpg" rel="noopener">Alan Levine from Strawberry, United States</a>, CC BY 2.0 (<a href="https://creativecommons.org/licenses/by/2.0" rel="noopener license">licence</a>)</li><li>Outboard students: <a href="https://commons.wikimedia.org/wiki/File:Students_work_on_an_outboard_motor._(21258483309).jpg" rel="noopener">Official U.S. Navy Page from United States of America</a>, Public domain</li><li>Boat engine: <a href="https://commons.wikimedia.org/wiki/File:Engineer_person_working_on_boat_engine.jpg" rel="noopener">Hillebrand Steve, U.S. Fish and Wildlife Service</a>, Public domain</li><li>Hero, phone teardown, motorcycle, workshop, tool wall and screwdriver photos: Unsplash, <a href="https://unsplash.com/license" rel="noopener license">Unsplash License</a></li><li>Watch movement: <a href="https://commons.wikimedia.org/wiki/File:Fertigung_Bruno_S%C3%B6hnle_03.jpg" rel="noopener">Bruno Söhnle GmbH</a>, CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0" rel="noopener license">licence</a>), cropped</li><li>Gem setting: <a href="https://commons.wikimedia.org/wiki/File:Adjusting_gems.JPG" rel="noopener">Mauro Cateb</a>, CC BY-SA 3.0 (<a href="https://creativecommons.org/licenses/by-sa/3.0" rel="noopener license">licence</a>), cropped</li><li>Tailor fitting: <a href="https://commons.wikimedia.org/wiki/File:A82I5066.jpg" rel="noopener">Semwalbespoke</a>, CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0" rel="noopener license">licence</a>), cropped</li><li>Bowling balls: <a href="https://commons.wikimedia.org/wiki/File:Balls_in_bowling.jpg" rel="noopener">Daniil Ryzhkov</a>, CC BY 3.0 (<a href="https://creativecommons.org/licenses/by/3.0" rel="noopener license">licence</a>), cropped</li></ul></details>
+  <details class="credits"><summary>Photo credits</summary><ul><li>Repair lab 1: <a href="https://commons.wikimedia.org/wiki/File:Repair_Lab_(48115787881).jpg" rel="noopener">Redaktion NdW</a>, CC BY 2.0 (<a href="https://creativecommons.org/licenses/by/2.0" rel="noopener license">license</a>)</li><li>Repair lab 2: <a href="https://commons.wikimedia.org/wiki/File:Repair_Lab_(48115819418).jpg" rel="noopener">Redaktion NdW</a>, CC BY 2.0 (<a href="https://creativecommons.org/licenses/by/2.0" rel="noopener license">license</a>)</li><li>Mechanic stool: <a href="https://commons.wikimedia.org/wiki/File:DSC_6745_A_mechanic_sitting_on_a_small_wooden_stool_working_on_the_front_suspension_of_a_raised_pickup_truck_in_a_garage.jpg" rel="noopener">PattayaPatrol</a>, CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0" rel="noopener license">license</a>)</li><li>Generator red: <a href="https://commons.wikimedia.org/wiki/File:Portable_electrical_generator_side.jpg" rel="noopener">Wikimedia Commons</a>, CC BY-SA 3.0 (<a href="http://creativecommons.org/licenses/by-sa/3.0/" rel="noopener license">license</a>)</li><li>Generator yard: <a href="https://commons.wikimedia.org/wiki/File:Let%27s_Generate!_(29004208321).jpg" rel="noopener">Alan Levine from Strawberry, United States</a>, CC BY 2.0 (<a href="https://creativecommons.org/licenses/by/2.0" rel="noopener license">license</a>)</li><li>Outboard students: <a href="https://commons.wikimedia.org/wiki/File:Students_work_on_an_outboard_motor._(21258483309).jpg" rel="noopener">Official U.S. Navy Page from United States of America</a>, Public domain</li><li>Boat engine: <a href="https://commons.wikimedia.org/wiki/File:Engineer_person_working_on_boat_engine.jpg" rel="noopener">Hillebrand Steve, U.S. Fish and Wildlife Service</a>, Public domain</li><li>Hero, phone teardown, motorcycle, workshop, tool wall and screwdriver photos: Unsplash, <a href="https://unsplash.com/license" rel="noopener license">Unsplash License</a></li><li>Watch movement: <a href="https://commons.wikimedia.org/wiki/File:Fertigung_Bruno_S%C3%B6hnle_03.jpg" rel="noopener">Bruno Söhnle GmbH</a>, CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0" rel="noopener license">license</a>), cropped</li><li>Gem setting: <a href="https://commons.wikimedia.org/wiki/File:Adjusting_gems.JPG" rel="noopener">Mauro Cateb</a>, CC BY-SA 3.0 (<a href="https://creativecommons.org/licenses/by-sa/3.0" rel="noopener license">license</a>), cropped</li><li>Tailor fitting: <a href="https://commons.wikimedia.org/wiki/File:A82I5066.jpg" rel="noopener">Semwalbespoke</a>, CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0" rel="noopener license">license</a>), cropped</li><li>Bowling balls: <a href="https://commons.wikimedia.org/wiki/File:Balls_in_bowling.jpg" rel="noopener">Daniil Ryzhkov</a>, CC BY 3.0 (<a href="https://creativecommons.org/licenses/by/3.0" rel="noopener license">license</a>), cropped</li></ul></details>
 </section>
 
 </main>
@@ -605,6 +604,6 @@
 
 <script defer src="/site.config.js"></script>
 <script defer src="/marketing.js"></script>
-<script type="module" src="/assets/site.js?v=781b52bc"></script>
+<script type="module" src="/assets/site.js?v=5600dd42"></script>
 </body>
 </html>

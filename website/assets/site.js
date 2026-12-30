@@ -472,7 +472,7 @@ if (modal) {
     }
   });
 
-  $("#d-ind")?.insertAdjacentHTML("beforeend", ["Electronics", "Vehicles", "Tools & small engine", "Marine", "More than one of these"].map(t => `<option>${t}</option>`).join(""));
+  $("#d-ind")?.insertAdjacentHTML("beforeend", ["Electronics", "Vehicles", "Tools & small engine", "Marine", "Watches, jewelry or tailoring", "Something else"].map(t => `<option>${t}</option>`).join(""));
   // With no endpoint and no booking calendar set up, requests go out through the visitor's email app: say so up front.
   if (!C.demoEndpoint && !(C.assistant && C.assistant.booking && C.assistant.booking.slug)) {
     const note = $("#mailNote"); if (note) note.hidden = false;

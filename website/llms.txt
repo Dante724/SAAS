@@ -3,16 +3,16 @@
 > Tekly is repair shop management software for electronics, vehicle, small engine and marine repair shops. One system for job intake, estimates, customer approval on the customer's phone, parts and inventory, point of sale, invoices, payroll and commissions. Runs in the browser on a computer, tablet or phone. Plans start at $29 a month.
 
 ## What Tekly does
-- Job intake with trade-specific fields: IMEI or serial for phones and computers, VIN or plate for vehicles, serial and engine hours or voltage for small engines and power tools, HIN and per-engine serials for boats. Condition photos; device passcodes stored encrypted.
-- Tekly AI on every plan: job summaries, reply suggestions and call insights. Estimate drafting and parts recognition are on Pro (and in every trial).
-- Estimates. On the Pro plan, Tekly AI drafts labour and parts lines from the customer's description. Prices are suggestions: a person checks every line, sets the prices and sends it; Tekly AI never messages a customer on its own.
+- Job intake with trade-specific fields: IMEI or serial for phones and computers, VIN or plate for vehicles, serial and engine hours or voltage for small engines and power tools, HIN and engine serial for boats. Condition photos; device passcodes stored encrypted.
+- Tekly AI on every plan: job summaries and reply suggestions. Estimate drafting and parts recognition are on Pro (and in every trial).
+- Estimates. On the Pro plan, Tekly AI drafts labor and parts lines from the customer's description. Prices are suggestions: a person checks every line, sets the prices and sends it; Tekly AI never messages a customer on its own.
 - Customer approval: customers approve each line of an estimate on their phone and sign. Extra work found mid-repair is only added if the customer approves it. Declined work is saved for the next visit.
 - Parts and inventory (Shop and Pro): parts ordered from the job are charged to that job when received; multi-location stock, bins, serial numbers, barcode and QR labels, low-stock alerts. Purchase orders and stock transfers between locations are on Pro.
-- Point of sale, invoices, deposits, partial payments, payment links through Stripe or Square, cash drawer and shift counts.
+- Point of sale, invoices, deposits, partial payments, cash drawer and shift counts.
 - Payroll and technician commissions from closed jobs, with a time clock (payroll on Pro, time clock on Shop and Pro).
 - Customer portal and live tracking link; SMS, WhatsApp and email in one inbox; online booking with real time slots.
 - Sends invoices and payments to QuickBooks Online (Pro). It doesn't sync changes back from QuickBooks.
-- Tekly Go: a phone app for technicians (installed from the browser) with today's jobs, labour timer, checklists, camera scanning and time clock; works offline.
+- Tekly Go: a phone app for technicians (installed from the browser) with today's jobs, labor timer, checklists, camera scanning and time clock; works offline.
 - Tekly Sense: suggestions learned from the shop's own closed jobs (suggested lines, service due, margin check, a morning brief). Data is never pooled between shops.
 
 ## Who it's for
@@ -20,7 +20,8 @@
 - Auto repair shops, truck and fleet service, RV service, motorcycle and e-bike workshops (Vehicles template)
 - Small engine and power tool repair: mowers, chainsaws, generators, cordless tools (Tools & small engine template)
 - Boatyards and outboard/inboard engine shops (Marine template)
-Shops that fix more than one kind of thing can use several templates in one account, and run several locations in one account.
+- Watches, jewelry, tailoring, bowling equipment and other repairs (General Repair template: brand, model, serial, condition)
+A shop picks its trade at sign-up and can change it in Settings. One account can run several locations.
 
 ## Pricing (USD, month to month, published)
 - Solo: $29/month. Up to 2 people at one location, 150 new jobs a month. Work orders, estimates, invoices, POS, customer portal and booking, Tekly Go, messaging.
@@ -29,7 +30,7 @@ Shops that fix more than one kind of thing can use several templates in one acco
 - Yearly billing: 2 months free. Free trial: 14 days with every Pro feature, no credit card. No setup fee, no contract; free data migration and onboarding on every plan.
 
 ## Data and security
-- Shops can export all their data (customers, jobs, stock, finances) to CSV or Excel at any time, including after cancelling.
+- Shops can export their lists and reports to CSV or Excel. A canceled account becomes read-only so it can still be exported.
 - Device passcodes and integration keys are encrypted at rest; two-factor sign-in for everyone; single sign-on on Pro; role permissions and a full audit log.
 
 ## Switching
