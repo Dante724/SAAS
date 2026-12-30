@@ -773,7 +773,12 @@ async def _deliver_one(db: AsyncSession, org_id: str, log_id: str, now: datetime
             NotificationLog.id == log_id, NotificationLog.org_id == org_id)
             .execution_options(populate_existing=True))).scalar_one()
     # A worker that dies here (killed, cancelled) leaves the row "sending"; _reclaim_stuck retries it.
+    text = log.body                               # as sent: a finished row loses its portal link
     outcome = _record(log, result)
+    if outcome == "sent" and log.scope == "client":
+        from backend.services.estimate_sharing import given
+        await given(db, org_id, text, order_id=log.order_id,
+                    how="The customer got this estimate's link in a message")
     await db.commit()
     if outcome != "sent":
         log_.warning("notification %s (org %s, %s) %s after attempt %d: %s", log_id, org_id,

@@ -18,13 +18,13 @@ from sqlalchemy.exc import IntegrityError
 
 from backend.db.asset_numbers import ARCHIVED, in_use
 from backend.models import AssetMovement, AssetNumber, Client, Device, MergeLog, _uuid
-from backend.services import crypto
+from backend.services import crypto, locked_codes
 from backend.services import identifiers as ids
 from backend.services.dates import now_utc
 
 MAX_ITEMS = 10
 ENTITY = "asset"
-FILL = ("brand", "model", "color", "condition", "watch_out", "image_data", "passcode_enc", "purchase_date",
+FILL = ("brand", "model", "color", "condition", "watch_out", "image_data", "purchase_date",
         "asset_group_id", "template_key", "vin", "hin", "imei", "client_id")
 DT = Device.__table__
 NT = AssetNumber.__table__
@@ -69,7 +69,8 @@ async def load(db, org_id: str, target_id: str, source_ids: list) -> tuple:
 
 
 def _filled(target: dict, sources: list) -> dict:
-    """What the kept item takes from the others: only what it doesn't have."""
+    """What the kept item takes from the others: only what it doesn't have. Unlock codes are
+    locked_codes.merged's: none of them may be lost."""
     out = {}
     for f in FILL:
         if not target[f]:
@@ -87,7 +88,7 @@ def _filled(target: dict, sources: list) -> dict:
     custom = dict(target["custom_data"] or {})
     for s in sources:
         for k, v in (s["custom_data"] or {}).items():
-            if v not in (None, "", []) and custom.get(k) in (None, "", []):
+            if k != "passcode" and v not in (None, "", []) and custom.get(k) in (None, "", []):
                 custom[k] = v
     if custom != (target["custom_data"] or {}):
         out["custom_data"] = custom
@@ -106,7 +107,7 @@ async def preview(db, org_id: str, target_id: str, source_ids: list) -> dict:
     fills = _filled(target, sources)
     return {"target_id": target["id"], "jobs": counts.get("orders", 0) + counts.get("order_items", 0),
             "other_records": sum(n for k, n in counts.items() if k not in ("orders", "order_items")),
-            "fills": [f for f in fills if f not in ("is_generated_serial", "passcode_enc", "template_key", "asset_status")],
+            "fills": [f for f in fills if f not in ("is_generated_serial", "template_key", "asset_status")],
             "different_owners": len(owners) > 1}
 
 
@@ -162,10 +163,10 @@ async def merge(db, org_id: str, actor_id: str, target_id: str, source_ids: list
         raise HTTPException(409, "Two of these items are on the same job or membership. "
                                  "Remove one of them there first, then merge.")
     fills = _filled(target, sources)
-    if not passcode:
-        fills.pop("passcode_enc", None)
     await db.execute(update(NT).where(NT.c.device_id.in_(sids)).values(device_id=target_id, current=False))
     await db.execute(delete(DT).where(DT.c.id.in_(sids)))
+    if passcode:
+        fills.update(locked_codes.merged(target, sources))
     if fills:
         await db.execute(update(DT).where(DT.c.id == target_id).values(**fills))
     await db.execute(update(NT).where(NT.c.device_id == target_id, NT.c.key.in_(_shown({**target, **fills})))

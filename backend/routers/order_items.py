@@ -349,7 +349,7 @@ async def continue_as_linked_job(order_id: str, data: ContinueIn, db: AsyncSessi
     the "created" messages, commissions and automations."""
     from backend.routers.feed import log_system_event
     from backend.routers.orders import active_employee_id, assert_asset_free, initial_job_status, job_number
-    from backend.services import new_job
+    from backend.services import locked_codes, new_job
     from backend.services.audit import record as _audit
     from backend.services.billing import assert_can_add_job
     order = await _order(db, current, order_id)
@@ -367,7 +367,10 @@ async def continue_as_linked_job(order_id: str, data: ContinueIn, db: AsyncSessi
                 type_id=order.type_id,
                 template_key=order.template_key, status=status, is_estimate=False,
                 currency_code=order.currency_code, fx_rate=order.fx_rate,
-                custom_data=dict(order.custom_data or {}), continued_from_order_id=order.id)
+                # an unlock code stays with the item, it isn't copied from job to job
+                custom_data=locked_codes.without_codes(order.custom_data, await locked_codes.code_fields(
+                    db, current.org_id, order.type_id)),
+                continued_from_order_id=order.id)
     await new_job.begin_new_job(db, current, new)
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.continue",
                  entity_type="order", entity_id=new.id, diff={"from": order.order_number, "to": new.order_number})

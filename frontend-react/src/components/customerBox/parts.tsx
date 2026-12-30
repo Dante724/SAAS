@@ -6,6 +6,8 @@ import type { Hit } from "./server";
 // Tekly Go), 8px card corners, and one hairline ring in place of a border.
 const RING = "shadow-[0_1px_1px_rgba(20,33,63,.06),0_0_0_1px_#d8e0eb] dark:shadow-[0_0_0_1px_rgb(var(--c-line-300))]";
 export const cardLook = `rounded-lg bg-white ${RING}`;
+/** The list under a box: it floats over what is below. */
+export const menuLook = "overflow-hidden rounded-lg bg-white py-1.5 shadow-[0_0_0_1px_#d8e0eb,0_12px_28px_rgba(20,33,63,.14)] dark:shadow-[0_0_0_1px_rgb(var(--c-line-300))]";
 const height = (touch?: boolean) => (touch ? "h-11" : "h-[34px] max-sm:h-11");
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & { main?: boolean; touch?: boolean; icon?: ReactNode; busy?: boolean };
@@ -58,12 +60,12 @@ export function typedKind(q: string): AddKind {
 }
 const addLabel = (q: string) => (typedKind(q) === "name" ? `Add a customer named ${q.trim()}` : `Add a customer with ${q.trim()}`);
 
-const pastJobs = (n?: number | null) => (n == null ? "" : n === 0 ? "No past jobs" : n === 1 ? "1 past job" : `${n} past jobs`);
+export const pastJobs = (n?: number | null) => (n == null ? "" : n === 0 ? "No past jobs" : n === 1 ? "1 past job" : `${n} past jobs`);
 
 function Marked({ text, q }: { text: string; q: string }) {
   const at = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
   if (at < 0) return <>{text}</>;
-  return <>{text.slice(0, at)}<b className="font-semibold">{text.slice(at, at + q.length)}</b>{text.slice(at + q.length)}</>;
+  return <>{text.slice(0, at)}<b className="font-semibold text-ink-primary">{text.slice(at, at + q.length)}</b>{text.slice(at + q.length)}</>;
 }
 
 export type SearchState = "idle" | "loading" | "done" | "error";
@@ -77,11 +79,15 @@ type FinderProps = {
   onAdd?: () => void;          // absent for a role that can't create contacts
   busy?: string;            // what is happening to the pick, said in the list
   touch?: boolean;
+  /** In a form: the list floats over the fields below, as wide as the row, with each person's devices. */
+  floating?: boolean;
 };
+
+const deviceNames = (h: Hit) => (h.devices || []).map((d) => d.model || d.brand).filter(Boolean).slice(0, 3).join(", ");
 
 /** The search box and its list. The list sits in the card, under the box, so it can't be clipped. */
 export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
-  { q, onQ, hits, state, open, onOpen, active, onActive, onPick, onAdd, busy, touch }, ref) {
+  { q, onQ, hits, state, open, onOpen, active, onActive, onPick, onAdd, busy, touch, floating }, ref) {
   const id = useId();
   const typed = q.trim();
   // The add row waits for the first answer: if it showed at once, a match would land under the pointer a moment later.
@@ -118,7 +124,7 @@ export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
           onChange={(e) => { onQ(e.target.value); onOpen(true); }} onFocus={() => onOpen(true)} onBlur={() => onOpen(false)} onKeyDown={onKeyDown} />
       </div>
       {shown && (
-        <div className="mt-2 overflow-hidden rounded-lg bg-white py-1.5 shadow-[0_0_0_1px_#d8e0eb,0_12px_28px_rgba(20,33,63,.14)] dark:shadow-[0_0_0_1px_rgb(var(--c-line-300))]">
+        <div className={`mt-2 ${menuLook} ${floating ? "absolute inset-x-0 top-full z-20" : ""}`}>
           {status && <p role={failed ? "alert" : "status"} className={`px-3.5 py-2.5 text-label ${failed ? "text-rose-700" : "text-ink-tertiary"}`}>{status}</p>}
           {count > 0 && (
             // The pointer keeps the box focused: a press that blurred it would close the list before the click lands.
@@ -126,11 +132,20 @@ export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
               {hits.map((h, i) => (
                 <li key={h.id} id={`${id}-${i}`} role="option" aria-selected={i === active} onMouseMove={() => i !== active && onActive(i)} onClick={() => choose(i)}
                   className={`${row} ${i === active ? on : ""}`}>
-                  <span className="min-w-0">
+                  {floating ? <>
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium text-ink-primary"><Marked text={h.name} q={typed} /></span>
+                      <span className="mt-0.5 block truncate text-label text-ink-secondary">{deviceNames(h)}</span>
+                    </span>
+                    <span className="shrink-0 text-right text-label">
+                      <span className="block tabular-nums text-ink-secondary"><Marked text={h.phone || ""} q={typed} /></span>
+                      <span className="mt-0.5 block text-ink-tertiary">{pastJobs(h.order_count)}</span>
+                    </span>
+                  </> : <><span className="min-w-0">
                     <span className="block truncate text-sm font-medium text-ink-primary"><Marked text={h.name} q={typed} /></span>
                     {h.phone && <span className="mt-0.5 block truncate text-label tabular-nums text-ink-secondary">{h.phone}</span>}
                   </span>
-                  <span className="shrink-0 text-label text-ink-tertiary">{pastJobs(h.order_count)}</span>
+                  <span className="shrink-0 text-label text-ink-tertiary">{pastJobs(h.order_count)}</span></>}
                 </li>
               ))}
               {adds && (

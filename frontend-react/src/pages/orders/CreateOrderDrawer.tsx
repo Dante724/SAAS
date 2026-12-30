@@ -1,81 +1,130 @@
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import TeklySelect from "../../components/TeklySelect";
-import { buttonClass } from "../../components/Button";
+import ControlButton, { controlClass } from "../../components/ControlButton";
 import Drawer from "../../components/Drawer";
-import { sectionCard } from "../../components/Section";
-import { Avatar } from "./look";
+import Tabs from "../../components/Tabs";
 import { M } from "../../components/Shell";
 import DateField from "../../components/DateField";
+import CustomerBox, { type CustomerBoxHandle, type Draft } from "../../components/CustomerBox";
+import { contactsServer, refusalOf, type Customer } from "../../components/customerBox/server";
 import { api, idempotencyKey } from "../../api/client";
 import { autoPrintForJob } from "../../lib/autoPrint";
 import AutoPrintPicker from "../../components/AutoPrintPicker";
-import { useClientSearch } from "../../hooks/useClientSearch";
 import { dataUrlMime, fileForUpload } from "../../lib/media";
-import { alertDialog } from "../../lib/dialog";
+import { alertDialog, confirmDialog } from "../../lib/dialog";
 import AuthedImage from "../../components/AuthedImage";
 import PhotoAnnotator from "./PhotoAnnotator";
 import { money } from "./types";
-import NewClientDrawer from "../../components/NewClientDrawer";
-import CustomFields, { isVisible } from "../../components/CustomFields";
-import CatalogPicker from "../../components/CatalogPicker";
-import { useCurrencies, type CurItem } from "../../hooks/useCurrencies";
+import CustomFields, { HELD, isVisible } from "../../components/CustomFields";
+import { useCurrencies } from "../../hooks/useCurrencies";
 import { useTerminology } from "../../lib/useTerminology";
 import { identifierFields } from "../../lib/assetIdentifiers";
 import { useMe, hasFeature } from "../../context/Me";
 import ItemNumberBox, { itemNumber, type ItemMatch } from "../../components/ItemNumberBox";
 import { autoPrintSticker } from "../../lib/itemSticker";
 import NameSuggestInput from "../../components/NameSuggestInput";
-import { loadFailed } from "../../lib/notice";
+import { loadFailed, showDone } from "../../lib/notice";
+import { fmtDay } from "../../lib/serverTime";
 import { JobSuggestions } from "../../components/sense/Sense";
-import { Badge } from "../../components/Card";
-import { selectOnFocus } from "../../lib/numberField";
+import WorkTab, { lineId, type LineDraft } from "./create/WorkTab";
+import ChecklistPick, { useTemplates, type Template } from "./create/ChecklistPick";
+import { HistoryBody, HistoryPanel, HistorySummary, useCustomerHistory } from "./create/CustomerHistory";
 
-type ClientLite = { id: string; name?: string; phone?: string; email?: string };
+type ClientLite = { id: string; name?: string; phone?: string | null; email?: string | null };
 type Emp = { id: string; name: string; in_managers?: boolean; in_assignees?: boolean };
-type LineDraft = { id: string; description: string; kind: string; price: number; ref_id?: string };
-type WOType = { id: string; name: string; color?: string | null };
+type WOType = { id: string; name: string; color?: string | null; default_asset_type?: string | null; sched_default_duration?: number | null };
+type LayoutItem = { ref: string; kind: string; key: string; label: string; visible: boolean; required: boolean; require?: "" | "intake" | "close"; field?: any };
+type FormLayout = { items: LayoutItem[]; customer_required_from?: string | null };
+type Tab = "details" | "work" | "checks";
+type Photo = { id: string; url: string };
 
-// Fallback chips when the org has no configured WO types (no type_id sent then).
-const TYPES: { t: string; dot: string }[] = [
-  { t: "Repair", dot: "bg-slate-400" },
-  { t: "Diagnostics", dot: "bg-slate-400" },
-  { t: "Warranty", dot: "bg-slate-400" },
-  { t: "Maintenance", dot: "bg-slate-400" },
-];
+// Shown when the shop has no job types of its own (no type_id is sent then).
+const TYPES = ["Repair", "Diagnostics", "Warranty", "Maintenance"];
+const NEED_CUSTOMER = "Choose a customer first, or add a new one.";
+const FOLD_KEY = "ros_create_history_folded";
+const readFold = () => { try { return localStorage.getItem(FOLD_KEY) === "1"; } catch { return false; } };
+const hasMouse = () => typeof window !== "undefined" && !!window.matchMedia?.("(hover: hover) and (pointer: fine)").matches;
+
+const LABEL = "mb-1.5 block text-label font-medium text-ink-secondary";
+const INPUT = "glass-input block w-full text-ink-primary";
+const THIRD = "col-span-full sm:col-span-2", HALF = "col-span-full sm:col-span-3", FULL = "col-span-full";
+
+/** One field in the form's grid. `name` is how a missing one is found and focused. */
+function Cell({ name, className, label, mark, htmlFor, children }: { name: string; className: string; label: string; mark?: ReactNode; htmlFor?: string; children: ReactNode }) {
+  return <div data-field={name} className={`min-w-0 ${className}`}>{htmlFor ? <label htmlFor={htmlFor} className={LABEL}>{label}{mark}</label> : <span className={LABEL}>{label}{mark}</span>}{children}</div>;
+}
+
+/** One part of the form: its name on the left, its fields on the right (above them on a phone). */
+function Block({ title, mark, sub, children }: { title: string; mark?: ReactNode; sub?: string; children: ReactNode }) {
+  return (
+    <div><section aria-label={title} className="grid gap-x-6 sm:grid-cols-[132px_minmax(0,1fr)]">
+      <h3 className="text-base font-semibold leading-[34px] text-ink-primary max-sm:mb-3 max-sm:leading-6">{title}{mark}
+        {sub && <span className="block text-label font-normal text-ink-tertiary max-sm:ml-2 max-sm:inline">{sub}</span>}</h3>
+      <div className="min-w-0">{children}</div>
+    </section></div>
+  );
+}
+const Star = () => <span className="text-rose-600"><span aria-hidden> *</span><span className="sr-only"> required</span></span>;
+const Grid = ({ children }: { children: ReactNode }) => <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 sm:grid-cols-6">{children}</div>;
 
 export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillClient, prefillAssignee, prefillScheduledFor, onClose, onCreated }: { isEstimate?: boolean; prefillClient?: ClientLite | null; prefillAssignee?: string; prefillScheduledFor?: string; onClose: () => void; onCreated: () => void }) {
   const term = useTerminology();
+  const navigate = useNavigate();
   const { can, me } = useMe();
-  const aiDraft = hasFeature(me, "ai_estimates");   // Pro plan
   const canCustomize = can("can_manage_settings");
-  const estimate = !!initEstimate;   // set by the button that opened it: New order or New estimate
-  const [step, setStep] = useState<1 | 2>(1);
+  const canCheck = can("can_create_checklist");
+  const infoHidden = !can("can_view_client_info");
+  const estimate = !!initEstimate;   // set by the button that opened it
+  const noun = estimate ? "estimate" : "work order";
+  const [tab, setTab] = useState<Tab>("details");
+
   const [type, setType] = useState("Repair");
   const [woTypes, setWoTypes] = useState<WOType[]>([]);
+  const chosenType = woTypes.find((t) => t.name === type);
+  const typeId = chosenType?.id || null;
+  // Field order / visibility / required for this work-order type (Settings, Forms, Customize).
+  const [form, setForm] = useState<FormLayout | null>(null);
+  const layout = form?.items || null;
+  useEffect(() => {
+    if (!typeId) { setForm(null); return; }
+    let live = true;
+    api.get<FormLayout>(`/forms/layout?form=order&type_id=${typeId}`).then((r) => { if (live) setForm(r.items ? r : null); }).catch(() => { if (live) setForm(null); });
+    return () => { live = false; };
+  }, [typeId]);
+
+  const [client, setClient] = useState<ClientLite | null>(prefillClient || null);
+  const customerBox = useRef<CustomerBoxHandle>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);      // someone new being typed in
+  // Someone being typed in is who the job is for, even with a customer already chosen before them.
+  const typedNew = !!draft && !!(draft.name + draft.phone + draft.email).trim();
+  const chosen = typedNew ? null : client;
+  const known = useCustomerHistory(chosen?.id || null);
+  const [folded, setFolded] = useState(readFold);
+  const fold = (f: boolean) => { setFolded(f); try { localStorage.setItem(FOLD_KEY, f ? "1" : "0"); } catch { /* private mode: it just isn't remembered */ } };
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  const [priority, setPriority] = useState(0);
+  const [managerId, setManagerId] = useState(""); const [assigneeId, setAssigneeId] = useState(prefillAssignee || "");
+  const [scheduled, setScheduled] = useState(prefillScheduledFor || ""); const [durationPick, setDuration] = useState<number | null>(null);
+  // The job type's usual length (Settings) until another is chosen; 0 for a shop with no job types.
+  const duration = durationPick ?? chosenType?.sched_default_duration ?? 0;
+  const [complaint, setComplaint] = useState("");
   const [woCustom, setWoCustom] = useState<Record<string, any>>({});
+  const autofilled = useRef("{}");     // what the shop's rules filled in, so it isn't taken for typing
   // What the customer says is wrong: the complaint box, or (when a shop's form asks for it in
   // its own text fields, e.g. "Fault reported") those fields. Drafting and suggestions read this.
   const issueText = () => complaint.trim() || Object.values(woCustom).filter((v) => typeof v === "string" && v.trim()).join(". ");
-  // Real configured types drive the chips when present; else fall back to static labels.
-  const typeId = woTypes.find((t) => t.name === type)?.id || null;
-  useEffect(() => {
-    if (!typeId) { setLayout(null); return; }
-    api.get<{ items: any[] }>(`/forms/layout?form=order&type_id=${typeId}`).then((r) => setLayout(r.items || null)).catch(() => setLayout(null));
-  }, [typeId]);
-  const [q, setQ] = useState("");
-  const [cOpen, setCOpen] = useState(false);   // client dropdown open (opens on tap, lists newest first)
-  const [client, setClient] = useState<ClientLite | null>(prefillClient || null);
-  const [priority, setPriority] = useState(0);
-  const [managerId, setManagerId] = useState(""); const [assigneeId, setAssigneeId] = useState(prefillAssignee || "");
-  const [scheduled, setScheduled] = useState(prefillScheduledFor || ""); const [duration, setDuration] = useState(60);
-  const [pickType, setPickType] = useState<"all" | "service" | "product">("all");   // step 2 search filter
-  const [complaint, setComplaint] = useState("");
-  const [group, setGroup] = useState("Device"); const [brand, setBrand] = useState(""); const [model, setModel] = useState(""); const [serial, setSerial] = useState("");
-  // 144ka: optional deeper asset identifiers, revealed by the "+ More details" expander (mirrors the WO/asset drawer).
+
+  const groups = term.groups.length ? term.groups.map((g) => g.label) : ["Device", "Vehicle", "Equipment"];
+  const [groupPick, setGroup] = useState("");
+  const usual = chosenType?.default_asset_type;
+  const group = groupPick && groups.includes(groupPick) ? groupPick : usual && groups.includes(usual) ? usual : groups[0];
+  const [brand, setBrand] = useState(""); const [model, setModel] = useState(""); const [serial, setSerial] = useState("");
   const [imei, setImei] = useState(""); const [vin, setVin] = useState(""); const [hin, setHin] = useState("");
   const [color, setColor] = useState(""); const [condition, setCondition] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
-  // J3: the device's unlock code, so the bench can test it. Stored locked on the device.
+  // The item's unlock code, so the bench can test it. Stored locked on the item.
   const [passcode, setPasscode] = useState(""); const [showPass, setShowPass] = useState(false);
   // An item the shop already has, picked in the number box: the job goes on it, with its history.
   const [item, setItem] = useState<ItemMatch | null>(null);
@@ -84,29 +133,36 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const given = serial.trim() ? "" : taken;    // a serial typed under More details is the item's own
   const [newOwner, setNewOwner] = useState(false);
   const [itemsClient, setItemsClient] = useState(false);   // the customer was filled in by the item
-  // Field order / visibility / required for this work-order type (Settings → Forms → Customize).
-  type LayoutItem = { ref: string; kind: string; key: string; label: string; visible: boolean; required: boolean; require?: "" | "intake" | "close"; field?: any };
-  const [layout, setLayout] = useState<LayoutItem[] | null>(null);
+  const [assetCustom, setAssetCustom] = useState<Record<string, any>>({});
+  const assetAutofilled = useRef("{}");
   function pickExisting(m: ItemMatch) {
-    const chosen = itemsClient ? null : client;    // a customer staff chose is kept
+    const keep = typedNew || (!itemsClient && !!client);    // a customer staff chose, or is typing in, is kept
     clearItem(); setItem(m);
     setBrand(m.brand || ""); setModel(m.model || "");
-    if (!chosen && m.client) { setClient({ id: m.client.id, name: m.client.name, phone: m.client.phone || undefined }); setItemsClient(true); }
+    if (!keep && m.client) { setClient({ id: m.client.id, name: m.client.name, phone: m.client.phone || undefined }); setItemsClient(true); }
   }
   function clearItem() {
     if (itemsClient) { setClient(null); setItemsClient(false); }
     setItem(null); setNewOwner(false); setTaken(""); setBrand(""); setModel("");
     setSerial(""); setImei(""); setVin(""); setHin(""); setColor(""); setCondition(""); setAssetCustom({});
   }
-  const [assetCustom, setAssetCustom] = useState<Record<string, any>>({});
+  function pickCustomer(c: Customer) { setClient(c); setNewOwner(false); setItemsClient(false); setErr(null); }
+
   const [lines, setLines] = useState<LineDraft[]>([]);
+  const [checks, setChecks] = useState<Template[]>([]);
+  const templates = useTemplates(typeId, canCheck);
   const [emps, setEmps] = useState<Emp[]>([]);
-  const [newClient, setNewClient] = useState(false);
   const [busy, setBusy] = useState(false);
-  // Intake condition photos — uploaded to /api/media at pick time; ids ride along on create.
-  const [intakePhotos, setIntakePhotos] = useState<{ id: string; url: string }[]>([]);
-  const [annoPhoto, setAnnoPhoto] = useState<{ id: string; url: string } | null>(null);
+  const sending = useRef(false);    // state lags a fast second click; this doesn't
+  const [drafting, setDrafting] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const missingErr = useRef<string | null>(null);     // the last "fill this in" message: it goes once that is filled in
+  // Intake condition photos: uploaded to /api/media at pick time; ids ride along on create.
+  const [intakePhotos, setIntakePhotos] = useState<Photo[]>([]);
+  const [annoPhoto, setAnnoPhoto] = useState<Photo | null>(null);
   const [upBusy, setUpBusy] = useState(false);
+  const fileBox = useRef<HTMLInputElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
   async function saveMarkup(origId: string, dataUrl: string) {
     try {
       // 144dg — keep the original intake shot; add the marked copy alongside (no order yet to link to).
@@ -133,11 +189,11 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     } catch (e: any) { setErr(e.message || "Upload failed (file may be too large)"); }
     finally { setUpBusy(false); }
   }
-  const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => { api.get<any>("/staff/employees").then((r) => setEmps(r.items || r || [])).catch(loadFailed("the staff list")); }, []);
   useEffect(() => { api.get<any>("/forms/types").then((r) => { const it: WOType[] = r.items || []; setWoTypes(it); if (it.length) setType((cur) => it.some((t) => t.name === cur) ? cur : it[0].name); }).catch(loadFailed("job types")); }, []);
-  const results = useClientSearch<ClientLite>(q, cOpen && !client);
+  // On a computer the cursor starts in the customer box. On a phone the keyboard would cover the form.
+  useEffect(() => { if (!prefillClient && hasMouse()) customerBox.current?.focus(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const subtotal = lines.reduce((s, l) => s + (l.price || 0), 0);
   // QA 12-18 M8: the customer's standing discount (parts vs labour, percent or price level) is
@@ -149,7 +205,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   // Taxes are still added on save: this stays a before-tax total.
   const [custDiscount, setCustDiscount] = useState(0);
   const previewSeq = useRef(0);
-  const clientId = client?.id || null;
+  const clientId = chosen?.id || null;
   const priced = lines.filter((l) => l.kind !== "bundle");
   const pricedKey = JSON.stringify(priced.map((l) => [l.kind, l.ref_id || null, l.price || 0]));
   useEffect(() => {
@@ -172,11 +228,6 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   // Go's NewJob does). Each kit expands through its own keyed add-line call.
   const jobKey = useRef(idempotencyKey());
   const bundleKeys = useRef<Record<string, string>>({});
-  const docCur: CurItem | undefined = curItems.find((c) => c.code === curCode);
-  // registry rate is "1 <code> = rate <base>", so a base amount shows in the currency as amount / rate.
-  const conv = (amt: number) => (docCur && docCur.rate ? amt / docCur.rate : amt);
-  const showConv = !!(docCur && base && curCode !== base.code);
-
   // A drawer line as the API wants it: products are parts, everything else labour; catalog picks
   // keep their ref_id so stock, cost and the catalog price stay linked.
   const lineBody = (l: LineDraft) => ({
@@ -184,16 +235,69 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     ref_id: l.ref_id || null, qty: 1, unit_price: l.price,
   });
 
-  function addCustomLine() {
-    setLines((ls) => [...ls, { id: Math.random().toString(36).slice(2), description: "Custom line", kind: "service", price: 0 }]);
+  async function draftLines() {
+    if (!issueText()) { await alertDialog("Fill in what the customer reported first."); return; }
+    setDrafting(true);
+    try {
+      const r = await api.post<any>("/ai/estimate/draft", { complaint: issueText(), device: [brand, model].filter(Boolean).join(" ") });
+      const add = (r.lines || []).map((l: any) => ({ id: lineId(), description: l.description, kind: l.kind === "product" ? "product" : "service", price: l.unit_price || 0, ref_id: l.ref_id || undefined }));
+      if (add.length) setLines((ls) => [...ls, ...add]);
+      if (r.note) await alertDialog(r.note);   // lines not in the shop's catalog come unpriced
+    } catch (e: any) { await alertDialog(e.message || "Couldn't draft lines from the complaint. Add them from the search instead."); }
+    finally { setDrafting(false); }
+  }
+
+  // ---- Leaving with something typed ----
+  const start = useRef({ client: prefillClient?.id || null, assignee: prefillAssignee || "", scheduled: prefillScheduledFor || "" });
+  const dirty = (client?.id || null) !== start.current.client || !!(draft && (draft.name + draft.phone + draft.email).trim())
+    || [complaint, brand, model, serial, imei, vin, hin, color, condition, passcode, taken].some((v) => v.trim()) || !!item
+    || lines.length > 0 || checks.length > 0 || intakePhotos.length > 0 || priority !== 0 || !!managerId
+    || assigneeId !== start.current.assignee || scheduled !== start.current.scheduled
+    || JSON.stringify(woCustom) !== autofilled.current || JSON.stringify(assetCustom) !== assetAutofilled.current;
+  const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
+  const closeRef = useRef(onClose); closeRef.current = onClose;
+  const asking = useRef(false);
+  const leave = useCallback(async () => {
+    if (asking.current || sending.current) return;
+    if (dirtyRef.current) {
+      asking.current = true;
+      const go = await confirmDialog(`What you typed on this ${noun} will be lost.`, { title: `Leave without creating the ${noun}?`, confirmLabel: "Discard", cancelLabel: "Keep editing", danger: true });
+      asking.current = false;
+      if (!go) return;
+    }
+    closeRef.current();
+  }, [noun]);
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (dirtyRef.current) e.preventDefault(); };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+
+  /** Show the field that needs something, on the tab it lives on. */
+  function showField(name: string) {
+    setTab("details");
+    setTimeout(() => {
+      if (name === "client") { customerBox.current?.focus(); return; }
+      const el = sheet.current?.querySelector<HTMLElement>(`[data-field="${name}"]`);
+      el?.scrollIntoView?.({ block: "center" });
+      el?.querySelector<HTMLElement>("input, textarea, select, button")?.focus({ preventScroll: true });
+    });
   }
 
   async function submit(reopen: boolean) {
-    const m = missingRequired(); if (m) { setErr(m); setStep(1); return; }
+    if (sending.current) return;
+    const m = missingRequired(); if (m) { missingErr.current = m.text; setErr(m.text); showField(m.field); return; }
+    const words = customerBox.current?.searchText();
+    if (words) { setErr(`Choose "${words}" from the list, add them as a new customer, or clear the search.`); showField("client"); return; }
+    // Someone new is saved by the server together with the job, so a refused job leaves nobody behind.
+    const fresh = typedNew ? customerBox.current?.readDraft() || null : null;
+    if (typedNew && !fresh) { setTab("details"); return; }    // the box says what to fix
+    sending.current = true;
     setBusy(true); setErr(null);
     try {
       const created = await api.postOnce<any>("/orders", {
-        client_id: client?.id || null,
+        client_id: fresh ? null : client?.id || null,
+        ...(fresh ? { new_client: { name: fresh.name, phone: fresh.phone, email: fresh.email || null } } : {}),
         type_id: typeId,
         custom_data: woCustom,
         complaint: complaint || null,
@@ -203,7 +307,9 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         scheduled_for: scheduled || null,
         duration_min: duration || 60,
         device_id: deviceId,
-        ...(item && newOwner && client ? { asset_new_owner: true } : {}),
+        ...(item && newOwner && (fresh || client) ? { asset_new_owner: true } : {}),
+        ...(!item ? { asset_type: group } : {}),
+        ...(checks.length ? { checklist_template_ids: checks.map((c) => c.id) } : {}),
         ...(!item && given ? { asset_generate: true } : {}),
         asset_brand: brand || null, asset_model: model || null, asset_serial: serial || given || null,
         asset_imei: imei || null, asset_vin: vin || null, asset_hin: hin || null,
@@ -226,15 +332,18 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         const numbered = created.device?.is_generated_serial && !(item && itemNumber(item));
         void autoPrintForJob(created.id).then(() => { if (numbered) void autoPrintSticker(created.device.id); });
       }
+      showDone(`${created.order_number || (estimate ? "Estimate" : "Work order")} created`, { label: "Open", run: () => navigate(`/orders?open=${created.id}`) });
       onCreated();
-      if (!reopen) onClose();
-      else { setClient(null); setQ(""); setComplaint(""); clearItem(); setIntakePhotos([]); setPasscode(""); setShowPass(false); setMoreOpen(false); setLines([]); setWoCustom({}); setStep(1); }
-      return created;
-    } catch (e: any) { setErr(e.message || "Couldn't create it. Check the fields and try again."); } finally { setBusy(false); }
+      if (!reopen) { closeRef.current(); return; }
+      // The next one is usually for the same person: keep the customer, clear the rest.
+      const who: ClientLite | null = fresh ? { ...fresh, id: created.client?.id, name: created.client?.name || fresh.name } : client;
+      clearItem(); setClient(who); start.current = { client: who?.id || null, assignee: "", scheduled };
+      setComplaint(""); setPriority(0); setAssigneeId(""); setDuration(null); setIntakePhotos([]); setPasscode(""); setShowPass(false); setMoreOpen(false);
+      setLines([]); setChecks([]); setWoCustom({}); autofilled.current = "{}"; setTab("details");
+    } catch (e: any) {
+      if (fresh && refusalOf(e).about === "customer") { setTab("details"); customerBox.current?.refused(e); return; }
+      setErr(e.message || "Couldn't create it. Check the fields and try again."); } finally { sending.current = false; setBusy(false); }
   }
-
-  const lbl = "block text-xs font-medium text-ink-secondary";
-  const inp = "glass-input h-9 block w-full px-3.5 rounded-xl text-sm font-medium text-ink-primary";
 
   // Identifier fields are template-driven: a phone shows IMEI/Serial, a vehicle VIN,
   // a vessel HIN — never a fixed set. Primary shows up top; the rest live under "+ More details".
@@ -253,378 +362,238 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     if (idState[was][0] && !idState[primaryId.kind][0]) { idState[primaryId.kind][1](idState[was][0]); idState[was][1](""); }
   }, [primaryId.kind]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const reqKeys = new Set((layout || []).filter((i) => i.kind === "system" && i.visible && i.required).map((i) => i.key));
-  const closeKeys = new Set((layout || []).filter((i) => i.kind === "system" && i.visible && i.require === "close").map((i) => i.key));
-  const star = (k: string) => (reqKeys.has(k) ? <span className="text-rose-500"> *</span>
-    : closeKeys.has(k) ? <span className="ml-1.5 px-1.5 py-px rounded bg-amber-50 text-xs font-semibold normal-case tracking-normal text-amber-700">Needed to close</span> : null);
-  function missingRequired(): string | null {
-    const filled: Record<string, boolean> = {
-      client: !!client, complaint: !!complaint.trim(), manager: !!managerId, assignee: !!assigneeId,
-      scheduled_for: !!scheduled, priority: true,
-      asset: !!(deviceId || given || brand || model || serial || imei || vin || hin),
-    };
+  const rule = (k: string) => (layout || []).find((i) => i.kind === "system" && i.key === k && i.visible);
+  const isShown = (k: string) => !layout || !!rule(k);
+  const closeTag = <span className="ml-1.5 rounded bg-amber-50 px-1.5 py-px text-xs font-medium text-amber-700">Needed to close</span>;
+  const mark = (k: string) => (rule(k)?.required ? <Star /> : rule(k)?.require === "close" ? closeTag : null);
+  // Without job types there is no form to say otherwise, so a job needs its customer.
+  // The shop's own items have none. While a form is loading (or failed to), the server decides.
+  const needsClient = item?.owner_type !== "company" && (typeId ? !!rule("client")?.required : !woTypes.length);
+  // The shop's own field for an unlock code: the item's locked field takes its place on this form.
+  // A form without the item part has no such field, so there the shop's own is shown, masked.
+  const hasCode = !!passcode.trim() || !!item?.has_passcode;
+  const codeField = (layout || []).find((i) => i.visible && i.kind === "custom" && i.field?.locked_code);
+
+  /** The form's answers as its "show when" rules see them: a locked code counts as filled in. */
+  const seen = hasCode ? { ...woCustom, ...Object.fromEntries((layout || []).filter((i) => i.field?.locked_code).map((i) => [i.key, HELD])) } : woCustom;
+
+  function missingRequired(): { text: string; field: string } | null {
+    if (needsClient && !client && !typedNew) return { text: NEED_CUSTOMER, field: "client" };
     // An item on the form always has a number: its own, or one Tekly gives. Shops that don't
     // track items hide this part of the form (Customize form).
-    const showsItem = !layout || layout.some((i) => i.kind === "system" && i.key === "asset" && i.visible);
-    if (showsItem && !(deviceId || given || [serial, imei, vin, hin].some((v) => v.trim()))) {
-      return `Enter the ${primaryId.label === "VIN" || primaryId.label === "HIN" || primaryId.label === "IMEI" ? primaryId.label : primaryId.label.toLowerCase()}, or tap Generate if it has none`;
+    if (isShown("asset") && !(deviceId || given || [serial, imei, vin, hin].some((v) => v.trim()))) {
+      const n = primaryId.kind === "serial" ? primaryId.label.toLowerCase() : primaryId.label;
+      return { text: `Enter the ${n}, or tap Generate if it has none`, field: "asset" };
     }
+    const filled: Record<string, boolean> = {
+      client: true, asset: true, priority: true, complaint: !!complaint.trim(), manager: !!managerId, assignee: !!assigneeId, scheduled_for: !!scheduled,
+    };
     const empty = (v: any) => v === undefined || v === null || (Array.isArray(v) ? !v.length : String(v).trim() === "");
     const miss = (layout || []).filter((i) => i.visible && i.required && (i.kind === "system" ? !filled[i.key]
-      : i.kind === "custom" && i.field && i.field.field_type !== "bool" && isVisible(i.field, woCustom) && empty(woCustom[i.key])));
-    return miss.length ? `Fill in ${miss.map((i) => i.label).join(", ")}` : null;
+      : i.kind === "custom" && i.field && i.field.field_type !== "bool" && isVisible(i.field, seen)
+        && (i.field.locked_code && isShown("asset") ? !hasCode : empty(woCustom[i.key]))));
+    return miss.length ? { text: `Fill in ${miss.map((i) => i.label).join(", ")}`, field: miss[0].field?.locked_code && isShown("asset") ? "passcode" : miss[0].kind === "system" ? miss[0].key : miss[0].ref } : null;
   }
-  function next() { const m = missingRequired(); if (m) { setErr(m); return; } setErr(null); setStep(2); }
 
-  // Built-in parts of the form, placed by the shop's layout (Settings → Forms → Customize).
-  const sysBlocks: Record<string, ReactElement> = {
-    client: (
-<div className="space-y-1.5">
-                <label className={lbl}>Customer{star("client")}</label>
-                {client ? (
-                  <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5">
-                    <Avatar name={client.name} size={36} />
-                    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-ink-primary">{client.name}</span><span className="block text-xs text-ink-tertiary tabular-nums">{client.phone || "No phone"}</span></span>
-                    <button type="button" className="h-8 rounded-lg px-2.5 text-xs font-semibold text-primary hover:bg-white" onClick={() => { setClient(null); setQ(""); setNewOwner(false); setItemsClient(false); }}>Change</button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-ink-tertiary"><M n="search" c="text-base" /></div>
-                      <input value={q} onChange={(e) => { setQ(e.target.value); setCOpen(true); }} onFocus={() => setCOpen(true)} onClick={() => setCOpen(true)}
-                        onKeyDown={(e) => { if (e.key === "Escape" && cOpen) { e.stopPropagation(); setCOpen(false); } }} role="combobox" aria-expanded={cOpen} autoComplete="off"
-                        className="glass-input h-9 block w-full pl-10 pr-4 rounded-xl text-sm font-medium text-ink-primary" placeholder="Search by name, phone or email (leave empty to add one later)" />
-                      {cOpen && (<>
-                        <div className="fixed inset-0 z-[9]" aria-hidden="true" onClick={() => setCOpen(false)} />
-                        <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-72 overflow-y-auto">
-                          {!q.trim() && results.length > 0 && <div className="px-2.5 pt-1 pb-0.5 text-xs text-ink-tertiary">Recent customers</div>}
-                          {q.trim() && results.length === 0 && <div className="px-2.5 py-2 text-xs text-ink-tertiary">No customer matches "{q.trim()}"</div>}
-                          {results.map((r) => <button key={r.id} onClick={() => { setClient(r); setCOpen(false); }} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-sm"><span className="font-semibold text-ink-primary">{r.name}</span><span className="text-ink-tertiary font-mono text-xs">{r.phone}</span></button>)}
-                          <button onClick={() => { setNewClient(true); setCOpen(false); }} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-sm text-primary font-semibold border-t border-slate-100 mt-1"><M n="person_add" c="text-base" />New customer{q.trim() ? ` "${q.trim()}"` : ""}</button>
-                        </div>
-                      </>)}
-                    </div>
-                    <button aria-label="New customer" type="button" onClick={() => setNewClient(true)} title="New customer" className="hit44 h-9 flex-shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-ink-primary shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:bg-slate-50 flex items-center gap-1.5"><M n="person_add" c="text-base text-ink-tertiary" />New customer</button>
-                  </div>
-                )}
-              </div>
-    ),
-    priority: (
-<div className="space-y-1.5"><label className={lbl}>Priority{star("priority")}</label>
-                  <div className="relative"><TeklySelect value={priority} onChange={(e) => setPriority(Number(e.target.value))} className={`${inp} pr-8 appearance-none bg-none`}><option value={0}>Normal</option><option value={1}>High</option><option value={2}>Urgent</option></TeklySelect><M n="expand_more" c="absolute right-3 top-3 text-ink-tertiary pointer-events-none text-sm" /></div>
-                </div>
-    ),
-    manager: (
-<div className="space-y-1.5"><label className={lbl}>Manager{star("manager")}</label>
-                  <div className="relative"><TeklySelect value={managerId} onChange={(e) => setManagerId(e.target.value)} className={`${inp} pr-8 appearance-none bg-none`}><option value="">Choose a manager</option>{emps.filter((e) => e.in_managers !== false).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect><M n="expand_more" c="absolute right-3 top-3 text-ink-tertiary pointer-events-none text-sm" /></div>
-                </div>
-    ),
-    assignee: (
-<div className="space-y-1.5"><label className={lbl}>Technician{star("assignee")}</label>
-                <div className="relative"><TeklySelect value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} className={`${inp} pr-8 appearance-none bg-none`}><option value="">Unassigned</option>{emps.filter((e) => e.in_assignees !== false).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect><M n="expand_more" c="absolute right-3 top-3 text-ink-tertiary pointer-events-none text-sm" /></div>
-              </div>
-    ),
-    scheduled_for: (
-<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5"><label className={lbl}>Scheduled for{star("scheduled_for")}</label>
-                  <DateField mode="datetime" value={scheduled} onChange={setScheduled} />
-                </div>
-                <div className="space-y-1.5" role="group" aria-label="Duration"><span className={lbl}>Duration</span>
-                  <div className="flex items-center gap-2">
-                    <div className="w-16"><input type="number" min={0} max={8} aria-label="Hours" value={Math.floor(duration / 60)} onChange={(e) => setDuration(Math.max(15, Number(e.target.value) * 60 + (duration % 60)))} className={inp} /></div>
-                    <span className="text-xs text-ink-tertiary font-medium">h</span>
-                    <div className="w-20"><TeklySelect aria-label="Minutes" value={duration % 60} onChange={(e) => setDuration(Math.max(15, Math.floor(duration / 60) * 60 + Number(e.target.value)))} className={inp}>
-                      <option value={0}>00</option><option value={15}>15</option><option value={30}>30</option><option value={45}>45</option>
-                    </TeklySelect></div>
-                    <span className="text-xs text-ink-tertiary font-medium">min</span>
-                  </div>
-                </div>
-              </div>
-    ),
-    complaint: (
-<><div className="space-y-1.5"><label className={lbl}>What the customer reported{star("complaint")}</label>
-                <textarea value={complaint} onChange={(e) => setComplaint(e.target.value)} rows={3} className={`${inp} resize-none leading-relaxed !h-auto py-2`} placeholder="Screen cracked after a drop, touch still works" /></div></>
-    ),
-    asset: (
-<><div className="space-y-3.5">
-                <p className="-mt-2 text-xs text-ink-tertiary">Saved to the customer's {term.asset.toLowerCase()}s{star("asset")}</p>
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
-                  <div className="sm:col-span-4 space-y-2">
-                    <label className="bg-slate-50/60 border border-dashed border-slate-300 rounded-2xl p-4 flex flex-col items-center justify-center text-center group hover:border-primary/50 hover:bg-white transition-colors cursor-pointer min-h-[132px]">
-                      <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { addIntakePhotos(e.target.files); e.currentTarget.value = ""; }} />
-                      <div className="w-10 h-10 rounded-full bg-white text-ink-secondary ring-1 ring-slate-200 shadow-sm flex items-center justify-center mb-2 group-hover:text-primary transition-colors"><M n="photo_camera" c="text-lg" /></div>
-                      <p className="text-xs font-semibold text-ink-primary">{upBusy ? "Uploading…" : "Condition photos"}</p>
-                      <p className="text-xs text-ink-tertiary mt-0.5">How it arrived · drop or <span className="text-primary">browse</span></p>
-                    </label>
-                    {intakePhotos.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {intakePhotos.map((p) => (
-                          <span key={p.id} className="relative group">
-                            <AuthedImage src={p.url} alt="intake" onClick={() => setAnnoPhoto(p)} className="w-12 h-12 rounded-lg object-cover border border-slate-200 bg-slate-100 cursor-pointer" />
-                            <button type="button" onClick={() => setAnnoPhoto(p)} className="absolute bottom-0.5 left-0.5 w-4 h-4 rounded bg-slate-800/85 text-white flex items-center justify-center opacity-0 group-hover:opacity-100" title="Mark up"><M n="edit" c="text-xs" /></button>
-                            <button type="button" onClick={() => setIntakePhotos((cur) => cur.filter((x) => x.id !== p.id))} className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-ink-primary text-white text-xs leading-none opacity-0 group-hover:opacity-100" title="Remove">×</button>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {annoPhoto && <PhotoAnnotator src={annoPhoto.url} onSave={(d) => saveMarkup(annoPhoto.id, d)} onClose={() => setAnnoPhoto(null)} />}
-                  </div>
-                  <div className="sm:col-span-8 space-y-3">
-                    <ItemNumberBox label={primaryId.label} kind={primaryId.kind} placeholder={primaryId.placeholder}
-                      value={idState[primaryId.kind][0]} onChange={idState[primaryId.kind][1]} client={client}
-                      picked={item} onPick={pickExisting} onClear={clearItem} given={given} onGiven={setTaken} type={group}
-                      newOwner={newOwner} onNewOwner={setNewOwner} />
-                    {!item && (<>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Group</label>
-                        <div className="relative"><TeklySelect value={group} onChange={(e) => setGroup(e.target.value)} className="glass-input h-9 block w-full px-3 text-sm font-medium text-ink-primary rounded-xl appearance-none bg-none">{(term.groups.length ? term.groups.map((g) => g.label) : ["Device", "Vehicle", "Equipment"]).map((g) => <option key={g}>{g}</option>)}</TeklySelect><M n="expand_more" c="absolute right-3 top-3 text-ink-tertiary pointer-events-none text-sm" /></div></div>
-                      <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Brand</label><NameSuggestInput field="brand" group={group} template={term.key} value={brand} onChange={setBrand} className="glass-input h-9 block w-full px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder="Samsung" /></div>
-                    </div>
-                    <div className="space-y-3">
-                      <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Model</label><NameSuggestInput field="model" brand={brand} group={group} template={term.key} value={model} onChange={setModel} className="glass-input h-9 block w-full px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder="Galaxy S24 Ultra" /></div>
-                    </div>
-                    </>)}
-                    <div className="space-y-1">
-                      <label htmlFor="intake-passcode" className="block text-xs font-semibold text-ink-tertiary">Device passcode <span className="font-normal">(optional)</span></label>
-                      <div className="flex items-center space-x-1.5">
-                        <input id="intake-passcode" type={showPass ? "text" : "password"} autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)}
-                          className="glass-input h-9 font-mono block w-full px-3 text-xs font-semibold text-ink-primary rounded-xl" placeholder="So the technician can test it" />
-                        <button type="button" onClick={() => setShowPass((v) => !v)} aria-label={showPass ? "Hide passcode" : "Show passcode"} title={showPass ? "Hide" : "Show"}
-                          className="hit44 shrink-0 w-9 h-9 rounded-xl border border-slate-200 text-ink-tertiary hover:text-ink-primary hover:bg-slate-50 grid place-items-center"><M n={showPass ? "visibility_off" : "visibility"} c="text-sm" /></button>
-                      </div>
-                      <p className="text-xs text-ink-tertiary">Kept locked on the {term.asset.toLowerCase()}. Only staff who are allowed can see it.</p>
-                    </div>
-                  </div>
-                </div>
+  const missingNow = err && err === missingErr.current ? missingRequired()?.text : null;
+  useEffect(() => { if (err && err === missingErr.current && missingNow !== err) setErr(null); }, [err, missingNow]);
 
-                {item ? null : !moreOpen ? (
-                  <button type="button" onClick={() => setMoreOpen(true)} className="flex items-center gap-1 text-xs font-semibold text-primary hover:underline transition-colors">
-                    <M n="add" c="text-sm" />More details
-                  </button>
-                ) : (
-                  <div className="rounded-xl bg-slate-50/70 border border-slate-200/80 p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-ink-tertiary">More {term.asset.toLowerCase()} details</span>
-                      <button type="button" onClick={() => setMoreOpen(false)} className="text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Hide</button>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Condition</label>
-                        <div className="relative"><TeklySelect value={condition} onChange={(e) => setCondition(e.target.value)} className="glass-input h-9 block w-full px-3 text-sm font-medium text-ink-primary rounded-xl appearance-none bg-none"><option value="">—</option>{["New", "Good", "Fair", "Poor", "For parts"].map((c) => <option key={c} value={c}>{c}</option>)}</TeklySelect><M n="expand_more" c="absolute right-3 top-3 text-ink-tertiary pointer-events-none text-sm" /></div></div>
-                      <div className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">Color</label><input value={color} onChange={(e) => setColor(e.target.value)} className="glass-input h-9 block w-full px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder="Titanium Black" /></div>
-                    </div>
-                    {moreIds.length > 0 && (
-                      <div className="grid grid-cols-2 gap-3">
-                        {moreIds.map((f) => (
-                          <div key={f.kind} className="space-y-1"><label className="block text-xs font-medium text-ink-secondary">{f.label}</label><input value={idState[f.kind][0]} onChange={(e) => idState[f.kind][1](e.target.value)} className="glass-input h-9 tabular-nums block w-full px-3 text-sm font-medium text-ink-primary rounded-xl" placeholder={f.placeholder} /></div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-              {!item && <CustomFields entity="device" value={assetCustom} onChange={setAssetCustom} creating inputSize="sm" />}</>
-    ),
+  // ---- The parts of the form, placed by the shop's layout ----
+  const select = (id: string, value: string | number, on: (v: string) => void, options: ReactNode, empty = false) =>
+    <TeklySelect id={id} value={value} onChange={(e) => on(e.target.value)} className={`${INPUT} ${empty ? "is-empty" : ""}`}>{options}</TeklySelect>;
+  const jobFields: Record<string, ReactNode> = {
+    complaint: <Cell key="complaint" name="complaint" className={FULL} label="What the customer reported" mark={mark("complaint")} htmlFor="job-complaint">
+      <textarea id="job-complaint" value={complaint} onChange={(e) => setComplaint(e.target.value)} rows={2} className={INPUT} placeholder="Screen cracked after a drop, touch still works" /></Cell>,
+    priority: <Cell key="priority" name="priority" className={HALF} label="Priority" mark={mark("priority")} htmlFor="job-priority">
+      {select("job-priority", priority, (v) => setPriority(Number(v)), <><option value={0}>Normal</option><option value={1}>High</option><option value={2}>Urgent</option></>)}</Cell>,
+    manager: <Cell key="manager" name="manager" className={HALF} label="Manager" mark={mark("manager")} htmlFor="job-manager">
+      {select("job-manager", managerId, setManagerId, <><option value="">Choose a manager</option>{emps.filter((e) => e.in_managers !== false).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</>, !managerId)}</Cell>,
+    assignee: <Cell key="assignee" name="assignee" className={HALF} label="Technician" mark={mark("assignee")} htmlFor="job-technician">
+      {select("job-technician", assigneeId, setAssigneeId, <><option value="">Unassigned</option>{emps.filter((e) => e.in_assignees !== false).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</>, !assigneeId)}</Cell>,
+    scheduled_for: [
+      <Cell key="scheduled_for" name="scheduled_for" className={HALF} label="Booked for" mark={mark("scheduled_for")}>
+        <DateField mode="datetime" value={scheduled} onChange={setScheduled} label="Booked for" /></Cell>,
+      <Cell key="duration" name="duration" className={HALF} label="Duration">
+        <div role="group" aria-label="Duration" className="flex items-center gap-2 text-sm text-ink-tertiary">
+          <span className="w-16"><input type="number" inputMode="numeric" min={0} max={8} aria-label="Hours" value={Math.floor(duration / 60)} onChange={(e) => setDuration(Math.max(0, Number(e.target.value) * 60 + (duration % 60)))} className={INPUT} /></span>h
+          <span className="w-[72px]"><TeklySelect aria-label="Minutes" value={duration % 60} onChange={(e) => setDuration(Math.max(0, Math.floor(duration / 60) * 60 + Number(e.target.value)))} className={INPUT}>
+            <option value={0}>00</option><option value={15}>15</option><option value={30}>30</option><option value={45}>45</option></TeklySelect></span>min
+        </div></Cell>],
   };
+  const typeField = <Cell key="type" name="type" className={HALF} label={`${estimate ? "Estimate" : "Work order"} type`} htmlFor="job-type">
+    {select("job-type", type, setType, (woTypes.length ? woTypes.map((t) => t.name) : TYPES).map((t) => <option key={t} value={t}>{t}</option>))}</Cell>;
 
-  // Fields in the order set in Customize: built-in blocks and the type's custom fields interleaved.
   const closeIds = (layout || []).filter((i) => i.require === "close" && i.kind === "custom").map((i) => i.ref.slice(3));
-  // Each built-in block belongs to a section; neighbours of the same section share one card, and the
-  // shop's custom fields join the card they sit in. The shop's order is kept exactly (Customize form).
-  const SECTION: Record<string, { title: string }> = {
-    client: { title: "Customer" },
-    asset: { title: term.asset },
-    complaint: { title: "What's wrong" },
-    priority: { title: "Team and schedule" },
-    manager: { title: "Team and schedule" },
-    assignee: { title: "Team and schedule" },
-    scheduled_for: { title: "Team and schedule" },
-  };
-  const DEFAULT_ORDER = ["client", "priority", "manager", "assignee", "scheduled_for", "complaint", "asset"];
-  function renderLayout() {
-    type Part = { key: string; el: ReactElement; wide?: boolean };
-    const cards: { title: string; parts: Part[] }[] = [];
-    const put = (sec: { title: string } | null, part: Part) => {
-      const last = cards[cards.length - 1];
-      if (sec && (!last || last.title !== sec.title)) cards.push({ ...sec, parts: [part] });
-      else if (last) last.parts.push(part);
-      else cards.push({ title: "Details", parts: [part] });
-    };
-    if (!layout) {
-      if (typeId) put({ title: "Details" }, { key: "cf", el: <CustomFields typeId={typeId} value={woCustom} onChange={setWoCustom} creating inputSize="sm" />, wide: true });
-      for (const k of DEFAULT_ORDER) put(SECTION[k], { key: k, el: sysBlocks[k], wide: k === "scheduled_for" || k === "client" || k === "complaint" || k === "asset" });
-    } else {
-      let run: string[] = [];
-      const flush = () => {
-        if (run.length && typeId) put(null, { key: `cf-${run[0]}`, wide: true, el: <CustomFields typeId={typeId} only={run} bare closeIds={closeIds} value={woCustom} onChange={setWoCustom} creating inputSize="sm" /> });
-        run = [];
-      };
-      for (const it of layout) {
-        if (!it.visible) continue;
-        if (it.kind === "system") { flush(); if (sysBlocks[it.key]) put(SECTION[it.key] || null, { key: it.ref, el: sysBlocks[it.key], wide: it.key === "scheduled_for" || it.key === "client" || it.key === "complaint" || it.key === "asset" }); }
-        else run.push(it.ref.slice(3));
-      }
-      flush();
-    }
-    return <>{cards.map((c, i) => (
-      <section key={i + c.title} className={`${sectionCard} p-5`}>
-        <h3 className="mb-4 text-sm font-semibold text-ink-primary">{c.title}</h3>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {c.parts.map((pt) => <div key={pt.key} className={pt.wide ? "sm:col-span-2" : ""}>{pt.el}</div>)}
+  /** The shop's own fields that sit here in its form (`ids`), or all of them when it has no saved order. */
+  const ownFields = (which: "fields" | "checks", ids?: string[]) => (typeId && (!ids || ids.length) ? (
+    <CustomFields key={`${which}-${ids?.[0] || "all"}`} typeId={typeId} only={ids} closeIds={closeIds} cells={which} value={woCustom} onChange={setWoCustom} creating held={hasCode} codeHere={!isShown("asset")}
+      onAutofill={(v) => { autofilled.current = JSON.stringify(v); setWoCustom(v); }} />) : null);
+
+  const itemBlock = (ids?: string[]) => (
+    <Grid>
+      <div data-field="asset" className={FULL}>
+        <ItemNumberBox label={primaryId.label} kind={primaryId.kind} placeholder={primaryId.placeholder}
+          value={idState[primaryId.kind][0]} onChange={idState[primaryId.kind][1]} client={typedNew ? { id: "", name: draft?.name.trim() || "The new customer" } : client ? { id: client.id, name: client.name } : null}
+          picked={item} onPick={pickExisting} onClear={clearItem} given={given} onGiven={setTaken} type={group}
+          newOwner={newOwner} onNewOwner={setNewOwner} />
+      </div>
+      <Cell name="group" className={THIRD} label="Group" htmlFor="item-group">
+        {item ? <input id="item-group" readOnly value={item.asset_type || group} className={INPUT} />
+          : select("item-group", group, setGroup, groups.map((g) => <option key={g}>{g}</option>))}</Cell>
+      <Cell name="brand" className="col-span-1 sm:col-span-2" label="Brand" htmlFor="item-brand">
+        {item ? <input id="item-brand" readOnly value={brand} className={INPUT} />
+          : <NameSuggestInput id="item-brand" field="brand" group={group} template={term.key} value={brand} onChange={setBrand} className={INPUT} placeholder="Samsung" />}</Cell>
+      <Cell name="model" className="col-span-1 sm:col-span-2" label="Model" htmlFor="item-model">
+        {item ? <input id="item-model" readOnly value={model} className={INPUT} />
+          : <NameSuggestInput id="item-model" field="model" brand={brand} group={group} template={term.key} value={model} onChange={setModel} className={INPUT} placeholder="Galaxy S24 Ultra" />}</Cell>
+      <Cell name="passcode" className={HALF} label={`${term.asset === "Asset" ? "Device" : term.asset} passcode`} htmlFor="intake-passcode"
+        mark={codeField?.required && !item?.has_passcode ? <Star /> : codeField?.require === "close" ? closeTag : null}>
+        <div className="relative">
+          <M n="lock" c="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base text-ink-tertiary" />
+          <input id="intake-passcode" type={showPass ? "text" : "password"} autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)}
+            aria-describedby="intake-passcode-note" title="Kept locked on the item. Only staff who are allowed can see it." className={`${INPUT} !pl-9 ${passcode ? "!pr-10" : ""}`} placeholder="So the technician can test it" />
+          <span id="intake-passcode-note" className="sr-only">Kept locked on the item. Only staff who are allowed can see it.</span>
+          {passcode && <button type="button" onClick={() => setShowPass((v) => !v)} aria-label={showPass ? "Hide passcode" : "Show passcode"} title={showPass ? "Hide" : "Show"}
+            className="hit44 absolute right-1 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded text-ink-tertiary hover:text-ink-primary"><M n={showPass ? "visibility_off" : "visibility"} c="text-base" /></button>}
         </div>
-      </section>
-    ))}</>;
+      </Cell>
+      {ownFields("fields", ids)}
+      {!item && moreOpen && <>
+        <Cell name="condition" className={HALF} label="Condition" htmlFor="item-condition">
+          {select("item-condition", condition, setCondition, <><option value="">Not set</option>{["New", "Good", "Fair", "Poor", "For parts"].map((c) => <option key={c}>{c}</option>)}</>, !condition)}</Cell>
+        <Cell name="color" className={HALF} label="Color" htmlFor="item-color"><input id="item-color" value={color} onChange={(e) => setColor(e.target.value)} className={INPUT} placeholder="Titanium Black" /></Cell>
+        {moreIds.map((f) => <Cell key={f.kind} name={f.kind} className={HALF} label={f.label} htmlFor={`item-${f.kind}`}>
+          <input id={`item-${f.kind}`} value={idState[f.kind][0]} onChange={(e) => idState[f.kind][1](e.target.value)} className={INPUT} placeholder={f.placeholder} /></Cell>)}
+      </>}
+      {!item && <CustomFields entity="device" value={assetCustom} onChange={setAssetCustom} creating cells="all"
+        onAutofill={(v) => { assetAutofilled.current = JSON.stringify(v); setAssetCustom(v); }} />}
+      <div className={`${FULL} flex flex-wrap items-center gap-x-6 gap-y-2`}>
+        <input ref={fileBox} type="file" accept="image/*" multiple tabIndex={-1} aria-label="Condition photos" className="hidden" onChange={(e) => { addIntakePhotos(e.target.files); e.currentTarget.value = ""; }} />
+        <ControlButton className="max-sm:h-11" busy={upBusy} icon={<M n="add" c="text-base text-ink-tertiary" />} onClick={() => fileBox.current?.click()}>{upBusy ? "Uploading…" : "Condition photos"}</ControlButton>
+        {ownFields("checks", ids)}
+        {!item && <button type="button" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)} className="hit44 rounded text-sm font-medium text-primary hover:underline">{moreOpen ? "Fewer details" : "More details"}</button>}
+      </div>
+      {intakePhotos.length > 0 && (
+        <ul aria-label="Condition photos added" className={`${FULL} flex flex-wrap gap-2.5`}>
+          {intakePhotos.map((p, i) => (
+            <li key={p.id} className="flex flex-col items-center gap-1">
+              <button type="button" onClick={() => setAnnoPhoto(p)} aria-label={`Mark up photo ${i + 1}`} title="Mark up" className="rounded-md"><AuthedImage src={p.url} alt="" className="h-16 w-16 rounded-md bg-slate-100 object-cover" /></button>
+              <button type="button" onClick={() => setIntakePhotos((cur) => cur.filter((x) => x.id !== p.id))} aria-label={`Remove photo ${i + 1}`} className="hit44 rounded text-xs text-ink-secondary hover:text-rose-600 hover:underline">Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Grid>
+  );
+
+  const from = form?.customer_required_from;
+  const owes = known.history?.balance;
+  const moneyLine = owes == null ? null : owes > 0 ? <span className="font-medium text-amber-800">Owes {money(owes)}</span> : <span className="text-emerald-700">Nothing owed</span>;
+  const customerBlock = <>
+    <CustomerBox ref={customerBox} frame="form" customer={client ? { id: client.id, name: client.name || "Customer", phone: client.phone, email: client.email } : null}
+      canEdit canCreate={can("can_create_clients")} infoHidden={infoHidden} server={contactsServer} onChanged={(c) => pickCustomer(c)}
+      onDraft={setDraft} savedWith={noun} money={moneyLine} />
+    <HistorySummary known={known} deviceId={deviceId} always={folded} onOpen={() => setHistoryOpen(true)} />
+    {from && !client && !typedNew && <p className="mt-2 text-label text-ink-secondary">From {fmtDay(from)}, every {type.toLowerCase()} job will need a customer.{canCustomize && " You can change this in Customize form."}</p>}
+  </>;
+
+  /** The shop's order is kept: neighbours of the same part share it, and the shop's own fields join the part they follow. */
+  function renderForm() {
+    type Part = { title: "client" | "asset" | "job"; keys: string[]; ids: string[]; cells: ReactNode[] };
+    const parts: Part[] = [];
+    const open = (t: Part["title"]) => { const last = parts[parts.length - 1]; if (last?.title === t) return last; const p: Part = { title: t, keys: [], ids: [], cells: [] }; parts.push(p); return p; };
+    const order: LayoutItem[] = layout || ["client", "asset", "complaint", "priority", "manager", "assignee", "scheduled_for"].map((key) => ({ ref: `sys:${key}`, kind: "system", key, label: key, visible: true, required: false }));
+    let run: string[] = [];
+    const flush = () => {
+      if (!run.length) return;
+      const last = parts[parts.length - 1];
+      if (last?.title === "asset") last.ids.push(...run);
+      else open(last?.title === "client" ? "job" : last?.title || "job").cells.push(ownFields("fields", run), <div key={`checks-${run[0]}`} className={`${FULL} flex flex-wrap items-center gap-x-6 empty:hidden`}>{ownFields("checks", run)}</div>);
+      run = [];
+    };
+    for (const it of order) {
+      if (!it.visible) continue;
+      if (it.kind !== "system") { run.push(it.ref.slice(3)); continue; }
+      flush();
+      if (it.key === "client" || it.key === "asset") open(it.key);
+      else if (jobFields[it.key]) { const p = open("job"); p.keys.push(it.key); p.cells.push(jobFields[it.key]); if (it.key === "complaint") p.cells.push("type-here"); }
+    }
+    flush();
+    // The type sits after what the customer reported, or first in the job when a shop hides that.
+    const jobs = parts.filter((p) => p.title === "job");
+    const home = jobs.find((p) => p.cells.includes("type-here")) || jobs[0] || open("job");
+    const at = home.cells.indexOf("type-here");
+    if (at >= 0) home.cells[at] = typeField; else home.cells.unshift(typeField);
+    return parts.map((p, i) => (
+      p.title === "client" ? <Block key="client" title="Customer" mark={needsClient ? <Star /> : mark("client")} sub={needsClient || rule("client")?.require === "close" ? undefined : "Optional"}>{customerBlock}</Block>
+        : p.title === "asset" ? <Block key="asset" title={term.asset}>{itemBlock(layout ? p.ids : undefined)}</Block>
+          : <Block key={`job-${i}`} title={p === home ? "Job" : "Other details"}><Grid>{p.cells}{!layout && ownFields("fields")}</Grid></Block>
+    ));
   }
+
+  const subWork = lines.length ? `${lines.length} added, ${money(total)}` : "Optional, add any time";
+  const tabs: { id: Tab; label: string; sub: string }[] = [
+    { id: "details", label: "Details", sub: `Customer, ${term.asset.toLowerCase()}, job` },
+    { id: "work", label: "Work & parts", sub: subWork },
+    ...(canCheck ? [{ id: "checks" as Tab, label: "Checklists", sub: checks.length ? `${checks.length} added` : "Optional" }] : []),
+  ];
+  const badge = estimate && <span className="inline-flex h-6 items-center whitespace-nowrap rounded bg-amber-100 px-2 text-label font-medium text-amber-900">Not billed until approved</span>;
+  const useDevice = (m: ItemMatch) => { pickExisting(m); setHistoryOpen(false); setTab("details"); };
 
   return (
     <>
-    <Drawer label={`New ${estimate ? "estimate" : "work order"}`} onClose={onClose} size="lg" z={45} flush
-      header={<>
-        {/* Header */}
-        <header className="px-7 pt-5 pb-4 flex items-center justify-between bg-white">
-          <div className="flex items-center gap-3">
-            <h2 className="text-xl font-semibold tracking-tight text-ink-primary">New {estimate ? "estimate" : "work order"}</h2>
-            {estimate && <Badge tone="warning" size="sm">Not billed until approved</Badge>}
+    <Drawer label={`New ${noun}`} onClose={leave} size="form" z={45} flush
+      aside={<HistoryPanel known={known} draft={chosen ? null : draft} name={chosen?.name} deviceId={deviceId} onUse={isShown("asset") ? useDevice : undefined} folded={folded} onFold={fold} />}
+      header={
+        <header className="shrink-0 px-7 pt-5 max-sm:px-4">
+          <div className="mb-5 flex items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+              <h2 className="text-[22px] font-semibold leading-8 tracking-tight text-ink-primary">New {noun}</h2>{badge}
+            </div>
+            <div className="flex shrink-0 items-center gap-4">
+              {canCustomize && typeId && (
+                <a href={`/settings?section=forms&form=type:${typeId}`} target="_blank" rel="noopener" title="Reorder, add or hide fields on this form" aria-label="Customize form"
+                  className="hit44 flex items-center gap-1.5 rounded text-sm font-medium text-ink-tertiary hover:text-ink-primary"><M n="tune" c="text-base" />Customize<span className="-ml-0.5 max-sm:hidden">form</span></a>
+              )}
+              <button type="button" aria-label="Close" onClick={leave} className="hit44 -mr-1.5 grid h-8 w-8 place-items-center rounded-md text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary"><M n="close" c="text-xl" /></button>
+            </div>
           </div>
-          <div className="flex items-center gap-1">
-            {canCustomize && typeId && (
-              <a href={`/settings?section=forms&form=type:${typeId}`} target="_blank" rel="noopener" title="Reorder, add or hide fields on this form"
-                className="text-xs font-semibold text-ink-tertiary hover:text-primary flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-100"><M n="tune" c="text-sm" />Customize form</a>
-            )}
-            <button aria-label="Close" onClick={onClose} className="w-8 h-8 rounded-full flex items-center justify-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100 transition-all"><M n="close" c="text-lg" /></button>
-          </div>
+          <Tabs label="Parts of this form" tabs={tabs} value={tab} onChange={setTab} />
         </header>
-
-        {/* Stepper */}
-        <nav className="px-7 pb-4 bg-white border-b border-slate-200/80 flex items-center justify-between text-xs">
-          <div className="flex items-center space-x-3 w-full">
-            <button type="button" onClick={() => setStep(1)} className="flex items-center space-x-2 cursor-pointer">
-              <span className={`w-6 h-6 rounded-full font-semibold flex items-center justify-center text-xs transition-all ${step === 1 ? "bg-primary text-white" : "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"}`}>{step === 1 ? "1" : <M n="check" c="text-sm" />}</span>
-              <span className={`font-semibold transition-colors ${step === 1 ? "text-ink-primary" : "text-ink-secondary"}`}>General info</span>
-            </button>
-            <div className={`flex-1 h-px mx-3 transition-colors ${step === 2 ? "bg-primary/40" : "bg-slate-200"}`} />
-            <button type="button" onClick={next} className="flex items-center space-x-2 cursor-pointer">
-              <span className={`w-6 h-6 rounded-full font-semibold flex items-center justify-center text-xs transition-all ${step === 2 ? "bg-primary text-white" : "bg-white text-ink-tertiary ring-1 ring-slate-200"}`}>2</span>
-              <span className={`transition-colors ${step === 2 ? "font-semibold text-ink-primary" : "font-medium text-ink-tertiary hover:text-ink-primary"}`}>Services and products</span>
-            </button>
-          </div>
-        </nav>
-      </>}
+      }
       footer={<>
-        {/* Errors sit just above the buttons, where the user is looking, not at the end of a long form. */}
+        {/* Errors sit just above the buttons, where the person is looking, not at the end of a long form. */}
         {err && (
-          <div role="alert" className="w-full flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-status-overdue-ink">
-            <M n="error" c="text-sm" /><span className="min-w-0 flex-1">{err}</span>
-            <button type="button" aria-label="Dismiss" onClick={() => setErr(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button>
+          <div role="alert" className="flex w-full items-start gap-2 text-sm text-rose-700">
+            <M n="error" c="mt-0.5 text-base" /><span className="min-w-0 flex-1">{err}</span>
+            <button type="button" aria-label="Dismiss" onClick={() => setErr(null)} className="hit44 rounded text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-base" /></button>
           </div>
         )}
-          {step === 1 ? (
-            <div className="w-full flex items-center justify-between">
-              <button type="button" onClick={next} className={buttonClass("primary", "lg")}><span>Next: services and products</span><M n="arrow_forward" c="text-sm" /></button>
-              <button type="button" onClick={onClose} className={buttonClass("secondary", "lg")}>Cancel</button>
-            </div>
-          ) : (
-            <div className="w-full flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <button type="button" disabled={busy} onClick={() => submit(false)} className={buttonClass("primary", "lg")}>{busy ? "Creating…" : `Create ${estimate ? "estimate" : "work order"}`}</button>
-                {!estimate && <AutoPrintPicker event="create" />}
-                <button type="button" disabled={busy} onClick={() => submit(true)} className={buttonClass("secondary", "lg", "hidden sm:inline-flex")}>Save and create another</button>
-              </div>
-              <button type="button" onClick={() => setStep(1)} className={buttonClass("secondary", "lg")}><M n="arrow_back" c="text-sm" /><span>Back</span></button>
-            </div>
-          )}
+        <ControlButton variant="main" className="max-sm:h-11 max-sm:px-4" busy={busy} onClick={() => submit(false)}>{busy ? "Creating…" : `Create ${noun}`}</ControlButton>
+        <button type="button" disabled={busy} onClick={() => submit(true)} className={controlClass("plain", false, "max-sm:hidden")}>Save and create another</button>
+        {!estimate && <AutoPrintPicker event="create" className={controlClass("plain", false, "max-sm:hidden")} />}
+        <ControlButton className="ml-auto max-sm:h-11" onClick={leave}>Cancel</ControlButton>
       </>}>
-        {/* Body */}
-        <div className={`min-h-full overflow-x-hidden px-7 py-6 space-y-4 ${step === 1 ? "bg-white" : "bg-slate-50"}`}>
-          {step === 1 && (
-            <section className="flat-sheet">
-              <div className={`${sectionCard} p-5`}>
-                <h3 className="mb-3 text-sm font-semibold text-ink-primary">{estimate ? "Estimate" : "Work order"} type</h3>
-                <div className="flex flex-wrap items-center gap-2">
-                  {(woTypes.length ? woTypes.map((t) => ({ t: t.name, dot: "", color: t.color })) : TYPES.map((x) => ({ ...x, color: null }))).map((tp) => (
-                    <button key={tp.t} type="button" onClick={() => setType(tp.t)}
-                      className={`hit44 h-9 px-3.5 rounded-xl text-sm font-medium flex items-center gap-2 border transition-all ${type === tp.t ? "border-primary/40 bg-primary/[0.06] text-primary ring-1 ring-primary/20" : "border-slate-200 bg-white text-ink-secondary hover:border-slate-300 hover:text-ink-primary"}`}>
-                      <span className={`w-2 h-2 rounded-full ${type === tp.t ? "bg-primary" : "bg-slate-300"}`} /><span>{tp.t}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {renderLayout()}
-            </section>
-          )}
-
-          {step === 2 && (
-            <section className={`${sectionCard} p-5 space-y-4`}>
-              <div>
-                <div><h3 className="text-sm font-semibold text-ink-primary">Services and products</h3>
-                  <p className="text-xs text-ink-tertiary">Add them now, or create the {estimate ? "estimate" : "job"} and add them later at the bench.</p></div>
-              </div>
-              <div role="group" aria-label="Show in search" className="inline-flex items-center gap-0.5 rounded-xl bg-slate-100 p-0.5">
-                {([["all", "All"], ["service", "Services"], ["product", "Products"]] as const).map(([k, l]) => (
-                  <button key={k} type="button" aria-pressed={pickType === k} onClick={() => setPickType(k)}
-                    className={`hit44 h-7 px-3 text-xs rounded-[10px] font-medium transition ${pickType === k ? "bg-white text-ink-primary shadow-sm ring-1 ring-slate-200/70" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
-                ))}
-              </div>
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-medium text-ink-secondary">Line items</span>
-                {aiDraft && <button type="button" onClick={async () => {
-                  if (!issueText()) { await alertDialog("Fill in what the customer reported first."); return; }
-                  try {
-                    const r = await api.post<any>("/ai/estimate/draft", { complaint: issueText(), device: [brand, model].filter(Boolean).join(" ") });
-                    const add = (r.lines || []).map((l: any) => ({ id: Math.random().toString(36).slice(2), description: l.description, kind: l.kind === "product" ? "product" : "service", price: l.unit_price || 0, ref_id: l.ref_id || undefined }));
-                    if (add.length) setLines((ls) => [...ls, ...add]);
-                    if (r.note) await alertDialog(r.note);   // lines not in the shop's catalog come unpriced
-                  } catch (e: any) { await alertDialog(e.message || "Couldn't draft lines from the complaint. Add them from the search instead."); }
-                }} className="h-8 rounded-lg px-2.5 text-xs font-semibold text-primary hover:bg-primary/5 flex items-center gap-1"><M n="edit_note" c="text-sm" />Draft from the complaint</button>}
-              </div>
-              <JobSuggestions complaint={issueText()} deviceId={deviceId}
-                onAdd={(i) => setLines((ls) => [...ls, { id: Math.random().toString(36).slice(2), description: i.description, kind: i.kind, price: i.price }])} />
-              <CatalogPicker key={pickType} type={pickType} placeholder={pickType === "service" ? "Search a service to add…" : pickType === "product" ? "Search a product to add…" : "Search a service or product to add…"} onPick={(i) => setLines((ls) => [...ls, { id: Math.random().toString(36).slice(2), description: i.name, kind: i.kind, price: i.price || 0, ref_id: i.ref_id }])} />
-
-              <div className="space-y-2.5">
-                {lines.length > 0 && <div className="flex items-center justify-between text-xs font-medium text-ink-tertiary px-1"><span>Added</span><span>Price</span></div>}
-                {lines.length === 0 && <p className="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-center text-xs text-ink-tertiary">Nothing added yet. Search above, or add a line of your own.</p>}
-                {lines.map((l) => (
-                  <div key={l.id} className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 transition-all">
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <div className="min-w-0 flex-1"><input value={l.description} onChange={(e) => setLines((ls) => ls.map((x) => x.id === l.id ? { ...x, description: e.target.value } : x))} className="text-sm font-medium text-ink-primary bg-transparent focus:outline-none w-full" />
-                        <span className="block text-xs text-ink-tertiary">{l.kind === "product" ? "Product" : l.kind === "bundle" ? "Kit" : "Service"}</span></div>
-                    </div>
-                    <div className="flex items-center space-x-3">
-                      <input type="number" value={l.price} onFocus={selectOnFocus} onChange={(e) => setLines((ls) => ls.map((x) => x.id === l.id ? { ...x, price: Number(e.target.value) } : x))} className="glass-input h-9 w-28 px-2.5 text-sm font-medium tabular-nums text-ink-primary rounded-xl text-right" />
-                      <button aria-label="Delete" type="button" onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))} className="text-ink-tertiary hover:text-rose-600 p-1 transition-colors"><M n="delete" c="text-base" /></button>
-                    </div>
-                  </div>
-                ))}
-                {can("can_add_custom_service") && <button type="button" onClick={addCustomLine} className="flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-primary hover:bg-primary/5">
-                  <M n="add" c="text-sm" />Add a line of your own
-                </button>}
-              </div>
-
-              <div role="group" aria-label="Totals" className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200/70 space-y-2">
-                {multiCurrency && (
-                  <div className="flex items-center justify-between pb-2 mb-1 border-b border-slate-200">
-                    <span className="text-xs font-medium text-ink-secondary">Document currency</span>
-                    <TeklySelect value={curCode} onChange={(e) => setCurCode(e.target.value)} className="glass-input h-9 px-2 text-xs font-semibold text-ink-primary rounded-xl">
-                      <option value="">Customer default</option>{curOpts.map(([c, l]) => <option key={c} value={c}>{l}</option>)}
-                    </TeklySelect>
-                  </div>
-                )}
-                <div className="flex justify-between text-xs text-ink-secondary"><span>Subtotal</span><span className="tabular-nums font-semibold text-ink-primary">{money(subtotal)}</span></div>
-                {custDiscount !== 0 && <div className="flex justify-between text-xs text-ink-secondary"><span>{custDiscount > 0 ? "Customer discount" : "Customer price level"}</span><span className="tabular-nums font-semibold text-ink-primary">{custDiscount > 0 ? "−" : "+"}{money(Math.abs(custDiscount))}</span></div>}
-                <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline"><span className="text-sm font-semibold text-ink-primary">Total <span className="text-xs font-normal text-ink-tertiary">before tax</span></span><span className="text-xl font-semibold tabular-nums tracking-tight text-ink-primary">{money(total)}</span></div>
-                {showConv && docCur && (
-                  <div className="pt-2 border-t border-dashed border-slate-200 flex justify-between items-baseline">
-                    <span className="text-xs text-ink-tertiary">≈ in {docCur.code} <span className="font-mono">(1 {docCur.code} = {docCur.rate} {base?.code})</span></span>
-                    <span className="text-sm font-semibold tabular-nums text-ink-secondary">{money(conv(total), docCur.symbol)}</span>
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
+        <div ref={sheet} className="form-sheet px-7 max-sm:px-4">
+          {/* Every tab stays in place while another is open, so nothing typed is lost by looking around. */}
+          <div role="tabpanel" aria-labelledby="tab-details" hidden={tab !== "details"}><div className="flat-sheet">{renderForm()}</div></div>
+          <div role="tabpanel" aria-labelledby="tab-work" hidden={tab !== "work"}>
+            <WorkTab lines={lines} setLines={setLines} canOwnLine={can("can_add_custom_service")} subtotal={subtotal} discount={custDiscount}
+              draft={hasFeature(me, "ai_estimates") ? { busy: drafting, run: draftLines } : undefined}
+              suggestions={<JobSuggestions complaint={issueText()} deviceId={deviceId}
+                onAdd={(i) => setLines((ls) => [...ls, { id: lineId(), description: i.description, kind: i.kind, price: i.price }])} />}
+              currency={multiCurrency ? { code: curCode, set: setCurCode, opts: curOpts, doc: curItems.find((c) => c.code === curCode), base: base?.code } : undefined} />
+          </div>
+          {canCheck && <div role="tabpanel" aria-labelledby="tab-checks" hidden={tab !== "checks"}>
+            <ChecklistPick templates={templates} picked={checks} onPicked={setChecks} noun={estimate ? "estimate" : "job"} canSetUp={canCustomize} /></div>}
         </div>
     </Drawer>
-      {newClient && <NewClientDrawer prefillName={q.trim()} onClose={() => setNewClient(false)} onCreated={(c) => { setClient(c); setNewClient(false); setQ(""); }} />}
+    {annoPhoto && <PhotoAnnotator src={annoPhoto.url} onSave={(d) => saveMarkup(annoPhoto.id, d)} onClose={() => setAnnoPhoto(null)} />}
+    {historyOpen && chosen && (
+      <Drawer title={chosen.name} label="Customer history" onClose={() => setHistoryOpen(false)} size="sm" z={55} flush>
+        <div className="px-5 pb-8"><HistoryBody known={known} draft={null} deviceId={deviceId} onUse={isShown("asset") ? useDevice : undefined} /></div>
+      </Drawer>
+    )}
     </>
   );
 }

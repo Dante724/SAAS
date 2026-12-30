@@ -69,6 +69,7 @@ class Claim:
     record_id: Optional[str] = None
     replay: Any = None
     token: Optional[str] = None
+    org_id: str = ""
     committed: bool = False
     _unwatch: Optional[Callable[[], None]] = field(default=None, repr=False)
 
@@ -117,8 +118,9 @@ class Claim:
         if not self.active:
             return
         self._stop()
+        stored = await _without_codes(db, self.org_id, jsonable_encoder(response))
         await db.execute(update(IdempotencyRecord).where(self._mine()).values(
-            response=jsonable_encoder(response)).execution_options(synchronize_session=False))
+            response=stored).execution_options(synchronize_session=False))
         await db.commit()
 
     async def release(self, db, *, retry_safe: bool = False) -> None:
@@ -175,6 +177,49 @@ def _request_digest(request: Any, body: Any) -> Optional[str]:
     return request_hash({"method": method, "path": path, "query": query, "body": body})
 
 
+def _dicts(obj):
+    if isinstance(obj, dict):
+        yield obj
+    for v in obj.values() if isinstance(obj, dict) else obj if isinstance(obj, list) else ():
+        yield from _dicts(v)
+
+
+async def _without_codes(db, org_id: str, reply: Any) -> Any:
+    """The answer as it is stored: a job with no item shows its unlock code in its own fields, and
+    that must not sit in this table in plain text."""
+    from backend.db.activity_policy import has_form_values, mask_codes
+    if not any(has_form_values(d) for d in _dicts(reply)):
+        return reply
+    from backend.models import CustomField
+    from backend.services.locked_codes import is_code_field
+    rows = (await db.execute(select(CustomField.field_key, CustomField.field_label, CustomField.field_type).where(
+        CustomField.org_id == org_id))).all()
+    return mask_codes(reply, frozenset(r.field_key for r in rows if is_code_field(r.field_label, r.field_type)))
+
+
+async def _with_codes(db, org_id: str, reply: Any) -> Any:
+    """A stored answer as it is sent again: what was masked is read from the job as it is now. A
+    value the job no longer has (its code moved to the item) is left out, never sent as a mask."""
+    from backend.db.activity_policy import FORM_COLUMNS, SECRET
+    from backend.models import Order
+    if SECRET not in json.dumps(reply, ensure_ascii=False):
+        return reply
+    reply = json.loads(json.dumps(reply))       # the stored row is not to be changed
+    for d in list(_dicts(reply)):
+        for col in FORM_COLUMNS & d.keys():
+            masked = [k for k, v in d[col].items() if v == SECRET] if isinstance(d[col], dict) else []
+            now = {}
+            if masked and col == "custom_data" and d.get("id"):
+                now = (await db.execute(select(Order.custom_data).where(
+                    Order.id == str(d["id"]), Order.org_id == org_id))).scalar_one_or_none() or {}
+            for k in masked:
+                if now.get(k) in (None, ""):
+                    del d[col][k]
+                else:
+                    d[col][k] = now[k]
+    return reply
+
+
 async def idem_begin(db, org_id: str, request: Request, endpoint: str, *, body: Any = None) -> Claim:
     key = (request.headers.get(HEADER) or "").strip() if request is not None else ""
     if not key:
@@ -193,7 +238,7 @@ async def idem_begin(db, org_id: str, request: Request, endpoint: str, *, body: 
         if existing.response == NO_ANSWER:
             raise HTTPException(409, DONE_NO_ANSWER)
         if existing.response is not None:
-            return Claim(replay=existing.response)
+            return Claim(replay=await _with_codes(db, org_id, existing.response))
         stale = IdempotencyRecord.created_at < _db_now(db, ago=STALE_AFTER)
         if existing.committed_at is not None:
             # Its money is in. Still running, or it died before saving the answer: never re-run.
@@ -214,7 +259,7 @@ async def idem_begin(db, org_id: str, request: Request, endpoint: str, *, body: 
             .execution_options(synchronize_session=False))
         await db.commit()
         if res.rowcount == 1:
-            claim = Claim(record_id=existing.id, token=token)
+            claim = Claim(record_id=existing.id, token=token, org_id=org_id)
             claim._watch(db)
             return claim
         raise HTTPException(409, IN_FLIGHT)
@@ -227,7 +272,7 @@ async def idem_begin(db, org_id: str, request: Request, endpoint: str, *, body: 
     except IntegrityError:
         await db.rollback()
         raise HTTPException(409, IN_FLIGHT)
-    claim = Claim(record_id=rec_id, token=token)
+    claim = Claim(record_id=rec_id, token=token, org_id=org_id)
     claim._watch(db)
     return claim
 

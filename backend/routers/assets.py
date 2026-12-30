@@ -19,6 +19,7 @@ from backend.services import asset_catalog as _cat
 from backend.services import asset_merge as _merge
 from backend.services import identifiers as _ids
 from backend.services import industry as _ind
+from backend.services import locked_codes
 from backend.services import media as _media
 from backend.core import paging as _paging
 from backend.services.auth import get_current_employee, has_perm, require_perm
@@ -403,24 +404,36 @@ async def identify(
     return {"kind": kind, "normalized": norm, "problem": _ids.problem(kind, norm), "matches": matches}
 
 
+def typed_passcode(passcode: Optional[str]) -> str:
+    code = (passcode or "").strip()
+    if len(code) > 64 or not locked_codes.fits(code):
+        raise HTTPException(422, "This passcode is too long to keep. Use a shorter one.")
+    return code
+
+
 def store_passcode(d: Device, passcode: Optional[str]) -> None:
     """J3 — keep the device's unlock code encrypted at rest (TOKEN_ENCRYPTION_KEY). Blank clears it."""
     from backend.services import crypto
-    code = (passcode or "").strip()
-    if len(code) > 64:
-        raise HTTPException(422, "Passcode is too long")
+    code = typed_passcode(passcode)
+    if code:
+        locked_codes.set_aside(d)
     d.passcode_enc = crypto.encrypt(code) if code else None
 
 
-def absorb_custom_passcode(d: Device) -> None:
+def absorb_custom_passcode(d: Device, typed: bool = True) -> None:
     """The phone template's "Passcode" field used to land in custom_data as plain text. Move it
-    into the encrypted store (J3) so it never sits in clear or rides along in API responses."""
+    into the encrypted store (J3) so it never sits in clear or rides along in API responses.
+    `typed`: the code came with this request. One saved long ago never stops another change: when it
+    is too long for the locked field it is kept among the item's earlier codes."""
     cd = dict(d.custom_data or {})
     if "passcode" not in cd:
         return
     code = cd.pop("passcode")
-    if str(code or "").strip():
-        store_passcode(d, str(code))
+    code = str(code or "").strip()
+    if code and not typed and not locked_codes.fits(code):
+        locked_codes.keep_earlier(d, code)
+    elif code:
+        store_passcode(d, code)
     d.custom_data = cd
 
 
@@ -430,7 +443,7 @@ def public_custom(cd: Optional[dict]) -> dict:
 
 
 def has_passcode(d) -> bool:
-    return bool(getattr(d, "passcode_enc", None) or str((getattr(d, "custom_data", None) or {}).get("passcode") or "").strip())
+    return bool(getattr(d, "passcode_enc", None) or getattr(d, "passcode_earlier_enc", None) or str((getattr(d, "custom_data", None) or {}).get("passcode") or "").strip())
 
 
 class PasscodeIn(BaseModel):
@@ -515,7 +528,7 @@ async def lookup(
         "serial": d.serial, "imei": d.imei, "vin": d.vin, "hin": d.hin, "color": d.color,
         "is_generated_serial": bool(d.is_generated_serial), "watch_out": d.watch_out if not d.client_id or d.client_id in owners else None,
         "image_url": f"/api/assets/{d.id}/image" if d.id in with_img else None,
-        "owner_type": d.owner_type, "client": owners.get(d.client_id),
+        "owner_type": d.owner_type, "client": owners.get(d.client_id), "has_passcode": has_passcode(d),
         "owner_hidden": bool(d.client_id and d.client_id not in owners),
         "same_client": bool(client_id and d.client_id == client_id), "exact": d.id in exact,
         "jobs": len(jobs.get(d.id, [])), "warranty_until": warranty(d),
@@ -635,13 +648,17 @@ async def reveal_passcode(
     current: Employee = Depends(require_perm("can_view_asset_info")),
 ):
     """J3 — show the device's unlock code to a technician who needs it. Every look is logged."""
-    from backend.services import audit, crypto
+    from backend.services import audit
     d = await _device_for_passcode(db, current, asset_id)
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="asset.passcode_viewed",
                        entity_type="asset", entity_id=d.id)
     await db.commit()
     legacy = str((d.custom_data or {}).get("passcode") or "").strip() or None   # pre-J3 plaintext field
-    return {"passcode": crypto.decrypt(d.passcode_enc) if d.passcode_enc else legacy}
+    out = {"passcode": locked_codes.code_of(d) if d.passcode_enc else legacy,
+           "earlier": locked_codes.earlier(d)}      # other codes known for it, from older jobs
+    if locked_codes.unreadable(d):
+        out.update(passcode=None, unreadable=True)      # saved, but the server's key for it is missing
+    return out
 
 
 @router.put("/{asset_id}/passcode")
@@ -654,6 +671,8 @@ async def set_passcode(
     from backend.services import audit
     d = await _device_for_passcode(db, current, asset_id)
     store_passcode(d, data.passcode)
+    if not d.passcode_enc:
+        d.passcode_earlier_enc = None       # removing the passcode removes every code kept for the item
     d.custom_data = public_custom(d.custom_data)     # a set or a clear also drops any old plaintext copy
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="asset.passcode_set",
                        entity_type="asset", entity_id=d.id, diff={"cleared": not d.passcode_enc})
@@ -798,7 +817,7 @@ async def update_asset(
         await change_owner(db, current, d, to if payload.pop("owner_type", "client" if to else d.owner_type) == "client" else None)
     for k, v in payload.items():
         setattr(d, k, v)
-    absorb_custom_passcode(d)
+    absorb_custom_passcode(d, typed="custom_data" in payload)
     _ids.tidy_device(d)
     if "brand" in payload or "model" in payload:
         d.brand, d.model = await _cat.canonical(db, current.org_id, d.template_key, d.brand, d.model)

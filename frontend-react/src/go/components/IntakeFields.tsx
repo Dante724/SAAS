@@ -1,25 +1,42 @@
 // The shop's own intake questions for a job type (Settings → Forms): passcode, accessories left,
 // condition notes… whatever the shop set up. Loaded from GET /forms/layout?form=order&type_id=.
 // Values go into the job's custom_data, exactly as the web form saves them.
-import { Check } from "lucide-react";
+import { useState } from "react";
+import { Check, Eye, EyeOff, Lock } from "lucide-react";
 import type { IntakeField } from "../lib/newJob";
 import Chip from "./Chip";
-import { goArea, goField } from "./ui";
+import { IconButton, goArea, goField } from "./ui";
 
 type LayoutItem = { kind: string; key: string; label: string; visible: boolean; require?: string;
-  field?: { field_type: string; options?: string[] } };
+  field?: { field_type: string; options?: string[]; locked_code?: boolean } };
 
 /** The custom fields worth asking at the counter, in the shop's order. */
 export function intakeFieldsFrom(items: LayoutItem[]): IntakeField[] {
   return items
     .filter((i) => i.kind === "custom" && i.visible && i.field)
-    .map((i) => ({ key: i.key, label: i.label, field_type: i.field!.field_type, options: i.field!.options || [], required: i.require === "intake" }));
+    .map((i) => ({ key: i.key, label: i.label, field_type: i.field!.field_type, options: i.field!.options || [], required: i.require === "intake", locked: !!i.field!.locked_code }));
 }
 
 const field = goField();
 
-export default function IntakeFields({ fields, values, onChange, missing }: {
+/** An unlock code: hidden while it is typed, and kept locked on the device, not with the job's answers. */
+function CodeInput({ label, value, onChange, bad }: { label: string; value: string; onChange: (v: string) => void; bad?: boolean }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="relative">
+      <Lock size={18} aria-hidden className="absolute left-4 top-1/2 -translate-y-1/2 text-ink-tertiary" />
+      <input type={show ? "text" : "password"} value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} aria-invalid={bad || undefined}
+        autoComplete="off" autoCapitalize="none" className={goField("pl-11 pr-14")} />
+      <div className="absolute right-1 top-1/2 -translate-y-1/2">
+        <IconButton label={show ? "Hide passcode" : "Show passcode"} tone="tertiary" onClick={() => setShow((s) => !s)} icon={show ? <EyeOff size={20} /> : <Eye size={20} />} />
+      </div>
+    </div>
+  );
+}
+
+export default function IntakeFields({ fields, values, onChange, missing, onDevice }: {
   fields: IntakeField[]; values: Record<string, unknown>; onChange: (key: string, v: unknown) => void; missing?: Set<string>;
+  onDevice?: boolean;   // the job has a device to lock an unlock code on
 }) {
   if (!fields.length) return null;
   return (
@@ -32,6 +49,15 @@ export default function IntakeFields({ fields, values, onChange, missing }: {
             {f.label}{f.required && f.field_type !== "bool" && <span className="text-rose-600"> *</span>}
           </span>
         );
+        if (f.locked) {
+          return (
+            <div key={f.key}>
+              {label}
+              <CodeInput label={f.label} value={(v as string) || ""} onChange={(x) => onChange(f.key, x)} bad={bad} />
+              <p className="mt-1.5 px-1 text-go-sub text-ink-tertiary">{onDevice ? "Kept locked on the device. Only staff who are allowed can see it." : "Add the device to keep this locked on it."}</p>
+            </div>
+          );
+        }
         if (f.field_type === "bool") {
           return (
             <button key={f.key} onClick={() => onChange(f.key, !v)} aria-pressed={!!v} aria-label={f.label}

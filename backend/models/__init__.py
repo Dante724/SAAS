@@ -155,6 +155,9 @@ class Organisation(Base):
     currencies_json: Mapped[Optional[dict]] = mapped_column(JSON)   # [{code,symbol,rate,primary}]
     timezone: Mapped[str] = mapped_column(String(60), default="UTC")   # F9: neutral; sign-up sets the country's
     industry_template: Mapped[str] = mapped_column(String(30), default="generic")  # renames the asset entity app-wide (Orderry-style)
+    # The day new jobs start needing a customer here. Null = from the start (services: routers/forms
+    # customer_rule_from); shops that existed before the rule got a date two weeks after the update.
+    customer_rule_from: Mapped[Optional[date]] = mapped_column(Date)
     # Build 144al: customizable purchase-order charge types (labels the buyer can add to a PO)
     po_charge_types: Mapped[Optional[list]] = mapped_column(JSON)  # e.g. ["Shipping","In-transit","Customs"]
     # How many days to keep old records, by kind ({"notifications", "calls", "messages", "audit"});
@@ -656,6 +659,7 @@ class Device(OrgScoped, Base):
     # in the work-order list (thumb + hover-enlarge), and on the general-info page.
     image_data: Mapped[Optional[str]] = mapped_column(Text)
     passcode_enc: Mapped[Optional[str]] = mapped_column(String(255))
+    passcode_earlier_enc: Mapped[Optional[str]] = mapped_column(Text)   # crf01: other codes known for it (services/locked_codes), as locked
     purchase_date: Mapped[Optional[date]] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     client: Mapped["Client"] = relationship(back_populates="devices")
@@ -806,6 +810,7 @@ class Order(OrgScoped, Base):
     # versions sent (history in estimate_revisions); a new one re-opens the customer's decision.
     estimate_valid_until: Mapped[Optional[date]] = mapped_column(Date)
     estimate_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    estimate_shared_revision: Mapped[Optional[int]] = mapped_column(Integer)   # crf01: the version the customer was last given (sent, or its link copied); none = never shared
     estimate_decline_reason: Mapped[Optional[str]] = mapped_column(Text)   # what the customer wrote when declining
     signature_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"))             # client e-signature on accept
     priority: Mapped[int] = mapped_column(Integer, default=0)  # 0=normal 1=urgent 2=VIP

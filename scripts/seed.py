@@ -103,7 +103,6 @@ async def seed_demo_data():
         # The problem itself is the order's built-in "Complaint / description" field; a second
         # "Fault reported" field asked the same thing twice (launch QA 2026-10-19).
         repair_fields = [
-            ("Device passcode", "text", False, "If applicable", []),
             ("Accessories received", "select", False, None, ["None", "Charger", "Case", "Charger + Case"]),
             ("Data backup needed", "bool", False, None, []),
         ]

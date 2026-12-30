@@ -121,6 +121,9 @@ table tbody tr { transition: none; }
   animation: sk-shimmer 1.3s infinite;
 }
 .dark .sk::after { background: linear-gradient(90deg, transparent, rgba(255,255,255,.05), transparent); }
+.side-panel { background: rgb(var(--c-panel)); --c-hairline: var(--c-panel-line); --c-slate-100: var(--c-panel-tile); }
+.side-panel-turn { background: rgb(var(--c-turn)); --c-hairline: var(--c-turn-line); --c-ink-tertiary: var(--c-ink-secondary); }
+.side-panel .sk { background: rgb(var(--c-panel-tile)); }
 @keyframes sk-shimmer { 100% { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .sk::after { animation: none; } }
 
@@ -243,15 +246,39 @@ tr.urg-soon    { box-shadow: inset 3px 0 0 0 #f59e0b; }
 /* One sheet instead of boxes inside boxes (design audit, owner OK 22 Dec 2026). Each direct
    section loses its own box and is split from the next by one thin line; a two-up row (.grid)
    splits its halves with a line too. Fields, inputs and buttons inside keep their look. */
-.flat-sheet { background: #fff; }
+.flat-sheet { background: rgb(var(--c-card)); }
 .flat-sheet > *, .flat-sheet > .grid > * {
   border: 0 !important; box-shadow: none !important; border-radius: 0 !important;
   background: transparent !important; padding-left: 0 !important; padding-right: 0 !important;
 }
 .flat-sheet > * { margin-top: 0 !important; padding-top: 1.25rem !important; padding-bottom: 1.25rem !important; }
 .flat-sheet > *:first-child { padding-top: 0 !important; }
-.flat-sheet > * + * { border-top: 1px solid rgb(232 236 241) !important; }
+.flat-sheet > * + * { border-top: 1px solid rgb(var(--c-hairline)) !important; }
 .flat-sheet > .grid > * { padding-top: 0 !important; padding-bottom: 0 !important; }
 @media (min-width: 768px) {
-  .flat-sheet > .grid > * + * { border-left: 1px solid rgb(232 236 241) !important; padding-left: 1.25rem !important; }
+  .flat-sheet > .grid > * + * { border-left: 1px solid rgb(var(--c-hairline)) !important; padding-left: 1.25rem !important; }
+}
+
+/* The create form: every shared field inside it (dropdowns, dates, suggestions, the shop's own
+   fields) takes the work order's control look: 34px, 6px corners, a 1px ring; 44px on a phone. */
+.form-sheet .glass-input {
+  height: 34px; border: 0; border-radius: 6px; padding-left: .75rem; padding-right: .75rem;
+  font-size: 14px; line-height: 20px; font-weight: 400; box-shadow: var(--sh-control);
+}
+.form-sheet .glass-input::placeholder, .form-sheet .glass-input.is-empty { color: rgb(var(--c-ink-tertiary)); }
+.form-sheet .glass-input:focus, .form-sheet .glass-input:focus-visible {
+  outline: none; box-shadow: 0 0 0 1px rgb(var(--c-primary-text)), 0 0 0 4px rgb(var(--c-primary-text) / .16);
+}
+.form-sheet .glass-input[aria-invalid="true"] { box-shadow: 0 0 0 1px rgb(var(--c-rose-t600)); }
+.form-sheet .glass-input[readonly] { background: rgb(var(--c-slate-50)); }
+/* Date fields: the calendar icon leads, as on every other field with an icon here. */
+.form-sheet .glass-input[aria-haspopup="dialog"] { flex-direction: row-reverse; justify-content: flex-end; }
+.form-sheet textarea.glass-input { height: auto; min-height: 46px; padding-top: .5rem; padding-bottom: .5rem; resize: vertical; }
+.form-sheet .flat-sheet { background: transparent; }
+.form-sheet .flat-sheet > * { padding-top: 17px !important; padding-bottom: 17px !important; }
+.form-sheet .flat-sheet > * + * { border-top-color: rgb(var(--c-hairline)) !important; }
+@media (max-width: 639px) {
+  .form-sheet .flat-sheet > * { padding-top: 1.5rem !important; padding-bottom: 1.5rem !important; }
+  .form-sheet .glass-input { height: 44px; font-size: 16px; }
+  .form-sheet textarea.glass-input { height: auto; min-height: 72px; }
 }

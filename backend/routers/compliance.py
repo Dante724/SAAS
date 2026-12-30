@@ -111,6 +111,8 @@ async def gdpr_export(
     await audit_record(db, org_id=current.org_id, actor_id=current.id,
                        action="gdpr.export", entity_type="client", entity_id=client_id)
     await db.commit()
+    from backend.services import locked_codes
+    code_keys = await locked_codes.code_keys(db, current.org_id, "client")
     return {
         "exported_at": now_utc().isoformat(),
         "client": {"id": cl.id, "name": cl.name,
@@ -124,7 +126,7 @@ async def gdpr_export(
         # Art. 15 covers everything held about the subject, not just the profile.
         "profile_extra": {"billing_address": cl.billing_address, "birthday": iso(cl.birthday),
                           "tax_id": cl.tax_id, "discount_card": cl.discount_card,
-                          "custom_data": cl.custom_data or {}, "consent_email": cl.consent_email,
+                          "custom_data": locked_codes.without_codes(cl.custom_data, code_keys), "consent_email": cl.consent_email,
                           "consent_phone": cl.consent_phone},
         "invoices": [{"number": i.invoice_number, "status": i.status, "total": i.total,
                       "amount_paid": i.amount_paid, "issued_at": iso(i.issued_at)} for i in invoices],
@@ -210,7 +212,7 @@ async def gdpr_erase(
     # The numbers go first: each item is then given a fresh one, which says nothing about the person.
     await asset_numbers.forget(db, items)
     for d in items:
-        for f in ("serial", "vin", "hin", "imei", "passcode_enc", "color", "watch_out"):
+        for f in ("serial", "vin", "hin", "imei", "passcode_enc", "passcode_earlier_enc", "color", "watch_out"):
             if getattr(d, f):
                 setattr(d, f, None)
                 scrubbed += 1

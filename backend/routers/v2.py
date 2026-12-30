@@ -225,8 +225,12 @@ class ConvertIn(_In):
     is_estimate: bool = False
 
 
-def _inq(p: ApiPrincipal, rows: list[dict]) -> list[dict]:
-    """Without contacts:read a key doesn't learn which inquiries match an existing customer."""
+async def _inq(db: AsyncSession, p: ApiPrincipal, rows: list[dict]) -> list[dict]:
+    """Never an unlock code. Without contacts:read a key doesn't learn which inquiries match an
+    existing customer."""
+    from backend.services import locked_codes
+    codes = await locked_codes.code_keys(db, p.org_id, "lead")
+    rows = [{**r, "custom_data": locked_codes.without_codes(r["custom_data"], codes)} for r in rows]
     if p.allows("read", "contacts"):
         return rows
     return [{**r, "client_id": None} for r in rows]
@@ -238,12 +242,12 @@ async def list_inquiries(status: Optional[Literal["new", "in_progress", "won", "
                          db: AsyncSession = Depends(get_db), p: ApiPrincipal = R("inquiries")):
     rows, total, page, size = await _paged(db, Lead, p.org_id, page, page_size,
                                            *([Lead.status == status] if status else []))
-    return _page(_inq(p, await lsvc.ser_many(db, rows)), total, page, size)
+    return _page(await _inq(db, p, await lsvc.ser_many(db, rows)), total, page, size)
 
 
 @router.get("/inquiries/{lid}", summary="Get an inquiry")
 async def get_inquiry(lid: str, db: AsyncSession = Depends(get_db), p: ApiPrincipal = R("inquiries")):
-    return {"data": _inq(p, [await lsvc.ser_one(db, await lsvc.own(db, Lead, lid, p.org_id, "Inquiry"))])[0]}
+    return {"data": (await _inq(db, p, [await lsvc.ser_one(db, await lsvc.own(db, Lead, lid, p.org_id, "Inquiry"))]))[0]}
 
 
 @router.post("/inquiries", status_code=201, summary="Create an inquiry",
@@ -259,7 +263,7 @@ async def create_inquiry(data: InquiryIn, db: AsyncSession = Depends(get_db), p:
                                               body.pop("utm_medium"))
         lead, _created = await _guard(db, lsvc.create_lead(db, p.org_id, body, via="api"))
         await _audited(db, p, "lead.create", "lead", lead.id, name=lead.name, source=lead.source)
-        return {"data": _inq(p, [await lsvc.ser_one(db, lead)])[0]}
+        return {"data": (await _inq(db, p, [await lsvc.ser_one(db, lead)]))[0]}
     return await _idempotent(db, p, idempotency_key, "POST /v2/inquiries", data, run)
 
 
@@ -270,7 +274,7 @@ async def update_inquiry(lid: str, data: InquiryPatch, db: AsyncSession = Depend
     changes = data.model_dump(exclude_unset=True)
     lead = await _guard(db, lsvc.update_lead(db, p.org_id, lead, changes))
     await _audited(db, p, "lead.update", "lead", lead.id, fields=sorted(changes))
-    return {"data": _inq(p, [await lsvc.ser_one(db, lead)])[0]}
+    return {"data": (await _inq(db, p, [await lsvc.ser_one(db, lead)]))[0]}
 
 
 @router.post("/inquiries/{lid}/convert", summary="Convert an inquiry to a job",

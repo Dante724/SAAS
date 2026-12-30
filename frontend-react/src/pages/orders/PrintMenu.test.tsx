@@ -41,6 +41,10 @@ describe("pickDefault", () => {
     expect(pickDefault([], null, [])).toBe(STICKER);
     expect(pickDefault([wo], "gone", [wo])).toBe("t-wo");            // a deleted template is forgotten
   });
+  it("an estimate prints as an estimate even when no template names its status", () => {
+    expect(pickDefault([wo], null, [wo, est], false, true)).toBe("t-est");
+    expect(pickDefault([wo], null, [wo], false, true)).toBe("t-wo");     // a shop with no estimate document
+  });
 });
 
 describe("PrintMenu", () => {

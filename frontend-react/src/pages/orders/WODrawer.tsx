@@ -276,31 +276,48 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   }
   // Copies the customer's tracking link; staff open it from the "Open" link beside it (a real
   // new-tab link), so the staff tab never turns into the customer page.
+  const passcodeChanged = (has: boolean) => setD((p) => (p.device ? { ...p, device: { ...p.device, has_passcode: has } } : p));
   async function copyTrackingLink() {
     try {
       // idempotent: returns the existing public token or mints one
       const r = await api.post<{ token: string; path: string }>(`/orders/${order.id}/public-link`, {});
       setD((p) => ({ ...p, public_token: r.token } as any));
       const url = `${window.location.origin}/track/${r.token}`;
-      try { await navigator.clipboard.writeText(url); flash("Tracking link copied"); }
+      try { await navigator.clipboard.writeText(url); flash(estOpen ? "Link copied. The customer can approve from it." : "Tracking link copied"); }
       catch { flash("Couldn't copy. Use Open to see the link."); }
+      if (estOpen) { await reload(); onChanged?.(); }      // sharing an estimate moves a draft to Sent
     } catch (e: any) { flash(e.message || "That didn't save. Try again."); }
   }
   // I6 — send the estimate (tracking link, plus the PDF by email). The server says whether it
   // really went out; we show that sentence, never a blanket "sent".
+  // Not the customer's to answer yet: a draft nobody shared, or a new version since they were given one.
+  // Sending it, copying its link or printing it shares it.
+  const estStatus = statuses.find((st) => st.key === d.status) as any;
+  const estOpen = isEst && !(d as any).estimate_approved_at && !(d as any).estimate_decline_reason;
+  const estShared: number | null = (d as any).estimate_shared_revision ?? null;
+  const estNewer = estOpen && estShared !== null && estShared < ((d as any).estimate_revision || 1);
+  const estDraft = estNewer || (estOpen && estShared === null
+    && !!estStatus && ["new", "in_progress"].includes(estStatus.status_group || "") && !estStatus.shows_accept);
   const [estBusy, setEstBusy] = useState<"" | "send" | "convert" | "revise">("");
+  // Printed with its link, an estimate is shared too: a draft moves to Sent.
+  const estPrinted = estOpen ? async () => { await reload(); onChanged?.(); } : undefined;
   async function sendEstimate(way?: SendWay) {
     setEstBusy("send");
     try {
       const r = await api.post<{ ok: boolean; delivery?: Delivery }>(`/orders/${order.id}/send-estimate`, { channel: way || "auto" });
       flashDelivery(flash, r?.delivery, "Estimate saved on the job");
       setThreadKey((k) => k + 1);
+      await reload(); onChanged?.();      // a sent estimate moves to Sent
     } catch (e: any) { flash(e.message || "Couldn't send the estimate", "warn"); }
     finally { setEstBusy(""); }
   }
   // E1/E4 — an approved estimate becomes the work order (parts come out of stock).
   async function convertEstimate() {
-    if (!(await confirmDialog("Turn this estimate into a work order? Parts will be taken from stock.", { title: "Convert to work order", confirmLabel: "Convert" }))) return;
+    const e = d as any, who = (d.client as any)?.name || "The customer";
+    const [title, why] = e.estimate_approved_at ? ["Convert to work order", ""]
+      : e.estimate_decline_reason ? ["The customer declined this estimate", `${who} declined it${typeof e.estimate_decline_reason === "string" ? `: "${e.estimate_decline_reason}"` : ""}. `]
+      : ["The customer hasn't approved this estimate", estDraft ? `It hasn't been sent to ${who === "The customer" ? "the customer" : who} yet. ` : `${who} hasn't answered yet. `];
+    if (!(await confirmDialog(`${why}Turn this estimate into a work order${why ? " anyway" : ""}? Parts will be taken from stock.`, { title, confirmLabel: why ? "Convert anyway" : "Convert" }))) return;
     setEstBusy("convert");
     try {
       const r = await api.post<{ ok: boolean; order_id?: string }>(`/orders/${order.id}/convert`, {});
@@ -448,6 +465,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       if (!tpl) { flash("Add a work order template first (Settings → Documents)"); return; }
       const r = await api.get<any>(`/documents/render/${order.id}/${tpl.id}?itemised=true`);
       if (r?.html) printHtmlInFrame(r.html);
+      await estPrinted?.();
     } catch (e: any) { flash(e.message || "Could not print the itemised copy"); }
   }
 
@@ -726,6 +744,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             </button>
             <span className="ml-auto text-xs text-ink-tertiary">{(d as any).estimate_approved_at ? "The customer approved this estimate."
               : (d as any).estimate_decline_reason ? "The customer declined this estimate."
+              : estNewer ? `Revision ${(d as any).estimate_revision} not sent yet. The customer can approve it once you send it or copy its link.`
+              : estDraft ? "Not sent yet. The customer can approve it once you send it or copy its link."
               : "The customer can approve it from their tracking link."}</span>
           </div>
         )}
@@ -751,8 +771,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={can("can_view_invoices")} onSticker={printWO}
-              onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={(order as any).is_estimate ? "estimate" : "work_order"}
-              autoPrint={(order as any).is_estimate ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />
+              onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={isEst ? "estimate" : "work_order"}
+              onPrinted={estPrinted}
+              autoPrint={isEst ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />
             {!viewOnly && <button onClick={() => setSigOpen(true)} className={btnSecondary}><M n="draw" c="text-sm" />{d.signature ? "Sign again" : "Customer signature"}</button>}
           </div>
       </>}>
@@ -802,8 +823,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                   <div className="mt-3 pt-2.5 border-t border-slate-100 text-xs text-ink-tertiary flex items-center justify-between">
                     {dev.serial && <span>Serial <span className="font-mono text-ink-secondary">{dev.serial}</span></span>}{dev.imei && <span>IMEI <span className="font-mono text-ink-secondary">{dev.imei}</span></span>}
                   </div>)}
-                  <DevicePasscode assetId={String(dev.id)} hasPasscode={!!dev.has_passcode} readOnly={viewOnly} onFlash={flash}
-                    onChanged={(has) => setD((p) => (p.device ? { ...p, device: { ...p.device, has_passcode: has } } : p))} />
+                  <DevicePasscode assetId={String(dev.id)} hasPasscode={!!dev.has_passcode} readOnly={viewOnly} onFlash={flash} onChanged={passcodeChanged} />
                 </div>
                 ) : (
                 <div className="bg-slate-50/60 rounded-2xl border border-dashed border-slate-200 p-4 flex items-center justify-between">
@@ -873,6 +893,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                   <p className={`text-sm leading-relaxed whitespace-pre-wrap ${d.complaint ? "text-ink-primary" : "text-ink-tertiary"}`}>{or(d.complaint, "No complaint recorded yet.")}</p>
                 </Ro>
                 <JobCardFields orderId={order.id} typeId={(d as any).type_id} value={(d as any).custom_data} onFlash={flash} readOnly={viewOnly}
+                  hasCode={!!dev.has_passcode} passcode={dev.id ? <DevicePasscode bare assetId={String(dev.id)} hasPasscode={!!dev.has_passcode} readOnly={viewOnly} onFlash={flash} onChanged={passcodeChanged} /> : undefined}
                   onSaved={(cd) => setD({ ...d, custom_data: cd } as Detail)} onStale={() => void reload()} />
                 <NotesEditor readOnly={viewOnly} initTech={d.tech_notes || ""} initConcl={d.conclusion || ""} onSave={saveNotes} onPending={(f) => setPending("notes", f)}
                   teamNotes={<TeamNotes orderId={order.id} readOnly={viewOnly} />} />
@@ -942,18 +963,21 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
 }
 
 /* ---- J3 device passcode — hidden until someone allowed asks to see it (each look is logged) ---- */
-export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readOnly = false }: {
+export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readOnly = false, bare = false }: {
   assetId: string; hasPasscode: boolean; onFlash: Flash; onChanged: (has: boolean) => void;
   readOnly?: boolean;   // view-only: may still look at the passcode, can't add or change it
+  bare?: boolean;       // under a field's own label: no line above it
 }) {
   const [shown, setShown] = useState<string | null>(null);
+  const [unreadable, setUnreadable] = useState(false);   // saved, but the server can't open it
+  const [earlier, setEarlier] = useState<{ code: string; label?: string | null; job?: string | null }[]>([]);
   const [editing, setEditing] = useState(false);
   const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => { setShown(null); setEditing(false); }, [assetId]);
   async function reveal() {
     setBusy(true);
-    try { const r = await api.get<{ passcode: string | null }>(`/assets/${assetId}/passcode`); setShown(r?.passcode ?? ""); }
+    try { const r = await api.get<{ passcode: string | null; unreadable?: boolean; earlier?: typeof earlier }>(`/assets/${assetId}/passcode`); setUnreadable(!!r?.unreadable); setShown(r?.passcode ?? ""); setEarlier(r?.earlier || []); }
     catch (e: any) { onFlash(e.message || "Couldn't show the passcode", "warn"); }
     finally { setBusy(false); }
   }
@@ -969,7 +993,7 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readO
   const link = "text-xs font-semibold text-primary hover:underline disabled:opacity-50";
   if (readOnly && !hasPasscode) return null;
   return (
-    <div onClick={(e) => e.stopPropagation()} className="mt-2.5 pt-2.5 border-t border-slate-100 text-xs text-ink-tertiary cursor-default">
+    <div onClick={(e) => e.stopPropagation()} className={`${bare ? "mt-1.5" : "mt-2.5 pt-2.5 border-t border-slate-100"} text-xs text-ink-tertiary cursor-default`}>
       {editing ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <button type="button" disabled={busy || !val.trim()} onClick={() => save(val.trim())} className="hit44 px-2.5 min-h-8 py-1 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-50">Save</button>
@@ -982,14 +1006,19 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readO
       ) : hasPasscode ? (
         <div className="flex items-center gap-2">
           <M n="lock" c="text-sm" />
-          <span>Passcode <span className="font-mono text-ink-secondary">{shown !== null ? (shown || "(empty)") : "••••"}</span></span>
+          <span>Passcode <span className="font-mono text-ink-secondary">{shown === null ? "••••" : unreadable ? "" : shown || "(empty)"}</span>{shown !== null && unreadable && "is saved but can't be read right now"}</span>
           {shown === null
             ? <button type="button" disabled={busy} onClick={reveal} className={link}>Show</button>
             : <button type="button" onClick={() => setShown(null)} className={link}>Hide</button>}
           {!readOnly && <button type="button" onClick={() => setEditing(true)} className="ml-auto text-xs font-semibold text-ink-tertiary hover:text-ink-primary">Change</button>}
         </div>
       ) : (
-        <button type="button" onClick={() => setEditing(true)} className="flex items-center gap-1 text-xs font-semibold text-ink-tertiary hover:text-primary"><M n="lock" c="text-sm" />Add device passcode</button>
+        <button type="button" onClick={() => setEditing(true)} className="hit44 flex items-center gap-1 text-xs font-semibold text-ink-tertiary hover:text-primary"><M n="lock" c="text-sm" />Add device passcode</button>
+      )}
+      {shown !== null && !editing && earlier.length > 0 && (
+        <ul aria-label="Earlier passcodes" className="mt-1.5 space-y-0.5 pl-5">
+          {earlier.map((e, i) => <li key={i}>Earlier{e.job ? `, ${e.job}` : ""}{e.label && e.label !== "Passcode" ? ` (${e.label})` : ""}: <span className="font-mono text-ink-secondary">{e.code}</span></li>)}
+        </ul>
       )}
     </div>
   );

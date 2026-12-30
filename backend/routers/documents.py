@@ -21,6 +21,7 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from backend.services import locked_codes
 from backend.services.html_clean import clean_template_html
 from backend.db.database import get_db
 from backend.models import (
@@ -190,6 +191,13 @@ async def _custom_field_defs(db, org_id):
         CustomField.field_type != "header"))).scalars().all()
 
 
+def _cf_value(f, rec):
+    """This field's value for a document. An unlock code is never printed, whatever the template asks."""
+    if rec is None or locked_codes.is_code_field(f.field_label, f.field_type):
+        return None
+    return (getattr(rec, "custom_data", None) or {}).get(f.field_key)
+
+
 def _cf_varname(f) -> str:
     return "{%s %s}" % (_CF_PREFIX.get(f.entity_type, "Order"), f.field_label)
 
@@ -218,6 +226,7 @@ def _fmt_cf(val) -> str:
 # doc_types that are physical labels / price tags — printed from inventory against a
 # product (not an order), so they're excluded from the order Print dialog.
 LABEL_DOC_TYPES = {"label", "price_tag", "product_label", "vehicle_label"}
+PRINTED_LINK = "Estimate printed with its link, so the customer can answer it"
 
 # When a template prints by itself: a job is created, a job is closed, a POS sale is made.
 # A template can be on for several (stored comma-joined in auto_print_on, e.g. "create,close");
@@ -629,7 +638,8 @@ async def list_templates(
     groups = [{"group": g, "items": [v for v in items_ if v not in hidden]} for g, items_ in VARIABLE_GROUPS]
     flat = [v for v in AVAILABLE_VARIABLES if v not in hidden]
     # 144ho — surface the org's own custom fields as pickable {…} variables.
-    cf_names = sorted({_cf_varname(f) for f in await _custom_field_defs(db, current.org_id)})
+    cf_names = sorted({_cf_varname(f) for f in await _custom_field_defs(db, current.org_id)
+                       if not locked_codes.is_code_field(f.field_label, f.field_type)})
     if cf_names:
         groups.append({"group": "Custom fields", "items": cf_names})
         flat += [v for v in cf_names if v not in flat]
@@ -1552,7 +1562,7 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
     # setdefault so a custom field labelled like a built-in never clobbers it.
     for f in await _custom_field_defs(db, org_id):
         src = {"order": order, "client": client, "device": dev}.get(f.entity_type)
-        val = (getattr(src, "custom_data", None) or {}).get(f.field_key) if src else None
+        val = _cf_value(f, src)
         doc.setdefault(_cf_varname(f), _fmt_cf(val))
     doc["{Custom Fields}"] = await _custom_fields_block(db, org_id, order=order, device=dev, client=client)
     # QA 21 Dec 2026 (L2): the job's newest invoice (not cancelled), so a job layout can print its
@@ -1892,6 +1902,13 @@ def _apply(body: str, vars: dict) -> str:  # kept for backward compatibility
     return out
 
 
+def _estimate_link(order, doc: dict, html: str) -> str:
+    """The estimate's link when this printed page carries it, as text or as a QR code; else ""."""
+    link = _track_url(order) if order is not None and order.is_estimate and order.public_token else ""
+    codes = [doc.get(k) for k in ("{Public Page QR Code}", "{Client Feedback QR Code}")]
+    return link if link and (link in html or any(c and str(c) in html for c in codes)) else ""
+
+
 @router.get("/render/{order_id}/{template_id}")
 async def render_document(
     order_id: str,
@@ -1900,6 +1917,9 @@ async def render_document(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    """Print one of the shop's documents for a job (the Print menu). Every call is a real print: it is
+    kept in the job's documents and named in its activity, and an estimate printed with its approve
+    button or link is then the customer's to answer. A preview is POST /preview."""
     order = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id)
         .options(selectinload(Order.lines), selectinload(Order.client),
                  selectinload(Order.device), selectinload(Order.assigned_to)))).scalar_one_or_none()
@@ -1924,8 +1944,13 @@ async def render_document(
                              name=tpl.name, rendered_html=html))
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id, f"Document generated: {tpl.name}")
+    out = {"html": html, "name": tpl.name}
+    link = "" if tpl.doc_type in LABEL_DOC_TYPES else _estimate_link(order, doc, html)    # a label stays on the item
     await db.commit()
-    return {"html": html, "name": tpl.name}
+    if link:
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, link, how=PRINTED_LINK)
+    return out
 
 
 class PreviewIn(BaseModel):
@@ -2116,6 +2141,7 @@ class PrintViewIn(BaseModel):
     margin_mm: Optional[float] = None
     font_family: str = "Inter"
     itemised: bool = False              # the customer's itemised copy: kits print item by item
+    printed: bool = False               # a real print for this job (Tekly Go), not the template editor's test
 
 
 @router.post("/print-view")
@@ -2126,6 +2152,7 @@ async def print_view(
 ):
     """144ia — return a print-ready HTML document, resolved against a real sample record and
     wrapped in an exact-size @page rule so it prints true-to-size on any printer."""
+    order = None
     await _assert_sample_perm(db, current, data.doc_type)   # samples are real invoices / credit notes
     if data.itemised:
         await assert_perm(db, current, "can_print_itemised_copy")
@@ -2150,6 +2177,9 @@ async def print_view(
     body = await _expand_components(db, current.org_id, data.body_html)
     html = await _render_offloop(_print_doc, body, doc, rows, font=data.font_family or "Inter",
                                  page_size=data.page_size, w=data.page_w_mm, h=data.page_h_mm, margin=data.margin_mm)
+    if data.printed and data.order_id and (link := _estimate_link(order, doc, html)):
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, link, how=PRINTED_LINK)
     return {"html": html}
 
 
@@ -2289,7 +2319,7 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
     for f in await _custom_field_defs(db, org_id):
         if f.entity_type != "client":
             continue
-        val = (getattr(client, "custom_data", None) or {}).get(f.field_key) if client else None
+        val = _cf_value(f, client)
         doc.setdefault(_cf_varname(f), _fmt_cf(val))
     _first = inv.order_id or next(iter(inv_orders), None)
     _inv_order = (await db.execute(select(Order).where(Order.id == _first, Order.org_id == org_id)
@@ -2310,8 +2340,7 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
     })
     for f in await _custom_field_defs(db, org_id):    # {Order <label>} for every job custom field
         if f.entity_type == "order":
-            doc.setdefault(_cf_varname(f), _fmt_cf((getattr(jo, "custom_data", None) or {}).get(f.field_key)
-                                                   if jo else None))
+            doc.setdefault(_cf_varname(f), _fmt_cf(_cf_value(f, jo)))
     # QA 21 Dec 2026 (L3): a job layout printed against an invoice left {Order Status}, {Asset Brand},
     # {Barcode}… on the page. An invoice that bills one job fills every job field from it (Orderry
     # does the same); the invoice's own figures and lines win, and its table stands for the job's.
@@ -2360,6 +2389,7 @@ async def render_invoice_document(
         raise HTTPException(404, "Template not found")
     from backend.services import scoping
     inv = await scoping.require_invoice(db, current, invoice_id)    # PR E: any one billed job in scope
+    job = None
     if inv.order_id:   # it shows the job's notes and fields: a role limited to its own jobs sees only those
         job = (await db.execute(select(Order).where(Order.id == inv.order_id, Order.org_id == current.org_id))).scalar_one_or_none()
         if job and not await scoping.can_view_order(db, current, job):
@@ -2375,7 +2405,11 @@ async def render_invoice_document(
     html = await _render_offloop(_print_doc, body, doc, rows, font=tpl.font_family or "Inter",
                                  page_size=tpl.page_size or "a4",
                                  w=tpl.page_w_mm, h=tpl.page_h_mm, margin=tpl.margin_mm)
-    return {"html": html, "name": tpl.name}
+    out = {"html": html, "name": tpl.name}
+    if link := _estimate_link(job, doc, html):      # an estimate can be invoiced, and its pay link opens it
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, link, how=PRINTED_LINK)
+    return out
 
 
 async def _net_of_included_tax(db, org_id: str, part: Part, price) -> float:
@@ -2773,6 +2807,9 @@ async def auto_print(
         db.add(GeneratedDocument(org_id=current.org_id, order_id=order.id, template_id=tpl.id,
                                  name=tpl.name, rendered_html=html))
         await log_system_event(db, current.org_id, "order", order.id, f"Printed automatically: {tpl.name}")
+        if tpl.doc_type not in LABEL_DOC_TYPES and (link := _estimate_link(order, doc, html)):
+            from backend.services.estimate_sharing import given
+            await given(db, current.org_id, link, how=PRINTED_LINK)
         out.append({"template_id": tpl.id, "name": tpl.name, "doc_type": tpl.doc_type, "html": html})
     await db.commit()
     return {"docs": out}
@@ -3092,15 +3129,21 @@ async def render_invoice_batch(
     if not invoices:
         raise HTTPException(404, "No matching invoices")
     body_tpl = await _expand_components(db, current.org_id, tpl.body_html)
-    tiles = []
+    tiles, links = [], []
     hide = await _hides_prices(db, current)
     for inv in invoices:
-        if inv.order_id:
-            await _guard_order(db, current, (await db.execute(select(Order).where(
-                Order.id == inv.order_id, Order.org_id == current.org_id))).scalar_one_or_none())
+        job = (await db.execute(select(Order).where(
+            Order.id == inv.order_id, Order.org_id == current.org_id))).scalar_one_or_none() if inv.order_id else None
+        await _guard_order(db, current, job)
         doc, rows = await _resolve_invoice(db, current.org_id, inv, hide_prices=hide, current=current)
-        tiles.append(f"<div class='lbl'>{_render(body_tpl, doc, rows)}</div>")
-    return {"html": _labels_html(tpl, tiles), "name": tpl.name, "count": len(tiles)}
+        page = _render(body_tpl, doc, rows)
+        links.append(_estimate_link(job, doc, page))
+        tiles.append(f"<div class='lbl'>{page}</div>")
+    out = {"html": _labels_html(tpl, tiles), "name": tpl.name, "count": len(tiles)}
+    if any(links):
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, " ".join(links), how=PRINTED_LINK)
+    return out
 
 
 @router.get("/order-barcode/{order_id}")
