@@ -304,3 +304,26 @@ async def test_queue_error_leaves_no_ledger_row(db, monkeypatch):
     assert n == 0
     assert len(await _ledger(db, inv.id)) == 0   # the savepoint rolled the claim back
     assert len(await _logs(db, inv.id)) == 0
+
+
+# ── owner-edited copy (override template) ────────────────────────────────────────────────────
+
+async def test_queue_uses_owner_edited_template(db):
+    """When a rule points at a NotificationTemplate (the owner gave it their own wording in the
+    Settings card), the queued reminder carries that copy, not the built-in starter text."""
+    from backend.models import NotificationTemplate
+    org = await _org(db)
+    inv, _ = await _sendable_invoice(db, org, due_at=datetime(2026, 12, 30, 0, 0))
+    rule = await _rule(db, org, offset_days=0)
+    t = NotificationTemplate(org_id=org, channel="email", trigger_event="invoice_due",
+                             subject="Our own subject",
+                             body_template="Hi {First Name}, pay {Invoice Number}: {Invoice Link}")
+    db.add(t)
+    await db.flush()
+    rule.template_id = t.id
+    await db.flush()
+
+    assert await ir.queue_invoice_reminders(db, org_id=org, now=NOON) == 1
+    log = (await _logs(db, inv.id))[0]
+    assert log.subject == "Our own subject"
+    assert log.body.startswith("Hi Pat, pay ") and "{First Name}" not in log.body

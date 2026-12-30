@@ -31,6 +31,7 @@ from backend.models import (
     InvoiceReminderSend,
     NotificationLog,
     NotificationRule,
+    NotificationTemplate,
     Order,
     Organisation,
 )
@@ -251,12 +252,24 @@ async def seed_invoice_reminder_rules(db: AsyncSession, org_id: str) -> int:
     return len(STARTER_INVOICE_RULES)
 
 
+async def _rule_tmpl(db: AsyncSession, org_id: str, rule: NotificationRule) -> dict:
+    """The copy a rule sends: the owner's own wording when they edited it (rule.template_id points
+    at a NotificationTemplate), otherwise the built-in starter/preset copy matched by offset."""
+    if rule.template_id:
+        t = (await db.execute(select(NotificationTemplate).where(
+            NotificationTemplate.id == rule.template_id,
+            NotificationTemplate.org_id == org_id))).scalar_one_or_none()
+        if t and (t.body_template or "").strip():
+            return {"subject": t.subject or "", "body": t.body_template or ""}
+    return _template_for(rule)
+
+
 async def _build_log(org_id: str, inv: Invoice, rule: NotificationRule, client: Optional[Client],
                      org: Optional[Organisation], order: Optional[Order],
-                     sched: datetime) -> NotificationLog:
+                     sched: datetime, tmpl: Optional[dict] = None) -> NotificationLog:
     """Factored out so the claim+log path has one seam to fail in tests (the error-leaves-no-ledger
     case). Pure: builds the row, adds nothing."""
-    subject, body = _render(org, inv, client, order, _template_for(rule))
+    subject, body = _render(org, inv, client, order, tmpl or _template_for(rule))
     recipient = (client.email if rule.channel == "email" else client.phone) if client else None
     return NotificationLog(
         org_id=org_id, scope="client", channel=rule.channel, trigger_event="invoice_due",
@@ -293,6 +306,7 @@ async def queue_invoice_reminders(db: AsyncSession, *, org_id: str,
     queued = 0
     for rule in rules:
         eff_max = _effective_max(rule)
+        tmpl = await _rule_tmpl(db, org_id, rule)
         for inv in invoices:
             if (inv.status or "") in VOID_STATUSES:
                 continue
@@ -317,7 +331,7 @@ async def queue_invoice_reminders(db: AsyncSession, *, org_id: str,
                                                  period_key=period_key)
                     db.add(ledger)
                     await db.flush()   # the unique constraint fires here if another sweep claimed it
-                    log = await _build_log(org_id, inv, rule, client, org, order, sched)
+                    log = await _build_log(org_id, inv, rule, client, org, order, sched, tmpl)
                     db.add(log)
                     await db.flush()
                     ledger.notification_log_id = log.id

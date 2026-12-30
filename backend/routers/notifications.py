@@ -9,13 +9,13 @@ have gone out.
 """
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 from pydantic import BaseModel
 from typing import Optional
 from backend.services.dates import utc_iso
 from backend.db.database import get_db
 from backend.models import NotificationTemplate, Employee, Order
-from backend.services.auth import get_current_employee, require_perm
+from backend.services.auth import get_current_employee, require_perm, has_perm
 from backend.services.message_vars import SHORT_VARS, TOKENS
 from backend.services.dates import now_utc
 
@@ -244,6 +244,11 @@ async def list_rules(
 ):
     rows = (await db.execute(select(NotificationRule).where(
         NotificationRule.org_id == current.org_id))).scalars().all()
+    # Invoice payment-reminder rules are a separate, permission-gated surface: hide them app-wide
+    # from anyone without can_manage_payment_reminders (they never appear in this payload, not even
+    # disabled), exactly like the Settings card and the invoice-drawer panel.
+    if not await has_perm(db, current, "can_manage_payment_reminders"):
+        rows = [r for r in rows if (r.module or "order") != "invoice"]
     return {"items": [_ser_rule(r) for r in rows], "modules": MODULES, "events": EVENTS}
 
 
@@ -365,6 +370,163 @@ async def run_due(
 ):
     """Worker tick: dispatch scheduled notifications whose send time has passed."""
     return await _rules.run_due(db, org_id=current.org_id)
+
+
+# ── Invoice payment reminders (dunning) ─────────────────────────────────────
+# A separate, permission-gated surface (can_manage_payment_reminders). These rules are anchored to
+# the invoice due date with a signed day offset and send while the invoice is unpaid. They never
+# appear to a role without the permission (hidden app-wide, including out of /rules above). The
+# reminders themselves send on their own; this only gates who may set them up. Honest CTA: every
+# template links to the existing read-only invoice page, never a "Pay now" card charge.
+PR_PERM = "can_manage_payment_reminders"
+
+
+def _offset_label(days) -> str:
+    days = int(days or 0)
+    if days == 0:
+        return "On the due date"
+    unit = "day" if abs(days) == 1 else "days"
+    return f"{days} {unit} after it's due" if days > 0 else f"{-days} {unit} before it's due"
+
+
+async def _ser_invoice_rule(db: AsyncSession, org_id: str, r: NotificationRule) -> dict:
+    from backend.services import invoice_reminders as ir
+    default = ir._template_for(r)
+    tmpl = await ir._rule_tmpl(db, org_id, r)
+    return {
+        "id": r.id, "offset_days": int(r.offset_days or 0), "channel": r.channel or "email",
+        "active": bool(r.active), "preset": r.preset,
+        "send_time_of_day": r.send_time_of_day or "09:00",
+        "min_balance_threshold": float(r.min_balance_threshold or 0),
+        "suppress_on_partial": bool(r.suppress_on_partial),
+        "offset_label": _offset_label(r.offset_days),
+        "has_custom": bool(r.template_id),
+        "subject": tmpl.get("subject", ""), "body": tmpl.get("body", ""),
+        "default_subject": default.get("subject", ""), "default_body": default.get("body", ""),
+    }
+
+
+async def _invoice_rules(db: AsyncSession, org_id: str) -> list[NotificationRule]:
+    return (await db.execute(select(NotificationRule).where(
+        NotificationRule.org_id == org_id, NotificationRule.module == "invoice")
+        .order_by(NotificationRule.offset_days))).scalars().all()
+
+
+@router.get("/invoice-reminders")
+async def invoice_reminder_settings(
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm(PR_PERM)),
+):
+    """The Payment reminders card: the shop's invoice-reminder rules, their copy and when they
+    send. Lazily seeds the 4 starter rules the first time the owner opens the card."""
+    from backend.services import invoice_reminders as ir
+    if await ir.seed_invoice_reminder_rules(db, current.org_id):
+        await db.commit()
+    rows = await _invoice_rules(db, current.org_id)
+    return {"items": [await _ser_invoice_rule(db, current.org_id, r) for r in rows],
+            "has_b2b_preset": any((r.preset or "") == "b2b_net30" for r in rows)}
+
+
+class InvoiceRulePatch(BaseModel):
+    active: Optional[bool] = None
+    channel: Optional[str] = None
+    subject: Optional[str] = None
+    body: Optional[str] = None
+    reset_copy: Optional[bool] = None         # drop the custom wording, use the built-in copy
+    send_time_of_day: Optional[str] = None
+    min_balance_threshold: Optional[float] = None
+    suppress_on_partial: Optional[bool] = None
+
+
+@router.patch("/invoice-reminders/{rule_id}")
+async def update_invoice_rule(
+    rule_id: str, data: InvoiceRulePatch,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm(PR_PERM)),
+):
+    from backend.services import audit, invoice_reminders as ir
+    r = (await db.execute(select(NotificationRule).where(
+        NotificationRule.id == rule_id, NotificationRule.org_id == current.org_id,
+        NotificationRule.module == "invoice"))).scalar_one_or_none()
+    if not r:
+        raise HTTPException(404, "Reminder not found")
+    changed: dict = {}
+    if data.channel is not None:
+        if data.channel not in VALID_CHANNELS:
+            raise HTTPException(400, "channel must be email, sms or whatsapp")
+        r.channel = data.channel; changed["channel"] = data.channel
+    if data.send_time_of_day is not None:
+        try:
+            hh, mm = str(data.send_time_of_day).split(":")
+            assert 0 <= int(hh) < 24 and 0 <= int(mm) < 60
+        except Exception:
+            raise HTTPException(400, "send_time_of_day must be HH:MM")
+        r.send_time_of_day = data.send_time_of_day; changed["send_time_of_day"] = data.send_time_of_day
+    if data.min_balance_threshold is not None:
+        if data.min_balance_threshold < 0:
+            raise HTTPException(400, "min_balance_threshold can't be negative")
+        r.min_balance_threshold = data.min_balance_threshold
+        changed["min_balance_threshold"] = float(data.min_balance_threshold)
+    if data.suppress_on_partial is not None:
+        r.suppress_on_partial = data.suppress_on_partial
+        changed["suppress_on_partial"] = data.suppress_on_partial
+    if data.active is not None:
+        r.active = data.active; changed["active"] = data.active
+    if data.reset_copy:
+        r.template_id = None; changed["copy"] = "default"
+    elif data.subject is not None or data.body is not None:
+        default = ir._template_for(r)
+        subject = data.subject if data.subject is not None else default.get("subject", "")
+        body = data.body if data.body is not None else default.get("body", "")
+        if not (body or "").strip():
+            raise HTTPException(400, "A reminder needs a message")
+        t = None
+        if r.template_id:
+            t = (await db.execute(select(NotificationTemplate).where(
+                NotificationTemplate.id == r.template_id,
+                NotificationTemplate.org_id == current.org_id))).scalar_one_or_none()
+        if t is None:
+            t = NotificationTemplate(org_id=current.org_id, channel=r.channel or "email",
+                                     trigger_event="invoice_due",
+                                     name=f"Payment reminder · {_offset_label(r.offset_days)}")
+            db.add(t)
+        t.subject, t.body_template = subject, body
+        t.channel, t.active = (r.channel or "email"), True
+        await db.flush()
+        r.template_id = t.id; changed["copy"] = "custom"
+    await audit.record(db, org_id=current.org_id, actor_id=current.id,
+                       action="invoice_reminder_rule.updated", entity_type="notification_rule",
+                       entity_id=r.id, diff=changed)
+    await db.commit()
+    return await _ser_invoice_rule(db, current.org_id, r)
+
+
+@router.post("/invoice-reminders/b2b-preset", status_code=201)
+async def add_b2b_preset(
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm(PR_PERM)),
+):
+    """Add the B2B net-30 reminder set (offsets 30 / 37 / 45), switched off, for the owner to turn
+    on per shop. No-op guard so it is never added twice."""
+    from backend.services import audit, invoice_reminders as ir
+    existing = (await db.execute(select(func.count()).select_from(NotificationRule).where(
+        NotificationRule.org_id == current.org_id, NotificationRule.module == "invoice",
+        NotificationRule.preset == "b2b_net30"))).scalar() or 0
+    if existing:
+        raise HTTPException(409, "The net-30 set is already added")
+    for spec in ir.B2B_NET30_RULES:
+        db.add(NotificationRule(
+            org_id=current.org_id, module="invoice", scope="client", event="invoice_due",
+            anchor="invoice_due", channel="email", offset_days=spec["offset_days"],
+            repeat_mode="once", max_sends=1, active=False, preset="b2b_net30"))
+    await audit.record(db, org_id=current.org_id, actor_id=current.id,
+                       action="invoice_reminder_rule.b2b_preset_added",
+                       entity_type="notification_rule", entity_id=None,
+                       diff={"count": len(ir.B2B_NET30_RULES)})
+    await db.commit()
+    rows = await _invoice_rules(db, current.org_id)
+    return {"items": [await _ser_invoice_rule(db, current.org_id, r) for r in rows],
+            "has_b2b_preset": True}
 
 
 @router.get("/providers")
