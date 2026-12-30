@@ -241,6 +241,15 @@ if (!REDUCED && (plate || ghosts.length)) {
   measure(); frame();
 }
 
+/* ── Home: everyday problems. One answer is open at a time; on phones the question you pressed stays where it was on screen ── */
+const probs = $$("#probs .prob");
+probs.forEach(p => $("button", p).addEventListener("click", e => {
+  const btn = e.currentTarget, y = btn.getBoundingClientRect().top;
+  probs.forEach(o => { const on = o === p; o.classList.toggle("on", on); $("button", o).setAttribute("aria-expanded", String(on)); });
+  const moved = btn.getBoundingClientRect().top - y;
+  if (innerWidth <= 1024 && Math.abs(moved) > 1) scrollBy({ top: moved, behavior: "instant" });
+}));
+
 /* ── Product: job stages (click a row to see its screen) ── */
 const stepsBox = $("#steps");
 if (stepsBox) {

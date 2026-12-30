@@ -1,0 +1,61 @@
+<!-- ════════ HOME: EVERYDAY SHOP PROBLEMS (picking a problem shows Tekly's answer) ════════ -->
+<section class="card-sec" id="problems" aria-labelledby="probTitle">
+  <div class="sec-head">
+    <div>
+      <h2 class="h2" id="probTitle" data-reveal>Sound familiar?</h2>
+      <p class="lede" data-rise>Five things that slow a repair shop down, and what Tekly does about each one.</p>
+    </div>
+  </div>
+  <div class="probs" id="probs" data-rise>
+    <div class="prob on">
+      <h3><button type="button" aria-expanded="true" aria-controls="pb-clock">Who's in today, and when did they leave?<svg aria-hidden="true"><use href="#plus"/></svg></button></h3>
+      <div class="prob-a" id="pb-clock">
+        <p>Techs clock in and out on their phone. Hours and overtime land on a timesheet, and you approve it. <span class="prob-plan">On Shop and Pro</span></p>
+        <div class="ui screen app prob-ui" role="group" aria-label="Time clock · Today, sample screen">
+          <div class="ui-top"><span class="ui-t">Time clock · Today</span><span class="tag">Sample data</span></div>
+          <ul class="pb-list"><li><span class="av" aria-hidden="true">A</span><div class="job-who"><b>Alex</b><span>In at 8:02 am</span></div><span class="pill sm" data-tone="done"><i></i><span>On the clock</span></span></li><li><span class="av" aria-hidden="true">J</span><div class="job-who"><b>Jordan</b><span>In at 8:15 am</span></div><span class="pill sm" data-tone="done"><i></i><span>On the clock</span></span></li><li><span class="av" aria-hidden="true">S</span><div class="job-who"><b>Sam</b><span>8:00 am – 4:30 pm · 8.5 hours</span></div><span class="pill sm" data-tone="new"><i></i><span>Clocked out</span></span></li></ul><div class="pb-foot"><div class="job-who"><b>Sam, this week</b><span>42 hours, 2 of them overtime</span></div><span class="abtn">Approve hours</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="prob">
+      <h3><button type="button" aria-expanded="false" aria-controls="pb-tasks">I thought you were doing that.<svg aria-hidden="true"><use href="#plus"/></svg></button></h3>
+      <div class="prob-a" id="pb-tasks">
+        <p>Every task has a name on it, a due time and the job it belongs to. Overdue ones are marked, so nothing waits on memory. <span class="prob-plan">On every plan</span></p>
+        <div class="ui screen app prob-ui" role="group" aria-label="Tasks · Everyone, sample screen">
+          <div class="ui-top"><span class="ui-t">Tasks · Everyone</span><span class="tag">Sample data</span></div>
+          <ul class="pb-list"><li><span class="pb-tick" aria-hidden="true"></span><div class="job-who"><b>Call Chris about the screen color</b><span>WO-1042 · Alex · due yesterday</span></div><span class="pill sm" data-tone="late"><i></i><span>Overdue</span></span></li><li><span class="pb-tick" aria-hidden="true"></span><div class="job-who"><b>Order front brake pads</b><span>WO-1047 · Jordan · due 2:00 pm</span></div><span class="pill sm" data-tone="pending"><i></i><span>Today</span></span></li><li><span class="pb-tick" aria-hidden="true"></span><div class="job-who"><b>Load-test the generator</b><span>WO-1051 · Sam · due 4:00 pm</span></div><span class="pill sm" data-tone="pending"><i></i><span>Today</span></span></li><li class="is-done"><span class="pb-tick" aria-hidden="true"><svg><use href="#check"/></svg></span><div class="job-who"><b>Photograph the hull</b><span>WO-1056 · Alex</span></div><span class="pill sm" data-tone="done"><i></i><span>Done</span></span></li></ul>
+        </div>
+      </div>
+    </div>
+    <div class="prob">
+      <h3><button type="button" aria-expanded="false" aria-controls="pb-stock">We're out of that part again.<svg aria-hidden="true"><use href="#plus"/></svg></button></h3>
+      <div class="prob-a" id="pb-stock">
+        <p>Set a minimum for each part. Stock counts down as parts go onto jobs, and Tekly marks what's running low. <span class="prob-plan">On Shop and Pro</span></p>
+        <div class="ui screen app prob-ui" role="group" aria-label="Inventory · Main shop, sample screen">
+          <div class="ui-top"><span class="ui-t">Inventory · Main shop</span><span class="tag">Sample data</span></div>
+          <ul class="pb-list"><li><div class="job-who"><b>Display assembly, iPhone 14 Pro</b><span>Minimum 3</span></div><span class="pb-qty">1</span><span class="pill sm" data-tone="late"><i></i><span>Low</span></span></li><li><div class="job-who"><b>Front brake pads, CR-V 2019</b><span>Minimum 4</span></div><span class="pb-qty">2</span><span class="pill sm" data-tone="late"><i></i><span>Low</span></span></li><li><div class="job-who"><b>Charging port flex, iPhone 14 Pro</b><span>Minimum 4</span></div><span class="pb-qty">8</span><span class="pill sm" data-tone="done"><i></i><span>In stock</span></span></li><li><div class="job-who"><b>Carburetor kit, 196 cc</b><span>Minimum 2</span></div><span class="pb-qty">5</span><span class="pill sm" data-tone="done"><i></i><span>In stock</span></span></li></ul><div class="ui-alert"><span><b>2 parts are below their minimum.</b></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="prob">
+      <h3><button type="button" aria-expanded="false" aria-controls="pb-photos">Was that scratch there before?<svg aria-hidden="true"><use href="#plus"/></svg></button></h3>
+      <div class="prob-a" id="pb-photos">
+        <p>Take photos at check-in, before and after. They stay on the job, not in somebody's camera roll. <span class="prob-plan">On every plan</span></p>
+        <div class="ui screen app prob-ui" role="group" aria-label="WO-1042 · Photos, sample screen">
+          <div class="ui-top"><span class="ui-t">WO-1042 · Photos</span><span class="tag">Sample data</span></div>
+          <div class="pb-photos"><figure><img src="/assets/photos/repair-lab-1-600.webp" width="600" height="400" alt="" loading="lazy" decoding="async"><figcaption>Check-in</figcaption></figure><figure><img src="/assets/photos/bench-hero-960.webp" width="960" height="640" alt="" loading="lazy" decoding="async"><figcaption>Damage</figcaption></figure><figure><img src="/assets/photos/iphone-mat-600.webp" width="600" height="400" alt="" loading="lazy" decoding="async"><figcaption>Before</figcaption></figure><figure class="empty"><span aria-hidden="true">+</span><figcaption>After</figcaption></figure></div>
+        </div>
+      </div>
+    </div>
+    <div class="prob">
+      <h3><button type="button" aria-expanded="false" aria-controls="pb-history">Have we fixed this one before?<svg aria-hidden="true"><use href="#plus"/></svg></button></h3>
+      <div class="prob-a" id="pb-history">
+        <p>Open a customer and see every device, every past job and what they've spent. <span class="prob-plan">On every plan</span></p>
+        <div class="ui screen app prob-ui" role="group" aria-label="Customer · Chris, sample screen">
+          <div class="ui-top"><span class="ui-t">Customer · Chris</span><span class="tag">Sample data</span></div>
+          <div class="job-hd"><span class="av" aria-hidden="true">C</span><div class="job-who"><b>Chris</b><span>3 jobs · 3 devices</span></div><div class="pb-spent"><span class="k">Total spent</span><b>$284.00</b></div></div><ul class="pb-list"><li><div class="job-who"><b>Apple iPhone 14 Pro</b><span>WO-1042 · Liquid damage, screen flickers</span></div><span class="pill sm" data-tone="progress"><i></i><span>In repair</span></span></li><li><div class="job-who"><b>MacBook Air 13-inch</b><span>WO-0967 · Battery replaced · $189.00</span></div><span class="pill sm" data-tone="done"><i></i><span>Paid</span></span></li><li><div class="job-who"><b>iPad, 9th generation</b><span>WO-0813 · Charging port replaced · $95.00</span></div><span class="pill sm" data-tone="done"><i></i><span>Paid</span></span></li></ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

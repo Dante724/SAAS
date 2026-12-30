@@ -168,7 +168,7 @@ PAGES = [
         "og_desc": "Estimates, line-by-line approval on the customer's phone, parts and POS for electronics, auto, small engine and marine shops. Every trade and location in one account. From $29 a month.",
         "hero_preload": True,
         "ld": [ORG, WEBSITE, APP, HOME_FAQ],
-        "body": lambda: section("hero") + section("intro") + home_stage() + "".join(section(n) for n in ["industries", "home-switch", "home-pricing", "home-faq"]),
+        "body": lambda: section("hero") + section("intro") + section("home-problems") + home_stage() + "".join(section(n) for n in ["industries", "home-switch", "home-pricing", "home-faq"]),
     },
     {
         "path": "/product/", "out": "product/index.html", "nav": "/product/",

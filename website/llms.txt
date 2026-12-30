@@ -12,7 +12,7 @@
 - Payroll and technician commissions from closed jobs, with a time clock (payroll on Pro, time clock on Shop and Pro).
 - Customer portal and live tracking link; SMS, WhatsApp and email in one inbox; online booking with real time slots.
 - Sends invoices and payments to QuickBooks Online (Pro). It doesn't sync changes back from QuickBooks.
-- Tekly Go: a phone app for technicians (installed from the browser) with today's jobs, labor timer, checklists, camera scanning and time clock; works offline.
+- Tekly Go: a phone app for technicians (installed from the browser) with today's jobs, labor timer, checklists, and camera scanning. Updates made offline are sent when the connection is back. Clocking in and out is on Shop and Pro and needs a connection.
 - Tekly Sense: suggestions learned from the shop's own closed jobs (suggested lines, service due, margin check, a morning brief). Data is never pooled between shops.
 
 ## Who it's for
