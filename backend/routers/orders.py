@@ -236,6 +236,27 @@ class OrderIn(BaseModel):
     lines: List[LineIn] = []
     checklist_template_ids: List[str] = Field(default_factory=list, max_length=20)   # put on the job as it is created
 
+class PrepaidIn(BaseModel):
+    """Money the customer pays while the job is being created."""
+    amount: float = Field(gt=0)
+    account_id: str = Field(min_length=1, max_length=64)
+    method: Literal["cash", "cashless", "card"] = "cash"
+
+    @field_validator("amount")
+    @classmethod
+    def _money(cls, v):
+        from backend.services.money import check_money
+        v = q2(check_money(v))
+        if v <= 0:
+            raise ValueError("The prepayment must be more than zero")
+        return v
+
+
+class NewOrderIn(OrderIn):
+    """The app's own create form. The public API's create takes no money, so it keeps OrderIn."""
+    prepayment: Optional[PrepaidIn] = None
+
+
 class RescheduleIn(BaseModel):
     scheduled_for: Optional[str] = None
     scheduled_to: Optional[str] = None
@@ -1560,7 +1581,7 @@ async def price_preview(
 
 @router.post("", status_code=201)
 async def create_order(
-    data: OrderIn,
+    data: NewOrderIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_tickets")),
@@ -1684,7 +1705,13 @@ async def _add_new_customer(data: OrderIn, db: AsyncSession, current: Employee) 
     data.client_id = client.id
 
 
-async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
+async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
+    if data.prepayment is not None:
+        if data.is_estimate:
+            raise HTTPException(422, "An estimate takes its deposit when the customer approves it, not now.")
+        await assert_perm(db, current, "can_take_payments")
+        from backend.services.stepup import assert_payment_pin
+        await assert_payment_pin(db, current)
     if data.new_client is not None:
         await _add_new_customer(data, db, current)
     await _item_on_file(data, db, current)
@@ -1947,7 +1974,13 @@ async def _create_order(data: OrderIn, db: AsyncSession, current: Employee):
         if await instantiate_template(db, current.org_id, order.id, t, author_id=current.id):
             await log_system_event(db, current.org_id, "order", order.id, f"Checklist attached: {t.name}")
 
-    _pushes = await _queue_created_messages(db, current, order)   # WO-08: saved with the job
+    _paid_pushes: list = []
+    if data.prepayment is not None:      # last, so the job is whole, and in the same transaction
+        from backend.routers.cash import prepay_new_order
+        await db.flush()
+        await prepay_new_order(db, current, order, data.prepayment.account_id, data.prepayment.amount,
+                               data.prepayment.method, push_later=_paid_pushes)
+    _pushes = await _queue_created_messages(db, current, order) + _paid_pushes   # WO-08: saved with the job
     await db.commit()
     await db.refresh(order)
 
