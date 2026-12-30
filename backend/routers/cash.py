@@ -1335,19 +1335,45 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
     scoping.assert_account_allowed(db, acc.id)
     if not keyed:
         await _refuse_double_click(db, current.org_id, o.id, acc.id, data.amount)
+    _pushes: list = []
+    await record_prepayment(db, current, o, acc, data.amount, data.method, push_later=_pushes)
+    await db.commit()
+    from backend.services.push import dispatch_deferred
+    await dispatch_deferred(db, _pushes)
+    return {"ok": True, "prepaid": o.prepayment_total}
+
+
+async def prepay_new_order(db: AsyncSession, current: Employee, o: Order, account_id: str, amount: float,
+                           method: str, *, push_later: list) -> None:
+    """Money taken while the job is being created: saved with the job or not at all. The caller has
+    checked the right to take payments and commits; nobody else can see the job yet, so no lock."""
+    acc = (await db.execute(select(Account).where(
+        Account.id == account_id, Account.org_id == current.org_id,
+        Account.active == True))).scalar_one_or_none()  # noqa: E712
+    if not acc:
+        raise HTTPException(404, "That cashbox is no longer there. Choose another for the prepayment.")
+    scoping.assert_account_allowed(db, acc.id)
+    await record_prepayment(db, current, o, acc, amount, method, push_later=push_later)
+
+
+async def record_prepayment(db: AsyncSession, current: Employee, o: Order, acc: Account, amount: float,
+                            method: str, *, push_later: list) -> None:
+    """The money of one prepayment: the cashbox, the Payment, the job's paid-in-advance total, its
+    invoice, the customer's balance and the messages. The caller holds the job's lock and commits,
+    then sends `push_later`."""
     sales = (await db.execute(select(CashFlowItem).where(CashFlowItem.org_id == current.org_id, CashFlowItem.name == "Sales"))).scalar_one_or_none()
-    await post_transaction(db, current.org_id, acc.id, "invoice_payment", abs(data.amount),
+    await post_transaction(db, current.org_id, acc.id, "invoice_payment", abs(amount),
                            cash_flow_item_id=sales.id if sales else None,
                            comment=f"Prepayment for {o.order_number}", ref_type="order",
-                           ref_id=order_id, employee_id=current.id)
-    pay = Payment(invoice_id=None, order_id=order_id, client_id=o.client_id, method=data.method,
-                  kind="prepayment", account_id=acc.id, amount=data.amount, received_by_id=current.id,
+                           ref_id=o.id, employee_id=current.id)
+    pay = Payment(invoice_id=None, order_id=o.id, client_id=o.client_id, method=method,
+                  kind="prepayment", account_id=acc.id, amount=amount, received_by_id=current.id,
                   reference="Prepayment",
-                  shift_id=await open_drawer_shift(db, current.org_id, acc) if data.method == "cash" else None)
+                  shift_id=await open_drawer_shift(db, current.org_id, acc) if method == "cash" else None)
     db.add(pay)
-    o.prepayment_total = (o.prepayment_total or 0) + data.amount
+    o.prepayment_total = (o.prepayment_total or 0) + amount
     from backend.routers.feed import log_system_event
-    await log_system_event(db, current.org_id, "order", order_id, f"Prepayment {data.amount} to {acc.name}")
+    await log_system_event(db, current.org_id, "order", o.id, f"Prepayment {amount} to {acc.name}")
     from backend.services.invoice_money import apply_order_money
     from backend.services.order_money import cancel_open_pay_links, resync_write_off
     await db.flush()
@@ -1357,18 +1383,13 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
     await apply_order_money(db, o)
     if o.client_id:
         from backend.services.ledger import post_contact_ledger
-        await post_contact_ledger(db, current.org_id, o.client_id, "prepayment", -abs(data.amount),
+        await post_contact_ledger(db, current.org_id, o.client_id, "prepayment", -abs(amount),
                                   note=f"Prepayment for {o.order_number}", ref_type="payment",
                                   ref_id=pay.id, created_by_id=current.id)
     await resync_write_off(db, o, current.id)   # paid after dropping: less is written off
     await cancel_open_pay_links(db, o)
     from backend.services.notification_rules import queue_payment_received
-    _pushes: list = []
-    await queue_payment_received(db, current.org_id, [order_id], current.id, push_later=_pushes)   # WO-08
-    await db.commit()
-    from backend.services.push import dispatch_deferred
-    await dispatch_deferred(db, _pushes)
-    return {"ok": True, "prepaid": o.prepayment_total}
+    await queue_payment_received(db, current.org_id, [o.id], current.id, push_later=push_later)   # WO-08
 
 
 @router.post("/orders/{order_id}/refund", status_code=201)

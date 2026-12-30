@@ -29,6 +29,7 @@ import { fmtDay } from "../../lib/serverTime";
 import { JobSuggestions } from "../../components/sense/Sense";
 import WorkTab, { lineId, type LineDraft } from "./create/WorkTab";
 import ChecklistPick, { useTemplates, type Template } from "./create/ChecklistPick";
+import Prepayment, { NO_PREPAY, prepayBody, type Prepay } from "./create/Prepayment";
 import { HistoryBody, HistoryPanel, HistorySummary, useCustomerHistory } from "./create/CustomerHistory";
 
 type ClientLite = { id: string; name?: string; phone?: string | null; email?: string | null };
@@ -151,6 +152,9 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const [lines, setLines] = useState<LineDraft[]>([]);
   const [checks, setChecks] = useState<Template[]>([]);
   const templates = useTemplates(typeId, canCheck);
+  // Money the customer pays now: saved by the server together with the job, so no job means no money.
+  const takesMoney = !estimate && can("can_take_payments");
+  const [prepay, setPrepay] = useState<Prepay>(NO_PREPAY);
   const [emps, setEmps] = useState<Emp[]>([]);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);    // state lags a fast second click; this doesn't
@@ -251,7 +255,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const start = useRef({ client: prefillClient?.id || null, assignee: prefillAssignee || "", scheduled: prefillScheduledFor || "" });
   const dirty = (client?.id || null) !== start.current.client || !!(draft && (draft.name + draft.phone + draft.email).trim())
     || [complaint, brand, model, serial, imei, vin, hin, color, condition, passcode, taken].some((v) => v.trim()) || !!item
-    || lines.length > 0 || checks.length > 0 || intakePhotos.length > 0 || priority !== 0 || !!managerId
+    || prepay.amount !== "" || prepay.bad || lines.length > 0 || checks.length > 0 || intakePhotos.length > 0 || priority !== 0 || !!managerId
     || assigneeId !== start.current.assignee || scheduled !== start.current.scheduled
     || JSON.stringify(woCustom) !== autofilled.current || JSON.stringify(assetCustom) !== assetAutofilled.current;
   const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
@@ -289,6 +293,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     const m = missingRequired(); if (m) { missingErr.current = m.text; setErr(m.text); showField(m.field); return; }
     const words = customerBox.current?.searchText();
     if (words) { setErr(`Choose "${words}" from the list, add them as a new customer, or clear the search.`); showField("client"); return; }
+    const paid = takesMoney ? prepayBody(prepay) : null;
+    if (typeof paid === "string") { setErr(paid); showField("prepay"); return; }
     // Someone new is saved by the server together with the job, so a refused job leaves nobody behind.
     const fresh = typedNew ? customerBox.current?.readDraft() || null : null;
     if (typedNew && !fresh) { setTab("details"); return; }    // the box says what to fix
@@ -318,6 +324,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         ...(passcode.trim() ? { device_passcode: passcode.trim() } : {}),
         intake_photos: intakePhotos.map((p) => p.id),
         is_estimate: estimate,
+        ...(paid ? { prepayment: paid } : {}),
         currency_code: curCode || null,
         // Bundles expand into their components only through the add-line endpoint (below).
         lines: lines.filter((l) => l.kind !== "bundle").map(lineBody),
@@ -332,14 +339,14 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         const numbered = created.device?.is_generated_serial && !(item && itemNumber(item));
         void autoPrintForJob(created.id).then(() => { if (numbered) void autoPrintSticker(created.device.id); });
       }
-      showDone(`${created.order_number || (estimate ? "Estimate" : "Work order")} created`, { label: "Open", run: () => navigate(`/orders?open=${created.id}`) });
+      showDone(`${created.order_number || (estimate ? "Estimate" : "Work order")} created${created.prepayment_total > 0 ? `, ${money(created.prepayment_total)} prepaid` : ""}`, { label: "Open", run: () => navigate(`/orders?open=${created.id}`) });
       onCreated();
       if (!reopen) { closeRef.current(); return; }
       // The next one is usually for the same person: keep the customer, clear the rest.
       const who: ClientLite | null = fresh ? { ...fresh, id: created.client?.id, name: created.client?.name || fresh.name } : client;
       clearItem(); setClient(who); start.current = { client: who?.id || null, assignee: "", scheduled };
       setComplaint(""); setPriority(0); setAssigneeId(""); setDuration(null); setIntakePhotos([]); setPasscode(""); setShowPass(false); setMoreOpen(false);
-      setLines([]); setChecks([]); setWoCustom({}); autofilled.current = "{}"; setTab("details");
+      setPrepay((p) => ({ ...p, amount: "", bad: false })); setLines([]); setChecks([]); setWoCustom({}); autofilled.current = "{}"; setTab("details");
     } catch (e: any) {
       if (fresh && refusalOf(e).about === "customer") { setTab("details"); customerBox.current?.refused(e); return; }
       setErr(e.message || "Couldn't create it. Check the fields and try again."); } finally { sending.current = false; setBusy(false); }
@@ -524,11 +531,12 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     const home = jobs.find((p) => p.cells.includes("type-here")) || jobs[0] || open("job");
     const at = home.cells.indexOf("type-here");
     if (at >= 0) home.cells[at] = typeField; else home.cells.unshift(typeField);
-    return parts.map((p, i) => (
+    const blocks = parts.map((p, i) => (
       p.title === "client" ? <Block key="client" title="Customer" mark={needsClient ? <Star /> : mark("client")} sub={needsClient || rule("client")?.require === "close" ? undefined : "Optional"}>{customerBlock}</Block>
         : p.title === "asset" ? <Block key="asset" title={term.asset}>{itemBlock(layout ? p.ids : undefined)}</Block>
           : <Block key={`job-${i}`} title={p === home ? "Job" : "Other details"}><Grid>{p.cells}{!layout && ownFields("fields")}</Grid></Block>
     ));
+    return takesMoney ? [...blocks, <Block key="prepay" title="Prepayment"><Prepayment value={prepay} onChange={setPrepay} currency={multiCurrency ? base?.code : undefined} /></Block>] : blocks;
   }
 
   const subWork = lines.length ? `${lines.length} added, ${money(total)}` : "Optional, add any time";
