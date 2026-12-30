@@ -466,7 +466,7 @@ def _public(e: dict) -> dict:
 
 async def read(db, viewer, order: Order, *, limit: int = PAGE_DEFAULT, cursor: Optional[str] = None,
                group: Optional[str] = None) -> dict:
-    from backend.services.job_customer import changed_at, feed_texts
+    from backend.services.job_customer import _finished, changed_at, feed_texts
     if group and group not in GROUPS:
         raise HTTPException(422, "Unknown activity filter")
     after = decode_cursor(cursor) if cursor else None
@@ -493,6 +493,8 @@ async def read(db, viewer, order: Order, *, limit: int = PAGE_DEFAULT, cursor: O
 
     counts = {g: sum(1 for e in entries if _in_group(e, g)) for g in GROUPS}
     waiting = _waiting(entries, await changed_at(db, order.id)) if rights.chats else None
+    if waiting:     # nobody waits on a finished job: a last "thank you" needs no answer
+        waiting["finished"] = await _finished(db, order)
     listed = [e for e in entries if _in_group(e, group)] if group else entries
     if after is not None:
         listed = [e for e in listed if (e["_at"], e["id"]) < after]

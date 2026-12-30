@@ -343,19 +343,20 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
 
   const first = data?.customer?.first_name || null;
   const stand = data?.waiting ? standing(data.waiting, first, tz) : null;
+  const ours = !!stand?.ours;      // a customer is waiting for an answer
   const pinned = data && !filter ? standingEntryId(data) : null;
   const days = useMemo(() => (data ? groupDays(data.items.filter((e) => e.id !== pinned), tz) : []), [data, pinned, tz]);
   const offered = data ? GROUPS.filter((g) => data.counts[g] > 0) : [];
 
   if (folded && !tab) {
     return (
-      <aside aria-label="Activity" className="side-panel flex w-12 shrink-0 flex-col border-l border-hairline">
+      <aside aria-label="Activity" className={`side-panel flex w-12 shrink-0 flex-col border-l border-hairline ${ours ? "side-panel-turn" : ""}`}>
         <button type="button" onClick={() => fold(false)} aria-expanded={false} aria-label="Open activity"
           className="flex min-h-0 flex-1 flex-col items-center pt-[27px] text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary">
           <M n="chevron_left" c="text-xl" />
           <span className="mt-6 flex items-center gap-3 whitespace-nowrap text-label [writing-mode:vertical-rl]">
             <span className="text-sm font-semibold text-ink-primary">Activity</span>
-            {stand && <span className="text-ink-secondary">{stand.head} {stand.since}</span>}
+            {stand && <span className={ours ? "font-medium text-primary" : "text-ink-secondary"}>{stand.head} {stand.since}</span>}
           </span>
         </button>
       </aside>
@@ -364,6 +365,29 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
 
   // Their words, waiting for us, are the large line; our own last message and anything long is set smaller.
   const longQuote = !!stand && (!stand.ours || stand.quote.length >= 60);
+  const top = (data && (data.can.see_messages || !data.customer)) && (
+    <div className={`${ours ? "" : "border-b border-hairline"} ${tab ? "pb-4" : `pb-4 pt-[21px] ${ours ? "min-h-[142.5px]" : "min-h-[143.5px]"}`}`}>
+      {!data.customer
+        ? <p className="text-sm leading-[22px] text-ink-secondary">No customer yet, so there's nobody to text. Add one to send updates and the estimate.</p>
+        : !stand
+          ? <p className="text-sm leading-[22px] text-ink-secondary">
+              {data.can.message ? `No messages yet. ${messageTarget(data.customer).button}, or leave a note for whoever takes this job next.` : "No messages yet. Leave a note for whoever takes this job next."}
+            </p>
+          : (
+            <>
+              <div className="flex items-baseline justify-between gap-3 text-label">
+                <span className={`font-semibold ${stand.ours ? "text-primary" : "text-ink-secondary"}`}>{stand.head}</span>
+                <span className="shrink-0 text-xs tabular-nums text-ink-tertiary">{stand.since}</span>
+              </div>
+              <p className={`break-words font-medium text-ink-primary ${longQuote ? `mt-0.5 text-md leading-[21px] ${standOpen ? "whitespace-pre-line" : "line-clamp-2"}` : "mt-1 text-xl leading-[26px] tracking-tight"}`}>
+                “{stand.quote}”
+              </p>
+              {stand.quote.length > 90 && <button type="button" aria-expanded={standOpen} onClick={() => setStandOpen(!standOpen)} className={`mt-1 ${TEXT_BUTTON}`}>{standOpen ? "Show less" : "Show all"}</button>}
+              <p className={`${tab ? "mt-2" : longQuote ? "mt-1.5" : "mt-[18px]"} text-label ${data.waiting?.delivered === false ? "text-rose-700" : "text-ink-tertiary"}`}>{stand.foot}</p>
+            </>
+          )}
+    </div>
+  );
   const body = (
     <>
       {failed && !data && (
@@ -375,29 +399,6 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
       {!data && !failed && <Loading />}
       {data && (
         <>
-          {(data.can.see_messages || !data.customer) && (
-            <div className={`border-b border-hairline ${tab ? "pb-4" : "min-h-[143.5px] pb-4 pt-[21px]"}`}>
-              {!data.customer
-                ? <p className="text-sm leading-[22px] text-ink-secondary">No customer yet, so there's nobody to text. Add one to send updates and the estimate.</p>
-                : !stand
-                  ? <p className="text-sm leading-[22px] text-ink-secondary">
-                      {data.can.message ? `No messages yet. ${messageTarget(data.customer).button}, or leave a note for whoever takes this job next.` : "No messages yet. Leave a note for whoever takes this job next."}
-                    </p>
-                  : (
-                    <>
-                      <div className="flex items-baseline justify-between gap-3 text-label">
-                        <span className={`font-semibold ${stand.ours ? "text-primary" : "text-ink-secondary"}`}>{stand.head}</span>
-                        <span className="shrink-0 text-xs tabular-nums text-ink-tertiary">{stand.since}</span>
-                      </div>
-                      <p className={`break-words font-medium text-ink-primary ${longQuote ? `mt-0.5 text-md leading-[21px] ${standOpen ? "whitespace-pre-line" : "line-clamp-2"}` : "mt-1 text-xl leading-[26px] tracking-tight"}`}>
-                        “{stand.quote}”
-                      </p>
-                      {stand.quote.length > 90 && <button type="button" aria-expanded={standOpen} onClick={() => setStandOpen(!standOpen)} className={`mt-1 ${TEXT_BUTTON}`}>{standOpen ? "Show less" : "Show all"}</button>}
-                      <p className={`${tab ? "mt-2" : longQuote ? "mt-1.5" : "mt-[18px]"} text-label ${data.waiting?.delivered === false ? "text-rose-700" : "text-ink-tertiary"}`}>{stand.foot}</p>
-                    </>
-                  )}
-            </div>
-          )}
           {(data.can.note || (data.customer && data.can.message)) && (
             <div className="py-6"><Composer orderId={orderId} data={data} touch={tab} onSaved={() => { load(); changed.current?.(); }} /></div>
           )}
@@ -434,39 +435,50 @@ export default function ActivityPanel({ orderId, refreshKey, layout, onChanged }
     </>
   );
 
-  if (tab) return <section aria-label="Activity" className="pb-6 pt-5">{body}</section>;
+  if (tab) {
+    return (
+      <section aria-label="Activity" className="pb-6 pt-5">
+        {/* Reaches the screen's edges: the tab around it is padded 16px. */}
+        <div className={ours ? "side-panel-turn -mx-4 -mt-5 border-b border-hairline px-4 pt-5" : undefined}>{top}</div>
+        {body}
+      </section>
+    );
+  }
 
   return (
-    <aside aria-label="Activity" className="side-panel flex w-[340px] shrink-0 flex-col overflow-y-auto border-l border-hairline px-6 pb-6">
-      <div className="mt-[23px] flex h-8 shrink-0 items-center justify-between">
-        <h3 className="text-base font-semibold text-ink-primary">Activity</h3>
-        <span className="flex items-center gap-3">
-          {offered.length > 1 && (
-            <button type="button" data-activity-filter={anchor} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}
-              aria-label={`Show: ${filter ? GROUP_LABEL[filter] : "All"}`}
-              className="hit44 inline-flex items-center gap-1 rounded text-label font-medium text-ink-secondary hover:text-ink-primary">
-              {filter ? GROUP_LABEL[filter] : "All"}<M n="expand_more" c="text-base text-ink-tertiary" />
+    <aside aria-label="Activity" className="side-panel flex w-[340px] shrink-0 flex-col overflow-y-auto border-l border-hairline">
+      <div className={`shrink-0 px-6 pt-[23px] ${ours ? "side-panel-turn border-b border-hairline" : ""}`}>
+        <div className="flex h-8 shrink-0 items-center justify-between">
+          <h3 className="text-base font-semibold text-ink-primary">Activity</h3>
+          <span className="flex items-center gap-3">
+            {offered.length > 1 && (
+              <button type="button" data-activity-filter={anchor} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}
+                aria-label={`Show: ${filter ? GROUP_LABEL[filter] : "All"}`}
+                className="hit44 inline-flex items-center gap-1 rounded text-label font-medium text-ink-secondary hover:text-ink-primary">
+                {filter ? GROUP_LABEL[filter] : "All"}<M n="expand_more" c="text-base text-ink-tertiary" />
+              </button>
+            )}
+            <button type="button" onClick={() => fold(true)} aria-expanded aria-label="Fold activity away"
+              className="hit44 grid h-6 w-6 place-items-center rounded text-ink-tertiary hover:text-ink-primary">
+              <M n="chevron_right" c="text-xl" />
             </button>
-          )}
-          <button type="button" onClick={() => fold(true)} aria-expanded aria-label="Fold activity away"
-            className="hit44 grid h-6 w-6 place-items-center rounded text-ink-tertiary hover:text-ink-primary">
-            <M n="chevron_right" c="text-xl" />
-          </button>
-        </span>
+          </span>
+        </div>
+        {menu && (
+          <FloatingMenu anchorSel={`[data-activity-filter="${anchor}"]`} onClose={() => setMenu(false)} width={184}>
+            {([null, ...offered] as (Group | null)[]).map((g) => (
+              <button key={g || "all"} type="button" role="menuitemradio" aria-checked={filter === g}
+                onClick={() => { setFilter(g); setMenu(false); }}
+                className={`flex h-[34px] w-full items-center justify-between gap-3 rounded-md px-2.5 text-left text-sm hover:bg-slate-50 ${filter === g ? "font-medium text-ink-primary" : "text-ink-secondary"}`}>
+                <span>{g ? GROUP_LABEL[g] : "All"}</span>
+                {g ? <span className="text-xs tabular-nums text-ink-tertiary">{data!.counts[g]}</span> : filter === null && <M n="check" c="text-sm text-ink-tertiary" />}
+              </button>
+            ))}
+          </FloatingMenu>
+        )}
+        {top}
       </div>
-      {menu && (
-        <FloatingMenu anchorSel={`[data-activity-filter="${anchor}"]`} onClose={() => setMenu(false)} width={184}>
-          {([null, ...offered] as (Group | null)[]).map((g) => (
-            <button key={g || "all"} type="button" role="menuitemradio" aria-checked={filter === g}
-              onClick={() => { setFilter(g); setMenu(false); }}
-              className={`flex h-[34px] w-full items-center justify-between gap-3 rounded-md px-2.5 text-left text-sm hover:bg-slate-50 ${filter === g ? "font-medium text-ink-primary" : "text-ink-secondary"}`}>
-              <span>{g ? GROUP_LABEL[g] : "All"}</span>
-              {g ? <span className="text-xs tabular-nums text-ink-tertiary">{data!.counts[g]}</span> : filter === null && <M n="check" c="text-sm text-ink-tertiary" />}
-            </button>
-          ))}
-        </FloatingMenu>
-      )}
-      {body}
+      <div className="px-6 pb-6">{body}</div>
     </aside>
   );
 }

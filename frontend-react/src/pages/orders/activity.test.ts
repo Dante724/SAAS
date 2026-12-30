@@ -55,6 +55,13 @@ describe("changes", () => {
   });
 });
 
+describe("a finished job", () => {
+  it("waits for nobody, whoever wrote last", () => {
+    const w: Waiting = { on: "us", since: "2026-12-30T06:35:00Z", text: "Thanks!", who: "Ananya Iyer", direction: "in", channel: "online", delivered: null, finished: true };
+    expect(standing(w, "Ananya", null, NOW)).toMatchObject({ head: "Last message", ours: false, foot: "Ananya replied online. This job is finished." });
+  });
+});
+
 describe("days", () => {
   it("cuts the list into Today, Yesterday and weekdays on the shop's clock", () => {
     const days = groupDays([

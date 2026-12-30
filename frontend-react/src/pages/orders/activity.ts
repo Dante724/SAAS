@@ -20,7 +20,7 @@ export type ActivityEntry = {
 
 export type Group = "messages" | "notes" | "status" | "payments" | "files";
 export type Waiting = { on: "us" | "customer"; since: string; text: string | null; who: string | null;
-  direction: "in" | "out"; channel: string | null; delivered: boolean | null };
+  direction: "in" | "out"; channel: string | null; delivered: boolean | null; finished?: boolean };
 
 export type Activity = {
   items: ActivityEntry[]; next_cursor: string | null; total: number; counts: Record<Group, number>;
@@ -134,7 +134,9 @@ export function foldSummary(entries: ActivityEntry[], money: Money): string {
   // The reason an automatic message wasn't sent is in the open list; the closed line stays short.
   const [a, b] = oldestFirst.map((e) => (e.kind === "notification" ? eventLine({ ...e, delivery: { status: "skipped" } }, money) : eventLine(e, money)));
   const more = entries.length - 2;
-  const second = oldestFirst[1].kind === "status" || oldestFirst[1].kind === "event" ? b : lowerFirst(b);
+  // Free text keeps its capital (it may be a name) unless it opens with one of our own field names.
+  const keep = oldestFirst[1].kind === "status" || (oldestFirst[1].kind === "event" && !/^(Priority|Amount|Booked|Due|Deposit|Customer)\b/.test(b));
+  const second = keep ? b : lowerFirst(b);
   return `${a}, ${second}, ${more} more ${more === 1 ? "change" : "changes"}`;
 }
 
@@ -182,9 +184,11 @@ export type Standing = { head: string; ours: boolean; since: string; quote: stri
 export function standing(w: Waiting, firstName: string | null, tz: string | null, now: Date = new Date()): Standing {
   const them = firstName || "the customer";
   const sent = capital(channelWord(w.channel));
+  const last = w.direction === "in" ? `${capital(them)} replied online.` : `${sent}${w.who ? ` by ${w.who}` : ""}${w.delivered === false ? " was not delivered." : "."}`;
   const base = { since: `since ${sinceOf(w.since, tz, now)}`, quote: w.text || "" };
-  if (w.direction === "in") return { ...base, head: "Waiting for us", ours: true, foot: `${capital(them)} replied online. Nothing sent since.` };
-  if (w.delivered === false) return { ...base, head: "Waiting for us", ours: true, foot: `${sent}${w.who ? ` by ${w.who}` : ""} was not delivered.` };
+  if (w.finished) return { ...base, head: "Last message", ours: false, foot: `${last} This job is finished.` };
+  if (w.direction === "in") return { ...base, head: "Waiting for us", ours: true, foot: `${last} Nothing sent since.` };
+  if (w.delivered === false) return { ...base, head: "Waiting for us", ours: true, foot: last };
   return { ...base, head: `Waiting for ${them}`, ours: false, foot: `${sent} sent${w.who ? ` by ${w.who}` : ""}. No reply yet.` };
 }
 

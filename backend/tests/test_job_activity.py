@@ -466,3 +466,12 @@ async def test_waiting_starts_over_with_a_new_customer(client, tenant, db):
     assert "Yes, please go ahead." in [e["text"] for e in a["items"]]      # the history itself stays
     await _customer_says(db, oid, "Is it ready?")
     assert (await _activity(client, tenant, oid))["waiting"]["text"] == "Is it ready?"
+
+
+async def test_nobody_waits_on_a_finished_job(client, tenant, db):
+    oid = await _job(client, tenant)
+    await _customer_says(db, oid, "Thanks!")
+    assert (await _activity(client, tenant, oid))["waiting"]["finished"] is False
+    r = await client.patch(f"/api/orders/{oid}/status", json={"status": "done", "allow_unpaid": True}, headers=tenant)
+    assert r.status_code == 200, r.text
+    assert (await _activity(client, tenant, oid))["waiting"]["finished"] is True

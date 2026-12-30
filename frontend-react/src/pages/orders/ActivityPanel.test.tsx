@@ -245,6 +245,21 @@ describe("ActivityPanel", () => {
     expect(screen.getByRole("textbox")).toHaveValue("On it");
   });
 
+  it("lights up only while the customer waits for us, folded too", async () => {
+    const u = userEvent.setup();
+    const lit = (c: HTMLElement) => c.querySelector(".side-panel-turn");
+    const ours = show(activity());
+    await screen.findByText("Waiting for us");
+    expect(lit(ours.container)).not.toBeNull();
+    await u.click(screen.getByRole("button", { name: "Fold activity away" }));
+    expect(lit(ours.container)).toHaveAccessibleName("Activity");
+    await u.click(screen.getByRole("button", { name: "Open activity" }));
+    ours.unmount();
+    const theirs = show(activity({ items: [TEXT], waiting: { on: "customer", since: TEXT.at, text: TEXT.text, who: "Priya Patel", direction: "out", channel: "sms", delivered: true } }));
+    await screen.findByText("Waiting for Ananya");
+    expect(lit(theirs.container)).toBeNull();
+  });
+
   it("folds to a narrow rail, remembers it, and opens again", async () => {
     const u = userEvent.setup();
     const first = show(activity());

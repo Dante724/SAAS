@@ -63,6 +63,9 @@ export const NEUTRALS = {
   panel: ["#eef3f9", "#11151e"],
   "panel-line": ["#d5deea", "#2a3143"],
   "panel-tile": ["#dbe4ef", "#242b3b"],
+  // The top of that panel while a customer waits for the shop's answer.
+  turn: ["#d3e3fa", "#182c4d"],
+  "turn-line": ["#b9d0f2", "#2c4674"],
 };
 
 // Soft accent tints: [bg-50, bg-100, border-100/200, border-300, text] in dark;
