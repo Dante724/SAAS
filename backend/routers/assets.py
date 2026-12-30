@@ -415,6 +415,8 @@ def store_passcode(d: Device, passcode: Optional[str]) -> None:
     """J3 — keep the device's unlock code encrypted at rest (TOKEN_ENCRYPTION_KEY). Blank clears it."""
     from backend.services import crypto
     code = typed_passcode(passcode)
+    if code:
+        locked_codes.set_aside(d)
     d.passcode_enc = crypto.encrypt(code) if code else None
 
 
@@ -641,14 +643,17 @@ async def reveal_passcode(
     current: Employee = Depends(require_perm("can_view_asset_info")),
 ):
     """J3 — show the device's unlock code to a technician who needs it. Every look is logged."""
-    from backend.services import audit, crypto
+    from backend.services import audit
     d = await _device_for_passcode(db, current, asset_id)
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="asset.passcode_viewed",
                        entity_type="asset", entity_id=d.id)
     await db.commit()
     legacy = str((d.custom_data or {}).get("passcode") or "").strip() or None   # pre-J3 plaintext field
-    return {"passcode": crypto.decrypt(d.passcode_enc) if d.passcode_enc else legacy,
-            "earlier": locked_codes.earlier(d)}      # other codes known for it, from older jobs
+    out = {"passcode": locked_codes.code_of(d) if d.passcode_enc else legacy,
+           "earlier": locked_codes.earlier(d)}      # other codes known for it, from older jobs
+    if locked_codes.unreadable(d):
+        out.update(passcode=None, unreadable=True)      # saved, but the server's key for it is missing
+    return out
 
 
 @router.put("/{asset_id}/passcode")

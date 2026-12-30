@@ -55,6 +55,15 @@ describe("a passcode needed to close", () => {
     expect(screen.queryByText("old-2")).toBeNull();
   });
 
+  it("says so when the saved code can't be read", async () => {
+    const usual = fetch as any;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => url.includes("/passcode") && init?.method !== "PUT" ? reply({ passcode: null, unreadable: true, earlier: [] }) : usual(url, init)));
+    const { u } = show(true);
+    await u.click(await screen.findByRole("button", { name: "Show" }));
+    expect(await screen.findByText(/is saved but can't be read right now/)).toBeInTheDocument();
+    expect(screen.queryByText("(empty)")).toBeNull();
+  });
+
   it("a view-only role sees that there is one, never what it is", async () => {
     show(true, { readOnly: true, value: { passcode: "9999" } });
     expect(await screen.findByText("Locked on the item")).toBeInTheDocument();

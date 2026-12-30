@@ -107,34 +107,102 @@ def take(custom: Optional[dict], fields: dict) -> tuple[dict, list[tuple[str, st
     return rest, codes
 
 
-def code_of(device: Optional[Device]) -> str:
-    """The item's code; one too long for the locked field is only among the earlier ones."""
+def _open(raw: Optional[str]) -> Optional[str]:
+    """What a locked value says; None when it can't be read (the key it was locked with is gone)."""
     from backend.services import crypto
-    if device is None:
+    text = crypto.decrypt(raw)
+    return None if crypto.is_encrypted(text) else text
+
+
+def unreadable(device: Optional[Device]) -> bool:
+    """The item has a code, but its key is gone. It stays stored, for when the key is back."""
+    return bool(device is not None and device.passcode_enc and _open(device.passcode_enc) is None)
+
+
+def code_of(device: Optional[Device]) -> str:
+    """The item's code, "" when there is none to read; one too long for the locked field is only
+    among the earlier ones."""
+    if device is None or unreadable(device):
         return ""
     if device.passcode_enc:
-        return crypto.decrypt(device.passcode_enc).strip()
+        return _open(device.passcode_enc).strip()
     old = (device.custom_data or {}).get("passcode")        # saved before the locked field existed
     return str(old or "").strip() or next((e["code"] for e in earlier(device)), "")
 
 
+def has_code(device: Optional[Device]) -> bool:
+    return unreadable(device) or bool(code_of(device) or (device is not None and device.passcode_earlier_enc))
+
+
+# passcode_earlier_enc is one locked value per line: a list of earlier codes, or a code that couldn't
+# be read when another took its place. A line nobody can read now stays as it is.
+def _parts(raw: Optional[str]) -> tuple[list[dict], list[str]]:
+    """(the earlier codes that can be read, the lines that can't)."""
+    codes, shut = [], []
+    for line in (raw or "").split("\n"):
+        text = _open(line) if line else None
+        if text is None:
+            shut += [line] if line else []
+            continue
+        try:
+            got = json.loads(text)
+        except ValueError:
+            got = None
+        codes += got if isinstance(got, list) and all(isinstance(g, dict) for g in got) else [{"code": text.strip(), "label": "Passcode", "job": None}]
+    return codes, shut
+
+
+def _joined(codes: list[dict], shut: list[str]) -> Optional[str]:
+    from backend.services import crypto
+    once = {c.get("code"): c for c in reversed(codes)}       # the first mention of a code is the one kept
+    kept = [c for c in codes if once.get(c.get("code")) is c]
+    return "\n".join([*([crypto.encrypt(json.dumps(kept))] if kept else []), *dict.fromkeys(shut)]) or None
+
+
 def earlier(device: Device) -> list[dict]:
     """Other codes known for this item: [{"code", "label", "job"}], in the order they were found."""
-    from backend.services import crypto
-    try:
-        got = json.loads(crypto.decrypt(device.passcode_earlier_enc) or "[]")
-    except ValueError:      # the key it was locked with is gone
-        return []
-    return got if isinstance(got, list) else []
+    return _parts(device.passcode_earlier_enc)[0]
 
 
 def _keep(device: Device, label: str, code: str, job: Optional[str]) -> None:
-    from backend.services import crypto
-    if crypto.is_encrypted(device.passcode_earlier_enc) and not earlier(device):
-        raise ValueError("the item's earlier codes can't be read")      # never write over them
-    kept = earlier(device)
+    kept, shut = _parts(device.passcode_earlier_enc)
     if code and code not in {e.get("code") for e in kept}:
-        device.passcode_earlier_enc = crypto.encrypt(json.dumps([*kept, {"code": code, "label": label, "job": job}]))
+        device.passcode_earlier_enc = _joined([*kept, {"code": code, "label": label, "job": job}], shut)
+
+
+def set_aside(device: Device) -> None:
+    """Before a new code is written: one that can't be read is never written over, only moved."""
+    if unreadable(device):
+        kept, shut = _parts(device.passcode_earlier_enc)
+        device.passcode_earlier_enc = _joined(kept, [*shut, device.passcode_enc])
+        device.passcode_enc = None
+
+
+def merged(target: dict, sources: list[dict]) -> dict:
+    """The locked columns of an item that takes in others (rows as stored): its own code stays, and
+    every other code, theirs and their earlier ones, is kept as an earlier one."""
+    from backend.services import crypto
+
+    def own(r) -> str:          # as stored, or from before the locked field existed
+        return r["passcode_enc"] or str((r["custom_data"] or {}).get("passcode") or "").strip()
+    theirs = [own(r) for r in sources if own(r)]
+    now = own(target) or next((c for c in theirs if _open(c) is not None and len(_open(c)) <= MAX), "")
+    known, shut = _parts(target["passcode_earlier_enc"])
+    has, codes = {c.get("code") for c in known} | {(_open(now) or "").strip()}, []
+    for r in sources:
+        more, closed = _parts(r["passcode_earlier_enc"])
+        text = _open(own(r))
+        if text is None:
+            closed.append(own(r))
+        codes += [{"code": (text or "").strip(), "label": "Passcode", "job": None}, *more]
+        shut = shut + closed
+    codes = [c for c in codes if c.get("code") and c["code"] not in has]
+    out = {}
+    if now and not own(target):
+        out["passcode_enc"] = now if crypto.is_encrypted(now) else crypto.encrypt(now)
+    if codes or len(shut) > len(_parts(target["passcode_earlier_enc"])[1]):
+        out["passcode_earlier_enc"] = _joined([*known, *codes], shut)
+    return out
 
 
 def _lock(device: Device, codes: list[tuple[str, str]], *, replace: bool, job: Optional[str],
@@ -147,7 +215,7 @@ def _lock(device: Device, codes: list[tuple[str, str]], *, replace: bool, job: O
     new = [c for c in codes if c[1] not in _held(now)]
     if not new:
         return
-    if now and not replace:
+    if (now or unreadable(device)) and not replace:
         for label, code in new:
             _keep(device, label, code, job)
         return
@@ -161,6 +229,7 @@ def _lock(device: Device, codes: list[tuple[str, str]], *, replace: bool, job: O
     if text:
         if now and keep_old and now not in _held(text):
             _keep(device, "Passcode", now, None)
+        set_aside(device)
         device.passcode_enc = crypto.encrypt(text)
         if "passcode" in (device.custom_data or {}):
             device.custom_data = {k: v for k, v in device.custom_data.items() if k != "passcode"}

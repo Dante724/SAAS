@@ -343,3 +343,120 @@ async def test_erasing_a_customer_erases_the_earlier_codes_too(client, tenant, d
     db.expunge_all()
     d = await db.get(Device, dev)
     assert d.passcode_enc is None and d.passcode_earlier_enc is None
+
+
+# ── Joining two items keeps every code ───────────────────────────────────────
+async def test_joining_items_keeps_the_codes_of_both(client, tenant, db):
+    tid, cid = await _setup(client, tenant, db)
+    a = await _job(client, tenant, tid, cid, "A1", device_passcode="code-a")
+    b = await _job(client, tenant, tid, cid, "B1", device_passcode="code-b")
+    c = await _job(client, tenant, tid, cid, "C1", device_passcode="code-a")
+    await _old_values(db, a["id"], {"passcode_0": "old-a"})
+    await _old_values(db, b["id"], {"passcode_0": "old-b"})
+    await locked_codes.sweep(db)
+    keep, others = a["device"]["id"], [b["device"]["id"], c["device"]["id"]]
+    r = await client.post("/api/assets/merge", json={"target_id": keep, "source_ids": others}, headers=tenant)
+    assert r.status_code == 200, r.text
+    got = await _code(client, tenant, keep)
+    assert got["passcode"] == "code-a" and [e["code"] for e in got["earlier"]] == ["old-a", "code-b", "old-b"]
+    r = await client.post(f"/api/assets/merge/{r.json()['merge_log_id']}/undo", headers=tenant)
+    assert r.status_code == 200, r.text
+    assert [e["code"] for e in (await _code(client, tenant, keep))["earlier"]] == ["old-a"]
+    got = await _code(client, tenant, others[0])
+    assert got["passcode"] == "code-b" and [e["code"] for e in got["earlier"]] == ["old-b"]
+
+
+async def test_joining_keeps_codes_from_before_the_locked_field_and_for_an_item_without_one(client, tenant, db):
+    tid, cid = await _setup(client, tenant, db)
+    a, b, c = [await _job(client, tenant, tid, cid, s, **more) for s, more in (("A1", {}), ("B1", {}), ("C1", {"device_passcode": "code-c"}))]
+    await db.execute(text("UPDATE devices SET custom_data = :c WHERE id = :i"), {"c": '{"passcode": "plain-b"}', "i": b["device"]["id"]})
+    await db.commit()
+    keep = a["device"]["id"]
+    await client.post("/api/assets/merge", json={"target_id": keep, "source_ids": [b["device"]["id"], c["device"]["id"]]}, headers=tenant)
+    got = await _code(client, tenant, keep)
+    assert got["passcode"] == "plain-b" and [e["code"] for e in got["earlier"]] == ["code-c"]
+    db.expunge_all()
+    assert "passcode" not in ((await db.get(Device, keep)).custom_data or {})
+
+
+# ── A code that can't be read any more ───────────────────────────────────────
+@pytest.fixture
+def keys(monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from backend.config import settings
+    made = [Fernet.generate_key().decode() for _ in range(2)]
+
+    def use(n):
+        monkeypatch.setattr(settings, "TOKEN_ENCRYPTION_KEY", made[n])
+    use(0)
+    return use
+
+
+@pytest.mark.parametrize("way", ["job field", "new job", "item"])
+async def test_a_code_locked_with_a_lost_key_is_never_lost_or_an_error(client, tenant, db, keys, way):
+    tid, cid = await _setup(client, tenant, db)
+    o = await _job(client, tenant, tid, cid, device_passcode="first")
+    dev = o["device"]["id"]
+    await _old_values(db, o["id"], {"passcode_0": "older"})
+    await locked_codes.sweep(db)
+    keys(1)
+    assert await _code(client, tenant, dev) == {"passcode": None, "earlier": [], "unreadable": True}
+    if way == "job field":
+        r = await client.patch(f"/api/orders/{o['id']}/custom-data", json={"custom_data": {"passcode_0": "typed"}}, headers=tenant)
+    elif way == "new job":
+        await client.patch(f"/api/orders/{o['id']}/status", json={"status": "done"}, headers=tenant)
+        r = await client.post("/api/orders", json={"type_id": tid, "client_id": cid, "device_id": dev, "device_passcode": "typed"}, headers=tenant)
+    else:
+        r = await client.put(f"/api/assets/{dev}/passcode", json={"passcode": "typed"}, headers=tenant)
+    assert r.status_code in (200, 201), r.text
+    assert (await _code(client, tenant, dev))["passcode"] == "typed"
+    # another code typed on top: still nothing written over
+    r = await client.patch(f"/api/orders/{o['id']}/custom-data", json={"custom_data": {"passcode_0": "again"}}, headers=tenant)
+    assert [e["code"] for e in (await _code(client, tenant, dev))["earlier"]] == ["typed"]
+    keys(0)     # the key is back, and so are the codes locked with it
+    assert {"first", "older"} <= {e["code"] for e in (await _code(client, tenant, dev))["earlier"]}
+
+
+async def test_an_old_jobs_code_goes_beside_one_that_cannot_be_read(client, tenant, db, keys):
+    tid, cid = await _setup(client, tenant, db)
+    o = await _job(client, tenant, tid, cid, device_passcode="first")
+    dev = o["device"]["id"]
+    keys(1)
+    await _old_values(db, o["id"], {"passcode_0": "older"})
+    assert await locked_codes.sweep(db) == 1
+    got = await _code(client, tenant, dev)
+    assert got["unreadable"] and [e["code"] for e in got["earlier"]] == ["older"]
+    keys(0)
+    assert (await _code(client, tenant, dev))["passcode"] == "first"
+
+
+# ── Locked after create ──────────────────────────────────────────────────────
+async def test_a_passcode_field_locked_after_create_stays_locked(client, tenant, db):
+    tid, cid = await _type(client, tenant), await _person(client, tenant)
+    await _field(db, tid, "passcode_0", "Passcode", lock_after_create=True)
+    o = await _job(client, tenant, tid, cid, custom_data={"passcode_0": "first"})
+    patch = lambda oid, v: client.patch(f"/api/orders/{oid}/custom-data", json={"custom_data": {"passcode_0": v}}, headers=tenant)  # noqa: E731
+    assert (await patch(o["id"], "second")).json()["custom_data"] == {}
+    assert await _code(client, tenant, o["device"]["id"]) == {"passcode": "first", "earlier": []}
+    empty = await _job(client, tenant, tid, cid, "S2")          # left empty at create: can still be filled in, once
+    await patch(empty["id"], "later")
+    await patch(empty["id"], "third")
+    assert await _code(client, tenant, empty["device"]["id"]) == {"passcode": "later", "earlier": []}
+
+
+# ── The stored answer of a retried create ────────────────────────────────────
+async def test_a_stored_retry_answer_holds_no_code_and_the_retry_still_gets_it(client, tenant, db):
+    from backend.models import IdempotencyRecord
+    tid, cid = await _setup(client, tenant, db)
+    await _field(db, tid, "notes_7", "Login password")
+    body = {"type_id": tid, "client_id": cid, "custom_data": {"passcode_0": "ZQX-1", "notes_7": "ZQX-2", "case": "Red"}}
+    H = {**tenant, "Idempotency-Key": "k-1"}
+    first = (await client.post("/api/orders", json=body, headers=H)).json()
+    assert first["device"] is None and first["custom_data"]["passcode_0"] == "ZQX-1"
+    db.expunge_all()
+    stored = (await db.execute(select(IdempotencyRecord.response).where(IdempotencyRecord.key == "k-1"))).scalar_one()
+    assert "ZQX" not in json.dumps(stored) and stored["id"] == first["id"]
+    assert (await client.post("/api/orders", json=body, headers=H)).json() == first
+    await _old_values(db, first["id"], {"case": "Red"})         # the code has moved to an item since
+    assert (await client.post("/api/orders", json=body, headers=H)).json()["custom_data"] == {"case": "Red"}

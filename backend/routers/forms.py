@@ -244,8 +244,9 @@ async def order_values(db, order, *, code: bool = False) -> dict:
     if empty and order.device_id:
         item = (await db.execute(select(Device).where(
             Device.id == order.device_id, Device.org_id == order.org_id))).scalar_one_or_none()
-        if held := locked_codes.code_of(item):
-            values.update({k: held if code else LOCKED_VALUE for k in empty})
+        if locked_codes.has_code(item):
+            held = locked_codes.code_of(item) if code else ""
+            values.update({k: held or LOCKED_VALUE for k in empty})
     return values
 
 
@@ -805,7 +806,7 @@ LAYOUT_FORMS = {"order", "client", "device", "product", "lead"}
 SYSTEM_FIELDS: dict[str, list[tuple[str, str]]] = {
     "order": [("client", "Customer"), ("asset", "Device / asset"), ("complaint", "Fault reported / complaint"),
               ("priority", "Priority"), ("manager", "Manager"), ("assignee", "Technician"),
-              ("scheduled_for", "Scheduled for")],
+              ("scheduled_for", "Booked for")],
     # Name always comes first on these forms and is always required, so it isn't listed.
     "client": [("phone", "Phone"), ("email", "Email"), ("address", "Address"), ("source", "Lead source"),
                ("loyalty_tier", "Loyalty tier"), ("discount_card", "Discount card / Member ID"), ("notes", "Notes")],
@@ -1071,7 +1072,7 @@ async def missing_at_intake(db, org_id: str, type_id: Optional[str], data) -> li
     values = dict(data.custom_data or {})
     item = (await db.execute(select(Device).where(
         Device.id == data.device_id, Device.org_id == org_id))).scalar_one_or_none() if data.device_id else None
-    has_code = bool((getattr(data, "device_passcode", None) or "").strip() or locked_codes.code_of(item))
+    has_code = bool((getattr(data, "device_passcode", None) or "").strip() or locked_codes.has_code(item))
     filled = {
         "client": bool(data.client_id) or _our_own(item), "complaint": not _is_empty(data.complaint), "priority": True,
         "manager": bool(data.manager_id), "assignee": bool(data.assigned_to_id), "scheduled_for": bool(data.scheduled_for),
