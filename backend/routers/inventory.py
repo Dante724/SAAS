@@ -136,7 +136,9 @@ async def list_parts(
     q = select(Part).where(Part.org_id == current.org_id, Part.active == True)
     if search:
         # Build 144an — POS findability: match name, SKU, barcode, or internal code.
-        q = q.where(product_codes.list_search(current.org_id, search))   # + extra barcodes (ii144a)
+        from backend.services import cross_refs
+        xref = await cross_refs.enabled(db, current.org_id)
+        q = q.where(product_codes.list_search(current.org_id, search, xref=xref))   # + extra barcodes, cross-refs
     if category_id:
         q = q.where(Part.category_id == category_id)
     if category:

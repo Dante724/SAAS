@@ -1159,6 +1159,8 @@ async def get_inventory_settings(
         "default_vehicle_type": org.inv_default_vehicle_type or "Car",
         "po_approval_threshold": org.po_approval_threshold or 0,
         "po_to_job": org.inv_po_to_job or "auto",
+        # Cross-reference search — NULL/True read as on (parity default), False = feature dark.
+        "enable_cross_refs": org.inv_enable_cross_refs is not False,
     }
 
 
@@ -1177,6 +1179,7 @@ class InventorySettingsIn(BaseModel):
     default_vehicle_type: Optional[str] = None
     po_approval_threshold: Optional[float] = None
     po_to_job: Optional[str] = None      # auto | manual — parts arriving on a job's PO
+    enable_cross_refs: Optional[bool] = None    # find products by alternative part numbers
 
 
 @router.put("/inventory-settings")
@@ -1224,6 +1227,7 @@ async def update_inventory_settings(
         "sku_template": "inv_sku_template", "bin_template": "inv_bin_template", "barcode_prefix": "inv_barcode_prefix",
         "default_product_type": "inv_default_product_type", "default_vehicle_type": "inv_default_vehicle_type",
         "po_approval_threshold": "po_approval_threshold",
+        "enable_cross_refs": "inv_enable_cross_refs",
     }
     for k, v in p.items():
         setattr(org, mapping[k], v)

@@ -43,10 +43,13 @@ def barcode_part_ids(org_id: str, code: str):
     return select(ProductBarcode.part_id).where(*live, cond)
 
 
-def list_search(org_id: str, text: str):
+def list_search(org_id: str, text: str, *, xref: bool = False):
     """The Products list / POS search box: the name (every word, any order, any case), SKU, code
     or MPN with separators and case ignored ("scr ip12" finds SCR-IP12-OLED), or any barcode
-    the product answers to (main or extra, in any GTIN form). Pinned to the shop."""
+    the product answers to (main or extra, in any GTIN form). Pinned to the shop.
+
+    `xref=True` (the shop's cross-reference toggle is on) also finds a product by any of its
+    cross-references, matched EXACT on the normalized key — never a partial."""
     from backend.services import search_match as sm
     s = " ".join((text or "").split())
     conds = [sm.words_match(Part.name, s), Part.id.in_(barcode_part_ids(org_id, s))]
@@ -54,6 +57,11 @@ def list_search(org_id: str, text: str):
         code = sm.code_match(col, s)
         if code is not None:
             conds.append(code)
+    if xref:
+        from backend.services import cross_refs
+        sub = cross_refs.cross_ref_part_ids(org_id, s)
+        if sub is not None:
+            conds.append(Part.id.in_(sub))
     return or_(*conds)
 
 

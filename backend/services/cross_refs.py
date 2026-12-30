@@ -14,7 +14,7 @@ from typing import Optional, Union
 
 from sqlalchemy import select
 
-from backend.models import PartCrossRef
+from backend.models import Organisation, PartCrossRef
 
 # Limits (app-enforced; the DB only backs dedupe + the String(64) width).
 MIN_LEN = 3
@@ -115,6 +115,14 @@ async def set_cross_refs(db, part, entries: list[tuple[str, str]]) -> tuple[list
             db.add(PartCrossRef(org_id=part.org_id, part_id=part.id, value=value, norm=norm))
     new_values = [v for v, _n in entries]
     return old_values, new_values
+
+
+async def enabled(db, org_id: str) -> bool:
+    """Whether cross-reference search is on for the shop. NULL (unset) and True both read as on —
+    it is a low-risk parity feature; only an explicit False turns it off (then nothing surfaces)."""
+    v = (await db.execute(select(Organisation.inv_enable_cross_refs).where(
+        Organisation.id == org_id))).scalar_one_or_none()
+    return v is not False
 
 
 def cross_ref_part_ids(org_id: str, query: str):
