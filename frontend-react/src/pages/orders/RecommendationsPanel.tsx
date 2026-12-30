@@ -10,7 +10,7 @@ import { fileForUpload } from "../../lib/media";
 import { useMe } from "../../context/Me";
 import { currencySymbol, money } from "./types";
 import { flashDelivery, type Flash } from "../../lib/delivery";
-import { serverDate } from "../../lib/serverTime";
+import { DAY, fmtAt, useShopTz } from "../../lib/shopTime";
 import { sectionCard } from "../../components/Section";
 import { Badge, type BadgeTone } from "../../components/Card";
 
@@ -35,7 +35,6 @@ const STATUS: Record<string, { label: string; tone: BadgeTone }> = {
   approved: { label: "Added to the job", tone: "success" },
   declined: { label: "Saved for later", tone: "warning" },
 };
-const fmtDay = (iso?: string | null) => serverDate(iso)?.toLocaleDateString([], { month: "short", day: "numeric" }) || "";
 
 // Proof photos: the shared shrink and per-file limit (lib/media.ts, PERF-22).
 const shrinkPhoto = fileForUpload;
@@ -63,6 +62,7 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
   orderId: string; items: Item[]; locked?: boolean; onFlash: Flash; onChanged?: () => void;
 }) {
   const { can: allowed } = useMe();
+  const tz = useShopTz();
   const can = (code: string) => !locked && allowed(code);   // a locked job reads as plain text
   const [recs, setRecs] = useState<RecRow[] | null>(null);
   const [form, setForm] = useState<null | { title: string; price: string; qty: string; kind: string; urgency: string; note: string; photo: string | null; item: string }>(null);
@@ -214,8 +214,8 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
                   {r.note && <p className="mt-0.5 text-xs text-ink-secondary">{r.note}</p>}
                   <p className="mt-0.5 text-xs text-ink-tertiary">
                     {[itemName ? `For ${itemName}` : null,
-                      r.status === "approved" && r.decided_by_name ? `Confirmed by ${r.decided_by_name}${r.decided_at ? `, ${fmtDay(r.decided_at)}` : ""}` : null,
-                      r.status === "declined" && r.remind_after ? `Raise again after ${fmtDay(r.remind_after)}` : null].filter(Boolean).join(" · ")}
+                      r.status === "approved" && r.decided_by_name ? `Confirmed by ${r.decided_by_name}${r.decided_at ? `, ${fmtAt(r.decided_at, tz, DAY)}` : ""}` : null,
+                      r.status === "declined" && r.remind_after ? `Raise again after ${fmtAt(r.remind_after, tz, DAY)}` : null].filter(Boolean).join(" · ")}
                   </p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     {(r.status === "draft" || r.status === "sent") && can("can_recommend") && (

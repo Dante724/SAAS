@@ -13,7 +13,6 @@ import { humanize } from "../../lib/humanize";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Section, { sectionCard } from "../../components/Section";
-import { fmtServerTime, wallDate } from "../../lib/serverTime";
 import ActivityPanel from "./ActivityPanel";
 import BillingTab from "./BillingTab";
 import { JobSummary, ShareWithCustomer } from "./JobExtras";
@@ -21,7 +20,7 @@ import { Choice, Fact, SheetLine, SheetSection, TAG, Value } from "./jobSheet";
 import { standing, type Activity } from "./activity";
 import ControlButton, { controlClass } from "../../components/ControlButton";
 import { useMedia } from "../../hooks/useMedia";
-import { useShopTz } from "../../lib/shopTime";
+import { fmtAt, fmtWall, useShopTz } from "../../lib/shopTime";
 import SignaturePad from "../../components/SignaturePad";
 import SendMenu, { type SendWay } from "../../components/SendMenu";
 import { flashDelivery, type Delivery, type Flash, type Tone } from "../../lib/delivery";
@@ -135,8 +134,6 @@ function ReadOnlyTags({ orderId }: { orderId: string }) {
     </div>
   );
 }
-// Due times are the shop's wall clock; the estimated ready time is an instant (fmtServerTime).
-const fmtDT = (iso?: string | null) => wallDate(iso)?.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? "";
 const fmtDur = (min?: number | null) => {
   if (min == null) return "";
   if (min < 60) return `${Math.round(min)} min`;
@@ -511,7 +508,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     if (jobDue > 0.004) return <span data-testid="client-balance" className="font-medium text-rose-700">{money(jobDue)} due on this job</span>;
     if (!c.id) return null;
     const bal = Number(c.balance) || 0;
-    if (!seeMoney && Math.abs(bal) > 0.004) return null;   // no amounts for a role that can't see prices
+    if (!seeMoney || c.balance == null) return null;   // the server sends no amounts to a role that can't see prices
     if (bal > 0.004) return <span data-testid="client-balance" className="font-medium text-rose-700">Owes {money(bal)}</span>;
     const credit = bal < 0 ? -bal : 0;
     // job_due is withheld from a role that can't see prices; payment_due still says money is owed here.
@@ -591,11 +588,11 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 </Choice>)}
             </Fact>
             <Fact label="Booked for">
-              {viewOnly ? <span className={d.scheduled_for ? "truncate" : "font-normal text-ink-tertiary"}>{d.scheduled_for ? fmtDT(d.scheduled_for) : "Not booked"}</span>
+              {viewOnly ? <span className={d.scheduled_for ? "truncate" : "font-normal text-ink-tertiary"}>{d.scheduled_for ? fmtWall(d.scheduled_for) : "Not booked"}</span>
                 : <DateField plain mode="datetime" value={d.scheduled_for ? d.scheduled_for.slice(0, 16) : ""} onChange={(v) => reschedule(v)} />}
             </Fact>
             <Fact label={due?.[1] ? <>Due <span className="font-medium text-rose-700">{due[0].replace(/^Due /, "")}</span></> : "Due"}>
-              <span title={due?.[0]} className={`truncate ${due?.[1] ? "text-rose-700" : d.due_at ? "" : "font-normal text-ink-tertiary"}`}>{d.due_at ? fmtDT(d.due_at) : "No due date"}</span>
+              <span title={due?.[0]} className={`truncate ${due?.[1] ? "text-rose-700" : d.due_at ? "" : "font-normal text-ink-tertiary"}`}>{d.due_at ? fmtWall(d.due_at) : "No due date"}</span>
             </Fact>
           </div>
         {/* Alerts: one area above the tabs, holding only the alerts this job has right now. */}
@@ -651,7 +648,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 {timing.predicted_ready_at && (
                   <span className="ml-auto flex items-center gap-1.5 text-ink-secondary">
                     <M n="event_available" c="text-sm text-emerald-600" />
-                    Est. ready <span className="font-semibold text-ink-primary">{fmtServerTime(timing.predicted_ready_at)}</span>
+                    Est. ready <span className="font-semibold text-ink-primary">{fmtAt(timing.predicted_ready_at, tz)}</span>
                     {timing.confidence === "low" && <span className="text-ink-tertiary" title={`Based on ${timing.sample_n} past job(s)`}>· rough</span>}
                     <ReadyWhy sampleN={timing.sample_n} typicalMin={timing.typical_min} fmt={fmtDur} />
                   </span>
@@ -816,7 +813,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             <button onClick={tryClose} className={btnSecondary}>Close</button>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 sm:ml-auto">
-            <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={can("can_view_invoices")} onSticker={printWO}
+            <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={can("can_view_invoices") && can("can_view_invoices_tab")} onSticker={printWO}
               onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={isEst ? "estimate" : "work_order"}
               onPrinted={estPrinted}
               autoPrint={isEst ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />

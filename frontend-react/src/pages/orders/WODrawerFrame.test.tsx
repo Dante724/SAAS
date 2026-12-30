@@ -13,6 +13,7 @@ vi.mock("../../context/Me", () => ({
 }));
 
 import WODrawer from "./WODrawer";
+import { resetShopTz } from "../../lib/shopTime";
 
 const reply = (body: unknown) => ({ ok: true, status: 200, statusText: "", headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 const order: any = {
@@ -68,6 +69,20 @@ describe("an open job", () => {
     expect(screen.queryByText("Total")).toBeNull();
     expect(screen.queryByTestId("client-balance")).toBeNull();   // nor what the customer has with the shop
     expect(screen.queryByRole("tab", { name: /Billing/ })).toBeNull();
+  });
+
+  it("writes the booked time as the Activity writes its times, in the shop's style", async () => {
+    resetShopTz("Asia/Kolkata", "IN"); order.scheduled_for = order.due_at = `${new Date().getFullYear()}-12-28T09:12:00`;
+    screenWidth(1440); open();
+    await waitFor(() => expect(screen.getAllByText(/^28 Dec, 9:12\sam$/)).toHaveLength(2));
+    order.scheduled_for = order.due_at = null; resetShopTz();
+  });
+
+  it("doesn't ask for the job's invoices for a role without the Billing tab", async () => {
+    denied.codes = new Set(["can_view_invoices_tab"]); screenWidth(1440); open();
+    await screen.findByRole("tab", { name: /Details/ });
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(5));
+    expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/invoices"))).toEqual([]);
   });
 
   it("keeps the summary and sharing with the customer in the More actions menu", async () => {

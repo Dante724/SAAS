@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { confirmDialog } from "../lib/dialog";
 import { fmtServerTime } from "../lib/serverTime";
+import { fmtAt, useShopTz } from "../lib/shopTime";
 import { buttonClass } from "./Button";
 import { controlClass } from "./ControlButton";
 import { M } from "./Shell";
@@ -14,13 +15,13 @@ export type TeamNote = { id: string; body: string; author?: string | null; creat
 export const TEAM_NOTE_HINT = "Team notes can be shown to the customer if they ask for their data.";
 
 // onDelete is passed by the note box only; the chat timeline shows notes without a delete control.
-export function TeamNoteEntry({ note, onDelete }: { note: TeamNote; onDelete?: () => void }) {
+export function TeamNoteEntry({ note, when, onDelete }: { note: TeamNote; /** The time as the screen around it writes it. */ when?: string; onDelete?: () => void }) {
   return (
     <div data-testid="team-note" className="rounded-xl border border-slate-200 bg-white px-3 py-2">
       <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-700">
         <M n="lock" c="text-xs shrink-0" />
         <span className="min-w-0 truncate" title={note.author ? `Team note · ${note.author}` : undefined}>Team note{note.author ? ` · ${note.author}` : ""}</span>
-        {note.created_at && <span className="ml-auto shrink-0 whitespace-nowrap font-normal text-ink-tertiary tabular-nums">{fmtServerTime(note.created_at)}</span>}
+        {note.created_at && <span className="ml-auto shrink-0 whitespace-nowrap font-normal text-ink-tertiary tabular-nums">{when || fmtServerTime(note.created_at)}</span>}
         {onDelete && (
           <button type="button" onClick={onDelete} aria-label="Delete note" title="Delete note"
             className={`${note.created_at ? "" : "ml-auto "}-mr-1 grid shrink-0 h-6 w-6 place-items-center rounded-md text-ink-tertiary hover:bg-slate-100 hover:text-rose-700`}>
@@ -35,6 +36,7 @@ export function TeamNoteEntry({ note, onDelete }: { note: TeamNote; onDelete?: (
 
 export default function TeamNotes({ orderId, clientId, readOnly = false, sheet = false, onChanged }: { orderId?: string; clientId?: string; readOnly?: boolean;
   /** On an open job: the box, the hint, then the button under them. */ sheet?: boolean; onChanged?: () => void }) {
+  const tz = useShopTz();
   const [notes, setNotes] = useState<TeamNote[] | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -91,7 +93,7 @@ export default function TeamNotes({ orderId, clientId, readOnly = false, sheet =
       {err && <p role="alert" className="text-xs text-rose-700">{err}</p>}
       {notes && notes.length > 0 && (
         <div className="space-y-1.5 max-h-64 overflow-y-auto">
-          {notes.map((n) => <TeamNoteEntry key={n.id} note={n} onDelete={n.can_delete && !readOnly ? () => void remove(n) : undefined} />)}
+          {notes.map((n) => <TeamNoteEntry key={n.id} note={n} when={sheet ? fmtAt(n.created_at, tz) : undefined} onDelete={n.can_delete && !readOnly ? () => void remove(n) : undefined} />)}
         </div>
       )}
     </div>

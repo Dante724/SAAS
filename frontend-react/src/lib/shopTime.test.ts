@@ -1,6 +1,6 @@
 // The shop's clock for task times: IST, UTC and a DST shop, independent of the test machine's zone.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { toShopWall, fromShopWall, shopToday, offsetMinutes, fmtShop, loadShopTz, knownShopTz, resetShopTz, localeFor, shopLocale } from "./shopTime";
+import { toShopWall, fromShopWall, shopToday, offsetMinutes, fmtShop, fmtAt, fmtWall, loadShopTz, knownShopTz, resetShopTz, localeFor, shopLocale } from "./shopTime";
 
 describe("shop time", () => {
   it("shows a stored UTC instant on an IST shop's clock, and on a UTC shop's", () => {
@@ -66,5 +66,24 @@ describe("loading the shop's clock", () => {
     expect(localeFor("in")).toBe("en-IN");
     expect(localeFor(null)).toBeUndefined();
     expect(new Date(2026, 10, 7, 15, 0).toLocaleString(localeFor("GB"), { hour: "numeric", minute: "2-digit" })).toBe("15:00");
+  });
+});
+
+describe("one date style on a job", () => {
+  afterEach(() => resetShopTz());
+  const y = new Date().getFullYear();
+  it("writes booked times, due times and what happened the same way, in the shop's style", () => {
+    resetShopTz("America/New_York", "US");
+    expect(fmtWall(`${y}-12-28T09:12`)).toMatch(/^Dec 28, 9:12\sAM$/);
+    expect(fmtAt(`${y}-12-28T14:12:00Z`, "America/New_York")).toMatch(/^Dec 28, 9:12\sAM$/);
+    resetShopTz("Asia/Kolkata", "IN");
+    expect(fmtWall(`${y}-12-28T09:12`)).toMatch(/^28 Dec, 9:12\sam$/);
+    expect(fmtAt(`${y}-12-28T03:42:00Z`, "Asia/Kolkata")).toMatch(/^28 Dec, 9:12\sam$/);
+  });
+  it("shows the year only when it isn't this one, and no time for a plain date", () => {
+    resetShopTz("America/New_York", "US");
+    expect(fmtWall(`${y}-12-28`)).toBe("Dec 28");
+    expect(fmtWall("2019-12-28")).toBe("Dec 28, 2019");
+    expect(fmtWall(null)).toBe("");
   });
 });

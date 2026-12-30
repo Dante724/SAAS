@@ -35,7 +35,7 @@ describe("TeamNotes", () => {
     expect(TEAM_NOTE_HINT).toBe("Team notes can be shown to the customer if they ask for their data.");
     expect(await screen.findByText("Waiting on the screen")).toBeInTheDocument();
     expect(screen.getByText("Team note · Lee")).toBeInTheDocument();
-    expect(calls[0].url).toBe("/api/chats/notes?order_id=o1");
+    expect(calls.map((c) => c.url)).toContain("/api/chats/notes?order_id=o1");
   });
 
   it("adds a note to the job through the notes route only, never a send route", async () => {
@@ -57,7 +57,7 @@ describe("TeamNotes", () => {
     await u.click(screen.getByRole("button", { name: "Add note" }));
     await screen.findByText("Prefers email");
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({ client_id: "c1", body: "Prefers email" });
-    expect(calls[0].url).toBe("/api/chats/notes?client_id=c1");
+    expect(calls.map((c) => c.url)).toContain("/api/chats/notes?client_id=c1");
   });
 
   it("can't add an empty note", async () => {

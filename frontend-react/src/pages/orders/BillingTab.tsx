@@ -21,8 +21,7 @@ import { approvalNeeded, managerApprovalDialog } from "../../lib/dialog";
 import { humanize } from "../../lib/humanize";
 import { saveFailed } from "../../lib/notice";
 import { selectOnFocus } from "../../lib/numberField";
-import { fmtServerTime } from "../../lib/serverTime";
-import { fmtShop, useShopTz } from "../../lib/shopTime";
+import { fmtAt, useShopTz } from "../../lib/shopTime";
 import { sendInvoice } from "../invoices/billing";
 import { CheckoutOffer } from "../memberships/WOPlan";
 import { BillSection, INPUT, LABEL } from "./jobSheet";
@@ -61,7 +60,7 @@ function PaymentNote({ p }: { p: PaymentRow }) {
   const how = p.method ? PAY_METHOD[p.method] || humanize(p.method) : "";
   const account = p.account && p.account.toLowerCase() !== how.toLowerCase() ? p.account : "";
   const said = p.comment?.trim().replace(/[.\s]+$/, "");
-  const [from, when] = [[how, account].filter(Boolean).join(", "), tz && p.paid_at ? fmtShop(p.paid_at, tz) : fmtServerTime(p.paid_at)];
+  const [from, when] = [[how, account].filter(Boolean).join(", "), fmtAt(p.paid_at, tz)];
   return (
     <p className="mt-0.5 break-words text-label text-ink-tertiary">
       {said && `${said}. `}{from}{p.by && <span className="max-sm:hidden">{from && ", "}{p.by}</span>}{when && `${from || p.by ? ", " : ""}${when}`}
