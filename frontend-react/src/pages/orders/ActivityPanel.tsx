@@ -273,12 +273,21 @@ function Composer({ orderId, data, touch, aside, draft, onSaved }: { orderId: st
   return (
     <form onSubmit={(e) => { e.preventDefault(); save(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!text.trim() && !files.length) close(); } }}>
       <div className={`overflow-hidden rounded-lg bg-white ${message ? "-m-px border-2 border-primary" : "shadow-control focus-within:ring-2 focus-within:ring-primary"}`}>
-        <div id={labelId} className={`px-3.5 ${message ? "bg-primary py-2.5 text-white" : "pt-3 text-ink-secondary"}`}>
-          {message
-            ? <><div className="text-md font-semibold">{data.customer!.name} will see this</div><div className="break-words text-label">{message.where}</div></>
-            : <div className="text-label font-medium">Only your team sees this</div>}
-        </div>
-        <textarea ref={area} value={text} onChange={(e) => draft.set({ text: e.target.value })} aria-labelledby={labelId} maxLength={message ? 2000 : 4000}
+        {message ? (
+          <div className="bg-primary px-3.5 py-2.5 text-white">
+            <div id={labelId} className="text-md font-semibold">{data.customer!.name} will see this</div>
+            <div className="flex items-end justify-between gap-3 text-label">
+              <span id={`${labelId}-to`} className="min-w-0 break-words">{message.where}</span>
+              {other && (
+                <button type="button" disabled={busy} onClick={() => draft.set({ channel: other.channel, problem: "" })}
+                  className="hit44 shrink-0 rounded font-medium underline underline-offset-2 focus-visible:outline-white">
+                  {other.channel === "email" ? "Email instead" : "Text instead"}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : <div id={labelId} className="px-3.5 pt-3 text-label font-medium text-ink-secondary">Only your team sees this</div>}
+        <textarea ref={area} value={text} onChange={(e) => draft.set({ text: e.target.value })} aria-labelledby={message ? `${labelId} ${labelId}-to` : labelId} maxLength={message ? 2000 : 4000}
           className={`block h-[100px] w-full resize-none border-0 bg-transparent px-3.5 text-md text-ink-primary outline-none focus:ring-0 ${message ? "py-3" : "pt-1.5"}`} />
       </div>
       {!message && files.length > 0 && (
@@ -300,11 +309,6 @@ function Composer({ orderId, data, touch, aside, draft, onSaved }: { orderId: st
               onChange={(e) => { draft.set({ files: [...files, ...Array.from(e.target.files || [])] }); e.currentTarget.value = ""; }} />
             <M n="attach_file" c="text-base text-ink-tertiary" />Photo or file
           </label>
-        )}
-        {other && (
-          <button type="button" disabled={busy} onClick={() => draft.set({ channel: other.channel, problem: "" })} className={`ml-auto ${TEXT_BUTTON} ${touch ? "min-h-11" : ""}`}>
-            {other.channel === "email" ? "Send as email" : "Send as text"}
-          </button>
         )}
       </div>
       {problem && <p role="alert" className="mt-3 text-label text-rose-700">{problem}</p>}
