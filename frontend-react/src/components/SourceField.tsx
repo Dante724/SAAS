@@ -30,10 +30,12 @@ export function describeSource(m: Marketing | null | undefined, withMedium = fal
   return [m.source, m.campaign, withMedium ? m.medium : null].filter(Boolean).join(" · ");
 }
 
-export default function SourceField({ entity, id, value, onSaved, label = "Source", firstRight }: {
+export default function SourceField({ entity, id, value, onSaved, label = "Source", firstRight, plain = false }: {
   entity: SourceEntity; id: string; value?: Marketing | null; onSaved?: (m: Marketing) => void; label?: React.ReactNode;
   /** the right that may record a FIRST source (clients: "can_create_clients"); a change always needs Create tickets */
   firstRight?: string;
+  /** On an open job: the value as text with Edit beside it. Without the right there is no Edit. */
+  plain?: boolean;
 }) {
   const { can } = useMe();
   const [cur, setCur] = useState<Marketing>(value || EMPTY);
@@ -61,7 +63,7 @@ export default function SourceField({ entity, id, value, onSaved, label = "Sourc
 
   if (draft) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2" role="group" aria-label="Edit source">
+      <div className={plain ? "col-span-full space-y-2" : "rounded-xl border border-slate-200 bg-white p-3 space-y-2"} role="group" aria-label="Edit source">
         <div className="grid grid-cols-2 gap-2">
           <label className="space-y-1 text-xs font-medium text-ink-tertiary">Source
             <DirectorySelect dirKey="lead_source" value={draft.source || ""} onChange={(v) => setDraft({ ...draft, source: v || null })} className={field} placeholder="Not recorded" /></label>
@@ -79,6 +81,16 @@ export default function SourceField({ entity, id, value, onSaved, label = "Sourc
       </div>
     );
   }
+
+  if (plain) return (
+    <div className="min-w-0">
+      <div className="text-label text-ink-tertiary">{label}</div>
+      <div className="mt-1 flex min-h-[20px] items-center gap-3 text-sm">
+        <span className={`min-w-0 truncate ${cur.source ? "text-ink-primary" : "text-ink-tertiary"}`}>{describeSource(cur, medium)}</span>
+        {allowed && <button type="button" onClick={() => setDraft({ ...cur })} aria-label="Edit source" className="hit44 rounded text-label font-medium text-primary hover:underline">Edit</button>}
+      </div>
+    </div>
+  );
 
   return (
     <div title={allowed ? undefined : NO_RIGHT}>

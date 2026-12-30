@@ -344,13 +344,13 @@ describe("a job with a customer", () => {
     expect(wide).toHaveBeenLastCalledWith(false);
   });
 
-  it("a block on the services tab says Open services; one this role can't open has no button", async () => {
+  it("a block on the services tab says Open Work & parts; one this role can't open has no button", async () => {
     job.check.mockResolvedValue(plan({ to: null, blocked: { code: "redemption", message: "Ananya Iyer's coupon is used on this job.", open: "work" } }));
     const work = vi.fn();
     const u = userEvent.setup();
     const { unmount } = show(ANANYA, { onOpen: { work } });
     await u.click(screen.getByRole("button", { name: "Change" }));
-    await u.click(await screen.findByRole("button", { name: "Open services" }));
+    await u.click(await screen.findByRole("button", { name: "Open Work & parts" }));
     expect(work).toHaveBeenCalled();
     unmount();
     job.check.mockResolvedValue(plan({ to: null, blocked: { code: "paid", message: "Paid already.", open: "billing" } }));

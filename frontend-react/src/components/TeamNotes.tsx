@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import { confirmDialog } from "../lib/dialog";
 import { fmtServerTime } from "../lib/serverTime";
 import { buttonClass } from "./Button";
+import { controlClass } from "./ControlButton";
 import { M } from "./Shell";
 
 // P2-12 (owner decision D12): the job / customer note box. A team note is internal: it is saved on
@@ -32,7 +33,8 @@ export function TeamNoteEntry({ note, onDelete }: { note: TeamNote; onDelete?: (
   );
 }
 
-export default function TeamNotes({ orderId, clientId, readOnly = false }: { orderId?: string; clientId?: string; readOnly?: boolean }) {
+export default function TeamNotes({ orderId, clientId, readOnly = false, sheet = false, onChanged }: { orderId?: string; clientId?: string; readOnly?: boolean;
+  /** On an open job: the box, the hint, then the button under them. */ sheet?: boolean; onChanged?: () => void }) {
   const [notes, setNotes] = useState<TeamNote[] | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,7 +57,7 @@ export default function TeamNotes({ orderId, clientId, readOnly = false }: { ord
     try {
       const n = await api.post<TeamNote>("/chats/notes", orderId ? { order_id: orderId, body } : { client_id: clientId, body });
       setNotes((cur) => [n, ...(cur || [])]);
-      setText("");
+      setText(""); onChanged?.();
     } catch (e) {
       setErr((e as Error)?.message || "Couldn't save the note. Try again.");
     } finally { setBusy(false); }
@@ -66,7 +68,7 @@ export default function TeamNotes({ orderId, clientId, readOnly = false }: { ord
     setErr(null);
     try {
       await api.del(`/chats/notes/${encodeURIComponent(n.id)}`);
-      setNotes((cur) => (cur || []).filter((x) => x.id !== n.id));
+      setNotes((cur) => (cur || []).filter((x) => x.id !== n.id)); onChanged?.();
     } catch (e) {
       setErr((e as Error)?.message || "Couldn't delete the note. Try again.");
     }
@@ -74,17 +76,18 @@ export default function TeamNotes({ orderId, clientId, readOnly = false }: { ord
 
   return (
     <div className="space-y-2" data-testid="team-notes">
-      <div className="text-xs font-medium text-ink-secondary">Team notes <span className="font-normal text-ink-tertiary">(only your team sees these)</span></div>
+      <div className={sheet ? "text-label font-medium text-ink-secondary" : "text-xs font-medium text-ink-secondary"}>Team notes <span className="font-normal text-ink-tertiary">(only your team sees these)</span></div>
       {!readOnly && (
-        <div className="flex items-start gap-2">
-          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} maxLength={4000}
+        <div className={sheet ? "" : "flex items-start gap-2"}>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={sheet ? 3 : 2} maxLength={4000}
             aria-label="Team note" placeholder="Add a note for your team…"
             onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void add(); } }}
-            className="glass-input rounded-xl px-3 py-2 text-sm w-full resize-none" />
-          <button type="button" onClick={add} disabled={busy || !text.trim()} className={buttonClass("secondary", "md")}>Add note</button>
+            className={sheet ? "glass-input block w-full" : "glass-input rounded-xl px-3 py-2 text-sm w-full resize-none"} />
+          {sheet && <p className="mt-2 text-xs text-ink-tertiary">{TEAM_NOTE_HINT}</p>}
+          <button type="button" onClick={add} disabled={busy || !text.trim()} className={sheet ? controlClass("plain", false, "mt-3 max-sm:h-11") : buttonClass("secondary", "md")}>Add note</button>
         </div>
       )}
-      <p className="text-xs text-ink-tertiary">{TEAM_NOTE_HINT}</p>
+      {!(sheet && !readOnly) && <p className="text-xs text-ink-tertiary">{TEAM_NOTE_HINT}</p>}
       {err && <p role="alert" className="text-xs text-rose-700">{err}</p>}
       {notes && notes.length > 0 && (
         <div className="space-y-1.5 max-h-64 overflow-y-auto">

@@ -9,13 +9,13 @@ export type SendWay = "auto" | "email" | "sms";
 
 const NAMES: Record<SendWay, string> = { auto: "The usual way", email: "By email", sms: "By text" };
 
-export default function SendMenu({ label, busy, onSend, primary = true, small, ways = ["email", "sms"] }: {
-  label: string; busy?: boolean; onSend: (way?: SendWay) => void; primary?: boolean; small?: boolean; ways?: SendWay[];
+export default function SendMenu({ label, busy, onSend, primary = true, small, sheet, ways = ["email", "sms"] }: {
+  label: string; busy?: boolean; onSend: (way?: SendWay) => void; primary?: boolean; small?: boolean; /** The open job's control: 34px, 6px corners, 14px. */ sheet?: boolean; ways?: SendWay[];
 }) {
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const caret = useRef<HTMLButtonElement>(null);
-  const pad = small ? "h-8 px-2.5 text-xs" : "h-9 px-3.5 text-xs";
-  const tone = primary
+  const pad = sheet ? "hit44 h-[34px] px-3 text-sm max-sm:h-11" : small ? "h-8 px-2.5 text-xs" : "h-9 px-3.5 text-xs";
+  const tone = sheet ? (primary ? "bg-primary text-white hover:bg-primary-container border-primary" : "bg-white text-ink-primary hover:bg-slate-50 border-hairline") : primary
     ? "bg-primary text-white hover:brightness-110 border-primary"
     : "bg-white text-ink-secondary hover:bg-slate-50 border-slate-200";
   function toggle() {
@@ -28,12 +28,12 @@ export default function SendMenu({ label, busy, onSend, primary = true, small, w
   return (
     <div className="relative inline-flex">
       <button type="button" disabled={busy} onClick={() => onSend(undefined)}
-        className={`${pad} rounded-l-xl border font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 ${tone}`}>
-        <M n="send" c="text-xs" />{busy ? "Sending…" : label}
+        className={`${pad} ${sheet ? "rounded-l-md font-medium" : "rounded-l-xl font-semibold"} border flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60 ${tone}`}>
+        <M n="send" c={sheet ? "text-base" : "text-xs"} />{busy ? "Sending…" : label}
       </button>
       <button ref={caret} type="button" disabled={busy} aria-label={`${label}: choose email or text`} aria-haspopup="menu" aria-expanded={!!pos}
         onClick={toggle}
-        className={`${small ? "px-1" : "px-1.5"} rounded-r-xl border border-l-0 font-semibold disabled:opacity-60 ${tone}`}>
+        className={`${small ? "px-1" : "px-1.5"} ${sheet ? "rounded-r-md font-medium" : "rounded-r-xl font-semibold"} border border-l-0 disabled:opacity-60 ${tone}`}>
         <M n="expand_more" c="text-sm" />
       </button>
       {pos && createPortal(<>

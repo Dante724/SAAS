@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 // label (a long row scrolls sideways with no visible scrollbar), so switching never moves anything.
 // An underline row that doesn't fit fades out at the edge with more tabs past it, so a cut-off
 // tab reads as "scroll for more", not as clipped.
-export type TabItem<T extends string> = { id: T; label: ReactNode; sub?: string; count?: number | null; icon?: ReactNode; disabled?: boolean; title?: string };
+export type TabItem<T extends string> = { id: T; label: ReactNode; sub?: string; /** What the second line asks for: it turns amber, and a screen reader hears this. */ warn?: string; count?: number | null; icon?: ReactNode; disabled?: boolean; title?: string };
 
 export default function Tabs<T extends string>({ tabs, value, onChange, look = "underline", label, className = "", itemClassName = "" }: {
   tabs: TabItem<T>[];
@@ -21,7 +21,7 @@ export default function Tabs<T extends string>({ tabs, value, onChange, look = "
   itemClassName?: string; // added to every tab (e.g. a 32px segment inside a 36px toolbar)
 }) {
   const two = look === "underline" && tabs.some((t) => t.sub);
-  const row = two ? "grid grid-cols-4 gap-x-6 border-b border-hairline max-sm:flex max-sm:gap-x-4 max-sm:overflow-x-auto no-scrollbar"
+  const row = two ? `grid ${tabs.length > 4 ? "grid-cols-5" : "grid-cols-4"} gap-x-6 border-b border-hairline max-sm:flex max-sm:gap-x-4 max-sm:overflow-x-auto no-scrollbar`
     : look === "underline" ? "flex gap-6 overflow-x-auto no-scrollbar border-b border-slate-200"
     : look === "segmented" ? "inline-flex rounded-xl bg-slate-100 p-1 gap-0.5 max-w-full overflow-x-auto no-scrollbar"
     : "flex flex-wrap items-center gap-2";
@@ -57,7 +57,7 @@ export default function Tabs<T extends string>({ tabs, value, onChange, look = "
           <button key={t.id} type="button" role="tab" id={`tab-${t.id}`} aria-selected={on} disabled={t.disabled} title={t.title} onClick={() => onChange(t.id)}
             className={`shrink-0 whitespace-nowrap pb-3 text-left transition-shadow ${on ? "shadow-[inset_0_-2px_0_rgb(var(--c-primary-text))]" : ""} ${itemClassName}`}>
             <span className={`block text-sm leading-5 font-medium ${on ? "text-primary" : "text-ink-primary"}`}>{t.label}</span>
-            <span className="block text-label text-ink-tertiary">{t.sub || "\u00a0"}</span>
+            <span className={`block text-label ${t.warn ? "text-amber-800" : "text-ink-tertiary"}`}>{t.sub || "\u00a0"}{t.warn && <span className="sr-only">, {t.warn}</span>}</span>
           </button>
         );
         const cls = look === "underline"

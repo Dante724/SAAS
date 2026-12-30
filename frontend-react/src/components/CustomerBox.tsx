@@ -341,7 +341,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
       <h3 ref={headRef} tabIndex={-1} className={title}>The customer can't be changed yet</h3>
       <p className="mt-1 text-sm leading-[22px] text-ink-secondary">{block.message}</p>
       <div className="mt-5 flex flex-wrap items-center gap-2.5">
-        {fix && <Btn main touch={touch} onClick={() => { reset(); fix(); }}>{block.open === "billing" ? "Open Billing" : "Open services"}</Btn>}
+        {fix && <Btn main touch={touch} onClick={() => { reset(); fix(); }}>{block.open === "billing" ? "Open Billing" : "Open Work & parts"}</Btn>}
         <Btn touch={touch} onClick={back}>Back</Btn>
       </div>
     </>;

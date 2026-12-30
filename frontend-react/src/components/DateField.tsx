@@ -66,6 +66,7 @@ export default function DateField({
   max,
   disabled = false,
   label: ariaName,
+  plain = false,
 }: {
   mode?: Mode;
   value: string;
@@ -76,6 +77,7 @@ export default function DateField({
   max?: string; // "YYYY-MM-DD" upper bound for date selection
   disabled?: boolean;
   label?: string; // accessible name when the field has no visible <label>
+  plain?: boolean; // reads as text with a small arrow (the facts line on an open job)
 }) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<View>("days");
@@ -129,7 +131,7 @@ export default function DateField({
   const label =
     mode === "time" ? (fmtTime(time) || placeholder || "Select time")
       : mode === "date" ? (fmtDate(date) || placeholder || "Select date")
-        : (date ? `${fmtDate(date)}${time ? `, ${fmtTime(time)}` : ""}` : (placeholder || "Select date & time"));
+        : (date ? `${plain ? fmtDate(date).replace(`, ${new Date().getFullYear()}`, "") : fmtDate(date)}${time ? `, ${fmtTime(time)}` : ""}` : (placeholder || "Select date & time"));
   const empty = mode === "time" ? !time : !date;
 
   const toggle = () => { setView("days"); setOpen((o) => !o); };
@@ -273,10 +275,10 @@ export default function DateField({
         aria-label={ariaName ? `${ariaName}: ${label}` : undefined}
         aria-expanded={open}
         onClick={toggle}
-        className={`glass-input rounded-xl h-9 px-3 text-sm w-full flex items-center justify-between gap-2 text-left disabled:opacity-50 disabled:cursor-not-allowed ${empty ? "text-ink-tertiary" : "text-ink-primary"}`}
+        className={`${plain ? "hit44 flex max-w-full items-center gap-1.5 rounded text-left text-sm font-medium hover:text-primary" : "glass-input rounded-xl h-9 px-3 text-sm w-full flex items-center justify-between gap-2 text-left"} disabled:opacity-50 disabled:cursor-not-allowed ${empty ? "text-ink-tertiary" : "text-ink-primary"}`}
       >
         <span className="truncate">{label}</span>
-        <M n={mode === "time" ? "schedule" : "calendar_today"} c="text-lg text-ink-tertiary shrink-0" />
+        {plain ? <M n="expand_more" c="shrink-0 text-base text-ink-tertiary" /> : <M n={mode === "time" ? "schedule" : "calendar_today"} c="text-lg text-ink-tertiary shrink-0" />}
       </button>
       {popover}
     </div>
