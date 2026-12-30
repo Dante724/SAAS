@@ -174,12 +174,51 @@ if (heroWords) {
   $$("[data-hero-fade]").forEach((el, i) => fadeUp(el, 250 + i * 120, "1rem", 800));
 }
 
-/* ── Home hero: pick a trade to open its photo and sample estimate (nothing moves on its own) ── */
+/* ── Home hero: point at a bar (or tap it) to open it. Only classes change here; the movement is CSS transforms. ── */
 const tps = $$("#heroTrades .tp");
-tps.forEach(tp => $(".tp-btn", tp).addEventListener("click", () => tps.forEach(x => {
+const openBar = tp => tps.forEach(x => {
   x.classList.toggle("is-on", x === tp);
   $(".tp-btn", x).setAttribute("aria-expanded", x === tp);
-})));
+});
+let barTimer;
+tps.forEach(tp => {
+  $(".tp-btn", tp).addEventListener("click", () => openBar(tp));
+  // The short wait stops every bar from firing when the cursor just sweeps across
+  tp.addEventListener("pointerenter", e => {
+    clearTimeout(barTimer);
+    if (e.pointerType === "mouse" && innerWidth > 1024 && !tp.classList.contains("is-on")) barTimer = setTimeout(openBar, 60, tp);
+  });
+  tp.addEventListener("pointerleave", () => clearTimeout(barTimer));
+});
+
+/* ── Fifth bar: watch, jewelry, tailoring and bowling photos slide by; the estimate follows the photo ── */
+const more = $("#heroMore");
+if (more) {
+  const slides = $$(".sl", more), cards = $$(".gv", more), tabs = $$("[data-sl]", more), pause = $(".sl-pause", more);
+  let at = 0, stopped = REDUCED, seen = false, timer, running = [];
+  const show = n => {
+    if (n === at) return;
+    running.forEach(a => a.finish());
+    const out = slides[at], inn = slides[n], dir = n > at || (at === slides.length - 1 && n === 0) ? 1 : -1;
+    at = n;
+    slides.forEach(s => s.classList.toggle("cur", s === inn || (s === out && !REDUCED)));
+    cards.forEach((c, i) => c.classList.toggle("cur", i === n));
+    tabs.forEach((t, i) => t.setAttribute("aria-pressed", i === n));
+    if (REDUCED) return;
+    const o = { duration: 1000, easing: "cubic-bezier(.6, 0, .2, 1)" };
+    running = [out.animate([{ transform: "none" }, { transform: `translate3d(${-100 * dir}%, 0, 0)` }], o), inn.animate([{ transform: `translate3d(${100 * dir}%, 0, 0)` }, { transform: "none" }], o)];
+    running[0].onfinish = () => { if (slides[at] !== out) out.classList.remove("cur"); };
+  };
+  const plan = () => {
+    clearInterval(timer);
+    if (!stopped && seen && !document.hidden) timer = setInterval(() => { const n = (at + 1) % slides.length; if (slides[n].complete) show(n); }, 4500);
+  };
+  const setStopped = v => { stopped = v; pause.setAttribute("aria-pressed", v); plan(); };
+  tabs.forEach((t, i) => t.addEventListener("click", () => { show(i); setStopped(true); }));
+  pause.addEventListener("click", () => setStopped(!stopped));
+  document.addEventListener("visibilitychange", plan);
+  new IntersectionObserver(es => { seen = es[es.length - 1].isIntersecting; plan(); }).observe(more);
+}
 
 /* ── Parallax: the hero photo drifts down, ghost words slide apart. Geometry is measured on resize, not per frame. ── */
 const plate = $("#heroPlate"), ghosts = $$("[data-ghost]");
