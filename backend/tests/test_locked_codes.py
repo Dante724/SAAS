@@ -515,6 +515,15 @@ async def test_an_older_code_that_is_too_long_is_kept_as_an_earlier_one(client, 
     assert "passcode" not in ((await db.get(Device, dev)).custom_data or {})
 
 
+async def test_an_items_older_long_code_does_not_stop_a_new_job_on_it(client, tenant, db, keys):
+    tid, cid = await _setup(client, tenant, db)
+    dev = (await _job(client, tenant, tid, cid))["device"]["id"]
+    await db.execute(text("UPDATE devices SET custom_data = :c WHERE id = :i"), {"c": json.dumps({"passcode": "→" * 60}), "i": dev})
+    await db.commit()
+    await _job(client, tenant, tid, cid, asset_custom_data={"storage": "128 GB"})
+    assert [e["code"] for e in (await _code(client, tenant, dev))["earlier"]] == ["→" * 60]
+
+
 async def test_joining_items_never_overfills_the_locked_field(client, tenant, db, keys):
     tid, cid = await _setup(client, tenant, db)
     a, b = [(await _job(client, tenant, tid, cid, s))["device"]["id"] for s in ("A1", "B1")]
