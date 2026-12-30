@@ -64,6 +64,7 @@ export default {
       fontSize: {
         // Web app steps between Tailwind's own (xs 12, sm 14, base 16, xl 20, 2xl 24).
         "2xs": ["11px", { lineHeight: "16px" }],
+        label: ["13px", { lineHeight: "20px" }],   // field labels and bylines on the work order
         md: ["15px", { lineHeight: "22px" }],
         title: ["17px", { lineHeight: "24px" }],
         display: ["28px", { lineHeight: "34px" }],
@@ -85,6 +86,8 @@ export default {
         "clay-drawer": "var(--sh-drawer)",
         drawer: "var(--sh-menu)",   // used by menus and popovers
         menu: "var(--sh-menu)",
+        control: "var(--sh-control)",             // a 34px control on the work order: lift + 1px ring
+        "control-main": "var(--sh-control-main)",
         "specular-inset": "inset 0 1px 1.5px rgba(255, 255, 255, 0.9), inset 0 -1px 1px rgba(0, 0, 0, 0.03)",
         "2xs": "0 1px 2px rgba(20,33,63,.06)",
         xs: "0 1px 3px rgba(20,33,63,.08)",
