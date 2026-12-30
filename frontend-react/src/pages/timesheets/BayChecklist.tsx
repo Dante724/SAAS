@@ -2,6 +2,7 @@
 // opening the drawer. Reuses GET /orders/{id}/checklists and PATCH .../items/{iid}.
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
+import { useMe } from "../../context/Me";
 
 type Item = { id: string; label: string; field_kind: string; value: any; done: boolean; required?: boolean; section_title?: string };
 type Checklist = { id: string; title?: string; items: Item[] };
@@ -13,6 +14,7 @@ const STATES: { k: string; label: string; cls: string; on: string }[] = [
 ];
 
 export default function BayChecklist({ orderId, onChange }: { orderId: string; onChange: () => void }) {
+  const mayFill = useMe().can("can_edit_checklist");
   const [lists, setLists] = useState<Checklist[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -29,7 +31,7 @@ export default function BayChecklist({ orderId, onChange }: { orderId: string; o
   }
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [orderId]);
 
-  async function setValue(cid: string, it: Item, value: string) {
+  async function setValue(cid: string, it: Item, value: string | null) {
     setBusy(it.id);
     try {
       await api.patch(`/orders/${orderId}/checklists/${cid}/items/${it.id}`, { value });
@@ -53,12 +55,14 @@ export default function BayChecklist({ orderId, onChange }: { orderId: string; o
                 </div>
                 {it.section_title && <div className="text-xs text-ink-tertiary">{it.section_title}</div>}
               </div>
-              {it.field_kind === "check_result" ? (
+              {it.field_kind === "check_result" && !mayFill ? (
+                <span className="flex-none text-xs text-ink-secondary capitalize">{it.value || "Not done"}</span>
+              ) : it.field_kind === "check_result" ? (
                 <div className="flex-none flex items-center gap-1">
                   {STATES.map((s) => {
                     const active = String(it.value).toLowerCase() === s.k;
                     return (
-                      <button key={s.k} disabled={busy === it.id} onClick={() => setValue(cl.id, it, s.k)}
+                      <button key={s.k} disabled={busy === it.id} aria-pressed={active} onClick={() => setValue(cl.id, it, active ? null : s.k)}
                         className={`px-2 py-0.5 rounded-md text-xs font-semibold border ${active ? s.on : s.cls + " bg-white hover:bg-slate-50"} disabled:opacity-50`}>
                         {s.label}
                       </button>
@@ -66,7 +70,7 @@ export default function BayChecklist({ orderId, onChange }: { orderId: string; o
                   })}
                 </div>
               ) : (
-                <span className="flex-none text-xs text-ink-tertiary italic">{it.value != null && it.value !== "" ? "filled · open to edit" : "open job to fill"}</span>
+                <span className="flex-none text-xs text-ink-tertiary italic">{it.value != null && it.value !== "" ? (mayFill ? "filled · open to edit" : "filled") : (mayFill ? "open job to fill" : "not done")}</span>
               )}
             </div>
           ))}

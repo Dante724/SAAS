@@ -5766,6 +5766,12 @@ async def _guard_editable(db, order, current):
     """Block edits if the order's current status locks edits (e.g. closed). A closed order
     that doesn't lock edits can still only be changed by roles with "Edit the closed ticket"."""
     await assert_perm(db, current, "can_edit_tickets")   # owner 24 Dec 2026: reading a job isn't changing it
+    await _guard_not_closed(db, order, current)
+
+
+async def _guard_not_closed(db, order, current):
+    """The closed-job half of _guard_editable, for parts of a job that have their own edit right
+    (checklists) and don't need "Edit work orders"."""
     st = (await db.execute(select(OrderStatus).where(
         OrderStatus.org_id == current.org_id, OrderStatus.key == order.status,
         OrderStatus.record_type == ("estimate" if order.is_estimate else "work_order")))).scalars().first()

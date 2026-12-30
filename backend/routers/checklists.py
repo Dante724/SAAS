@@ -360,6 +360,14 @@ async def _order_or_404(db: AsyncSession, org_id: str, order_id: str) -> Order:
     return o
 
 
+async def _editable_order(db: AsyncSession, current: Employee, order_id: str) -> Order:
+    """The order, refused when it is closed or its status locks edits, as for any other job edit."""
+    from backend.routers.orders import _guard_not_closed
+    order = await _order_or_404(db, current.org_id, order_id)
+    await _guard_not_closed(db, order, current)
+    return order
+
+
 async def _cl_or_404(db: AsyncSession, org_id: str, order_id: str, cid: str) -> OrderChecklist:
     cl = (await db.execute(select(OrderChecklist).where(
         OrderChecklist.id == cid, OrderChecklist.order_id == order_id,
@@ -483,7 +491,7 @@ async def attach_checklist(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_checklist")),
 ):
-    await _order_or_404(db, current.org_id, order_id)
+    await _editable_order(db, current, order_id)
     t = (await db.execute(select(ChecklistTemplate).where(
         ChecklistTemplate.id == data.template_id, ChecklistTemplate.org_id == current.org_id))).scalar_one_or_none()
     if not t:
@@ -585,8 +593,21 @@ async def get_order_checklist(
 
 
 class FillIn(BaseModel):
-    value: Optional[object] = None
+    value: Optional[object] = None      # sent as null: clear the answer. Left out: keep it.
     file_ids: Optional[list[str]] = None
+
+
+async def _catalog_answer(db: AsyncSession, org_id: str, value) -> dict:
+    """A "Part or service" answer. The name is copied so the answer still reads the same after the
+    catalogue item is renamed or deleted; no price is kept and nothing is added to the job."""
+    from backend.models import Part, Service
+    model = {"product": Part, "service": Service}.get(str(value.get("kind"))) if isinstance(value, dict) else None
+    ref_id = value.get("ref_id") if model else None
+    name = (await db.execute(select(model.name).where(
+        model.id == ref_id, model.org_id == org_id))).scalar_one_or_none() if isinstance(ref_id, str) else None
+    if name is None:
+        raise HTTPException(422, "Pick a part or service from your catalogue.")
+    return {"kind": value["kind"], "ref_id": ref_id, "name": name}
 
 
 @router.patch("/orders/{order_id}/checklists/{cid}/items/{iid}")
@@ -598,16 +619,20 @@ async def fill_item(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_edit_checklist")),
 ):
+    await _editable_order(db, current, order_id)
     cl = await _cl_or_404(db, current.org_id, order_id, cid)
     c = (await db.execute(select(OrderChecklistItem).where(
         OrderChecklistItem.id == iid, OrderChecklistItem.checklist_id == cid,
         OrderChecklistItem.org_id == current.org_id))).scalar_one_or_none()
     if not c:
         raise HTTPException(404, "Checklist item not found")
-    if c.field_kind == "check_result" and data.value is not None and data.value not in CHECK_STATES:
+    value = data.value
+    if c.field_kind == "check_result" and value is not None and value not in sorted(CHECK_STATES):
         raise HTTPException(422, f"check_result must be one of {sorted(CHECK_STATES)}")
-    if data.value is not None:
-        c.value = json.dumps(data.value)
+    if c.field_kind == "catalog_pick" and value not in (None, ""):
+        value = await _catalog_answer(db, current.org_id, value)
+    if "value" in data.model_fields_set:
+        c.value = None if value is None else json.dumps(value)
     if data.file_ids is not None:
         c.file_ids = json.dumps(data.file_ids)
         from backend.services.media import bind    # PR E: the files remember their job
@@ -667,6 +692,7 @@ async def delete_order_checklist(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_delete_checklist")),
 ):
+    await _editable_order(db, current, order_id)
     cl = await _cl_or_404(db, current.org_id, order_id, cid)
     await db.delete(cl)
     await db.commit()
@@ -749,7 +775,7 @@ async def add_checklist(
 
 
 async def _add_checklist(order_id: str, data: AddItemIn, db: AsyncSession, current: Employee):
-    await _order_or_404(db, current.org_id, order_id)
+    await _editable_order(db, current, order_id)
     existing = await _items(db, order_id)
     base = len(existing)
     if data.template_id:
@@ -783,6 +809,7 @@ async def toggle_item(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_edit_checklist")),
 ):
+    await _editable_order(db, current, order_id)
     c = (await db.execute(select(OrderChecklistItem).where(
         OrderChecklistItem.id == item_id, OrderChecklistItem.order_id == order_id,
         OrderChecklistItem.org_id == current.org_id))).scalar_one_or_none()
@@ -803,6 +830,7 @@ async def delete_item(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_delete_checklist")),
 ):
+    await _editable_order(db, current, order_id)
     c = (await db.execute(select(OrderChecklistItem).where(
         OrderChecklistItem.id == item_id, OrderChecklistItem.order_id == order_id,
         OrderChecklistItem.org_id == current.org_id))).scalar_one_or_none()
