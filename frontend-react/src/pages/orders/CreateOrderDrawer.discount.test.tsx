@@ -39,10 +39,10 @@ async function twoLines(client: { id: string; name: string } | null) {
   render(<MemoryRouter><CreateOrderDrawer prefillClient={client} onClose={() => {}} onCreated={() => {}} /></MemoryRouter>);
   await u.click(screen.getByRole("button", { name: "Generate" }));   // an item always has a number
   await screen.findByDisplayValue("DEV-000001");
-  await u.click(await screen.findByRole("button", { name: /Next: services and products/ }));
+  await u.click(screen.getByRole("tab", { name: /Work & parts/ }));
   await u.click(screen.getByRole("button", { name: "Add a line of your own" }));
   await u.click(screen.getByRole("button", { name: "Add a line of your own" }));
-  const [a, b] = screen.getAllByRole("spinbutton");
+  const [a, b] = screen.getAllByRole("spinbutton", { name: /^Price of/ });
   await u.clear(a); await u.type(a, "400");
   await u.clear(b); await u.type(b, "1800");
   return u;
@@ -85,7 +85,7 @@ describe("CreateOrderDrawer total with the customer's discount", () => {
     render(<MemoryRouter><CreateOrderDrawer prefillClient={null} onClose={() => {}} onCreated={() => {}} /></MemoryRouter>);
     await u.click(screen.getByRole("button", { name: "Generate" }));   // an item always has a number
     await screen.findByDisplayValue("DEV-000001");
-    await u.click(await screen.findByRole("button", { name: /Next: services and products/ }));
+    await u.click(screen.getByRole("tab", { name: /Work & parts/ }));
     await u.click(screen.getByRole("button", { name: "Add a line of your own" }));
     const price = screen.getByRole("spinbutton") as HTMLInputElement;
     const select = vi.spyOn(price, "select");

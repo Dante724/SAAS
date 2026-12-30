@@ -43,7 +43,6 @@ describe("CreateOrderDrawer job create", () => {
     failNext = 1;
     await u.click(screen.getByRole("button", { name: "Generate" }));   // an item always has a number
     await screen.findByDisplayValue("DEV-000001");
-    await u.click(await screen.findByRole("button", { name: /Next: services and products/ }));
     await u.click(await screen.findByRole("button", { name: "Save and create another" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(NO_CONNECTION);
     expect(screen.getByRole("alert")).not.toHaveTextContent(/Failed to fetch/);
@@ -58,7 +57,6 @@ describe("CreateOrderDrawer job create", () => {
     // "Create another" starts a new job: a new key.
     await u.click(await screen.findByRole("button", { name: "Generate" }));
     await screen.findByDisplayValue("DEV-000001");
-    await u.click(await screen.findByRole("button", { name: /Next: services and products/ }));
     await u.click(await screen.findByRole("button", { name: "Save and create another" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(2));
     expect(creates).toHaveLength(3);

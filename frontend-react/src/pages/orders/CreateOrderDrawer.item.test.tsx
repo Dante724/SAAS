@@ -46,8 +46,7 @@ afterEach(() => vi.unstubAllGlobals());
 const open = (client: typeof ANA | null) => render(<MemoryRouter><CreateOrderDrawer prefillClient={client} onClose={() => {}} onCreated={() => {}} /></MemoryRouter>);
 const box = () => document.getElementById("item-number") as HTMLInputElement;
 const save = async (u: ReturnType<typeof userEvent.setup>) => {
-  await u.click(screen.getByRole("button", { name: /Next: services and products/ }));
-  await u.click(await screen.findByRole("button", { name: "Save and create another" }));
+  await u.click(screen.getByRole("button", { name: "Save and create another" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
 };
 
@@ -56,8 +55,9 @@ describe("CreateOrderDrawer item number box", () => {
     const u = userEvent.setup(); open(ANA);
     await u.click(box());
     await u.click(await screen.findByRole("option", { name: /Yamaha GTX/ }));
-    expect(screen.getByText("Owner: Ana")).toBeInTheDocument();
-    expect(screen.getByText("WO-9")).toBeInTheDocument();
+    expect(screen.getByText("Yamaha GTX is on file, 1 past job.")).toBeInTheDocument();
+    expect(box()).toHaveValue("VIN1");
+    expect(screen.getByLabelText("Brand")).toHaveAttribute("readonly");      // an item on file is changed on the item
     await save(u);
     expect(bodies[0].device_id).toBe("d1");
     expect(bodies[0].asset_generate).toBeUndefined();
@@ -76,7 +76,7 @@ describe("CreateOrderDrawer item number box", () => {
     const u = userEvent.setup(); open(ANA);
     await u.type(box(), "VIN2");
     await u.click(await screen.findByRole("option", { name: /Bob/ }));
-    expect(screen.getByText(/belongs to Bob/)).toBeInTheDocument();
+    expect(screen.getByText(/Owner: Bob/)).toBeInTheDocument();
     await u.click(screen.getByRole("checkbox", { name: "Ana is the new owner" }));
     await save(u);
     expect(bodies[0]).toMatchObject({ client_id: "c1", device_id: "d2", asset_new_owner: true });
@@ -94,7 +94,8 @@ describe("CreateOrderDrawer item number box", () => {
 
   it("needs a number; Generate gives one and prints its sticker", async () => {
     const u = userEvent.setup(); open(ANA);
-    await u.click(screen.getByRole("button", { name: /Next: services and products/ }));
+    await u.click(screen.getByRole("button", { name: "Create work order" }));
+    expect(bodies).toHaveLength(0);
     expect(screen.getByRole("alert")).toHaveTextContent(/tap Generate/);
     await u.click(screen.getByRole("button", { name: "Generate" }));
     await waitFor(() => expect(box()).toHaveValue("DEV-000001"));
@@ -104,7 +105,7 @@ describe("CreateOrderDrawer item number box", () => {
   });
 
   it("Generate shows the number at once, and another tap gives a different one", async () => {
-    const u = userEvent.setup(); open(null);
+    const u = userEvent.setup(); open(ANA);
     await u.click(screen.getByRole("button", { name: "Generate" }));
     await waitFor(() => expect(box()).toHaveValue("DEV-000001"));
     await u.click(screen.getByRole("button", { name: "Generate" }));
@@ -115,7 +116,7 @@ describe("CreateOrderDrawer item number box", () => {
   });
 
   it("typing over a generated number makes it the item's own", async () => {
-    const u = userEvent.setup(); open(null);
+    const u = userEvent.setup(); open(ANA);
     await u.click(screen.getByRole("button", { name: "Generate" }));
     await waitFor(() => expect(box()).toHaveValue("DEV-000001"));
     await u.clear(box()); await u.type(box(), "SN77"); await u.tab();
@@ -136,30 +137,32 @@ describe("CreateOrderDrawer item number box", () => {
   it("leaving the box before the answer arrives still uses the item on file, and only for that exact text", async () => {
     const u = userEvent.setup(); open(null);
     await u.type(box(), "VIN2"); await u.tab();
-    expect(await screen.findByText("Owner: Bob")).toBeInTheDocument();
-    await u.click(screen.getAllByRole("button", { name: "Change" }).at(-1)!);
+    expect(await screen.findByText(/Honda GTX is on file/)).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "Clear" }));
     // now the start of the same text is on file but what was typed is not
     await u.type(box(), "VIN2"); await screen.findByText("Already on file");
     await u.type(box(), "7"); await u.tab();
     expect(await screen.findByText(/New item\. Number:/)).toBeInTheDocument();
-    expect(screen.queryByText("Owner: Bob")).toBeNull();
+    expect(screen.queryByText(/is on file/)).toBeNull();
   });
 
   it("the customer an item brought leaves with it; one staff chose stays", async () => {
     const u = userEvent.setup(); open(null);
     await u.type(box(), "VIN2");
     await u.click(await screen.findByRole("option", { name: /Honda GTX/ }));
-    await u.click(screen.getAllByRole("button", { name: "Change" }).at(-1)!);
+    expect(screen.getAllByText("Bob").length).toBeGreaterThan(0);
+    await u.click(screen.getByRole("button", { name: "Clear" }));
     expect(screen.queryByText("Bob")).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Find a customer" })).toBeInTheDocument();
   });
 
   it("changing the customer after picking says whose item it is", async () => {
     const u = userEvent.setup(); open(ANA);
     await u.click(box());
     await u.click(await screen.findByRole("option", { name: /Yamaha GTX/ }));
-    await u.click(screen.getAllByRole("button", { name: "Change" })[0]);
-    await u.click(screen.getByPlaceholderText(/Search by name, phone/));
-    await u.click(await screen.findByRole("button", { name: /Cy/ }));
-    expect(screen.getByText(/belongs to Ana/)).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "Change" }));
+    await u.type(screen.getByRole("combobox", { name: "Find a customer" }), "Cy");
+    await u.click(await screen.findByRole("option", { name: /^Cy/ }));
+    expect(screen.getByText(/Owner: Ana/)).toBeInTheDocument();
   });
 });
