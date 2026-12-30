@@ -89,7 +89,8 @@ async def _login_as(client, db, h, perms=None, **role):
                  password_hash="x", active=True)
     db.add(e)
     await db.commit()
-    return {"Authorization": f"Bearer {create_access_token({"sub": e.id})}"}, e.id
+    token = create_access_token({"sub": e.id})
+    return {"Authorization": f"Bearer {token}"}, e.id
 
 
 # ── Adding ───────────────────────────────────────────────────────────────────
