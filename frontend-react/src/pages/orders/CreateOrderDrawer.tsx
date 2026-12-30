@@ -293,7 +293,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
                       <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-ink-tertiary"><M n="search" c="text-base" /></div>
                       <input value={q} onChange={(e) => { setQ(e.target.value); setCOpen(true); }} onFocus={() => setCOpen(true)} onClick={() => setCOpen(true)}
                         onKeyDown={(e) => { if (e.key === "Escape" && cOpen) { e.stopPropagation(); setCOpen(false); } }} role="combobox" aria-expanded={cOpen} autoComplete="off"
-                        className="glass-input h-9 block w-full pl-10 pr-4 rounded-xl text-sm font-medium text-ink-primary" placeholder="Search by name, phone or email (leave empty for a walk-in)" />
+                        className="glass-input h-9 block w-full pl-10 pr-4 rounded-xl text-sm font-medium text-ink-primary" placeholder="Search by name, phone or email (leave empty to add one later)" />
                       {cOpen && (<>
                         <div className="fixed inset-0 z-[9]" aria-hidden="true" onClick={() => setCOpen(false)} />
                         <div className="absolute z-10 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 max-h-72 overflow-y-auto">

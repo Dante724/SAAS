@@ -11,7 +11,7 @@ import { DeferredWork, MarginNote, ReadyWhy, ServiceDue, TogetherChips } from ".
 import PartsPOPanel from "./PartsPOPanel";
 import { PartArrivedBanner, usePartArrival } from "./PartArrived";
 import { humanize } from "../../lib/humanize";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate } from "react-router-dom";
 import Section, { sectionCard } from "../../components/Section";
@@ -37,6 +37,9 @@ import { dataUrlMime, fileForUpload } from "../../lib/media";
 import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
 import AuthedImage from "../../components/AuthedImage";
 import ClientDrawer from "./ClientDrawer";
+import CustomerBox from "../../components/CustomerBox";
+import { contactsServer } from "../../components/customerBox/server";
+import { jobCustomer } from "./jobCustomer";
 import AssetDrawer from "./AssetDrawer";
 import { useMe, hasFeature } from "../../context/Me";
 import { useCurrencies } from "../../hooks/useCurrencies";
@@ -79,7 +82,8 @@ type Detail = Order & {
   client_held_here?: number; client_credit_free?: number;   // QA L6: the client's credit this open job holds; what's free
   manager?: { id?: string; name?: string } | null;
   assigned_to?: { id?: string; name?: string } | null;
-  client?: { id?: string; name?: string; phone?: string; email?: string; balance?: number; watch_out?: string | null } | null;
+  client?: { id?: string; name?: string; phone?: string | null; email?: string | null; balance?: number; watch_out?: string | null } | null;
+  job_due?: number | null;   // still to pay on this job; null for an estimate or a role that can't see prices
   device?: { id?: string; brand?: string; model?: string; serial?: string; imei?: string; asset_type?: string; color?: string; watch_out?: string | null; has_passcode?: boolean } | null;
   signature?: string | null; is_estimate?: boolean;
   intake_photos?: { id: string; url: string; marked_id?: string; marked_url?: string }[];
@@ -148,6 +152,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const nav = useNavigate();
   const [tab, setTab] = useState<Tab>("general");
   const [sub, setSub] = useState<null | "client" | "asset">(null);
+  const customerJob = useMemo(() => jobCustomer(order.id), [order.id]);
+  const [customerWide, setCustomerWide] = useState(false);
+  const [customerFocus, setCustomerFocus] = useState(0);
   const [d, setD] = useState<Detail>(order as Detail);
   // Quick add (Tasks) offers the job you just looked at as a one-tap link: remember it here.
   const devName = [d.device?.brand, d.device?.model].filter(Boolean).join(" ") || null;
@@ -219,7 +226,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
 
   // B11: a status that needs something first (a comment, or payment) asks for it right here,
   // under the header, instead of failing with a message the drawer gave no way to fix.
-  const [gate, setGate] = useState<null | { key: string; name: string; reason?: string; kind: "comment" | "unpaid"; message?: string; canOverride?: boolean }>(null);
+  const [gate, setGate] = useState<null | { key: string; name: string; reason?: string; kind: "comment" | "unpaid"; message?: string; canOverride?: boolean; noCustomer?: boolean }>(null);
   const [gateText, setGateText] = useState("");
   // QA 18 Dec 2026 (M7): a status set to "Ask for payment" opens the Invoices tab's take-payment
   // window when money is owed, as the mobile app prompts. Cleared once the tab has asked.
@@ -247,6 +254,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       setD({ ...d, status: prev });
       let detail: any = null; try { detail = JSON.parse(e?.body || "null")?.detail; } catch { /* not JSON */ }
       if (e?.status === 409 && detail?.code === "comment_required") { setGateText(""); setGate({ key, name, reason: reason || undefined, kind: "comment" }); return; }
+      // Nobody to owe it: no way past, even for a manager. The gate offers the customer card instead.
+      if (e?.status === 409 && detail?.code === "unpaid_no_customer") { setGate({ key, name, reason: reason || undefined, kind: "unpaid", message: detail.message, noCustomer: true }); return; }
       if (e?.status === 409 && detail?.code === "unpaid") { setGate({ key, name, reason: reason || undefined, kind: "unpaid", message: detail.message, canOverride: !!detail.can_override }); return; }
       // The server says why in a sentence ("WO-12 still has $40 to pay…"): show it as it is.
       flash(e.message || "Couldn't change the status");
@@ -457,6 +466,31 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // (Dec 22 rule), and every value reads as plain text. Roles that can edit see no change.
   const viewOnly = !can("can_edit_tickets");
   const canOpenClient = !!c.id && can("can_view_client_info");
+  const infoHidden = !!(d as any).client_info_hidden || !can("can_view_client_info");
+  // What is due on THIS job comes first: the customer's own balance can read "nothing owed" while
+  // this job still has money to take. With nothing due here, the account wording stays as it was.
+  const moneyLine = (() => {
+    if (infoHidden) return null;
+    const jobDue = Number((d as any).job_due) || 0;
+    if (jobDue > 0.004) return <span data-testid="client-balance" className="font-medium text-rose-700">{money(jobDue)} due on this job</span>;
+    if (!c.id) return null;
+    const bal = Number(c.balance) || 0;
+    if (bal > 0.004) return <span data-testid="client-balance" className="font-medium text-rose-700">Owes {money(bal)}</span>;
+    const credit = bal < 0 ? -bal : 0;
+    // job_due is withheld from a role that can't see prices; payment_due still says money is owed here.
+    if (credit <= 0.004) return (d as any).payment_due ? null : <span data-testid="client-balance" className="font-medium text-emerald-700">Nothing owed</span>;
+    // QA L6: money taken on an open job sits on the customer's account until the job is billed at
+    // close, so a reopened, paid job read "Credit ₹7,328". Split it into what this job prepaid,
+    // what other open jobs hold, and credit that's really free.
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    const free = d.client_credit_free == null ? credit : Math.min(Math.max(d.client_credit_free, 0), credit);
+    const held = r2(credit - free);
+    const here = !isClosed ? r2(Math.min(held, Math.max(Number(d.client_held_here) || 0, 0))) : 0;
+    const elsewhere = r2(held - here);
+    const parts = [here > 0.004 && `Prepaid ${money(here)} on this job`, elsewhere > 0.004 && `${money(elsewhere)} on other open jobs`,
+      free > 0.004 && `Credit ${money(free)}`].filter(Boolean) as string[];
+    return <span data-testid="client-balance" className="font-medium text-emerald-700 text-right">{parts.join(" · ")}</span>;
+  })();
   const canOpenAsset = can("can_view_asset_info");
   const canArchive = can("can_delete_orders") || can("can_delete_tickets");
   const showTiming = !!timing && !timing.is_terminal && (timing.stalled || timing.typical_min != null || !!timing.predicted_ready_at);
@@ -611,8 +645,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                   <div className="space-y-2">
                     <p className="text-xs font-semibold text-amber-900">{gate.message}</p>
                     <div className="flex flex-wrap items-center gap-2">
-                      {can("can_view_invoices_tab") && <button type="button" onClick={() => { setGate(null); setTab("invoices"); }} className={btnPrimary}>Take payment</button>}
-                      {gate.canOverride && <button type="button" onClick={() => changeStatus(gate.key, { reason: gate.reason, allow_unpaid: true })}
+                      {gate.noCustomer && !viewOnly && <button type="button" onClick={() => { setGate(null); setTab("general"); setCustomerFocus((n) => n + 1); }} className={btnPrimary}>Add customer</button>}
+                      {can("can_view_invoices_tab") && <button type="button" onClick={() => { setGate(null); setTab("invoices"); }} className={gate.noCustomer && !viewOnly ? btnSecondary : btnPrimary}>Take payment</button>}
+                      {gate.canOverride && !gate.noCustomer && <button type="button" onClick={() => changeStatus(gate.key, { reason: gate.reason, allow_unpaid: true })}
                         className="hit44 h-9 px-3.5 rounded-xl text-xs font-semibold border border-amber-300 bg-white text-amber-900 hover:bg-amber-100">Move to {gate.name} unpaid</button>}
                       <button type="button" onClick={() => setGate(null)} className={btnGhost}>Cancel</button>
                     </div>
@@ -725,40 +760,17 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               )}
 
               {/* Client + Device cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div {...clickable(canOpenClient ? () => setSub("client") : undefined)} className={`bg-white rounded-2xl border border-slate-200/90 p-4 shadow-clay-sm ${canOpenClient ? cardLink : ""}`}>
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <Avatar name={c.name} size={40} />
-                      <div>
-                        <div className="flex items-center gap-1.5"><h4 className={`text-sm font-semibold text-ink-primary ${canOpenClient ? "group-hover:text-primary transition-colors" : ""}`}>{c.name || "Unknown customer"}</h4></div>
-                        <p className="text-xs text-ink-secondary tabular-nums">{c.phone || "No phone"}</p>
-                      </div>
-                    </div>
-                    {canOpenClient && <M n="open_in_new" c="text-ink-tertiary group-hover:text-primary transition-colors text-sm" />}
-                  </div>
-                  <div className="mt-3 pt-2.5 border-t border-slate-100 text-xs text-ink-tertiary flex items-center justify-between">
-                    <span className="truncate">{c.email || "No email"}</span>
-                    {(() => {
-                      // QA L6: money taken on an open job sits on the customer's account until the job
-                      // is billed at close, so a reopened, paid job read "Credit ₹7,328". Split it into
-                      // what this job prepaid, what other open jobs hold, and credit that's really free.
-                      const bal = Number(c.balance) || 0;
-                      if (bal > 0.004) return <span className="text-xs font-semibold text-rose-600">Owes {money(bal)}</span>;
-                      const credit = bal < 0 ? -bal : 0;
-                      if (credit <= 0.004) return <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Nothing owed</span>;
-                      const r2 = (n: number) => Math.round(n * 100) / 100;
-                      const free = d.client_credit_free == null ? credit : Math.min(Math.max(d.client_credit_free, 0), credit);
-                      const held = r2(credit - free);
-                      const here = !isClosed ? r2(Math.min(held, Math.max(Number(d.client_held_here) || 0, 0))) : 0;
-                      const elsewhere = r2(held - here);
-                      const parts = [here > 0.004 && `Prepaid ${money(here)} on this job`, elsewhere > 0.004 && `${money(elsewhere)} on other open jobs`,
-                        free > 0.004 && `Credit ${money(free)}`].filter(Boolean) as string[];
-                      return <span data-testid="client-balance" className="text-xs font-semibold text-emerald-600 text-right">{parts.join(" · ")}</span>;
-                    })()}
-                  </div>
+              <div className={`grid grid-cols-1 gap-4 ${customerWide ? "" : "md:grid-cols-2"}`}>
+                {/* The wrapper is the sheet's flat column; the box draws its own card only when it takes the full row. */}
+                <div>
+                  <CustomerBox frame="wide" customer={c.id ? { id: String(c.id), name: c.name || "Customer", phone: c.phone, email: c.email } : null}
+                    canEdit={!viewOnly} canCreate={can("can_create_clients")} infoHidden={infoHidden} server={contactsServer} job={customerJob}
+                    onChanged={async (_c, how) => { await reload(); onChanged?.(); setThreadKey((k) => k + 1); flash(how.added ? "Customer added" : "Customer changed"); }}
+                    onStale={reload} onOpenContact={canOpenClient ? () => setSub("client") : undefined}
+                    onOpen={{ billing: can("can_view_invoices_tab") ? () => setTab("invoices") : undefined, work: () => setTab("services") }}
+                    money={moneyLine} onWide={setCustomerWide} focusSignal={customerFocus} />
                 </div>
-                {hasDevice ? (
+                {customerWide ? null : hasDevice ? (
                 <div {...clickable(canOpenAsset ? () => setSub("asset") : undefined)} className={`bg-white rounded-2xl border border-slate-200/90 p-4 shadow-clay-sm ${canOpenAsset ? cardLink : ""}`}>
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-2.5">
@@ -2374,7 +2386,8 @@ type FeedItem = { id: string; item_type: string; body?: string | null; media_dat
   visibility?: string | null; author_name?: string | null; created_at?: string };
 type Vis = "private" | "client";
 const FEED_FILTER: Record<string, (i: FeedItem) => boolean> = {
-  "Status changes": (i) => i.item_type === "system" || i.item_type === "status",
+  // A change of customer sits with the other entries the job writes by itself.
+  "Status changes": (i) => i.item_type === "system" || i.item_type === "status" || i.item_type === "customer",
   "Messages": (i) => i.item_type === "client_message",
   "Notes": (i) => i.item_type === "comment",
   "Files": (i) => ["photo", "file", "signature"].includes(i.item_type),
@@ -2424,7 +2437,7 @@ export function JobNotes({ orderId, filter, onFlash }: { orderId: string; filter
   }
   const pick = FEED_FILTER[filter];
   const shown = (items || []).filter((i) => (pick ? pick(i) : true));
-  const icon = (t: string) => t === "photo" ? "image" : t === "file" ? "attach_file" : t === "signature" ? "draw" : t === "client_message" ? "forum" : t === "comment" ? "sticky_note_2" : "bolt";
+  const icon = (t: string) => t === "photo" ? "image" : t === "file" ? "attach_file" : t === "signature" ? "draw" : t === "client_message" ? "forum" : t === "comment" ? "sticky_note_2" : t === "customer" ? "person" : "bolt";
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm space-y-3">
       <div className="flex items-center gap-2"><M n="sticky_note_2" c="text-primary text-base" /><h5 className="text-xs font-semibold text-ink-primary">Notes &amp; files</h5></div>

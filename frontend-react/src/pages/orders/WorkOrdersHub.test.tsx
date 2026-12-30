@@ -104,3 +104,27 @@ describe("WorkOrdersHub bulk shortcuts in the table", () => {
     expect(within(menu).queryByRole("button", { name: "Archive" })).toBeNull();
   });
 });
+
+describe("WorkOrdersHub customer filter", () => {
+  it("No customer asks the server for jobs with no customer", async () => {
+    const u = userEvent.setup();
+    render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
+    await screen.findByRole("checkbox", { name: "Select WO-00001" });
+    await u.click(screen.getByRole("button", { name: "Filter" }));
+    const customer = await screen.findByLabelText("Customer");
+    expect(within(customer as HTMLElement).getAllByRole("option").map((o) => o.textContent)).toEqual(["Any", "No customer"]);
+    await u.selectOptions(customer, "__none");
+    const asked = () => (fetch as any).mock.calls.map((c: any[]) => String(c[0])).filter((x: string) => x.includes("/orders?"));
+    await vi.waitFor(() => expect(asked().at(-1)).toContain("client_id=__none"));
+    expect(asked()[0]).not.toContain("client_id");
+  });
+
+  it("a job with no customer reads No customer yet in the list", async () => {
+    (fetch as any).mockImplementation(async (url: string) => url.includes("/orders?")
+      ? reply({ items: [{ id: "o9", order_number: "WO-00009", status: "new", total: 5, client: null }], total: 1, status_counts: { new: 1 }, assignees: [], open_jobs: 1 })
+      : reply({ items: [] }));
+    render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
+    expect((await screen.findAllByText("No customer yet")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Walk-in")).toBeNull();
+  });
+});

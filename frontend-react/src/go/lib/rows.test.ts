@@ -9,10 +9,10 @@ const local = (d: number, h: number, m = 0) => {
 };
 
 describe("Today rows", () => {
-  it("names the customer, or says walk-in", () => {
+  it("names the customer, or says the job has none yet", () => {
     expect(rowTitle({ client: "Ana Lee" })).toBe("Ana Lee");
-    expect(rowTitle({ client: "  " })).toBe("Walk-in");
-    expect(rowTitle({})).toBe("Walk-in");
+    expect(rowTitle({ client: "  " })).toBe("No customer yet");
+    expect(rowTitle({})).toBe("No customer yet");
   });
 
   it("reads Device · Problem and skips what's missing", () => {

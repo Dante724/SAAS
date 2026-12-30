@@ -1,3 +1,4 @@
+import { NO_CUSTOMER } from "../../lib/noCustomer";
 import { useState, type ReactNode } from "react";
 import { M } from "../../components/Shell";
 import AuthedImage from "../../components/AuthedImage";
@@ -66,7 +67,7 @@ export default function BoardView({ statuses, rows, countFor, norm, tags, onOpen
         </button>
       </div>
       {showImage && o.device_image_url && <AuthedImage src={o.device_image_url} alt="" className="w-full h-20 object-cover rounded-lg mb-1.5" />}
-      <div className="flex items-center gap-2"><Avatar name={o.client?.name} size={22} /><span className="text-xs font-semibold text-ink-primary truncate">{o.client?.name || "Walk-in"}</span></div>
+      <div className="flex items-center gap-2"><Avatar name={o.client?.name} size={22} /><span className="text-xs font-semibold text-ink-primary truncate">{o.client?.name || NO_CUSTOMER}</span></div>
       <div className="text-xs text-ink-secondary truncate">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</div>
       <div className="mt-1.5 flex items-center gap-1 flex-wrap empty:hidden">
         {tags(o)}{ageTag(o.status_age_hours)}

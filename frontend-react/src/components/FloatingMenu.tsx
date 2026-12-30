@@ -55,7 +55,8 @@ export default function FloatingMenu({ anchorSel, onClose, children, width = 224
     let frame = 0;
     const raf = requestAnimationFrame(() => {
       place();   // re-measure now the menu has its real height
-      const onDown = (e: MouseEvent) => { const t = e.target as Node; if (!popRef.current?.contains(t) && !a.contains(t)) close(); };
+      // A dropdown inside the menu draws its list on <body> (data-tk-popover); a press there is a pick, not an outside click.
+      const onDown = (e: MouseEvent) => { const t = e.target as Node; if (!popRef.current?.contains(t) && !a.contains(t) && !(t instanceof Element && t.closest("[data-tk-popover]"))) close(); };
       const onScroll = (e: Event) => {
         if (e.target instanceof Node && popRef.current?.contains(e.target)) return;   // scrolling the menu itself
         cancelAnimationFrame(frame); frame = requestAnimationFrame(() => place(true));
