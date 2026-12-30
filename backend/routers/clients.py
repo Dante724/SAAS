@@ -331,6 +331,28 @@ async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
     return {"id": client.id, "name": client.name}
 
 
+@router.get("/by-phone")
+async def client_by_phone(
+    phone: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_create_clients")),
+):
+    """Who already has this number, asked before a contact is added. A role limited to its own
+    contacts learns only that the number is taken."""
+    from backend.services import scoping
+    from backend.services.auth import has_perm
+    from backend.services.call_contacts import find_client
+    c = await find_client(db, current.org_id, phone)
+    if c is None:
+        return {"match": None, "in_use": False}
+    try:
+        await scoping.require_pickable_client(db, current, c.id)
+    except HTTPException:
+        return {"match": None, "in_use": True}
+    show = await has_perm(db, current, CLIENT_INFO_PERM)
+    return {"match": {"id": c.id, "name": c.name, "phone": c.phone if show else None}, "in_use": True}
+
+
 @router.get("/duplicates")
 async def duplicate_phones(
     db: AsyncSession = Depends(get_db),
@@ -1274,6 +1296,9 @@ async def merge_clients(
                 moved_map.setdefault(key, {})[r.id] = s.id
                 moved_counts[key] = moved_counts.get(key, 0) + 1
         from backend.services import portal_links
+        from backend.services.job_customer import HISTORY_KEY, repoint_history
+        for rid, ref in (await repoint_history(db, current.org_id, s.id, target.id)).items():
+            moved_map.setdefault(HISTORY_KEY, {}).setdefault(rid, ref)
         await portal_links.revoke_all(db, s.id)
         await db.delete(s)
 
@@ -1328,6 +1353,9 @@ async def undo_merge(
             row = (await db.execute(select(model).where(model.id == rid))).scalar_one_or_none()
             if row is not None and getattr(row, attr, None) == log.target_id:
                 setattr(row, attr, sid)
+
+    from backend.services.job_customer import HISTORY_KEY, restore_history
+    await restore_history(db, current.org_id, log.target_id, (log.moved or {}).get(HISTORY_KEY) or {})
 
     # 3) Restore the target — delta-reverse the balance (never clobber post-merge activity) and
     #    restore only the fields this merge actually filled AND that haven't been edited since.

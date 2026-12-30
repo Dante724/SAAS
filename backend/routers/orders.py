@@ -431,7 +431,7 @@ def _serialize_order_scalars(o: Order, now_wall: Optional[datetime] = None) -> d
         "signed": bool(getattr(o, "signature", None)),   # customer signature captured (Go shows it)
         "created_at": o.created_at.isoformat(),
         "closed_at": o.closed_at.isoformat() if o.closed_at else None,
-        "client": {"id": o.client.id, "name": o.client.name, "phone": o.client.phone,
+        "client": {"id": o.client.id, "name": o.client.name, "phone": o.client.phone, "email": o.client.email,
                    "balance": float(getattr(o.client, "balance", 0) or 0),
                    "watch_out": getattr(o.client, "watch_out", None)} if o.client else None,
         "assigned_to": {"id": o.assigned_to.id, "name": o.assigned_to.name} if o.assigned_to else None,
@@ -527,7 +527,9 @@ def _apply_order_filters(q, org_id: str, *, status=None, location_id=None, searc
         q = q.where(Order.priority == priority)
     if priority_min is not None:
         q = q.where(Order.priority >= priority_min)
-    if client_id:
+    if client_id == "__none":
+        q = q.where(Order.client_id.is_(None))
+    elif client_id:
         q = q.where(Order.client_id == client_id)
     if scheduled == "yes":
         q = q.where(Order.scheduled_for.is_not(None))
@@ -626,7 +628,7 @@ def _hide_client_contact(row: dict) -> dict:
     """Without "View the contact info" a job names its customer but not how to reach them or what
     they owe (the contact screen's rule, clients.HIDDEN_WITHOUT_INFO)."""
     if row.get("client"):
-        row["client"] = {**row["client"], "phone": None, "balance": None}
+        row["client"] = {**row["client"], "phone": None, "email": None, "balance": None}
         row["client_info_hidden"] = True
     return row
 
@@ -2141,6 +2143,9 @@ async def get_order(
                 ln.pop(k, None)
     if not await has_perm(db, current, "can_view_client_info"):
         _hide_client_contact(data)
+    from backend.services.order_money import balance_due as _job_due
+    data["job_due"] = (await _job_due(db, order) if not order.is_estimate
+                       and await has_perm(db, current, "can_view_item_prices") else None)
     # P2-13: the closed job's profit line, for people who may see profit and what it's made of
     # (parts cost is a purchase price). Anyone else never receives it.
     if (order.closed_at is not None and await has_perm(db, current, "can_see_profit")
@@ -2605,6 +2610,10 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
             if _owed_now > 0:
                 if via_api:
                     raise HTTPException(409, f"'{target.name}' requires the order to be fully paid first.")
+                if not order.client_id:
+                    # Nobody to owe it: the item would leave with no name against the debt.
+                    raise _gate("unpaid_no_customer", f"This job still has {group_amount(_owed_now)} to pay and no "
+                                "customer. Add the customer or take the payment first.", owed=_owed_now, can_override=False)
                 from backend.services.auth import has_perm as _hp
                 _mgr = await _hp(db, current, "can_view_finance")
                 if not data.allow_unpaid:
@@ -3033,6 +3042,65 @@ class OrderCurrencyIn(BaseModel):
     currency_code: Optional[str] = None   # None → back to org base
 
 
+class OrderCustomerIn(BaseModel):
+    client_id: str
+    move_items: bool = False    # the old customer's items on this job become the new customer's
+
+
+@router.get("/{order_id}/customer-change")
+async def check_customer_change(
+    order_id: str,
+    client_id: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
+):
+    """What stands in the way of changing this job's customer, what to warn about, and whether to
+    ask who owns the item now. Changes nothing."""
+    from backend.services import job_customer, scoping
+    order = (await db.execute(select(Order).where(
+        Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
+    if not order:
+        raise HTTPException(404, "Order not found")
+    await _guard_order_access(db, current, order)
+    new = await scoping.require_pickable_client(db, current, client_id) if client_id else None
+    plan = await job_customer.plan_change(db, current, order, new)
+    return {"from": {"id": plan.old.id, "name": plan.old.name} if plan.old else None,
+            "to": {"id": new.id, "name": new.name} if new else None,
+            "blocked": plan.blocked, "warnings": plan.warnings, "items": plan.items}
+
+
+@router.post("/{order_id}/customer")
+async def set_order_customer(
+    order_id: str,
+    data: OrderCustomerIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_edit_tickets")),
+    if_match: Optional[str] = Header(None, alias="If-Match"),   # WO-03: the updated_at the client read
+):
+    """Add a customer to an open job, or change who it is for (services/job_customer)."""
+    from backend.services import job_customer, scoping
+    from backend.services.invoice_money import lock_invoices_of
+    order = await _order_for_header_edit(db, current, order_id, if_match)
+    await _guard_order_access(db, current, order)
+    new = await scoping.require_pickable_client(db, current, data.client_id)
+    if order.client_id == new.id:
+        return {"ok": True, "updated_at": order_version(order)}
+    await lock_invoices_of(db, order.id)
+    plan = await job_customer.plan_change(db, current, order, new)
+    if plan.blocked:
+        raise _gate(plan.blocked["code"], plan.blocked["message"], open=plan.blocked["open"])
+    await _guard_editable(db, order, current)
+    await job_customer.apply_change(db, current, order, plan, move_items=data.move_items)
+    order.updated_at = datetime.utcnow()
+    resend = await job_customer.synced_records(db, current.org_id, plan, order.id)
+    await db.commit()
+    if resend:      # off the request; logged, and never undoes the change
+        from backend.core.jobs import job_runner
+        from backend.services import qbo
+        job_runner.enqueue(qbo.autosync_job, current.org_id, resend, retries=0, name="qbo-customer")
+    return {"ok": True, "updated_at": await _saved_version(db, order)}
+
+
 @router.patch("/{order_id}/currency")
 async def change_order_currency(
     order_id: str,
@@ -3371,19 +3439,10 @@ def _ser_revision(r) -> dict:
             "created_at": r.created_at.isoformat() if r.created_at else None}
 
 
-@router.post("/{order_id}/estimate/revisions", status_code=201)
-async def new_estimate_revision(
-    order_id: str,
-    data: RevisionIn,
-    db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_create_tickets")),
-):
-    """E5 — start a new version of the estimate. The version the customer saw (and their answer) is
-    kept in the history; the estimate becomes version N+1, which the customer can approve or decline
-    again. A declined estimate re-opens at the first estimate status."""
+async def start_estimate_version(db, current, order: Order, note: Optional[str]) -> None:
+    """Keep the estimate as it stands as history and open version N+1, unanswered. Caller commits."""
     from backend.routers.public import snapshot_revision
-    order = await _open_estimate(db, current, order_id)
-    await snapshot_revision(db, order, note=data.note, actor=current)
+    await snapshot_revision(db, order, note=note, actor=current)
     order.estimate_revision = (order.estimate_revision or 1) + 1
     order.estimate_decline_reason = None
     order.estimate_approved_at = None
@@ -3411,7 +3470,21 @@ async def new_estimate_revision(
             order.closed_at = None
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id,
-                           f"Revision {order.estimate_revision} started" + (f": {data.note}" if data.note else ""))
+                           f"Revision {order.estimate_revision} started" + (f": {note}" if note else ""))
+
+
+@router.post("/{order_id}/estimate/revisions", status_code=201)
+async def new_estimate_revision(
+    order_id: str,
+    data: RevisionIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_create_tickets")),
+):
+    """E5 — start a new version of the estimate. The version the customer saw (and their answer) is
+    kept in the history; the estimate becomes version N+1, which the customer can approve or decline
+    again. A declined estimate re-opens at the first estimate status."""
+    order = await _open_estimate(db, current, order_id)
+    await start_estimate_version(db, current, order, data.note)
     await db.commit()
     return {"ok": True, "revision": order.estimate_revision, "status": order.status}
 
