@@ -9,6 +9,7 @@ import { M } from "./Shell";
 export type CatalogItem = {
   kind: "service" | "product" | "bundle"; ref_id: string; name: string; price?: number; category?: string; fits?: boolean;
   available?: number | null; sku?: string | null; components?: number;
+  matched_cross_ref?: string | null;   // set when the search text matched a cross-reference, not the name/SKU
 };
 
 const KIND = { service: "Service", product: "Product", bundle: "Kit" } as const;
@@ -118,6 +119,7 @@ export default function CatalogPicker({ type = "all", placeholder = "Search serv
                           {i.fits && <span className="shrink-0 rounded-full bg-emerald-50 px-1.5 py-px text-xs font-semibold text-emerald-700" title="Fits this device">Fits</span>}
                         </span>
                         <span className="block truncate text-xs text-ink-tertiary">{sub.filter(Boolean).join(" · ")}</span>
+                        {i.matched_cross_ref && <span className="block truncate text-xs text-primary">matches {i.matched_cross_ref}</span>}
                       </span>
                       <span className="shrink-0 text-right leading-tight">
                         {i.price != null && <span className="block text-sm font-medium tabular-nums text-ink-primary">{money(i.price)}</span>}

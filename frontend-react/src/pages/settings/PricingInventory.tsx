@@ -245,6 +245,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
       product_serial_template: c.product_serial_template || null, default_vehicle_type: c.default_vehicle_type || "Car",
       asset_serial_template: c.asset_serial_template || null, asset_sticker_auto: c.asset_sticker_auto !== false, po_approval_threshold: Number(c.po_approval_threshold) || 0,
       sku_template: c.sku_template || null, bin_template: c.bin_template || null, barcode_prefix: c.barcode_prefix || "20",
+      enable_cross_refs: c.enable_cross_refs !== false,
       po_to_job: c.po_to_job === "manual" ? "manual" : "auto" };
     try { await api.put("/staff/inventory-settings", body); setOrig(JSON.stringify(c)); setMsg("Saved"); setTimeout(() => setMsg(null), 1800); }
     catch (e: any) { setMsg(e?.message || "Couldn't save"); } finally { setBusy(false); }
@@ -352,6 +353,11 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
                     <input value={c.bin_template || ""} onChange={(e) => set("bin_template", e.target.value)} placeholder="BIN-{C:4}" maxLength={40} className={`${inp} font-mono`} /></Field>}
                 </div>
               )}
+            </div>
+            <div className="flex items-center gap-3 pt-4 border-t border-slate-100">
+              <span className="min-w-0"><span className="block text-sm text-ink-primary">Cross-reference search</span>
+                <span className="block text-xs text-ink-tertiary">Let staff find a product by the other numbers it answers to: a supplier's code, an old SKU, a competitor's number. Add them on each product.</span></span>
+              <span className="ml-auto"><Switch label="Cross-reference search" on={c.enable_cross_refs !== false} onChange={(v) => set("enable_cross_refs", v)} /></span>
             </div>
           </div>
         </Card>

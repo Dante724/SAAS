@@ -25,7 +25,7 @@ import SerialEntry from "../../components/SerialEntry";
 import UnitSerials from "../../components/UnitSerials";
 import { binsChanged, byLocation, rowLabel } from "../../lib/stockBins";
 import { BinSelect, LineBins, binsProblem, type PickedLine } from "../../components/BinPicker";
-import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
+import { useBinsEnabled, useCrossRefsEnabled, useLocationBins } from "../../hooks/useBins";
 import { fmtDay, fmtServerTime } from "../../lib/serverTime";
 import { loadFailed } from "../../lib/notice";
 import Switch from "../../components/Switch";
@@ -41,6 +41,12 @@ type Props = { kind: DrawerKind; id?: string | null; initial?: any; onClose: () 
 const BREADCRUMB: Record<DrawerKind, string> = { product: "Inventory › Stock", service: "Catalog › Services", asset: "Inventory › Devices & assets", bundle: "Catalog › Job kits" };
 const lbl = "block font-semibold text-ink-secondary mb-1";
 const field = "glass-input h-9 w-full px-3 rounded-xl text-ink-primary text-sm";
+
+// Cross-references: the other part numbers an item answers to (a supplier's code, an old SKU, a
+// competitor's number). The server is the source of truth for validation; this mirror of its
+// normalize() is only so a paste doesn't add two chips that the server would store as one.
+const XREF_MIN = 3, XREF_MAX = 64, XREF_CAP = 100;
+const xrefNorm = (v: string) => (v || "").trim().toLowerCase().replace(/[\s./-]/g, "");
 
 type ProdTab = "details" | "stock" | "units" | "movements" | "purchasing" | "batches";
 type Movement = { type: string; qty: number; at?: string; ref_type?: string; ref_id?: string; location?: string; unit_cost?: number };
@@ -167,6 +173,9 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   const [adjLoc, setAdjLoc] = useState(""); const [adjQty, setAdjQty] = useState(""); const [adjType, setAdjType] = useState("receive"); const [adjNote, setAdjNote] = useState(""); const [adjBusy, setAdjBusy] = useState(false);
   const [adjSerials, setAdjSerials] = useState<string[]>([]);   // QA F2: serialized stock comes in with a serial per unit
   const binsOn = useBinsEnabled();
+  const xrefOn = useCrossRefsEnabled();
+  const [xrefInput, setXrefInput] = useState("");
+  const [xrefWarn, setXrefWarn] = useState<string | null>(null);
   const adjBins = useLocationBins(adjLoc, binsOn && adjOpen);
   const [adjBin, setAdjBin] = useState("");                     // stock coming in: "" = the default bin
   // B-01 hole: an item with no saved cost needs one to be received/corrected up. Price-visible staff
@@ -292,6 +301,31 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   }
 
   const set = (k: string, v: any) => setP((s: any) => ({ ...s, [k]: v }));
+
+  // Add one or many cross-references (a paste can be a list split by ";" or new lines). Too-short or
+  // too-long values and ones already on the list are dropped with a short note; the server validates
+  // again and holds the final word.
+  const xrefs: string[] = Array.isArray(p.cross_refs) ? p.cross_refs : [];
+  function addXrefs(raw: string) {
+    const parts = raw.split(/[;\n\r]+/).map((s) => s.trim()).filter(Boolean);
+    if (parts.length === 0) return;
+    const have = new Set(xrefs.map(xrefNorm));
+    const next = [...xrefs];
+    let short = 0, long = 0, dup = 0, full = 0;
+    for (const v of parts) {
+      if (v.length < XREF_MIN) { short++; continue; }
+      if (v.length > XREF_MAX) { long++; continue; }
+      const n = xrefNorm(v);
+      if (!n || have.has(n)) { dup++; continue; }
+      if (next.length >= XREF_CAP) { full++; continue; }
+      have.add(n); next.push(v);
+    }
+    set("cross_refs", next);
+    setXrefInput("");
+    const notes = [short && `${short} too short`, long && `${long} too long`, dup && `${dup} already there`, full && `over the ${XREF_CAP} limit`].filter(Boolean);
+    setXrefWarn(notes.length ? `Skipped ${notes.join(", ")}.` : null);
+  }
+  const removeXref = (v: string) => { set("cross_refs", xrefs.filter((x) => x !== v)); setXrefWarn(null); };
   // As the prices are typed: the average cost while there is one (what the stock cost), else the cost price.
   const margin = unitMarginPct(p.sell_price ?? p.price, p.avg_cost, p.cost_price);
   const seeCost = can("can_view_purchase_price");
@@ -340,6 +374,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
           min_stock: p.min_stock ?? 0, serialized: !!p.serialized, expiry_tracking: !!p.expiry_tracking, warranty_days: p.warranty_days ?? 0,
           compatibility_json: p.compatibility_json || {}, custom_data: p.custom_data || {} };
         if (seeCost) body.cost_price = Number(p.cost_price) || 0;     // a cost-blind role never sends one
+        if (xrefOn) body.cross_refs = xrefs;      // off ⇒ never in the payload, so nothing leaks
         if (photoDirty) body.image_data = p.image_data || null;
         if (editing) await api.put(`/catalog/products/${id}`, body); else await createOnce("/catalog/products", body);
       } else if (kind === "service") {
@@ -548,6 +583,36 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                 })()}
               </> },
             }} custom={(ids) => <CustomFields entity="product" only={ids} bare={!!ids} value={p.custom_data || {}} onChange={(cd) => set("custom_data", cd)} creating={!editing} />} />
+            {xrefOn && (
+              <div className="pt-1">
+                <div className={lbl}>Cross-references{!readOnly && <span className="font-normal text-ink-tertiary"> (other numbers that find this product)</span>}</div>
+                {!readOnly && <p className="text-xs text-ink-tertiary mb-2">A supplier's code, an old SKU, the number on a competitor's box. Staff find the product by searching any of them. Scanning still uses the barcode.</p>}
+                {xrefs.length > 0 ? (
+                  <ul className="flex flex-wrap gap-1.5">
+                    {xrefs.map((v) => (
+                      <li key={v} className="inline-flex items-center gap-1 rounded-lg bg-slate-100 py-1 pl-2.5 pr-1 font-mono text-xs text-ink-primary">
+                        <span className="break-all">{v}</span>
+                        {!readOnly && <button type="button" onClick={() => removeXref(v)} aria-label={`Remove cross-reference ${v}`}
+                          className="w-5 h-5 shrink-0 rounded grid place-items-center text-ink-tertiary hover:bg-rose-50 hover:text-rose-600"><M n="close" c="text-sm" /></button>}
+                      </li>
+                    ))}
+                  </ul>
+                ) : readOnly && <p className="text-xs text-ink-tertiary">None.</p>}
+                {!readOnly && <>
+                  <div className="mt-2 flex items-center gap-2">
+                    <input value={xrefInput} onChange={(e) => { setXrefInput(e.target.value); setXrefWarn(null); }} maxLength={XREF_MAX} aria-label="Add a cross-reference"
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === ";") { e.preventDefault(); addXrefs(xrefInput); } }}
+                      onPaste={(e) => { const t = e.clipboardData.getData("text"); if (/[;\n\r]/.test(t)) { e.preventDefault(); addXrefs(xrefInput + t); } }}
+                      disabled={xrefs.length >= XREF_CAP} placeholder={xrefs.length >= XREF_CAP ? `${XREF_CAP} is the limit` : "Type one and press Enter, or paste a list"} className={`${field} font-mono`} />
+                    <button type="button" onClick={() => addXrefs(xrefInput)} disabled={!xrefInput.trim() || xrefs.length >= XREF_CAP}
+                      className="hit44 px-2.5 min-h-9 py-1 rounded-xl border border-slate-200 hover:bg-slate-50 text-ink-secondary text-xs font-medium disabled:opacity-50 whitespace-nowrap">Add</button>
+                  </div>
+                  {xrefWarn
+                    ? <p role="status" className="mt-1 text-xs text-amber-700">{xrefWarn}</p>
+                    : <p className="mt-1 text-xs text-ink-tertiary">{xrefs.length} of {XREF_CAP}. Each is {XREF_MIN} to {XREF_MAX} characters. Paste a list separated by semicolons or new lines.</p>}
+                </>}
+              </div>
+            )}
           </>)}
           </ReadOnly>
 
