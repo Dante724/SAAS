@@ -1660,7 +1660,7 @@ async def _item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> N
         if extra:
             from backend.routers.assets import absorb_custom_passcode
             item.custom_data = {**(item.custom_data or {}), **extra}
-            absorb_custom_passcode(item)
+            absorb_custom_passcode(item, typed="passcode" in extra)
         if data.asset_image and not item.image_data:
             from backend.services import media as _media_svc
             item.image_data = await _media_svc.inline_photo(data.asset_image)
