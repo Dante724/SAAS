@@ -18,6 +18,7 @@ type Cl = { id: string; title?: string | null; items: ClItem[] };
 
 const CHECK: [string, string, string][] = [["pass", "Pass", "bg-emerald-600"], ["caution", "Caution", "bg-amber-500"], ["fail", "Fail", "bg-rose-600"]];
 const FILLABLE = new Set(["check_result", "yes_no", "text", "textarea", "number", "dropdown", "select"]);
+const words = (v: any) => (Array.isArray(v) ? v.join(", ") : typeof v === "object" ? v?.name || "" : String(v));
 const field = goField("mt-2");
 
 export default function ChecklistCard({ orderId, readOnly, onProgress }: { orderId: string; readOnly?: boolean; onProgress?: (left: number) => void }) {
@@ -78,7 +79,7 @@ export default function ChecklistCard({ orderId, readOnly, onProgress }: { order
       </h2>
       <Card className="p-2">
         {flat.map((it) => (
-          <button key={it.id} onClick={() => !readOnly && tick(it)} disabled={readOnly} aria-pressed={it.done}
+          <button key={it.id} onClick={() => mayEdit && tick(it)} disabled={!mayEdit} aria-pressed={it.done}
             className="w-full min-h-[3rem] flex items-center gap-3 rounded-xl px-2 text-left active:bg-slate-50 disabled:opacity-100">
             <span className={`h-6 w-6 shrink-0 rounded-md border-2 inline-flex items-center justify-center ${it.done ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-300"}`}>{it.done && <Check size={16} />}</span>
             <span className={`flex-1 text-go-body ${it.done ? "text-ink-secondary line-through" : "text-ink-primary"}`}>{it.label}{it.required && <span className="text-rose-600"> *</span>}</span>
@@ -94,12 +95,12 @@ export default function ChecklistCard({ orderId, readOnly, onProgress }: { order
                   <p className="text-go-body text-ink-primary">
                     {it.done && <Check size={15} className="inline mr-1 -mt-0.5 text-emerald-600" />}{it.label}{it.required && <span className="text-rose-600"> *</span>}
                   </p>
-                  {!mayEdit ? (v != null && v !== "" && <p className="text-go-sub text-ink-secondary">{String(v)}</p>) : (
+                  {!mayEdit ? (v != null && v !== "" && <p className="text-go-sub text-ink-secondary">{words(v)}</p>) : (
                     <>
                       {it.field_kind === "check_result" && (
                         <div className="mt-2 grid grid-cols-3 gap-1.5">
                           {CHECK.map(([val, lbl, on]) => (
-                            <button key={val} onClick={() => fill(c.id, it, val)} aria-pressed={String(v) === val}
+                            <button key={val} onClick={() => fill(c.id, it, String(v) === val ? null : val)} aria-pressed={String(v) === val}
                               className={`min-h-[2.75rem] rounded-xl text-go-sub font-semibold ${String(v) === val ? `${on} text-white` : "border border-slate-200 bg-white text-ink-secondary"}`}>{lbl}</button>
                           ))}
                         </div>
@@ -107,7 +108,7 @@ export default function ChecklistCard({ orderId, readOnly, onProgress }: { order
                       {it.field_kind === "yes_no" && (
                         <div className="mt-2 grid grid-cols-2 gap-1.5">
                           {[["yes", "Yes"], ["no", "No"]].map(([val, lbl]) => (
-                            <button key={val} onClick={() => fill(c.id, it, val)} aria-pressed={String(v) === val}
+                            <button key={val} onClick={() => fill(c.id, it, String(v) === val ? null : val)} aria-pressed={String(v) === val}
                               className={`min-h-[2.75rem] rounded-xl text-go-sub font-semibold ${String(v) === val ? "bg-primary text-white" : "border border-slate-200 bg-white text-ink-secondary"}`}>{lbl}</button>
                           ))}
                         </div>
