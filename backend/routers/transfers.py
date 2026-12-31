@@ -424,6 +424,7 @@ async def create_transfer(
     await db.flush()
     seen: set = set()
     bins_on = await bin_picks.enabled(db, current.org_id)
+    await stock_rows.tracked_ids(db, [li.part_id for li in data.lines])
     for li in data.lines:
         if li.qty <= 0:
             raise HTTPException(400, "Quantities must be positive")

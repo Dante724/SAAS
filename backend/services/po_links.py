@@ -86,6 +86,7 @@ async def apply_receipt_to_orders(db: AsyncSession, org_id: str, po: PurchaseOrd
             if take <= 0:
                 break
             line.pending_stock = (line.pending_stock or 0) - take
+            stock_consume.note_waiting_back(line)
             left -= take
             used_here += take
         if used_here:

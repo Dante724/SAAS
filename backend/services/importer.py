@@ -1292,6 +1292,11 @@ async def undo(db, current, batch: ImportBatch) -> dict:
         created.setdefault(t, []).append(i)
     stock = u.get("stock", [])
 
+    # Products before their stock rows, as a sale takes them.
+    switched = [(await db.get(Part, e[1]), e[2]["track_inventory"], None, None) for e in u.get("updated", [])
+                if e[0] == "parts" and "track_inventory" in e[2]]
+    await stock_tracking.lock_changing(db, [w for w in switched if w[0] is not None],
+                                       also=[*created.get("parts", []), *(s["part_id"] for s in stock)])
     # Audit INV-03: lock the stock rows the import filled before checking whether its stock was used,
     # so a sale or job can't take the units between that check and the reversal below.
     for s in stock:
@@ -1326,9 +1331,6 @@ async def undo(db, current, batch: ImportBatch) -> dict:
         raise HTTPException(409, "This import was already undone")
 
     created_parts = set(created.get("parts", []))
-    switched = [(await db.get(Part, e[1]), e[2]["track_inventory"], None, None) for e in u.get("updated", [])
-                if e[0] == "parts" and "track_inventory" in e[2]]
-    await stock_tracking.lock_changing(db, [w for w in switched if w[0] is not None])
     for s in stock:
         if s["part_id"] in created_parts:
             continue            # the product itself goes below, with every row it ever had

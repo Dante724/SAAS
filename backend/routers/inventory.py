@@ -1834,6 +1834,7 @@ async def create_po(
                        ordered_at=None if data.draft else now_utc())
     db.add(po)
     await db.flush()
+    await stock_rows.tracked_ids(db, req_ids)
     for l in data.lines:
         db.add(POLine(po_id=po.id, part_id=l.part_id, qty_ordered=l.qty_ordered, unit_cost=l.unit_cost))
     await db.commit()
@@ -2161,6 +2162,7 @@ async def group_pos(
                           status="ordered", workflow_status="po_ordered", total=total, ordered_at=now_utc())
     db.add(newpo)
     await db.flush()
+    await stock_rows.tracked_ids(db, [pid for pid, _ck in merged])
     for (pid, _ck), (q, c) in merged.items():
         db.add(POLine(po_id=newpo.id, part_id=pid, qty_ordered=q, unit_cost=c))
     for p in pos:
@@ -3156,6 +3158,7 @@ async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
         by_sup.setdefault(sup_id, []).append((p, float(i.qty)))
 
     created = []
+    await stock_rows.tracked_ids(db, [p.id for items in by_sup.values() for p, _q in items])
     for sup_id, items in by_sup.items():
         po = PurchaseOrder(supplier_id=sup_id, location_id=loc_id, org_id=current.org_id,
                            po_number=await next_number(db, current.org_id, "po"),
@@ -3406,6 +3409,7 @@ async def create_pos_from_forecast(
             continue
         by_sup.setdefault(s["supplier_id"], []).append((pid, qty, s["unit_cost"]))
     created = []
+    await stock_rows.tracked_ids(db, [pid for lines in by_sup.values() for pid, _q, _c in lines])
     for sup_id, lines in by_sup.items():
         total = sum(q * (c or 0) for _, q, c in lines)
         po = PurchaseOrder(supplier_id=sup_id, location_id=loc_id,

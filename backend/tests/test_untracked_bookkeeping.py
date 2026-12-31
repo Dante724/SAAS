@@ -7,11 +7,20 @@ import random
 import pytest
 from sqlalchemy import func, select
 
-from backend.models import ClientReturnLine, OrderLine, Part, StockItemBatch, StockMovement
+from backend.models import (
+    ClientReturnLine,
+    OrderLine,
+    Part,
+    SaleLine,
+    SerializedItem,
+    StockItemBatch,
+    StockLevel,
+    StockMovement,
+)
 from backend.services.revenue import job_figures
 from backend.tests import secfix_c_helpers as C
 from backend.tests.test_import_centre import _import, _xlsx
-from backend.tests.test_untracked_products import _empty, _job, _line, _only, _part, _receive, _set, pg_only
+from backend.tests.test_untracked_products import _empty, _job, _line, _only, _part, _receive, _set, _supplier, pg_only
 
 pytestmark = pytest.mark.asyncio
 
@@ -22,7 +31,7 @@ async def _back(client, H, oid, pid, qty, restock=True):
 
 
 async def _add(client, H, oid, pid, qty, name="Screws"):
-    r = await client.post(f"/api/orders/{oid}/lines", headers=H, json={**_line(pid, qty), "description": name})
+    r = await client.post(f"/api/orders/{oid}/lines", headers=H, json={**_line(pid, qty), "cost_price": 4, "description": name})
     assert r.status_code in (200, 201), r.text
     return r.json()["line_id"]
 
@@ -86,26 +95,25 @@ async def test_archived_and_restored_while_off(client, db):
 
 
 class _Book:
-    """What must be true, kept apart from the app: the shelf, the counted units out with the customer,
-    those gone for good (undone while off, or scrapped), and per line [qty, waiting, uncounted, of
-    those returned]."""
+    """What must be true, kept apart from the app. `held` alone says what can still be returned, by the
+    rule of a product that is always tracked: up with every unit used, down with every unit returned
+    or taken off, never below 0. The rest says where the units are: on the shelf, counted and out
+    with the customer, never counted and out, or gone for good (undone while off, or scrapped); and
+    per line [qty, waiting, never counted, of the waiting ones: returned before an archive]."""
 
     def __init__(self):
-        self.on, self.archived, self.came, self.shelf, self.out, self.gone, self.lines = True, False, 0, 0, 0, 0, {}
-
-    def loose(self):
-        return sum(u - b for _q, _w, u, b in self.lines.values())
-
-    def held(self):
-        return self.out + self.loose()
+        self.on, self.archived, self.lines = True, False, {}
+        self.came = self.shelf = self.out = self.loose = self.gone = self.held = self.restocked = 0
 
     def take(self, lid, n):
-        q, w, u, b = self.lines.get(lid, (0, 0, 0, 0))
+        q, w, u, r = self.lines.get(lid, (0, 0, 0, 0))
         got = min(n, self.shelf) if self.on else 0
+        self.held += got if self.on else n
         self.shelf, self.out = self.shelf - got, self.out + got
-        self.lines[lid] = (q + n, w + n - got, u, b) if self.on else (q + n, w, u + n, b)
+        self.loose += 0 if self.on else n
+        self.lines[lid] = (q + n, w + n - got, u, r) if self.on else (q + n, w, u + n, r)
 
-    def off_job(self, n, scrap=False):
+    def counted_off(self, n, scrap=False):
         self.out -= n
         if self.on and not scrap:
             self.shelf += n
@@ -113,53 +121,63 @@ class _Book:
             self.gone += n
 
     def less(self, lid, n):
-        q, w, u, b = self.lines[lid]
+        q, w, u, r = self.lines[lid]
         waiting = min(n, w)
-        loose = min(n - waiting, u)
-        self.off_job(min(n - waiting - loose, self.out))
-        self.lines[lid] = (q - n, w - waiting, u - loose, min(b, u - loose))
+        left = n - waiting
+        self.held = max(0, self.held - left)
+        mine = min(left, u, self.loose)                                     # still out, of this line, never counted
+        counted = min(left - mine, q - w - u, self.out)                     # still out, of this line, counted
+        left -= mine + counted
+        others = min(left, self.loose - mine)                               # still out, of the job's other lines
+        self.loose -= mine + others
+        self.counted_off(counted + min(left - others, self.out - counted))
+        self.lines[lid] = (q - n, w - waiting, u - mine - min(left, u - mine), min(r, w - waiting))
 
     def back(self, n, restock):
+        self.held -= n
+        self.restocked += n if restock else 0
         counted = min(n, self.out)
-        self.off_job(counted, scrap=not restock)
-        n -= counted
-        for lid in sorted(self.lines):
-            q, w, u, b = self.lines[lid]
-            k = min(n, u - b)
-            self.lines[lid], n = (q, w, u, b + k), n - k
+        self.counted_off(counted, scrap=not restock)
+        self.loose -= n - counted
 
     def archive(self):
-        for lid in self.lines:
-            q, w, u, b = self.lines[lid]
-            self.off_job(min(q - w - u, self.out))
-            self.lines[lid] = (q, q - u, u, b)
-        self.archived = True
+        returned = sum(q - w - u for q, w, u, _r in self.lines.values()) - self.out
+        for lid in sorted(self.lines):
+            q, w, u, r = self.lines[lid]
+            k = min(returned, q - w - u)
+            returned -= k
+            self.lines[lid] = (q, q - u, u, r + k)
+        self.counted_off(self.out)
+        self.archived, self.held = True, self.loose
 
     def restore(self):
         self.archived = False
         if not self.on:
-            self.lines = {lid: (q, 0, u + w, b) for lid, (q, w, u, b) in self.lines.items()}
+            self.loose += sum(w - r for _q, w, _u, r in self.lines.values())
+            self.lines = {lid: (q, 0, u + w, 0) for lid, (q, w, u, _r) in self.lines.items()}
+            self.held = self.loose
 
 
 async def _agree(client, db, H, loc, oid, pid, book, trail):
     db.expire_all()
-    assert book.came == book.shelf + book.out + book.gone, trail
+    assert book.came == book.shelf + book.out + book.gone and book.held == book.out + book.loose, trail
     assert await C.on_hand(db, pid, loc) == book.shelf, trail
     for col in (StockMovement.qty, StockItemBatch.qty_remaining):     # the history and the cost layers say the same
         n = (await db.execute(select(func.coalesce(func.sum(col), 0)).where(col.class_.part_id == pid))).scalar()
         assert float(n) == book.shelf, (col.key, trail)
-    lines = {}
+    lines, noted = {}, 0
     for ln in (await db.execute(select(OrderLine).where(OrderLine.order_id == oid))).scalars():
         d = ln.stock_draws or {}
-        lines[ln.id] = (float(ln.qty), float(ln.pending_stock or 0), d.get("untracked", 0), d.get("untracked_back", 0))
-    assert lines == book.lines, trail
-    assert 0 <= book.held() <= sum(q - w for q, w, _u, _b in lines.values()), trail
-    assert await _cost(db, oid) >= 0, trail
+        lines[ln.id] = (float(ln.qty), float(ln.pending_stock or 0), d.get("untracked", 0), d.get("waiting_back", 0))
+        noted += d.get("untracked", 0) - d.get("untracked_back", 0)
+    assert lines == book.lines and noted == book.loose, (lines, book.lines, noted, book.loose, trail)
+    assert 0 <= book.held <= sum(q - w for q, w, _u, _r in lines.values()), trail
+    assert await _cost(db, oid) == max(0, 4 * (sum(q for q, *_ in lines.values()) - book.restocked)), trail
     if not book.archived:
-        assert (await _back(client, H, oid, pid, book.held() + 1)).status_code == 409, trail
+        assert (await _back(client, H, oid, pid, book.held + 1)).status_code == 409, trail
 
 
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("seed", [2, 12, 18, 19])
 async def test_any_order_of_changes_keeps_the_count_right(client, db, seed):
     rnd = random.Random(seed)
     H, _org, loc = await C.shop(client)
@@ -171,14 +189,14 @@ async def test_any_order_of_changes_keeps_the_count_right(client, db, seed):
         if book.archived:
             can += ["restore"] * 3
         else:
-            can += ["add"] * 4 + ["archive"] + (["edit"] * 3 + ["remove"] if book.lines else []) + ["back"] * (3 * (book.held() > 0))
+            can += ["add"] * 4 + ["archive"] + (["edit"] * 3 + ["remove"] if book.lines else []) + ["back"] * (3 * (book.held > 0))
         what, n = rnd.choice(can), rnd.randint(1, 4)
         trail.append((what, n))
         if what == "switch":
             if book.on and book.shelf:
                 await _empty(client, H, pid, loc, book.shelf)
                 book.came, book.shelf = book.came - book.shelf, 0
-            waits = book.on and not book.archived and any(w for _q, w, _u, _b in book.lines.values())
+            waits = book.on and not book.archived and any(w for _q, w, _u, _r in book.lines.values())
             r = await client.put(f"/api/catalog/products/{pid}", headers=H, json={"name": "S", "track_inventory": not book.on})
             assert r.status_code == (409 if waits else 200), (r.text, trail)
             book.on = book.on if waits else not book.on
@@ -188,7 +206,7 @@ async def test_any_order_of_changes_keeps_the_count_right(client, db, seed):
         elif what == "add":
             book.take(await _add(client, H, oid, pid, n, name=rnd.choice("abc")), n)
         elif what in ("edit", "remove"):
-            lid = rnd.choice(sorted(book.lines))
+            lid = rnd.choice(list(book.lines))
             if what == "remove":
                 assert (await client.delete(f"/api/orders/{oid}/lines/{lid}", headers=H)).status_code == 200, trail
                 book.less(lid, book.lines[lid][0])
@@ -202,7 +220,7 @@ async def test_any_order_of_changes_keeps_the_count_right(client, db, seed):
                 elif n < was:
                     book.less(lid, was - n)
         elif what == "back":
-            n, restock = min(n, book.held()), rnd.random() < 0.8
+            n, restock = min(n, book.held), rnd.random() < 0.8
             trail[-1] = (what, n, restock)
             r = await _back(client, H, oid, pid, n, restock)
             assert r.status_code == 201, (r.text, trail)
@@ -267,6 +285,80 @@ async def test_other_notes_on_the_line_are_kept_and_never_counted(client, db):
         return seen
 
     assert await story(note) == await story(None)
+
+
+async def _story(client, db, *steps, on, stock=0):
+    """Do the steps on one job and one product; return [on hand, can one more come back] at the end."""
+    H, _org, loc = await C.shop(client)
+    pid = await _part(client, H, track=on)
+    if stock:
+        await _receive(client, H, pid, loc, stock)
+    oid, lines = await _job(client, H, loc), {}
+    for what, *a in steps:
+        if what == "add":
+            lines[a[1]] = await _add(client, H, oid, pid, a[0], name=a[1])
+        elif what == "back":
+            assert (await _back(client, H, oid, pid, a[0])).status_code == 201
+        elif what == "qty":
+            assert (await client.patch(f"/api/orders/{oid}/lines/{lines[a[0]]}", headers=H, json={"qty": a[1]})).status_code == 200
+        elif what == "remove":      # the line that comes first, or last, by id: either may hold the note
+            lid = sorted(lines.values())[a[0]]
+            assert (await client.delete(f"/api/orders/{oid}/lines/{lid}", headers=H)).status_code == 200
+        elif what in ("on", "off"):
+            if what == "off" and await C.on_hand(db, pid, loc):
+                await _empty(client, H, pid, loc, await C.on_hand(db, pid, loc))
+            await _set(client, H, pid, what == "on")
+        elif what == "receive":
+            await _receive(client, H, pid, loc, a[0])
+        else:
+            await _step(client, H, oid, what)
+    have = await C.on_hand(db, pid, loc)
+    return have, (await _back(client, H, oid, pid, 1)).status_code == 201
+
+
+async def test_a_smaller_quantity_takes_units_still_out_first(client, db):
+    cut = ("add", 2, "a"), ("back", 2), ("on",), ("receive", 5), ("add", 2, "a"), ("qty", "a", 2)
+    assert await _story(client, db, *cut, on=False) == (5, False)
+
+
+async def test_a_smaller_quantity_puts_the_serial_units_back(client, db):
+    H, _org, loc = await C.shop(client)
+    pid = await _part(client, H)
+    oid = await _job(client, H, loc)
+    lid = await _add(client, H, oid, pid, 2)
+    assert (await _back(client, H, oid, pid, 2)).status_code == 201
+    await _set(client, H, pid, True)
+    assert (await client.post(f"/api/catalog/products/{pid}/serialize", headers=H)).status_code == 200
+    r = await client.post("/api/inventory/postings", headers=H, json={"location_id": loc, "lines": [
+        {"part_id": pid, "qty": 3, "purchase_price": 4, "serials": ["S1", "S2", "S3"]}]})
+    assert r.status_code == 201, r.text
+    assert await _add(client, H, oid, pid, 2) == lid
+
+    async def units():
+        db.expire_all()
+        rows = (await db.execute(select(SerializedItem.status, SerializedItem.order_id).where(SerializedItem.part_id == pid))).all()
+        return sorted((s, o == oid) for s, o in rows)
+
+    assert await units() == [("allocated_to_order", True)] * 2 + [("in_stock", False)]
+    assert (await client.patch(f"/api/orders/{oid}/lines/{lid}", headers=H, json={"qty": 3})).status_code == 200
+    assert await units() == [("allocated_to_order", True)] + [("in_stock", False)] * 2
+    assert await C.on_hand(db, pid, loc) == 2
+    assert (await client.patch(f"/api/orders/{oid}/lines/{lid}", headers=H, json={"qty": 2})).status_code == 200
+    assert await units() == [("in_stock", False)] * 3 and await C.on_hand(db, pid, loc) == 3
+
+
+@pytest.mark.parametrize("line", [0, -1])
+@pytest.mark.parametrize("on", [True, False])
+async def test_removing_either_of_two_lines_leaves_nothing_more_to_return(client, db, line, on):
+    steps = ("add", 2, "a"), ("add", 2, "b"), ("back", 2), ("remove", line)
+    assert await _story(client, db, *steps, on=on, stock=4 * on) == (4 * on, False)
+
+
+@pytest.mark.parametrize("off_first", [True, False])
+async def test_returned_units_stay_returned_after_archive_and_restore(client, db, off_first):
+    end = (("off",), ("archive",)) if off_first else (("archive",), ("off",))
+    assert await _story(client, db, ("add", 2, "a"), ("back", 2), *end, ("restore",), on=True, stock=2) == (0, False)
+    assert await _story(client, db, ("add", 2, "a"), ("back", 1), *end, ("restore",), ("back", 1), on=True, stock=2) == (0, False)
 
 
 # ── expiry dates ─────────────────────────────────────────────────────────────
@@ -349,14 +441,24 @@ async def test_an_import_that_switches_products_beside_sales(client, db, how):
 
 
 @pg_only
-@pytest.mark.parametrize("what", ["sale", "job", "copy", "archive", "return"])
+@pytest.mark.parametrize("what", ["sale", "job", "copy", "archive", "return", "till_return", "transfer", "po", "link"])
 async def test_several_products_are_held_in_the_order_an_import_takes_them(client, db, what):
     """While an import holds the first product, work on both waits for it with nothing else in hand."""
     H, _org, loc = await C.shop(client)
     box = await C.account(client, H, "Till")
-    low, high = sorted([await _part(client, H), await _part(client, H)])
+    low, high = sorted([await _part(client, H, track=what == "transfer"), await _part(client, H, track=what == "transfer")])
     lines = [_line(high), _line(low)]
+    if what == "transfer":
+        for pid in (low, high):
+            await _receive(client, H, pid, loc, 5)
     oid = await _job(client, H, loc, *lines)
+    sold = (await client.post("/api/sales", headers=H, json={"account_id": box, "lines": lines})).json()["id"]
+    sold_lines = dict((await db.execute(select(SaleLine.ref_id, SaleLine.id).where(SaleLine.sale_id == sold))).all())
+    far = (await client.post("/api/staff/locations", headers=H, json={"name": "Second"})).json()["id"]
+    sid = await _supplier(client, H)
+    names = dict((await db.execute(select(Part.id, Part.name).where(Part.id.in_([low, high])))).all())
+    plain = await _job(client, H, loc, *[{"line_type": "part", "kind": "custom", "description": names[p], "qty": 1, "unit_price": 5}
+                                         for p in (high, low)])
     await db.commit()
 
     async def hold(pid):
@@ -370,9 +472,37 @@ async def test_several_products_are_held_in_the_order_an_import_takes_them(clien
         "archive": lambda: client.post(f"/api/orders/{oid}/archive", headers=H, json={"reason": "x"}),
         "return": lambda: client.post("/api/returns", headers=H, json={
             "order_id": oid, "lines": [{"part_id": high, "qty": 1}, {"part_id": low, "qty": 1}]}),
+        "till_return": lambda: client.post(f"/api/sales/{sold}/returns", headers=H, json={
+            "account_id": box, "lines": [{"line_id": sold_lines[p], "qty": 1} for p in (high, low)]}),
+        "transfer": lambda: client.post("/api/transfers", headers=H, json={
+            "from_location_id": loc, "to_location_id": far, "lines": [{"part_id": p, "qty": 1} for p in (high, low)]}),
+        "po": lambda: client.post("/api/inventory/po", headers=H, json={
+            "supplier_id": sid, "location_id": loc, "lines": [{"part_id": p, "qty_ordered": 1, "unit_cost": 3} for p in (high, low)]}),
+        "link": lambda: client.post(f"/api/orders/{plain}/create-po", headers=H, json={"supplier_id": sid}),
     }[what]())
     await asyncio.sleep(0.7)
     assert not call.done()
     await hold(high)
     await db.rollback()
-    assert (await asyncio.wait_for(call, 15)).status_code in (200, 201)
+    r = await asyncio.wait_for(call, 15)
+    # nothing to buy for products without a quantity: the lines are linked, no order is made
+    assert r.status_code in (200, 201), r.text
+
+
+@pg_only
+async def test_an_import_undo_locks_products_before_their_stock(client, db):
+    H, org, loc = await C.shop(client)
+    full, loose = await _part(client, H, track=True), await _part(client, H)
+    sku = dict((await db.execute(select(Part.id, Part.sku).where(Part.org_id == org))).all())
+    out = await _import(client, H, "products", [["SKU", "Opening stock", "Track inventory"],
+                                                [sku[full], 5, "yes"], [sku[loose], None, "yes"]])
+    await db.commit()
+    await db.execute(select(Part.id).where(Part.id == loose).with_for_update())
+    undo = asyncio.create_task(client.post(f"/api/imports/batches/{out['batch_id']}/undo", headers=H))
+    await asyncio.sleep(0.7)
+    assert not undo.done()
+    await db.execute(select(StockLevel.id).where(StockLevel.part_id == full).with_for_update(nowait=True))   # as a sale would
+    await db.rollback()
+    r = await asyncio.wait_for(undo, 15)
+    assert r.status_code == 200, r.text
+    assert await C.on_hand(db, full, loc) == 0 and (await db.get(Part, loose)).track_inventory is False

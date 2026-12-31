@@ -1166,6 +1166,7 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
         raise HTTPException(409, "This sale isn't paid. Take payment or delete it instead.")
     lines = {ln.id: ln for ln in (await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id)
                                                    .execution_options(populate_existing=True))).scalars()}
+    await stock_rows.tracked_ids(db, [ln.ref_id for ln in lines.values() if ln.kind == "product"])
     base = q2(sum(float(ln.total or 0) for ln in lines.values()))
     now = now_utc()
     value = 0.0

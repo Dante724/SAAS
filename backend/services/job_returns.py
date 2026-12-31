@@ -64,10 +64,47 @@ async def still_held(db, order_id: str, part_id: str) -> float:
     return max(0.0, await used_by_job(db, order_id, part_id) - back)
 
 
+def _note_out(lines: list, out: float) -> None:
+    """Note on the lines that `out` of the job's never-counted units are still with the customer."""
+    back = sum(stock_consume.untracked_qty(ln) for ln in lines) - out
+    for ln in lines:
+        n = stock_consume.untracked_qty(ln)
+        k = max(min(back, n), 0.0)
+        stock_consume.set_untracked(ln, n, k)
+        back -= k
+
+
 async def note_uncounted_back(db, order_id: str, part_id: str, qty: float) -> None:
     """The customer brought back `qty` of the job's never-counted units."""
-    for ln in await _lines(db, order_id, part_id):
-        n = min(qty, stock_consume.untracked_out(ln))
-        if n > 1e-9:
-            stock_consume.note_untracked(ln, 0, back=n)
-            qty -= n
+    lines = await _lines(db, order_id, part_id)
+    _note_out(lines, sum(stock_consume.untracked_out(ln) for ln in lines) - qty)
+
+
+async def take_off(db, order_id: str, line, qty: float, had: float) -> float:
+    """`qty` units come off `line`, which had `had` that weren't pending. Returns how many of them go
+    back on a shelf (orders._reverse_fulfillment).
+
+    Units still with the customer go first, already returned ones last, over the whole job: what can
+    still be returned drops by `qty`, never below 0, exactly as for a product that is always tracked.
+    Of those still out, the line's own go first, uncounted before counted."""
+    lines = await _lines(db, order_id, line.ref_id)
+    loose = stock_consume.untracked_qty(line)
+    if not any(stock_consume.untracked_qty(ln) for ln in lines):
+        return qty                              # all counted: _reverse_fulfillment keeps the limit
+    counted, out = await still_held(db, order_id, line.ref_id), sum(stock_consume.untracked_out(ln) for ln in lines)
+    own_loose = min(qty, loose, out)
+    own_counted = min(qty - own_loose, max(had - loose, 0.0), counted)
+    rest = qty - own_loose - own_counted
+    other_loose = min(rest, out - own_loose)
+    other_counted = min(rest - other_loose, counted - own_counted)
+    stock_consume.set_untracked(line, loose - own_loose - min(rest, loose - own_loose), 0)
+    _note_out(lines, out - own_loose - other_loose)
+    return own_counted + other_counted
+
+
+async def returned_on_lines(db, order_id: str, part_id: str, lines: list) -> float:
+    """Of the counted units on the job's lines, how many the customer already returned."""
+    if await returned_qty(db, order_id, part_id) <= 1e-9:
+        return 0.0
+    taken = sum(stock_consume.taken_qty(ln) for ln in lines)
+    return max(0.0, taken - await still_held(db, order_id, part_id))

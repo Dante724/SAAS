@@ -32,11 +32,12 @@ def _changes(part: Part, track, serialized=None, expiry=None) -> bool:
                 or (serialized and not part.serialized) or (expiry and not part.expiry_tracking))
 
 
-async def lock_changing(db, wanted) -> None:
+async def lock_changing(db, wanted, also=()) -> None:
     """Before a file is applied: lock every product whose switch it changes, in id order, whatever the
-    order of its rows. `wanted` = [(part, track, serialized, expiry), ...] as given to `apply`."""
+    order of its rows. `wanted` = [(part, track, serialized, expiry), ...] as given to `apply`; `also`
+    = ids of more products to lock with them."""
     from backend.services.stock_posting import lock_parts
-    ids = sorted({w[0].id for w in wanted if _changes(*w)})
+    ids = sorted({w[0].id for w in wanted if _changes(*w)} | set(also))
     for i in range(0, len(ids), 500):
         await lock_parts(db, ids[i:i + 500], alone=True)
 
