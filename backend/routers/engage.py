@@ -388,7 +388,7 @@ async def issue_giftcard(
     await assert_perm(db, current, "can_take_payments" if data.account_id else "can_manage_settings")
     if data.account_id:
         from backend.services.stepup import assert_payment_pin
-        await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, checked by the server
+        await assert_payment_pin(db, current)   # PR B (L1): Teckli Go's PIN, checked by the server
     # PR C1: the full code is in this answer once. What the Idempotency-Key keeps (and a retry gets
     # back) is the masked card: the code is never stored in plain anywhere.
     from backend.services.idempotency import idem_begin
@@ -530,7 +530,7 @@ async def _tell_owner_of_export(db, current, n: int) -> None:
             Organisation, Organisation.owner_id == Employee.id).where(Organisation.id == current.org_id))).scalar()
         if owner_email:
             await send_direct_email(owner_email, "Gift-card codes were exported",
-                                    f"{current.name} exported {n} full gift-card codes from Tekly. If this wasn't "
+                                    f"{current.name} exported {n} full gift-card codes from Teckli. If this wasn't "
                                     "expected, check the activity log.")
     except Exception:   # noqa: BLE001 — the export is logged either way
         logging.getLogger("tekly.giftcards").warning("could not email the owner about a code export")

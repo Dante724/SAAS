@@ -5,7 +5,7 @@ import TeklySelect from "./TeklySelect";
 import DeviceList from "./DeviceList";
 import { useVisibleInterval } from "../hooks/useVisibleInterval";
 import { toAppPath } from "../lib/deepLink";
-import { TeklyMark } from "./brand/TeklyLogo";
+import { TeckliMark, TeckliWordmark } from "./brand/TeckliLogo";
 import { NavLink, useNavigate } from "react-router-dom";
 import { api, getLocationScope, setLocationScope } from "../api/client";
 import { alertDialog } from "../lib/dialog";
@@ -164,7 +164,7 @@ const NAV: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 export function billingNotice(b?: Billing | null): { tone: "bad" | "warn" | "info"; text: string; cta: string } | null {
   if (!b) return null;
   if (b.read_only) return { tone: "bad", text: `${b.read_only_reason || ""} Your shop is read-only: you can view and export everything.`.trim(), cta: "Choose a plan" };
-  if (b.status === "past_due") return { tone: "warn", text: "Your last Tekly payment didn't go through.", cta: "Update card" };
+  if (b.status === "past_due") return { tone: "warn", text: "Your last Teckli payment didn't go through.", cta: "Update card" };
   if (b.status === "trial" && b.trial_days_left != null && b.trial_days_left <= 7) {
     const n = b.trial_days_left;
     const fit = b.suggested_plan ? ` ${PLAN_LABEL[b.suggested_plan]} fits your shop.` : "";
@@ -194,7 +194,7 @@ export function lapseNotice(me?: Me | null): { tone: "warn"; text: string; cta: 
   const s = me?.subscription;
   if (!s?.lapsed || !(me?.is_owner || me?.is_shop_owner)) return null;
   const by = s.grace_ends_at ? ` Renew by ${fmtDay(s.grace_ends_at)} to keep your shop running.` : "";
-  return { tone: "warn", text: `Your Tekly subscription ended on ${fmtDay(s.sub_end)}.${by}`, cta: "Renew now" };
+  return { tone: "warn", text: `Your Teckli subscription ended on ${fmtDay(s.sub_end)}.${by}`, cta: "Renew now" };
 }
 
 export function BillingBanner({ me }: { me?: Me | null }) {
@@ -319,10 +319,10 @@ export default function Shell({ title, children }: { title: string; children: Re
   );
   const brand = (collapsed: boolean) => (
     <div className={`flex items-center gap-2.5 px-2 pt-1 pb-3 ${collapsed ? "justify-center" : ""}`}>
-      <TeklyMark size={32} />
+      <TeckliMark size={32} />
       {!collapsed && (
         <div>
-          <div className="font-semibold text-[17px] leading-none tracking-[-0.05em] text-ink-primary flex items-center gap-1.5" aria-label="Tekly">tekly {planBadge(me?.billing) && <span className="text-xs tracking-normal px-1.5 py-px rounded-md bg-blue-50 text-primary font-semibold">{planBadge(me?.billing)}</span>}</div>
+          <div className="flex items-center gap-1.5 pb-0.5 leading-none"><span role="img" aria-label="Teckli" className="flex"><TeckliWordmark height={16} /></span>{planBadge(me?.billing) && <span className="text-xs px-1.5 py-px rounded-md bg-blue-50 text-primary font-semibold">{planBadge(me?.billing)}</span>}</div>
           {me?.org_name && <p className="max-w-[140px] truncate text-xs text-ink-tertiary font-medium" title={me.org_name}>{me.org_name}</p>}
         </div>
       )}

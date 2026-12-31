@@ -85,16 +85,16 @@ MFA_ENROLLMENT_PATHS = ("/api/mfa/", "/api/auth/me", "/api/auth/refresh", "/api/
 
 # One reply for a disabled person and a suspended shop, so it says nothing about which it is.
 def account_off_message() -> str:
-    return ("This account can't sign in right now. Please contact your shop owner or Tekly "
+    return ("This account can't sign in right now. Please contact your shop owner or Teckli "
             f"support ({settings.SUPPORT_EMAIL}).")
 
 
 def subscription_ended_message() -> str:
-    return f"Your Tekly subscription has ended. Please contact Tekly support ({settings.SUPPORT_EMAIL}) to renew."
+    return f"Your Teckli subscription has ended. Please contact Teckli support ({settings.SUPPORT_EMAIL}) to renew."
 
 
 def payment_overdue_message() -> str:
-    return ("This shop's Tekly payment is overdue. The owner can pay in Settings → Billing; "
+    return ("This shop's Teckli payment is overdue. The owner can pay in Settings → Billing; "
             "until then the shop is read-only.")
 
 

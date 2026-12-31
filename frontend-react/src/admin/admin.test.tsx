@@ -30,7 +30,7 @@ describe("sign-in", () => {
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     await userEvent.type(await screen.findByLabelText("Code"), "123456");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    await screen.findByText("Tekly admin");
+    await screen.findByText("Teckli admin");
     await waitFor(() => expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy());
     expect(calls.every((c) => (c.init?.headers as Record<string, string>)["X-Tekly-Admin"] === "1")).toBe(true);
     expect(setItem).not.toHaveBeenCalled();

@@ -8,11 +8,11 @@
      untouched, and the cache is wiped on sign-out (CLEAR_DATA) so shop data doesn't outlive a session.
    - Writes are never cached: the page queues them (offlineQueue.ts) and replays them.
    - Background Sync: on 'tekly-go-sync', tell open pages to flush their queue. */
-const VERSION = 'tekly-go-v2';   // v2: push notifications
+const VERSION = 'tekly-go-v3';   // v3: Teckli name and icons (v2: push notifications)
 const SHELL_CACHE = `go-shell-${VERSION}`;
 const ASSET_CACHE = `go-assets-${VERSION}`;
 const API_CACHE = `go-api-${VERSION}`;
-const SHELL = ['/go/', '/go/manifest.webmanifest', '/static/icons/icon-192.png', '/static/icons/tekly-mark.svg'];
+const SHELL = ['/go/', '/go/manifest.webmanifest', '/static/icons/icon-192.png', '/static/icons/teckli-mark.svg'];
 
 // API reads worth keeping for offline use. Anything not listed is never cached.
 const API_ALLOW = [
@@ -131,8 +131,8 @@ function pushTag(kind, link) {
 
 self.addEventListener('push', (e) => {
   let data = {};
-  try { data = e.data ? e.data.json() : {}; } catch { data = { title: 'Tekly', body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(data.title || 'Tekly', {
+  try { data = e.data ? e.data.json() : {}; } catch { data = { title: 'Teckli', body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(data.title || 'Teckli', {
     body: data.body || '',
     icon: '/static/icons/icon-192.png',
     badge: '/static/icons/icon-192.png',

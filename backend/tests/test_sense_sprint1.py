@@ -1,4 +1,4 @@
-"""Tekly Sense sprint 1: suggestions learned from the shop's own history.
+"""Teckli Sense sprint 1: suggestions learned from the shop's own history.
 
 No AI service and no new dependency: settings per shop, a learning threshold, job-line
 suggestions from similar closed jobs, work the customer deferred last time, and a margin

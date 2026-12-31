@@ -50,7 +50,7 @@ tr { page-break-inside: avoid; }
 function page(title: string, sub: string, body: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${CSS}</style></head>`
     + `<body><h1>${esc(title)}</h1><p class="sub">${esc(sub)}</p>${body}`
-    + `<p class="foot">Printed ${esc(new Date().toLocaleString())} · Tekly</p></body></html>`;
+    + `<p class="foot">Printed ${esc(new Date().toLocaleString())} · Teckli</p></body></html>`;
 }
 
 function planCell(p: RotaPlan): string {

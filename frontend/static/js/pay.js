@@ -1,6 +1,6 @@
 /* Public pay page (/pay/{intent_id}). External file so the CSP needs no 'unsafe-inline'.
    Branded with the shop asking for the money, not with us: a customer who has never heard of
-   Tekly must recognise who is asking them to pay. A link that can't be paid says so plainly,
+   Teckli must recognise who is asking them to pay. A link that can't be paid says so plainly,
    and never shows a live Pay button. */
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const id = location.pathname.split('/').pop();

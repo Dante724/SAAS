@@ -126,7 +126,7 @@ ROUTERS = [
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    log.info("starting Tekly (env=%s)", settings.ENVIRONMENT)
+    log.info("starting Teckli (env=%s)", settings.ENVIRONMENT)
     if settings.is_deployed and not _have_react:
         raise RuntimeError(f"React build missing ({_react_index}). Build frontend-react before starting "
                            "in production/staging (the Dockerfile does this).")
@@ -161,7 +161,7 @@ async def lifespan(app: FastAPI):
             await asyncio.wait_for(_push.wait_pending(), timeout=15)
         except Exception:  # noqa: BLE001 — a push is best-effort; never block a deploy on one
             log.warning("pushes still pending at shutdown were not all sent")
-        log.info("Tekly shut down cleanly")
+        log.info("Teckli shut down cleanly")
 
 
 # Build 144cq: hide the interactive API docs / schema in production.
@@ -175,7 +175,7 @@ from backend.core.finite_numbers import (  # noqa: E402
 from backend.core.utc_instants import ApiJSONResponse  # noqa: E402
 
 app = FastAPI(
-    title="Tekly API",
+    title="Teckli API",
     description="Orderry-style repair shop management",
     version="0.1.0",
     lifespan=lifespan,
@@ -363,7 +363,7 @@ if os.path.isdir(os.path.join(react_dir, "assets")):
     app.mount("/assets", _HashedAssets(directory=os.path.join(react_dir, "assets")), name="react-assets")
 
 
-_NOT_BUILT = ("<!doctype html><meta charset=utf-8><title>Tekly</title>"
+_NOT_BUILT = ("<!doctype html><meta charset=utf-8><title>Teckli</title>"
               "<body style='font-family:system-ui;padding:40px'><h2>The web app isn't built</h2>"
               "<p>Run <code>cd frontend-react &amp;&amp; npm ci &amp;&amp; npm run build</code>, then restart. "
               "Sign-in is still available at <a href='/login'>/login</a>.</p></body>")

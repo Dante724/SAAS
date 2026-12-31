@@ -152,7 +152,7 @@ async def test_looking_at_a_template_never_shares(client, tenant):
         r = await client.post(f"/api/documents/{url}", json={**page, **more}, headers=tenant)
         assert f"/track/{tok}" in r.json()["html"]
     assert not await _answerable(client, tok)
-    r = await client.post("/api/documents/print-view", json={**page, "order_id": oid, "printed": True}, headers=tenant)   # Tekly Go's Print
+    r = await client.post("/api/documents/print-view", json={**page, "order_id": oid, "printed": True}, headers=tenant)   # Teckli Go's Print
     assert r.status_code == 200 and await _status(client, tenant, oid) == "est_sent" and await _accepts(client, tok)
 
 

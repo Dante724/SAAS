@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { adminApi, AdminApiError } from "./api";
-import { TeklyMark } from "../components/brand/TeklyLogo";
+import { TeckliMark } from "../components/brand/TeckliLogo";
 import Button from "../components/Button";
 import { Field, Input } from "../components/Field";
 
@@ -24,7 +24,7 @@ export default function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
 
   async function run(fn: () => Promise<void>) {
     setErr(""); setBusy(true);
-    try { await fn(); } catch (e) { setErr(e instanceof AdminApiError ? e.message : "Couldn't reach Tekly. Try again."); }
+    try { await fn(); } catch (e) { setErr(e instanceof AdminApiError ? e.message : "Couldn't reach Teckli. Try again."); }
     finally { setBusy(false); }
   }
 
@@ -51,7 +51,7 @@ export default function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
     <div className="min-h-screen bg-canvas grid place-items-center px-4 font-sans">
       <div className="w-full max-w-sm bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-7">
         <div className="mb-6">
-          <div className="flex items-center gap-2"><TeklyMark size={24} /><span className="text-sm font-semibold text-ink-primary">Tekly admin</span></div>
+          <div className="flex items-center gap-2"><TeckliMark size={24} /><span className="text-sm font-semibold text-ink-primary">Teckli admin</span></div>
           <h1 className="text-xl font-semibold text-ink-primary mt-4">
             {step.kind === "password" ? "Sign in" : step.kind === "setup" ? "Set up 2-step sign-in" : step.kind === "recovery" ? "Save your recovery codes" : "Enter your code"}
           </h1>
@@ -67,7 +67,7 @@ export default function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
 
         {step.kind === "code" && (
           <form onSubmit={submitCode} className="space-y-3">
-            <p className="text-sm text-ink-secondary">{useRecovery ? "Enter one of your recovery codes. Each works once." : "Open your authenticator app and enter the 6-digit code for Tekly admin."}</p>
+            <p className="text-sm text-ink-secondary">{useRecovery ? "Enter one of your recovery codes. Each works once." : "Open your authenticator app and enter the 6-digit code for Teckli admin."}</p>
             <Input autoFocus inputMode={useRecovery ? "text" : "numeric"} autoComplete="one-time-code" required value={code}
               onChange={(e) => setCode(e.target.value)} className="h-11 tracking-widest text-center text-lg" aria-label={useRecovery ? "Recovery code" : "Code"} />
             <Button type="submit" variant="primary" size="lg" disabled={busy} className="w-full">{busy ? "Checking…" : "Sign in"}</Button>

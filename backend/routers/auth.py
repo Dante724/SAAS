@@ -51,8 +51,8 @@ async def _send_verification(db: AsyncSession, employee: "Employee") -> str:
     await db.commit()
     url = _link(f"/verify-email?token={raw}")
     await send_account_email(
-        send_direct_email, employee.email, "Verify your Tekly email",
-        f"Welcome to Tekly. Confirm this address to secure your account:\n\n{url}\n\n"
+        send_direct_email, employee.email, "Verify your Teckli email",
+        f"Welcome to Teckli. Confirm this address to secure your account:\n\n{url}\n\n"
         f"This link expires in 48 hours. If you didn't sign up, ignore this email.",
         what="verification")
     return raw
@@ -231,8 +231,8 @@ async def register(data: RegisterRequest, request: Request, db: AsyncSession = D
         # sign-up and tell the address's owner instead (they may simply have forgotten).
         await asyncio.to_thread(hash_password, data.password)
         _later(send_account_email(
-            send_direct_email, data.email, "Your Tekly account",
-            "Someone tried to create a new Tekly account with this email address. You already have "
+            send_direct_email, data.email, "Your Teckli account",
+            "Someone tried to create a new Teckli account with this email address. You already have "
             f"one: sign in at {_link('/login')} or reset your password at {_link('/reset-password')}.\n\n"
             "If it wasn't you, you can ignore this email.", what="existing-account"))
         raise HTTPException(400, "We couldn't create an account with these details. If you already "
@@ -702,7 +702,7 @@ async def _email_reset_link(db, emp, *, quiet_limit: bool = False, after_reply: 
     await db.commit()
     url = _link(f"/reset-password?token={raw}")
     mail = send_account_email(
-        send_direct_email, emp.email, "Reset your Tekly password",
+        send_direct_email, emp.email, "Reset your Teckli password",
         f"Someone asked to reset your password. If it was you, open this link:\n\n{url}\n\n"
         f"It expires in 1 hour and can be used once. If it wasn't you, ignore this email.",
         what="password reset")
@@ -817,7 +817,7 @@ async def invite_accept(data: InviteAccept, request: Request, db: AsyncSession =
     from backend.services import billing as _billing
     _org = (await db.execute(select(Organisation).where(Organisation.id == inv.org_id))).scalar_one_or_none()
     if _org is not None and _billing.state(_org).read_only:
-        raise HTTPException(402, "This shop's Tekly plan has lapsed. Ask the owner to renew, then accept again.")
+        raise HTTPException(402, "This shop's Teckli plan has lapsed. Ask the owner to renew, then accept again.")
     await _billing.assert_can_add(db, inv.org_id, "team_members")
     emp = Employee(
         org_id=inv.org_id, location_id=inv.location_id, role_id=inv.role_id,
@@ -944,7 +944,7 @@ async def me(current: Employee = Depends(get_current_employee),
         "email_verified": bool(current.email_verified),
         "has_photo": bool(current.avatar_blob_id),   # ph01: their own photo in the person circles
         "mfa_enabled": bool(current.mfa_enabled),
-        "pin_set": bool(current.pin_hash),   # Tekly Go payment PIN
+        "pin_set": bool(current.pin_hash),   # Teckli Go payment PIN
         # build 144cd: org 2FA policy — the app forces enrollment when required and not yet set up
         "mfa_required": bool(org.require_mfa) if org else False,
         # build 144j: which time clocks this employee sees in the widget

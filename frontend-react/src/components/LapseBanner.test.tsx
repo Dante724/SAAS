@@ -15,7 +15,7 @@ describe("renew banner for a lapsed shop", () => {
     render(<BillingBanner me={owner(lapsed)} />);
     const link = screen.getByRole("link");
     expect(link.getAttribute("href")).toBe("/settings?section=billing");
-    expect(link.textContent).toContain("Your Tekly subscription ended on Nov 10, 2026.");
+    expect(link.textContent).toContain("Your Teckli subscription ended on Nov 10, 2026.");
     expect(link.textContent).toContain("Renew by Nov 17, 2026");
     expect(link.textContent).toContain("Renew now");
   });
@@ -37,6 +37,6 @@ describe("renew banner for a lapsed shop", () => {
   it("the other billing notices still show when the shop isn't lapsed", () => {
     render(<BillingBanner me={{ ...staff(running), billing: { status: "past_due", plan: "shop", effective_plan: "shop",
       period: "month", read_only: false, features: [] } }} />);
-    expect(screen.getByRole("link").textContent).toContain("Your last Tekly payment didn't go through.");
+    expect(screen.getByRole("link").textContent).toContain("Your last Teckli payment didn't go through.");
   });
 });

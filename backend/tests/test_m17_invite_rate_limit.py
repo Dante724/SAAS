@@ -1,7 +1,7 @@
 """M17 — the three teammate e-mails a shop can trigger are a bounded, fixed-subject relay.
 
 Invite, "send reset" and the passwordless account e-mail each went to any address the shop typed,
-without limit, with the shop's own name in the subject line: a spam relay with Tekly's sender
+without limit, with the shop's own name in the subject line: a spam relay with Teckli's sender
 reputation. Now one per-shop bucket allows 20 of them a day across the three, the subject is
 fixed, and the shop's name is only in the body, capped in length.
 """
@@ -76,8 +76,8 @@ async def test_subject_is_fixed_and_the_shop_name_only_appears_capped_in_the_bod
     H, _ = await _owner(client, org_name=name)
     assert (await client.post("/api/staff/invites", json={"email": _addr(), "name": "T", "role_id": await any_role(client, H)}, headers=H)).status_code == 201
     assert (await client.post("/api/staff/employees", json={"name": "New", "email": _addr()}, headers=H)).status_code == 201
-    assert [m["subject"] for m in sent] == ["You're invited to join your team on Tekly",
-                                            "You've been added to your team on Tekly"]
+    assert [m["subject"] for m in sent] == ["You're invited to join your team on Teckli",
+                                            "You've been added to your team on Teckli"]
     for m in sent:
         assert "evil.example" not in m["subject"] and "PRIZE" not in m["subject"]
         assert "WIN A PRIZE" in m["body"]                      # the shop's name still identifies the sender

@@ -1,6 +1,6 @@
-"""Which app made a request: Tekly Go on a phone, or the web app.
+"""Which app made a request: Teckli Go on a phone, or the web app.
 
-Tekly Go sends `X-Tekly-Client: go/<version>` on every API call (its api client and its
+Teckli Go sends `X-Tekly-Client: go/<version>` on every API call (its api client and its
 offline queue). This middleware reads it into a context variable for the length of the
 request, and the `client` columns on order_status_logs, order_comments and audit_log default
 to it, so every status change, customer message and audit row written by that request

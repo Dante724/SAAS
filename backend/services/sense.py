@@ -1,4 +1,4 @@
-"""Tekly Sense — suggestions learned from one shop's own history.
+"""Teckli Sense — suggestions learned from one shop's own history.
 
 No AI service, no GPU, no outside data: plain SQL plus a little Python over the shop's
 closed jobs. Everything here suggests; nothing changes a job, sends a message or blocks
@@ -429,8 +429,8 @@ def brief_text(b: dict, money_fmt=None) -> str:
             lines.append(f"- {a['title']}" + (f" ({money_fmt(a['amount'])})" if "amount" in a else ""))
     else:
         lines += ["", "Nothing else needs you today."]
-    lines += ["", "Tekly Sense suggests only; nothing was sent to customers.",
-              "Change this in Settings → General → Tekly Sense."]
+    lines += ["", "Teckli Sense suggests only; nothing was sent to customers.",
+              "Change this in Settings → General → Teckli Sense."]
     return "\n".join(lines)
 
 

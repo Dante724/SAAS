@@ -34,7 +34,7 @@ export function JobLabelsButton({ pick, label, className }: { pick: LabelPick; l
   }
   return (
     <Gate perm="can_create_tickets">
-      <button type="button" disabled={busy} onClick={print} className={className} title="A sheet of QR labels that open each job in Tekly Go">
+      <button type="button" disabled={busy} onClick={print} className={className} title="A sheet of QR labels that open each job in Teckli Go">
         {busy ? "Preparing…" : label}
       </button>
     </Gate>

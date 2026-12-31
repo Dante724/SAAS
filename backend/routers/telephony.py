@@ -220,7 +220,7 @@ async def disconnect_aircall(db: AsyncSession = Depends(get_db),
 @router.post("/aircall/webhook")
 async def aircall_webhook(request: Request, org_id: str = Query(..., max_length=64),
                           db: AsyncSession = Depends(get_db)):
-    """Aircall → Tekly call events. The tenant is the org in the URL, proven by the token
+    """Aircall → Teckli call events. The tenant is the org in the URL, proven by the token
     Aircall puts in the payload matching the one this shop saved. Idempotent per Aircall
     call id; unhandled events are acknowledged (Aircall disables failing webhooks)."""
     from sqlalchemy.exc import IntegrityError

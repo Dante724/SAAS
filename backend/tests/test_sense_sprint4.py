@@ -1,4 +1,4 @@
-"""Tekly Sense sprint 4: collections, quote follow-up and win-back agents.
+"""Teckli Sense sprint 4: collections, quote follow-up and win-back agents.
 
 Off by default; when on, every message is a draft for the owner's OK unless the owner chose
 otherwise. Consent is checked when drafting and again at send time, messages wait for the

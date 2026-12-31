@@ -1,4 +1,4 @@
-"""Who in Tekly's admin team may do what, on which shops, seeing which fields.
+"""Who in Teckli's admin team may do what, on which shops, seeing which fields.
 
 Every admin request passes the same gates, all server side:
 1. signed in (platform_auth.get_current_platform_admin: live session, 2-step done);

@@ -1,6 +1,6 @@
 """H-01 (Orderry parity) — a technician can't price a job line away from the catalog unless they
 hold the 'edit sale price' right. Orderry checks that right when a line is ADDED, not only when it
-is edited; Tekly only checked it on edit, so a tech could send unit_price=1 for an 1,800 battery.
+is edited; Teckli only checked it on edit, so a tech could send unit_price=1 for an 1,800 battery.
 
 The right is enforced on both the add-line endpoint and order creation. A tech who can SEE prices
 but can't edit them is refused (as on update_line); the owner and anyone holding the right are

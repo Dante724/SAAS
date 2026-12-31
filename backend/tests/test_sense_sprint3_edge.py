@@ -1,4 +1,4 @@
-"""Tekly Sense sprint 3 edge cases (from the tester's review): who gets the credit, what counts,
+"""Teckli Sense sprint 3 edge cases (from the tester's review): who gets the credit, what counts,
 who is compared, how review works, and the scorecard."""
 import uuid
 from datetime import datetime, timedelta

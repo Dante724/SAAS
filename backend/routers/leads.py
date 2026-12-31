@@ -4,7 +4,7 @@ order, auto-creating the CRM client (matched by phone first) when needed.
 
 WS-C: inquiry types (each with its own respond-by time), the device and serial, custom fields
 (Settings → Forms, entity "lead"), the activity timeline (/api/feed/lead/{id}), a paged list for
-Tekly Go, an idempotent create (Idempotency-Key) so Go can create offline and retry, and the
+Teckli Go, an idempotent create (Idempotency-Key) so Go can create offline and retry, and the
 missed-call automation settings. The rules live in services/leads.py."""
 from typing import Optional
 
@@ -50,7 +50,7 @@ async def list_leads(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_leads")),
 ):
-    """Paged list, newest first (Tekly Go and the list view). PR E: the inquiry right, and the
+    """Paged list, newest first (Teckli Go and the list view). PR E: the inquiry right, and the
     role's branches / own contacts (isolation ML3)."""
     from backend.services import scoping
     cond = [Lead.org_id == current.org_id, *scoping.lead_conds(await scoping.scope_for(db, current))]

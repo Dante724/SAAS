@@ -1,4 +1,4 @@
-"""Step-up: "confirm it's you" before a sensitive action, plus the Tekly Go payment PIN.
+"""Step-up: "confirm it's you" before a sensitive action, plus the Teckli Go payment PIN.
 
 PR E built the prompt (whole-shop exports, owner call E1); PR B extends it in place (API-key rotation
 and full-access keys, owner decision 2; the account lockouts, owner decision 4; the Go PIN, B3).
@@ -247,7 +247,7 @@ async def slide_pin(db, sid: str, client: Optional[str], fresh_until: Optional[d
 
 
 async def assert_payment_pin(db, current) -> None:
-    """Refuse money (a payment, a pay link) from a Tekly Go sign-in whose person has a PIN but
+    """Refuse money (a payment, a pay link) from a Teckli Go sign-in whose person has a PIN but
     hasn't entered it lately. Web sessions and people without a PIN: no change."""
     if not getattr(current, "pin_hash", None):
         return

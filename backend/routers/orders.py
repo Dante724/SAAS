@@ -3945,7 +3945,7 @@ async def payment_link(
     revoke the old one and issue a fresh link."""
     await assert_perm(db, current, "can_create_payment_links")
     from backend.services.stepup import assert_payment_pin
-    await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, checked by the server
+    await assert_payment_pin(db, current)   # PR B (L1): Teckli Go's PIN, checked by the server
     from backend.config import settings
     from backend.models import PaymentIntent
     from backend.services import payments as pay
@@ -4066,12 +4066,12 @@ async def finish_order(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    """B11: take the payment and finish the job in one step (Tekly Go's "Finish & take").
+    """B11: take the payment and finish the job in one step (Teckli Go's "Finish & take").
     Every close gate runs before any money moves, and the payment and the close save in one
     commit: if the job can't close, no money is taken; if the payment fails, the job stays open."""
     if data.payment:
         from backend.services.stepup import assert_payment_pin
-        await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, before the key is claimed
+        await assert_payment_pin(db, current)   # PR B (L1): Teckli Go's PIN, before the key is claimed
     from backend.services.idempotency import idem_begin
     claim = await idem_begin(db, current.org_id, request, "orders.finish")
     if claim.replay is not None:
@@ -6334,7 +6334,7 @@ async def add_line(
 ):
     """Add a service/product/fee to an existing order (Orderry Services & Products tab).
 
-    Council M13: a retried add (double tap, a phone timeout that did reach the server, Tekly Go's
+    Council M13: a retried add (double tap, a phone timeout that did reach the server, Teckli Go's
     queue replay) with the same Idempotency-Key gets the first answer back instead of adding the
     line again and taking stock twice, the same way orders.create and orders.finish work."""
     from backend.services.idempotency import run_once

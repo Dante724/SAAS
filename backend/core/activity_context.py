@@ -5,7 +5,7 @@ A pure-ASGI middleware (the same pattern as core/client_source.py) puts one smal
 user agent, the request id, and the SOURCE of the request, decided by its path:
 
     /api/v1, /api/v2            -> "api"      (an API key)
-    /api/admin                  -> "admin"    (the Tekly console)
+    /api/admin                  -> "admin"    (the Teckli console)
     /api/public, /api/portal..  -> "public"   (customers on public links)
     inbound provider webhooks   -> "webhook"  (WEBHOOK_PATHS)
     anything else under /api/   -> "staff"

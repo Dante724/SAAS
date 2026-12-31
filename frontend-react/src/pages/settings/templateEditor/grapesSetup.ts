@@ -120,9 +120,9 @@ export function idsIn(html: string): Set<string> {
 export function baseConfig(): EditorConfig {
   return {
     telemetry: false,              // GrapesJS reports usage to its website unless told not to
-    storageManager: false,         // the template lives in Tekly, not in the browser
+    storageManager: false,         // the template lives in Teckli, not in the browser
     undoManager: { trackSelection: false },
-    panels: { defaults: [] },      // Tekly draws its own panels; nothing from the library shows
+    panels: { defaults: [] },      // Teckli draws its own panels; nothing from the library shows
     selectorManager: { componentFirst: true },
     parser: { optionsHtml: { keepEmptyTextNodes: true, allowScripts: false, allowUnsafeAttr: false, allowUnsafeAttrValue: false } },
     avoidInlineStyle: true,

@@ -655,7 +655,7 @@ async def delete_hook(hid: str, db: AsyncSession = Depends(get_db), p: ApiPrinci
 
 # ── OpenAPI ──────────────────────────────────────────────────────────────────
 _OPENAPI_DESCRIPTION = """\
-The Tekly public API v2: inquiries, tags, services, bundles, writable products, contacts with
+The Teckli public API v2: inquiries, tags, services, bundles, writable products, contacts with
 structured addresses, and webhook subscriptions. v1 (/api/v1/openapi.json) is unchanged.
 
 **Authentication.** `Authorization: Bearer tk_…`, HTTPS only. The same keys work on v1 and v2.
@@ -676,7 +676,7 @@ def build_openapi() -> dict:
     global _openapi_cache
     if _openapi_cache is None:
         _openapi_cache = v1.openapi_for(router, version=API_VERSION, description=_OPENAPI_DESCRIPTION,
-                                        tag="public-api-v2", tag_description="Tekly public API v2")
+                                        tag="public-api-v2", tag_description="Teckli public API v2")
     return _openapi_cache
 
 

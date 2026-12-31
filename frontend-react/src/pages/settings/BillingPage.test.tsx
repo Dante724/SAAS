@@ -42,7 +42,7 @@ describe("BillingPage", () => {
     const pro = screen.getByRole("region", { name: "Pro plan" });
     expect(within(solo).getByText("$29")).toBeInTheDocument();
     expect(within(solo).getByText("150 new jobs a month")).toBeInTheDocument();
-    expect(within(solo).getByText("Tekly Go phone app for techs")).toBeInTheDocument();
+    expect(within(solo).getByText("Teckli Go phone app for techs")).toBeInTheDocument();
     expect(within(shop).getByText("$69")).toBeInTheDocument();
     expect(within(shop).queryByText("Most popular")).toBeNull();   // one tag per plan (design audit 22 Dec 2026)
     expect(within(shop).getByText("Fits your shop")).toBeInTheDocument();
@@ -114,14 +114,14 @@ describe("BillingPage", () => {
     expect(go).toHaveBeenCalledWith("https://stripe.test/billing/portal");
   });
 
-  it("a custom-priced shop sees its plan, managed by Tekly, and no Stripe buttons", async () => {
+  it("a custom-priced shop sees its plan, managed by Teckli, and no Stripe buttons", async () => {
     setup(info({
       billing_mode: "custom", status: "active", plan: "shop", effective_plan: "shop", trial_days_left: null,
       limits: { team_members: 4, locations: null, jobs_per_month: null }, current_period_end: "2027-03-31",
       has_billing_account: true,
     }));
     expect(await screen.findByText("You're on Shop")).toBeInTheDocument();
-    expect(screen.getAllByText(/Your plan is managed by Tekly\. Contact us to make changes\./).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Your plan is managed by Teckli\. Contact us to make changes\./).length).toBeGreaterThan(0);
     expect(screen.getByText(/Renews on/)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Managed plan" })).toHaveTextContent("4 team members, shared across locations");
     expect(screen.queryByRole("button", { name: /Choose|Switch|Manage billing/ })).not.toBeInTheDocument();

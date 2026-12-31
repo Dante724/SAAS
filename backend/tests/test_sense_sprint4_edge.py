@@ -1,4 +1,4 @@
-"""Tekly Sense sprint 4 edge cases (from the tester's review): time zones and DST, location hours
+"""Teckli Sense sprint 4 edge cases (from the tester's review): time zones and DST, location hours
 and closed days, partly paid invoices, who gets skipped, caps across agents, unsubscribe and STOP."""
 import uuid
 from datetime import datetime, timedelta

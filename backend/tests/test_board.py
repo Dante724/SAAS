@@ -58,7 +58,7 @@ async def test_board_renders_partial_device_name(client, tenant):
 
 @pytest.mark.asyncio
 async def test_board_cards_carry_complaint_due_and_age(client, tenant):
-    """Tekly Go's Today rows read "Device · Problem" and the promised time off board cards."""
+    """Teckli Go's Today rows read "Device · Problem" and the promised time off board cards."""
     loc = await _loc(client, tenant)
     cid = (await client.post("/api/clients", json={"name": "Cy", "phone": "+15550003"},
                              headers=tenant)).json()["id"]

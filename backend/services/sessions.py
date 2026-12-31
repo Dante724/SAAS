@@ -33,7 +33,7 @@ def device_label(ua: Optional[str], client: Optional[str] = None) -> str:
     """'Chrome on Mac' from a user agent. Coarse on purpose: enough to recognise a device."""
     ua = ua or ""
     if client == "go" or "TeklyGo" in ua:
-        app = "Tekly Go"
+        app = "Teckli Go"
     elif "Edg/" in ua:
         app = "Edge"
     elif "OPR/" in ua or "Opera" in ua:

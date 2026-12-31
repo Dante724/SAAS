@@ -1,4 +1,4 @@
-"""Tekly Sense API — see backend/services/sense.py.
+"""Teckli Sense API — see backend/services/sense.py.
 
 Settings: anyone signed in can read them (the app needs to know what to show); only the
 shop owner can change them. Suggestions need `can_use_sense_suggestions`; the margin check
@@ -91,7 +91,7 @@ class SettingsIn(BaseModel):
 async def update_settings(data: SettingsIn, db: AsyncSession = Depends(get_db),
                           current: Employee = Depends(require_perm("can_manage_settings"))):
     if not await is_shop_owner(db, current):      # and, beyond the role: the owner only
-        raise HTTPException(403, "Only the shop owner can change Tekly Sense")
+        raise HTTPException(403, "Only the shop owner can change Teckli Sense")
     brief = data.brief.model_dump(exclude_none=True) if data.brief else None
     if brief and "recipients" in brief:
         wanted = list(dict.fromkeys(brief["recipients"]))

@@ -67,12 +67,12 @@ describe("TasksHub", () => {
     const r1 = (await screen.findByText("Order the screen")).closest("li")!;
     expect(within(r1).getByText("WO-12")).toBeInTheDocument();
     expect(within(r1).getByText(/Ann Lee/)).toBeInTheDocument();
-    expect(within(r1).getByText(/Made by Tekly/)).toBeInTheDocument();
+    expect(within(r1).getByText(/Made by Teckli/)).toBeInTheDocument();
     expect(within(r1).getByText("Urgent")).toBeInTheDocument();
     expect(within(r1).getByRole("img", { name: "Assigned to Me" })).toBeInTheDocument();
     const r2 = screen.getByText("Call the supplier").closest("li")!;
     expect(within(r2).getByText("High")).toBeInTheDocument();                 // legacy string priority
-    expect(within(r2).queryByText(/Made by Tekly/)).not.toBeInTheDocument();
+    expect(within(r2).queryByText(/Made by Teckli/)).not.toBeInTheDocument();
     expect(within(r2).getByText("Up for grabs")).toBeInTheDocument();         // nobody on it
   });
 

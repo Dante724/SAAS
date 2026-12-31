@@ -9,7 +9,7 @@
   the unique index settles two saves at the same moment, and a taken one is refused with a 409
   that names the item, so staff open that one instead of adding it twice;
 - an archived item gives its numbers up, so the next item can have them;
-- a corrected typing mistake is free again. A number Tekly gave, and the numbers of items merged
+- a corrected typing mistake is free again. A number Teckli gave, and the numbers of items merged
   into this one, stay with the item, so an old sticker still finds it;
 - a corrected number is written to the item's history.
 """

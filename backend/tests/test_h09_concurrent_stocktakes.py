@@ -1,6 +1,6 @@
 """H-09 (Orderry parity) — two stock takes of the same warehouse don't cut stock twice.
 
-Book says 25. Two counts are opened, both count 20, and both are posted. Tekly applied each
+Book says 25. Two counts are opened, both count 20, and both are posted. Teckli applied each
 count's variance (−5) against the book as it then was: 25 → 20 → 15, so five units vanished.
 Orderry's stock take sets the balance to the counted number, so the second count re-bases against
 the new book and the shelf ends at 20.

@@ -160,7 +160,7 @@ class SmtpEmailAdapter(ChannelAdapter):
             msg["Subject"] = one_line(subject) or "Update on your order"
             msg["From"] = from_addr
             msg["To"] = recipient
-            for hk, hv in (headers or {}).items():   # e.g. List-Unsubscribe on Tekly Sense emails
+            for hk, hv in (headers or {}).items():   # e.g. List-Unsubscribe on Teckli Sense emails
                 msg[hk] = hv
             try:
                 with smtplib.SMTP(timeout=10) as s:
@@ -180,7 +180,7 @@ class SmtpEmailAdapter(ChannelAdapter):
         return await asyncio.to_thread(_blocking)
 
 
-OPERATOR_TEXT_CAP_MESSAGE = ("Daily text limit reached on Tekly's shared number — connect your own Twilio "
+OPERATOR_TEXT_CAP_MESSAGE = ("Daily text limit reached on Teckli's shared number — connect your own Twilio "
                              "account in Settings › Integrations to send more.")
 # notif_creds() tags the creds it returns with these; _adapter_for() strips them off again.
 _ORG_KEY = "_org_id"

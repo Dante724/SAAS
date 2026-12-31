@@ -577,7 +577,7 @@ async def test_a14_openapi_is_public_and_v1_only(client):
     r = await client.get("/api/v1/openapi.json")             # no key needed
     assert r.status_code == 200
     doc = r.json()
-    assert doc["openapi"].startswith("3.") and doc["info"]["title"] == "Tekly API"
+    assert doc["openapi"].startswith("3.") and doc["info"]["title"] == "Teckli API"
     paths = doc["paths"]
     assert paths and all(p == "/api/v1" or p.startswith("/api/v1/") for p in paths)
     assert "/api/v1/contacts" in paths and "/api/v1/bookings" not in paths

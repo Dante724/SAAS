@@ -195,7 +195,7 @@ export default function MessageSheet({ open, onClose, orderId, customerId, onRea
                   {consent?.whatsapp === true && ctx.to_e164 && (
                     <GoButton main onClick={() => openIn("whatsapp")} disabled={!body.trim()} className="w-full">Open in WhatsApp</GoButton>
                   )}
-                  {consent?.whatsapp === true && !ctx.to_e164 && <p className="text-go-sub text-ink-secondary">WhatsApp needs the number with its country code. Edit the customer's phone in Tekly.</p>}
+                  {consent?.whatsapp === true && !ctx.to_e164 && <p className="text-go-sub text-ink-secondary">WhatsApp needs the number with its country code. Edit the customer's phone in Teckli.</p>}
                   {consent?.whatsapp == null && (
                     <div className="rounded-xl border border-slate-200 bg-white p-3">
                       <p className="text-go-body text-ink-primary">Is WhatsApp OK with {ctx.client?.name?.split(" ")[0] || "the customer"}? Ask them, then tap.</p>

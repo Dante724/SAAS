@@ -1,4 +1,4 @@
-"""Tekly Go shop pilot: QR job labels and the pilot report (services/pilot.py,
+"""Teckli Go shop pilot: QR job labels and the pilot report (services/pilot.py,
 docs/pilot/tekly-go-shop-pilot.md)."""
 import asyncio
 from datetime import date, timedelta
@@ -37,7 +37,7 @@ async def job_labels(
     current: Employee = Depends(require_perm("can_create_tickets")),
 ):
     """A PDF sheet of QR labels, one per job, to tape on the tickets. Each QR opens the job in
-    Tekly Go. Printing marks those jobs as the pilot's jobs for the report."""
+    Teckli Go. Printing marks those jobs as the pilot's jobs for the report."""
     ids = _ids(order_ids)
     if not ids and not assigned_to_id:
         raise HTTPException(400, "Pick at least one work order")
@@ -96,7 +96,7 @@ async def go_report(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
-    """The pilot report: per employee, status changes and photos total vs from Tekly Go, messages
+    """The pilot report: per employee, status changes and photos total vs from Teckli Go, messages
     from Go, scans and counter lookups by kind; plus the share of status changes made on a phone
     against the 50% decision rule. Owners and admins only."""
     tz = await shop_tzname(db, current.org_id)

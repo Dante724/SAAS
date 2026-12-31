@@ -1,5 +1,5 @@
 """
-Tekly — all database models.
+Teckli — all database models.
 31 tables covering the full Orderry feature set.
 """
 import secrets
@@ -135,7 +135,7 @@ class Organisation(Base):
     inv_reservation_max_days: Mapped[Optional[int]] = mapped_column(Integer)
     inv_product_serial_template: Mapped[Optional[str]] = mapped_column(String(40))
     inv_asset_serial_template: Mapped[Optional[str]] = mapped_column(String(40))
-    inv_asset_sticker_auto: Mapped[Optional[bool]] = mapped_column(Boolean)   # null = on: print a sticker when Tekly gives an item its number
+    inv_asset_sticker_auto: Mapped[Optional[bool]] = mapped_column(Boolean)   # null = on: print a sticker when Teckli gives an item its number
     # ii144a: code generator (Settings > Inventory > Product codes). Empty = built-in default.
     inv_sku_template: Mapped[Optional[str]] = mapped_column(String(40))      # empty = SKUs stay as typed
     inv_bin_template: Mapped[Optional[str]] = mapped_column(String(40))      # default BIN-{C:4}
@@ -690,10 +690,10 @@ class Device(OrgScoped, Base):
 
 
 class AssetNumber(OrgScoped, Base):
-    """Every number a shop's items answer to: VIN, HIN, IMEI, serial, and the numbers Tekly gave.
+    """Every number a shop's items answer to: VIN, HIN, IMEI, serial, and the numbers Teckli gave.
 
     One number belongs to one item, whichever box it was typed in (the unique index is the final
-    guard against two saves at once). A number Tekly gave, or that came with a merged
+    guard against two saves at once). A number Teckli gave, or that came with a merged
     item, stays here with ``current`` off, so an old sticker still finds the item. Kept by db/asset_numbers.py."""
     __tablename__ = "asset_numbers"
     __table_args__ = (Index("uq_asset_numbers_org_key", "org_id", "key", unique=True),)
@@ -704,7 +704,7 @@ class AssetNumber(OrgScoped, Base):
     key: Mapped[str] = mapped_column(String(100))                 # letters and digits only, upper case
     value: Mapped[str] = mapped_column(String(100))               # as shown on the item
     current: Mapped[bool] = mapped_column(Boolean, default=True)
-    generated: Mapped[bool] = mapped_column(Boolean, default=False)   # given by Tekly: never reused
+    generated: Mapped[bool] = mapped_column(Boolean, default=False)   # given by Teckli: never reused
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     device: Mapped["Device"] = relationship()
 
@@ -2570,7 +2570,7 @@ class StockReservation(OrgScoped, Base):
 class Warehouse(OrgScoped, Base):
     """Build 84 — a warehouse is a first-class entity (Settings → Warehouses).
 
-    Orderry separates two parallel worlds and Tekly now does the same:
+    Orderry separates two parallel worlds and Teckli now does the same:
       * `kind="product"` — shop inventory (parts, materials, goods for sale).
       * `kind="asset"`   — the physical items being serviced/tracked. Every client
         and employee gets one automatically; the company gets a global one plus
@@ -3176,7 +3176,7 @@ class CheckinDevice(OrgScoped, Base):
 
     A kiosk point is one shared device, so it skips the per-IP caps. That freedom now belongs to
     a PAIRED device only: the tablet pairs itself the first time staff open the kiosk page on it
-    while signed in to Tekly (routers/checkin_public.pair), and sends the secret it gets back on
+    while signed in to Teckli (routers/checkin_public.pair), and sends the secret it gets back on
     each check-in. An unpaired kiosk still works, with a per-IP ceiling. Only the secret's SHA-256
     is stored. Rotating the point's QR or switching kiosk off revokes its devices."""
     __tablename__ = "checkin_devices"
@@ -4709,7 +4709,7 @@ class EcommerceIntegration(OrgScoped, Base):
 
 
 class EcommerceOrderMap(OrgScoped, Base):
-    """Build 107 — maps an external store order to a Tekly order, so re-syncing the
+    """Build 107 — maps an external store order to a Teckli order, so re-syncing the
     same store order updates rather than duplicates."""
     __tablename__ = "ecommerce_order_maps"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
@@ -5078,8 +5078,8 @@ class BulkRunRow(OrgScoped, Base):
 
 
 class MessageHandoff(OrgScoped, Base):
-    """A text or WhatsApp a staff member opened on their own phone from Tekly Go. Tekly fills in
-    the message; the phone's own SMS/WhatsApp app sends it after the person taps Send, so Tekly
+    """A text or WhatsApp a staff member opened on their own phone from Teckli Go. Teckli fills in
+    the message; the phone's own SMS/WhatsApp app sends it after the person taps Send, so Teckli
     can't know it was delivered, only what the person told us when they came back ("Sent?").
     state: opened → sent | cancelled, or unknown when nobody answered within 24h. Only `sent`
     goes into the customer's portal thread."""

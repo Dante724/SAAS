@@ -4,13 +4,13 @@ This page takes you from nothing to a working API call in about five minutes.
 
 ## Base URL
 
-Every shop is served from its own Tekly address. Its API lives under `/api/v1`:
+Every shop is served from its own Teckli address. Its API lives under `/api/v1`:
 
 ```
 {BASE_URL} = https://<your-shop-domain>/api/v1
 ```
 
-> **The production hostname isn't final yet.** Tekly's public domain isn't live, so these docs never hard-code a host. Use the address your shop signs in at, with `/api/v1` on the end, and keep it in configuration (the samples use `TEKLY_BASE_URL`) so changing it later is a one-line change.
+> **The production hostname isn't final yet.** Teckli's public domain isn't live, so these docs never hard-code a host. Use the address your shop signs in at, with `/api/v1` on the end, and keep it in configuration (the samples use `TEKLY_BASE_URL`) so changing it later is a one-line change.
 
 The API only answers over HTTPS. A plain `http://` request gets `403` (see [Security](07-security.md)).
 
@@ -18,7 +18,7 @@ The API only answers over HTTPS. A plain `http://` request gets `403` (see [Secu
 
 ## 1. Create an API key
 
-1. Sign in to Tekly as someone whose role has the **Manage company settings** permission.
+1. Sign in to Teckli as someone whose role has the **Manage company settings** permission.
 2. Go to **Settings → Integrations → API keys** and choose **Create key**.
 3. Give the key a name that says where it will be used, for example `Website contact form`.
 4. Choose the **Access**:
@@ -84,7 +84,7 @@ const API_KEY = process.env.TEKLY_API_KEY;
 const res = await fetch(`${BASE_URL}/orders?page_size=10`, {
   headers: { Authorization: `Bearer ${API_KEY}` },
 });
-if (!res.ok) throw new Error(`Tekly API ${res.status}: ${await res.text()}`);
+if (!res.ok) throw new Error(`Teckli API ${res.status}: ${await res.text()}`);
 
 const { data, total } = await res.json();
 console.log(`${data.length} of ${total} work orders`);
@@ -111,7 +111,7 @@ $status = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
 curl_close($ch);
 
 if ($status !== 200) {
-    throw new RuntimeException("Tekly API $status: $body");
+    throw new RuntimeException("Teckli API $status: $body");
 }
 $result = json_decode($body, true);
 foreach ($result['data'] as $order) {

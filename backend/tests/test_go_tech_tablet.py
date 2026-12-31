@@ -1,4 +1,4 @@
-"""Tekly Go tablet intake and technician tools (gc144g3).
+"""Teckli Go tablet intake and technician tools (gc144g3).
 
 - a promised-by date set at intake lands on the job (due_at drives "overdue")
 - photos can be labelled check-in / before / after / damage, on upload or afterwards, and a

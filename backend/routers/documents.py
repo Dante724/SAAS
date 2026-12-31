@@ -939,7 +939,7 @@ def _billing_parts(client) -> dict:
 
 
 def _country_label(code: str) -> str:
-    """A stored ISO country code as its name where Tekly knows it ("IN" → India), else the code."""
+    """A stored ISO country code as its name where Teckli knows it ("IN" → India), else the code."""
     from backend.services.shop_setup import COUNTRIES
     return (COUNTRIES.get((code or "").upper()) or {}).get("label") or (code or "")
 
@@ -1348,7 +1348,7 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
 
     doc = {
         # Company
-        "{Company Name}": org.name if org else "Tekly",
+        "{Company Name}": org.name if org else "Teckli",
         "{Company Address}": g(org, "company_address"),
         "{Company Phone}": g(org, "company_phone"),
         "{Company Email}": g(org, "company_email"),
@@ -2070,7 +2070,7 @@ class AiGenIn(BaseModel):
 
 @router.get("/smart-presets")
 async def smart_presets(current: Employee = Depends(get_current_employee)):
-    """144ht — Tekly's own document presets (offline, no third-party service)."""
+    """144ht — Teckli's own document presets (offline, no third-party service)."""
     from backend.services import ai as _ai
     return {"items": [{"key": k, "label": v["label"], "doc_type": v["doc_type"]}
                       for k, v in _ai.DOC_PRESETS.items()]}
@@ -2081,7 +2081,7 @@ async def ai_generate_template(
     data: AiGenIn,
     current: Employee = Depends(get_current_employee),
 ):
-    """144ht — Tekly's built-in document builder. Fully in-house and deterministic:
+    """144ht — Teckli's built-in document builder. Fully in-house and deterministic:
     expands a named preset, or maps a plain-English description to the block library.
     No external API is ever called."""
     if not data.preset and not (data.prompt or "").strip():
@@ -2141,7 +2141,7 @@ class PrintViewIn(BaseModel):
     margin_mm: Optional[float] = None
     font_family: str = "Inter"
     itemised: bool = False              # the customer's itemised copy: kits print item by item
-    printed: bool = False               # a real print for this job (Tekly Go), not the template editor's test
+    printed: bool = False               # a real print for this job (Teckli Go), not the template editor's test
 
 
 @router.post("/print-view")
@@ -2184,7 +2184,7 @@ async def print_view(
 
 
 async def _invoice_people_and_payments(db, org_id, inv, client, job, m) -> dict:
-    """Orderry's invoice fields Tekly lacked: who made it, its manager, how it was paid, its comment,
+    """Orderry's invoice fields Teckli lacked: who made it, its manager, how it was paid, its comment,
     and the client's name and billing address in parts."""
     from backend.models import Account, AuditLog, Payment
     made = (await db.execute(select(AuditLog.actor_id).where(
@@ -2279,7 +2279,7 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
     order = (await db.execute(select(Order).where(Order.id == inv.order_id))).scalar_one_or_none() if inv.order_id else None
     pay_url = _track_url(order) if order else ""
     doc = {
-        "{Company Name}": org.name if org else "Tekly", "{Company Logo}": logo_html,
+        "{Company Name}": org.name if org else "Teckli", "{Company Logo}": logo_html,
         "{Company Address}": g(org, "company_address"), "{Company Phone}": g(org, "company_phone"),
         "{Company Email}": g(org, "company_email"), "{Company Website}": g(org, "website"),
         "{Brand Color}": (getattr(org, "brand_primary_color", None) if org else None) or "#2563eb",
@@ -2456,7 +2456,7 @@ async def _resolve_part(org, part: Part, price, tpl=None, net_price=None) -> dic
         "{Product Price}": _money(price),
         "{Product Price Without Taxes}": _money(price if net_price is None else net_price),
         "{Currency}": cur,
-        "{Company Name}": org.name if org else "Tekly",
+        "{Company Name}": org.name if org else "Teckli",
         "{Today Date}": _fmt_date(now_utc()),
         "{Current Date}": _fmt_date(now_utc()),
         "{Barcode}": _Html(bc_html),
@@ -2551,7 +2551,7 @@ async def _resolve_asset(db, org, asset: Device) -> dict:
         "{Asset Cost}": _money(getattr(asset, "purchase_price", 0)),
         "{Asset Description}": g(asset, "asset_type"), "{Asset Address}": g(client, "address"),
         "{Client Name}": g(client, "name"), "{Client Phone}": g(client, "phone"),
-        "{Company Name}": org.name if org else "Tekly",
+        "{Company Name}": org.name if org else "Teckli",
         "{Today Date}": _fmt_date(now_utc()), "{Current Date}": _fmt_date(now_utc()),
         "{Barcode}": _Html(code128_svg(code_val)), "{QR Code}": _Html(qr_svg(code_val)),
     }
@@ -2654,7 +2654,7 @@ async def render_bin_labels(
         varmap = {
             "{Bin Name}": b.name, "{Bin Code}": value, "{Bin Zone}": b.zone or "", "{Bin Shelf}": b.shelf or "",
             "{Bin Number}": b.bin_number or "", "{Warehouse Name}": whs.get(b.warehouse_id, ""),
-            "{Company Name}": org.name if org else "Tekly",
+            "{Company Name}": org.name if org else "Teckli",
             "{Today Date}": _fmt_date(now_utc()), "{Current Date}": _fmt_date(now_utc()),
             "{Barcode}": _Html(bc), "{QR Code}": _Html(qr_svg(value)),
         }
@@ -2726,7 +2726,7 @@ async def _resolve_client(db, org, client: Client) -> dict:
         "{Client Billing Address}": (getattr(client, "billing_address", None) or None) or g(client, "address"),
         "{Client Tax ID}": g(client, "tax_id"), "{Client Registration No}": g(client, "reg_no"),
         "{Client Tax Identification Number}": g(client, "tax_id"),
-        "{Company Name}": org.name if org else "Tekly",
+        "{Company Name}": org.name if org else "Teckli",
         "{Today Date}": _fmt_date(now_utc()), "{Current Date}": _fmt_date(now_utc()),
         "{Barcode}": _Html(code128_svg(code_val)), "{QR Code}": _Html(qr_svg(code_val)),
     }
@@ -2825,7 +2825,7 @@ async def _auto_templates(db, org_id: str, event: str) -> list:
 
 # ── POS sales: receipts and other sale documents ────────────────────────────────
 def _legal_vars(legal, org) -> dict:
-    """The legal entity a document is issued under (Orderry's names and Tekly's)."""
+    """The legal entity a document is issued under (Orderry's names and Teckli's)."""
     def g(a):
         return (getattr(legal, a, None) if legal else None) or ""
     tax_id = g("tax_id")
@@ -2961,7 +2961,7 @@ async def _resolve_sale(db, org_id: str, sale, current=None) -> tuple[dict, list
     cname = (client.name if client else "") or ""
     code = sale.sale_number or sale.id
     doc = {
-        "{Company Name}": org.name if org else "Tekly",
+        "{Company Name}": org.name if org else "Teckli",
         "{Company Address}": (getattr(org, "company_address", None) if org else None) or "",
         "{Company Phone}": (getattr(org, "company_phone", None) if org else None) or "",
         "{Company Email}": (getattr(org, "company_email", None) if org else None) or "",
@@ -3228,7 +3228,7 @@ async def _resolve_credit_note(db, org_id, cn):
                            f"{float(l.tax_rate or 0):g}", _money(l.total)])
     logo = (getattr(org, "logo_data", None) if org else None) or ""
     doc = {
-        "{Company Name}": org.name if org else "Tekly",
+        "{Company Name}": org.name if org else "Teckli",
         "{Company Logo}": _Html(f'<img src="{_esc(logo)}" style="max-height:64px;max-width:min(220px,100%);object-fit:contain;" />') if logo else "",
         "{Company Address}": g(org, "company_address"), "{Company Phone}": g(org, "company_phone"),
         "{Company Email}": g(org, "company_email"), "{Company Website}": g(org, "website"),

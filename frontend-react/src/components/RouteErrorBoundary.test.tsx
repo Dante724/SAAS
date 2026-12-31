@@ -50,7 +50,7 @@ describe("RouteErrorBoundary", () => {
   it("asks for a reload when a screen's file is gone after a deploy", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     render(app("/broken", <Boom msg="Failed to fetch dynamically imported module: /assets/X.js" />));
-    expect(screen.getByRole("alert")).toHaveTextContent("A new version of Tekly is available");
+    expect(screen.getByRole("alert")).toHaveTextContent("A new version of Teckli is available");
     spy.mockRestore();
   });
 });

@@ -33,7 +33,7 @@ type Props = {
   money?: ReactNode;
   /** True while the box needs the full row (confirm, blocked). */
   onWide?: (wide: boolean) => void;
-  touch?: boolean;           // 44px controls everywhere (Tekly Go)
+  touch?: boolean;           // 44px controls everywhere (Teckli Go)
   /** "wide": no card of its own until it takes the full row (a sheet that already draws its sections). "none": never (inside a dialog). */
   frame?: "card" | "wide" | "none" | "form";
   /** "form" only: the person being typed in, and who already has that number, as it changes. Null when nobody is being added. */

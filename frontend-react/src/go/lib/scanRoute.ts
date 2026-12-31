@@ -38,7 +38,7 @@ export function directTarget(code: string): ScanTarget | null {
 export function targetFor(res: ScanResolve, code: string): ScanTarget {
   if (!res || !res.matched) return { kind: "none", code, message: res?.message };
   // Go has no bin page
-  if (res.type === "bin") return { kind: "none", code, message: `That is bin ${res.label || code}. Open it in Tekly on a computer.` };
+  if (res.type === "bin") return { kind: "none", code, message: `That is bin ${res.label || code}. Open it in Teckli on a computer.` };
   const id = encodeURIComponent(res.id);
   if (res.type === "order") return { kind: "job", path: `/job/${id}`, label: res.label };
   if (res.type === "product") return { kind: "part", path: `/part/${id}`, label: res.label };

@@ -28,8 +28,8 @@ export async function passkeyEnroll(me: { id?: string; name?: string; email?: st
   if (!me.id) return false;
   const cred = await navigator.credentials.create({
     publicKey: {
-      rp: { name: "Tekly Go", id: location.hostname },
-      user: { id: new TextEncoder().encode(me.id), name: me.email || me.id, displayName: me.name || me.email || "Tekly" },
+      rp: { name: "Teckli Go", id: location.hostname },
+      user: { id: new TextEncoder().encode(me.id), name: me.email || me.id, displayName: me.name || me.email || "Teckli" },
       challenge: challenge(),
       pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
       authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },

@@ -46,7 +46,7 @@ export default function Login() {
   function finish(token: string) {
     localStorage.setItem("ros_tok", token);
     clearCurrencySymbol();   // F12: the next shop's symbol comes from its own /me
-    window.location.replace(safeNext(window.location.search));   // same-site ?next= only (Tekly Go)
+    window.location.replace(safeNext(window.location.search));   // same-site ?next= only (Teckli Go)
   }
 
   async function continueAtLimit() {
@@ -108,7 +108,7 @@ export default function Login() {
   const capsCheck = (e: KeyboardEvent<HTMLInputElement>) => setCaps(e.getModifierState?.("CapsLock") ?? false);
 
   const title = step === "limit" ? "You're signed in on too many devices"
-    : step === "code" ? "2-step verification" : "Sign in to Tekly";
+    : step === "code" ? "2-step verification" : "Sign in to Teckli";
   const sub = step === "limit" ? `Your shop allows ${limit?.n ?? ""} devices per person. Sign out of one to continue here.`
     : step === "code" ? "Enter the 6-digit code from your authenticator app, or a recovery code."
     : step === "password" ? "Enter your password to continue." : "Use the email you use for your shop.";
@@ -187,7 +187,7 @@ export default function Login() {
             <div className="mt-5 flex justify-center"><Button variant="ghost" onClick={() => { setStep("password"); setErr(null); setCode(""); }} icon={<ArrowLeft size={15} />}>Back</Button></div>
           )}
           {step === "email" && (
-            <FootLink>New to Tekly? <a href="/signup" className="hit44 font-medium text-primary hover:underline">Create your shop</a></FootLink>
+            <FootLink>New to Teckli? <a href="/signup" className="hit44 font-medium text-primary hover:underline">Create your shop</a></FootLink>
           )}
         </form>
     </AuthShell>

@@ -125,7 +125,7 @@ export default function ChecklistCard({ orderId, readOnly, onProgress }: { order
                       )}
                       {!FILLABLE.has(it.field_kind) && (
                         <a href={`/orders?open=${encodeURIComponent(orderId)}`} className={goButtonClass("link", { extra: "mt-1" })}>
-                          <ExternalLink size={15} />Answer in Tekly
+                          <ExternalLink size={15} />Answer in Teckli
                         </a>
                       )}
                     </>

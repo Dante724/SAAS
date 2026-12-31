@@ -1,4 +1,4 @@
-"""Tekly Sense sprint 1 edge cases (from the tester's review): any language, merged line names,
+"""Teckli Sense sprint 1 edge cases (from the tester's review): any language, merged line names,
 one price per job, long complaints, tax-free margin, deferred work shown once."""
 import uuid
 from datetime import datetime, timedelta

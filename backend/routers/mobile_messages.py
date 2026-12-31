@@ -1,11 +1,11 @@
-"""Tekly Go: message the customer from your own phone (design §3, phase 1b).
+"""Teckli Go: message the customer from your own phone (design §3, phase 1b).
 
 The shop's saved templates are filled in on the server, using the same {Placeholders} as printed
 documents, so a text from the phone reads the same as one from the web app. The phone then opens
 its own SMS or WhatsApp app with the number and text ready, and the person taps Send there. A
 phone app can't send silently, and that one tap is the best a PWA can do.
 
-Because the send happens outside Tekly, we record a "handoff": what was opened, to whom, by whom.
+Because the send happens outside Teckli, we record a "handoff": what was opened, to whom, by whom.
 When the person comes back and says it was sent, it goes into the job's history and into the
 customer's portal thread, so the conversation is all in one place.
 """

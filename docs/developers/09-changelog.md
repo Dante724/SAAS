@@ -5,7 +5,7 @@
 ### New
 
 - **Tasks** under the new `tasks` scope: [`GET /api/v2/tasks`](10-api-v2.md#tasks) (filters `status`, `assigned_to_id`, `order_id`, `client_id`), `GET /tasks/{id}`, `POST /tasks`, `PATCH /tasks/{id}` and `POST /tasks/{id}/complete`. A key sees and changes the tasks the person who made it may.
-- **Task webhooks**: [`task.created`, `task.assigned`, `task.status_changed`, `task.completed` and `task.overdue`](06-events.md#task-events), for tasks made in the app, through the API, from Tekly Go or by automations.
+- **Task webhooks**: [`task.created`, `task.assigned`, `task.status_changed`, `task.completed` and `task.overdue`](06-events.md#task-events), for tasks made in the app, through the API, from Teckli Go or by automations.
 - **Invoices by job**: [`GET /api/v2/invoices?order_id=`](10-api-v2.md#get-invoices) lists the invoices that bill a work order, including invoices that bill several jobs.
 
 ### Heads-up for webhook endpoints subscribed to `*`
@@ -49,7 +49,7 @@ Integrations no longer need to read ids off existing records or keep their own c
 - **Webhook management with a key**: `GET`, `POST` and `DELETE /api/v2/webhooks`, with the explicit-only `webhooks:read` and `webhooks:write` scopes.
 - **Per-key rate limits**: set 1 to 6,000 requests a minute when you create a key (**Requests a minute** in the app). The default is 120.
 - **New events**: `inquiry.created`, `inquiry.updated`, `inquiry.converted`, `tag.created`, `tag.updated`, `tag.deleted`, `bundle.created`, `bundle.updated`, `bundle.deleted`, `product.created` and `product.updated`. See [Events](06-events.md).
-- **`order.created` now fires when an inquiry is converted to a work order**, in the app, in Tekly Go or through v2.
+- **`order.created` now fires when an inquiry is converted to a work order**, in the app, in Teckli Go or through v2.
 - **Structured addresses** on v2 contacts (`address_parts`, and `addr_*` fields on create). v1 keeps the single `address` line, which is now built from the parts when they're set.
 
 ### Breaking and behaviour changes
@@ -57,7 +57,7 @@ Integrations no longer need to read ids off existing records or keep their own c
 | Change | What to do |
 |---|---|
 | **The default rate limit is 120 requests a minute per key**, down from 600. It applies to v1 and v2 together. `X-RateLimit-Limit` now reports the key's own limit. | If you sync in bulk, slow down when `X-RateLimit-Remaining` gets low, or create a key with a higher **Requests a minute**. |
-| **`lead.created` is now `inquiry.created`.** The old name is an alias: endpoints subscribed to it keep getting each new inquiry once, under the old name, with a payload that now also carries the type, device, call count and conversion fields. It also fires for more sources (missed calls, the API, Tekly Go). | Subscribe new endpoints to `inquiry.created`. |
+| **`lead.created` is now `inquiry.created`.** The old name is an alias: endpoints subscribed to it keep getting each new inquiry once, under the old name, with a payload that now also carries the type, device, call count and conversion fields. It also fires for more sources (missed calls, the API, Teckli Go). | Subscribe new endpoints to `inquiry.created`. |
 | **Keys limited to some things can't call v1.** | Use a key with `read` or `write` for v1. |
 | **`read`, `write` and `*` never manage webhooks.** | Create a separate key with `webhooks:write` for that. |
 

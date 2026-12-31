@@ -6,7 +6,7 @@ import ShopPanel from "./ShopPanel";
 import { TeamView, CodesView, LogView } from "./Views";
 import { AdminCard, rowCls, useAdminTheme } from "./ui";
 import { clickableRow } from "../lib/clickable";
-import { TeklyMark } from "../components/brand/TeklyLogo";
+import { TeckliMark } from "../components/brand/TeckliLogo";
 import Button, { IconButton } from "../components/Button";
 import Tabs from "../components/Tabs";
 import PageLayout, { PanelHeader, Toolbar } from "../components/PageLayout";
@@ -58,8 +58,8 @@ function Shell({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
     <div className="flex h-screen flex-col bg-canvas font-sans text-ink-primary">
       <header className="shrink-0 bg-white">
         <div className="flex h-14 items-center gap-2.5 px-4 sm:px-6">
-          <TeklyMark size={28} />
-          <span className="whitespace-nowrap text-base font-semibold">Tekly admin</span>
+          <TeckliMark size={28} />
+          <span className="whitespace-nowrap text-base font-semibold">Teckli admin</span>
           <div className="ml-auto flex min-w-0 items-center gap-1">
             <span className="hidden truncate pr-2 text-sm text-ink-secondary md:inline">{me.name} · {me.role.name}</span>
             <ThemeSwitch />
@@ -178,7 +178,7 @@ function ShopsView({ me, onOpenShop }: { me: Me; onOpenShop: (id: string) => voi
   const showBilling = me.field_levels.billing && me.field_levels.billing !== "hidden";
   const cols = showBilling ? 7 : 6;
   return (<>
-    <PanelHeader title="Shops" sub="Every shop on Tekly. Open one to see its details and act on it." />
+    <PanelHeader title="Shops" sub="Every shop on Teckli. Open one to see its details and act on it." />
     <Toolbar
       filters={<>
         <div className="w-40"><Select value={segment} onChange={(e) => { setSegment(e.target.value); setPage(0); }} aria-label="Stage">

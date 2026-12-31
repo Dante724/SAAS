@@ -80,7 +80,7 @@ async def create_checkout(
 ):
     await assert_perm(db, current, "can_create_payment_links")
     from backend.services.stepup import assert_payment_pin
-    await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, checked by the server
+    await assert_payment_pin(db, current)   # PR B (L1): Teckli Go's PIN, checked by the server
     if data.amount <= 0:
         raise HTTPException(400, "Amount must be positive")
     if data.currency:

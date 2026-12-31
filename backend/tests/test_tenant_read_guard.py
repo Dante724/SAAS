@@ -222,7 +222,7 @@ async def test_platform_admin_reads_every_shop(client, two_shops):
 
 
 async def test_staff_email_stays_unique_across_shops(client, two_shops):
-    """A legit cross-shop read: one email is one Tekly login, so adding shop B's owner's email to
+    """A legit cross-shop read: one email is one Teckli login, so adding shop B's owner's email to
     shop A must still be refused (it would otherwise 500 on the unique index)."""
     A, B = two_shops
     b_email = (await client.get("/api/auth/me", headers=B["h"])).json()["email"]

@@ -1,6 +1,6 @@
 # Booking API
 
-Build your own booking site on Tekly: show a shop's free times, book the visitor in, and let them move or cancel. The free times are computed by the same code as the shop's own **Online booking** page (**Settings → Public pages**), so your site and that page always agree.
+Build your own booking site on Teckli: show a shop's free times, book the visitor in, and let them move or cancel. The free times are computed by the same code as the shop's own **Online booking** page (**Settings → Public pages**), so your site and that page always agree.
 
 Paths below are relative to `{BASE_URL_V2}`, which is `https://<your-shop-domain>/api/v2`. Everything on [API v2](10-api-v2.md#whats-the-same-as-v1) applies: HTTPS only, no CORS (call it from your server, never the browser), the `{"data": ...}` envelope, strict input (`422` for unknown fields), `404` for ids from another shop, `Idempotency-Key` on every `POST`, and every write audited against the key.
 
@@ -22,7 +22,7 @@ Paths below are relative to `{BASE_URL_V2}`, which is `https://<your-shop-domain
 
 1. Your server lists the shop's bookable services (and, if you let visitors choose, its locations and staff).
 2. The visitor picks a day. You call [`GET /appointments/slots`](#2-show-free-slots) and show the free times.
-3. The visitor picks a time and enters their details. You call [`POST /appointments`](#3-book) with an `Idempotency-Key`. Tekly re-checks the slot and books it, or answers `409` if someone else just took it.
+3. The visitor picks a time and enters their details. You call [`POST /appointments`](#3-book) with an `Idempotency-Key`. Teckli re-checks the slot and books it, or answers `409` if someone else just took it.
 4. Later the visitor can [reschedule](#reschedule) or [cancel](#cancel) from your site, and you hear about the shop's own changes through [webhooks](#webhooks-to-listen-for) and [`updated_since`](#keeping-in-sync).
 
 ## Keys and scopes
@@ -34,7 +34,7 @@ Create a key in **Settings → Integrations → API keys**. For a booking site, 
 | `appointments:write` | Slots, booking, rescheduling, cancelling, reading appointments. It includes `appointments:read`. |
 | `services:read` | Listing services. |
 | `locations:read`, `employees:read` | Listing locations and staff, if visitors choose them. |
-| `contacts:read` | Only if you link bookings to existing Tekly contacts by `client_id`. Without it, `client_id` is `null` in responses and can't be sent or filtered on (`403`). |
+| `contacts:read` | Only if you link bookings to existing Teckli contacts by `client_id`. Without it, `client_id` is `null` in responses and can't be sent or filtered on (`403`). |
 
 A key with only `appointments:read` gets `403` on every write. The broad `read` / `write` scopes cover all of these.
 
@@ -43,7 +43,7 @@ A key with only `appointments:read` gets `403` on every write. The broad `read` 
 Every scheduled time in this API, and in the appointment webhooks, is the **shop's wall-clock time** at the location: ISO 8601 **without** an offset, such as `2026-10-28T10:30:00`, meaning 10:30 on the shop's clock. The slots response tells you that clock's `timezone` (an IANA name such as `America/New_York`).
 
 - **Send times without an offset** (recommended): `"scheduled_for": "2026-10-28T10:30:00"` is stored as 10:30 shop time, exactly what the visitor picked.
-- **Or send an instant with an offset** (`Z`, `+05:30`): Tekly converts it to the location's clock first. `2026-10-28T14:30:00Z` at a New York location is stored as `2026-10-28T10:30:00`.
+- **Or send an instant with an offset** (`Z`, `+05:30`): Teckli converts it to the location's clock first. `2026-10-28T14:30:00Z` at a New York location is stored as `2026-10-28T10:30:00`.
 - **"Today"**, the lead time and the booking window are worked out on the location's clock too, not UTC and not your server's.
 - `created_at` and `updated_at` are different: they are UTC instants.
 
@@ -129,7 +129,7 @@ Whatever `check_slot` says, an employee is never double-booked: an overlapping `
 
 The new appointment's status is `booked`. The response is `201` with [the appointment](#the-appointment-object), and [`appointment.created`](06-events.md#appointmentcreated) fires once.
 
-**Always send an `Idempotency-Key`**, derived from your own booking id. If the network drops after Tekly booked but before you got the answer, retrying with the same key and body returns the original appointment (with `Idempotent-Replayed: true`) instead of booking twice. The same key with a different body is a `422`.
+**Always send an `Idempotency-Key`**, derived from your own booking id. If the network drops after Teckli booked but before you got the answer, retrying with the same key and body returns the original appointment (with `Idempotent-Replayed: true`) instead of booking twice. The same key with a different body is a `422`.
 
 **On `409`**, the time was taken between showing it and booking it. Fetch slots again and ask the visitor to pick another time.
 

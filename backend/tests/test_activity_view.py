@@ -165,7 +165,7 @@ def test_summary_sentences():
         == "Stripe webhook changed status on payment WO-12"
     assert render(row(actor_type="system", source="system", source_detail="membership-sweep",
                       action="invoice.created", entity_type="invoice"), names, True) \
-        == "Tekly (nightly job: membership-sweep) created invoice"
+        == "Teckli (nightly job: membership-sweep) created invoice"
     assert render(row(actor_id="e1", action="employee.updated", entity_type="employee",
                       after={"wage_value": {"hidden": True}}), names, False, pay_hidden=True) \
         == "Anna changed pay rate on team member (pay details hidden)"

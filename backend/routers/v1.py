@@ -847,7 +847,7 @@ async def create_time_entry(data: TimeEntryIn, db: AsyncSession = Depends(get_db
 
 # ── OpenAPI (A14) ────────────────────────────────────────────────────────────
 _OPENAPI_DESCRIPTION = """\
-The Tekly public API: read and create contacts, work orders, appointments and time entries, and
+The Teckli public API: read and create contacts, work orders, appointments and time entries, and
 read estimates, products, invoices and credit notes.
 
 **Authentication.** Send an API key as a bearer token: `Authorization: Bearer tk_…`. Create keys
@@ -876,7 +876,7 @@ def openapi_for(api_router: APIRouter, *, version: str, description: str, tag: s
 
     from backend.config import settings
     return get_openapi(
-        title="Tekly API", version=version, openapi_version="3.1.0", description=description,
+        title="Teckli API", version=version, openapi_version="3.1.0", description=description,
         routes=[r for r in api_router.routes if getattr(r, "include_in_schema", False)],
         servers=[{"url": settings.public_base}],
         tags=[{"name": tag, "description": tag_description}],
@@ -888,7 +888,7 @@ def build_openapi() -> dict:
     global _openapi_cache
     if _openapi_cache is None:
         _openapi_cache = openapi_for(router, version=API_VERSION, description=_OPENAPI_DESCRIPTION,
-                                     tag="public-api-v1", tag_description="Tekly public API v1")
+                                     tag="public-api-v1", tag_description="Teckli public API v1")
     return _openapi_cache
 
 

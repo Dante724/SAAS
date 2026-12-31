@@ -344,13 +344,13 @@ export function SenseSettingsSection() {
   const lr = s.learning;
   const pct = lr ? Math.min(100, Math.round((lr.closed_jobs / Math.max(1, lr.needed)) * 100)) : 0;
   return (
-    <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card" aria-label="Tekly Sense">
+    <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card" aria-label="Teckli Sense">
       <div className="flex items-start gap-3 px-5 pt-4 pb-3">
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-semibold text-ink-primary">Tekly Sense</h3>
+          <h3 className="text-sm font-semibold text-ink-primary">Teckli Sense</h3>
           <p className="text-xs text-ink-tertiary">Learns from your jobs. Suggests, never acts.</p>
         </div>
-        <Switch on={s.enabled} label="Tekly Sense" onChange={() => save({ enabled: !s.enabled })} />
+        <Switch on={s.enabled} label="Teckli Sense" onChange={() => save({ enabled: !s.enabled })} />
       </div>
       <div className="px-5 pb-5 space-y-3">
         {lr && !lr.ready && (
@@ -376,7 +376,7 @@ export function SenseSettingsSection() {
           ))}
         </div>
         {s.agents && <AgentControls s={s} busy={busy} save={save} />}
-        <p className="text-xs text-ink-tertiary">Staff need "See Tekly Sense suggestions on jobs" in their role.</p>
+        <p className="text-xs text-ink-tertiary">Staff need "See Teckli Sense suggestions on jobs" in their role.</p>
         {err && <p className="text-xs font-semibold text-status-overdue-ink">{err}</p>}
       </div>
     </section>

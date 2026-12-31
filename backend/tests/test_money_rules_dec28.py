@@ -1,6 +1,6 @@
 """Money rules found wrong in the check against Orderry, 28 Dec 2026: cash moved to the safe made the
 drawer read short, a paid sale or job could be deleted without the refund right or an open drawer,
-a deleted job's credit counted twice after a restore, and orders Tekly drafts never owed the supplier."""
+a deleted job's credit counted twice after a restore, and orders Teckli drafts never owed the supplier."""
 import uuid
 
 import pytest

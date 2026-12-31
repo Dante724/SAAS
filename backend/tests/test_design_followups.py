@@ -2,7 +2,7 @@
 
 - /api/auth/me sends the shop's country (the UI spells "Labor" for US shops, "Labour" elsewhere).
 - Self check-in uses the same customer-page colour as Track and Book (page_color first).
-- New API keys start with tk_ (Tekly); keys issued as rok_ (RepairOS) keep working.
+- New API keys start with tk_ (Teckli); keys issued as rok_ (RepairOS) keep working.
 """
 import hashlib
 

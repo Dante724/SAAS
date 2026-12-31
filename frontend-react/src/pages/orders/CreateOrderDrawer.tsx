@@ -130,7 +130,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   // An item the shop already has, picked in the number box: the job goes on it, with its history.
   const [item, setItem] = useState<ItemMatch | null>(null);
   const deviceId = item?.id || null;
-  const [taken, setTaken] = useState("");   // the number Tekly gave an item without one (Generate)
+  const [taken, setTaken] = useState("");   // the number Teckli gave an item without one (Generate)
   const given = serial.trim() ? "" : taken;    // a serial typed under More details is the item's own
   const [newOwner, setNewOwner] = useState(false);
   const [itemsClient, setItemsClient] = useState(false);   // the customer was filled in by the item

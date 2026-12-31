@@ -1,6 +1,6 @@
 """Public REST API authentication (Phase 2B, hardened in apih1).
 
-API keys look like `tk_<prefix>_<secret>` (keys made before the Tekly rename start with `rok_` and
+API keys look like `tk_<prefix>_<secret>` (keys made before the Teckli rename start with `rok_` and
 keep working). Only the sha256 hash is stored. The
 public-API dependency resolves a bearer token to an org context (an ApiPrincipal),
 checks scopes, and stamps last_used. Management of keys (create/list/rotate/revoke) lives
@@ -42,7 +42,7 @@ LAST_USED_EVERY = timedelta(minutes=1)
 # auto_error=False: we raise our own 401s (same messages as before), and the scheme still lands
 # in the OpenAPI document as the bearer security requirement.
 bearer_scheme = HTTPBearer(auto_error=False, scheme_name="ApiKey",
-                           description="A Tekly API key: `Authorization: Bearer tk_…`. "
+                           description="A Teckli API key: `Authorization: Bearer tk_…`. "
                                        "Create one in Settings → Integrations → API keys.")
 
 

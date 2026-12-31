@@ -68,7 +68,7 @@ async def _send(db, org_id, channel, *, recipient, subject, body, log=None, head
 
     Email goes out from the shop's connected Gmail/Outlook account when there is one
     (same as the old template path, build 144ae) and falls back to SMTP / simulated.
-    Mail that carries extra headers (List-Unsubscribe on Tekly Sense emails) stays on
+    Mail that carries extra headers (List-Unsubscribe on Teckli Sense emails) stays on
     SMTP, since the mailbox send can't set them."""
     from backend.services.notifications import log_is_html
     html = await log_is_html(db, log) if log is not None else False

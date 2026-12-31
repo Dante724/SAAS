@@ -7,7 +7,7 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("dark"), addEventListener: () => {}, removeEventListener: () => {} }));
 });
 
-describe("Tekly Go theme", () => {
+describe("Teckli Go theme", () => {
   it("is light by default, even on a dark phone", () => {
     expect(getTheme()).toBe("light");
     applyTheme();

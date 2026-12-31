@@ -1,6 +1,6 @@
 """Hardening council M13 (backend half): POST /orders/{id}/lines ignored Idempotency-Key, so a
 retried "add a line" (a phone timeout that did reach the server, a double tap before the button
-disabled, Tekly Go's queue replay) added the line twice: for a product, qty 2 and two units off
+disabled, Teckli Go's queue replay) added the line twice: for a product, qty 2 and two units off
 the shelf. orders.create and orders.finish already used services/idempotency.idem_begin; add_line
 now does the same, so the retry gets the first answer back and nothing runs twice.
 """

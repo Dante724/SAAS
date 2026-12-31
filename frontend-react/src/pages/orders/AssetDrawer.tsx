@@ -210,7 +210,7 @@ export default function AssetDrawer({ woNum, assetId, onClose, onSaved }: { woNu
                   <div key={f.kind}>{E({ l: f.label, k: f.kind as keyof Asset, mono: true, scan: true, req: "identifiers" })}</div>)}
                   {creating && (isGiven || !numbers.length) && <div className="col-span-2 flex flex-wrap items-center gap-2">
                     <button type="button" onClick={generate} aria-busy={taking} className="h-9 shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-ink-primary hover:bg-slate-50">Generate</button>
-                    <span role="status" className="text-xs text-ink-tertiary">{isGiven ? <><span className="sr-only">{given}. </span>Tekly's number for this item. Tap again for a different one.</> : "No number on it? Tekly gives it one."}</span></div>}
+                    <span role="status" className="text-xs text-ink-tertiary">{isGiven ? <><span className="sr-only">{given}. </span>Teckli's number for this item. Tap again for a different one.</> : "No number on it? Teckli gives it one."}</span></div>}
                   {!creating && saved.length > 0 && <div className="col-span-2 flex flex-wrap items-center gap-2">
                     {saved.map((k) => <button type="button" key={k} onClick={() => sticker(k)} className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-primary hover:bg-slate-50">
                       <M n="qr_code_2" c="text-sm text-ink-tertiary" />Print {k === "serial" ? (a.is_generated_serial ? "number" : "serial") : k.toUpperCase()} sticker</button>)}

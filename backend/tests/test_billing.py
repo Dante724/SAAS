@@ -1,4 +1,4 @@
-"""Tekly subscription billing (services/billing.py, routers/billing.py).
+"""Teckli subscription billing (services/billing.py, routers/billing.py).
 
 - signup starts a 14-day trial with Pro unlocked; when it ends the shop is read-only (reads and
   exports work, writes get 402), never deleted;
@@ -558,7 +558,7 @@ async def test_custom_shop_never_reaches_stripe(client, db, stripe_cfg):
     for path, body in (("/api/billing/checkout", {"plan": "pro"}), ("/api/billing/change-plan", {"plan": "pro"}),
                        ("/api/billing/portal", None)):
         r = await client.post(path, json=body, headers=hdr)
-        assert r.status_code == 409 and "managed by Tekly" in r.json()["detail"], path
+        assert r.status_code == 409 and "managed by Teckli" in r.json()["detail"], path
     assert stripe_cfg == []
     b = (await client.get("/api/billing", headers=hdr)).json()
     assert b["billing_mode"] == "custom" and b["limits"]["team_members"] == 4 and not b["read_only"]

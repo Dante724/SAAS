@@ -1,6 +1,6 @@
 # Authentication
 
-The Tekly API is authenticated with **API keys**. Each key belongs to one shop, carries a fixed set of scopes, and is sent as a bearer token:
+The Teckli API is authenticated with **API keys**. Each key belongs to one shop, carries a fixed set of scopes, and is sent as a bearer token:
 
 ```http
 GET /api/v1/orders HTTP/1.1
@@ -12,9 +12,9 @@ Authorization: Bearer tk_5f2c9a1e_...
 
 | | |
 |---|---|
-| Format | `tk_<8 hex characters>_<random secret>`. The first part, for example `tk_5f2c9a1e`, is the **prefix**. It's shown in the app so you can tell keys apart. Keys issued before Tekly's rename start with `rok_` instead and keep working; nothing changes for them. |
+| Format | `tk_<8 hex characters>_<random secret>`. The first part, for example `tk_5f2c9a1e`, is the **prefix**. It's shown in the app so you can tell keys apart. Keys issued before Teckli's rename start with `rok_` instead and keep working; nothing changes for them. |
 | Where to create one | **Settings → Integrations → API keys**. You need the **Manage company settings** permission. |
-| Shown | **Once**, when it's created or rotated. Tekly stores only a SHA-256 hash, so a lost key can't be recovered. Rotate it instead. |
+| Shown | **Once**, when it's created or rotated. Teckli stores only a SHA-256 hash, so a lost key can't be recovered. Rotate it instead. |
 | Belongs to | One shop. A key can never see another shop's data. |
 | Default access | Read only. |
 | Default expiry | 1 year. You can pick 30 days, 90 days, 1 year or never. |
@@ -84,7 +84,7 @@ Choose **Revoke** to turn a key off at once. A revoked key, and any previous key
 | `401` | `Not a public API key` | The token doesn't start with `tk_` (or `rok_`, for a key issued before the rename). Staff sign-in tokens don't work here. |
 | `401` | `Invalid, expired or revoked API key` | Unknown, expired or revoked. The message is the same in every case, on purpose. |
 | `403` | `API key lacks '<scope>' scope` | The key doesn't have the scope this route needs. On v2 the scope is named with its resource, such as `tags:write`. |
-| `403` | `The Tekly API is only available over HTTPS.` | The request came over plain HTTP. |
+| `403` | `The Teckli API is only available over HTTPS.` | The request came over plain HTTP. |
 | `403` | `This account is suspended. Please contact support.` or `Your subscription has ended. Please contact support to renew.` | The shop's account isn't active. Its keys stop working until it is. |
 
 `401` responses carry `WWW-Authenticate: Bearer`.
@@ -93,7 +93,7 @@ Choose **Revoke** to turn a key off at once. A revoked key, and any previous key
 
 The API is meant to be called **server to server**. `/api/v1` and `/api/v2` send no CORS headers, so a browser on another site can't call it, and a key pasted into a web page or a mobile app wouldn't work there anyway. That's deliberate: anyone who can see a key can use it.
 
-If a browser or app needs Tekly data, have it call your own backend, and let the backend call Tekly.
+If a browser or app needs Teckli data, have it call your own backend, and let the backend call Teckli.
 
 ## HTTPS
 

@@ -10,7 +10,7 @@ someone else needs can_assign_staff, changing a task needs to be its creator, an
 manager, and what they may see follows services/task_visibility.
 
 Webhooks (services/webhooks.emit_event, written to the outbox in the same transaction):
-  task.created         a task was made (screen, API, Tekly Go part request, automation)
+  task.created         a task was made (screen, API, Teckli Go part request, automation)
   task.assigned        people were put on a task (`assigned_ids` lists the newcomers)
   task.status_changed  the status moved (`previous_status` says from what)
   task.completed       the task was marked done

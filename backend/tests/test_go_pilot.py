@@ -1,4 +1,4 @@
-"""Tekly Go shop pilot (docs/pilot/tekly-go-shop-pilot.md).
+"""Teckli Go shop pilot (docs/pilot/tekly-go-shop-pilot.md).
 
 - requests carrying X-Tekly-Client: go/<v> mark the status changes, customer messages and photos
   they make; everything else is "web"

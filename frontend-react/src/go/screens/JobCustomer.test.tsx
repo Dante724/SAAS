@@ -46,7 +46,7 @@ afterEach(() => { vi.unstubAllGlobals(); perms.deny = new Set(); });
 
 const show = () => render(<MemoryRouter initialEntries={["/job/o1"]}><Routes><Route path="/job/:id" element={<Job />} /></Routes></MemoryRouter>);
 
-describe("Tekly Go job with no customer", () => {
+describe("Teckli Go job with no customer", () => {
   it("says No customer yet, and adds one from the sheet", async () => {
     const u = userEvent.setup();
     show();

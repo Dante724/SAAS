@@ -95,7 +95,7 @@ async def record_mfa_failure(db, emp: Employee) -> tuple[str, bool]:
                        diff={"wrong_codes": count, "locked_minutes": int(lock.total_seconds() // 60)})
     await db.commit()
     if count == MFA_TRIES:          # the first lock in a run: the password was right, so warn them
-        await _mail(emp, "Someone tried to sign in to your Tekly account",
+        await _mail(emp, "Someone tried to sign in to your Teckli account",
                     "Your password was entered correctly, then the 2-step code was wrong 5 times. "
                     f"If this was you, wait {_minutes(until, now)} minutes. If not, change your password now: "
                     f"{_reset_link()}")
@@ -148,7 +148,7 @@ async def record_pw_failure(db, emp: Employee, *, signed_in: bool) -> None:
     await db.commit()
     msg = ("Too many wrong passwords, so we signed you out on all devices to keep your account safe. "
            "Sign in again, or reset your password if you've forgotten it.")
-    await _mail(emp, "We signed you out of Tekly", f"{msg} If this wasn't you, reset your password: {_reset_link()}")
+    await _mail(emp, "We signed you out of Teckli", f"{msg} If this wasn't you, reset your password: {_reset_link()}")
     raise HTTPException(429, msg, headers={"X-Signed-Out": "1"})
 
 

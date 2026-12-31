@@ -149,7 +149,7 @@ describe("My day", () => {
     // job + client chip opens the job; Auto badge; priority badge
     expect(screen.getByRole("link", { name: /^Open work order\s*WO-1019.*Jane Kim$/ })).toHaveAttribute("href", "/orders?open=o3");
     const jane = screen.getByText("Call Jane about collection").closest("li")!;
-    expect(within(jane).getByText(/Made by Tekly/)).toBeInTheDocument();
+    expect(within(jane).getByText(/Made by Teckli/)).toBeInTheDocument();
     expect(within(screen.getByText("QC check MacBook Air keyboard").closest("li")!).getByText("High")).toBeInTheDocument();
   });
 
@@ -651,7 +651,7 @@ describe("review fixes", () => {
     await screen.findByText("QC check MacBook Air keyboard");
     expect(screen.getByText("Chase supplier RMA #A88").closest("li")!.textContent).toMatch(/Fri 6 Nov/);
     expect(screen.getByText("QC check MacBook Air keyboard").closest("li")!.textContent).toMatch(/15:00/);
-    expect(screen.getByText("Call Jane about collection").closest("li")!.textContent).toMatch(/Made by Tekly/);
+    expect(screen.getByText("Call Jane about collection").closest("li")!.textContent).toMatch(/Made by Teckli/);
   });
 
   it("staff don't see the manager-only choices or any 'managers only' note", async () => {

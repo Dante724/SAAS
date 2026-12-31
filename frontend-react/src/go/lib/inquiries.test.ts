@@ -63,7 +63,7 @@ describe("inquiries list", () => {
     expect(telHref("+44 (0)7700 900-123")).toBe("tel:+4407700900123");
   });
 
-  it("opens missed-call alerts on the inquiry in Tekly Go", () => {
+  it("opens missed-call alerts on the inquiry in Teckli Go", () => {
     expect(goPath("/inquiries?lead=abc")).toBe("/go/inquiries?lead=abc");
     expect(goPath("https://shop.tekly.app/inquiries?x=1&lead=abc")).toBe("/go/inquiries?lead=abc");
     expect(goPath("/inquiries")).toBe("/go/inquiries");

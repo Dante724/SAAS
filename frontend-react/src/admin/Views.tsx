@@ -44,7 +44,7 @@ export function TeamView({ me }: { me: Me }) {
     try { await adminApi.patch(`/admins/${a.id}`, { role, reason }); load(); } catch (e: any) { setErr(e.message); }
   }
   return (<>
-    <PanelHeader title="Team" sub="The people who run Tekly, and what each role lets them do."
+    <PanelHeader title="Team" sub="The people who run Teckli, and what each role lets them do."
       actions={<>
         <Button variant="primary" onClick={() => setInviting(true)} disabled={inviting}>Add person</Button>
         <Button onClick={() => setEditing("new")} disabled={!me.permissions.edit_roles}>New role</Button>

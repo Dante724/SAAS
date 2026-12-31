@@ -1,6 +1,6 @@
 """F2/F3 — card readers, server-driven (Stripe Terminal and Square Terminal).
 
-Tekly never talks to the reader itself. To take a card payment it asks the provider to push the
+Teckli never talks to the reader itself. To take a card payment it asks the provider to push the
 amount to a registered reader (Stripe: a card_present PaymentIntent + process_payment_intent;
 Square: a Terminal checkout). The reader shows "tap or insert card"; the outcome comes back by
 webhook (payment_intent.*, terminal.checkout.updated) and, for local setups where webhooks can't

@@ -60,8 +60,8 @@ export const SEC_CAT: Record<SectionId, string> = {
 
 // keywords power search (so "invoice number", "reminder", "add tech" all land)
 export const SEC_KW: Record<SectionId, string> = {
-  general: "name timezone currency language region logo profile duplicate phone email keep old records sense tekly sense suggestions smart margin learning",
-  billing: "billing plan subscription trial upgrade solo shop pro seats team members invoice card payment tekly",
+  general: "name timezone currency language region logo profile duplicate phone email keep old records sense teckli sense suggestions smart margin learning",
+  billing: "billing plan subscription trial upgrade solo shop pro seats team members invoice card payment teckli",
   team: "staff employee invite role permission rbac mobile access payroll add tech person clock in out attendance time clock two-step 2fa sign-in devices",
   locations: "branch address hours location shop",
   sso: "sso saml oauth login security 2fa session single sign on",

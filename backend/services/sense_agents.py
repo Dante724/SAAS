@@ -1,4 +1,4 @@
-"""Tekly Sense agents: collections, quote follow-up and win-back.
+"""Teckli Sense agents: collections, quote follow-up and win-back.
 
 They draft customer messages through the shop's own SMS / WhatsApp / email setup. Off by
 default; when on, each message is a draft waiting for the owner's OK unless the owner

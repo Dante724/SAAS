@@ -4,7 +4,7 @@ A discount on a job line, a refund and a drawer close are made from many places 
 estimates, bundles, timers, returns, POS, cash). Rather than edit each one, a before-flush hook
 fills the "by" column from the person on this request's session (set by get_current_employee).
 Nothing is overwritten: a route that already set the column wins, and background jobs (no
-person) leave it empty. Tekly Sense Watchdog relies on these to be fair to the right person.
+person) leave it empty. Teckli Sense Watchdog relies on these to be fair to the right person.
 """
 from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session

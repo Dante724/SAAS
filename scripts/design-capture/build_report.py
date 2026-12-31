@@ -41,7 +41,7 @@ out = []
 sev_counts = s["bySeverity"]; bug_counts = s["bugsBySeverity"]
 out.append(f'''
 <header class="top">
-  <div class="brand"><svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><path d="M16 2.5l11.7 6.75v13.5L16 29.5 4.3 22.75V9.25z" fill="var(--accent)"/><circle cx="16" cy="16" r="5.2" fill="var(--bg)"/></svg><span>Tekly · UI design audit</span></div>
+  <div class="brand"><svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><path d="M16 2.5l11.7 6.75v13.5L16 29.5 4.3 22.75V9.25z" fill="var(--accent)"/><circle cx="16" cy="16" r="5.2" fill="var(--bg)"/></svg><span>Teckli · UI design audit</span></div>
   <h1>Why the app feels inconsistent, and the plan to fix it</h1>
   <p class="lede">{e(s["headline"])}</p>
   <p class="status"><span class="dot"></span><span>Audit and plan only, no code changed. <strong>Waiting for your approval.</strong></span></p>
@@ -128,14 +128,14 @@ out.append(f'<section id="plan"><h2>Phased fix plan</h2><p class="sub">Quick win
 # decisions
 dx = "".join(f'''<li><p class="q">{e(d["question"])}</p><ul class="opts">{"".join(f"<li>{e(o)}</li>" for o in d["options"])}</ul><p class="muted"><b>Recommended:</b> {e(d["recommendation"])}. {e(d.get("why",""))}</p></li>''' for d in dec)
 out.append(f'''<section id="decide"><h2>Your decisions, then approval</h2><p class="sub">Five choices that shape the shared pieces. Reply with your picks (or "go with the recommendations") and which phases to start.</p><ol class="decide">{dx}</ol>
-<div class="approve"><b>To approve:</b> reply in the Tekly session, e.g. <q>Approved: phases 0 and 1, recommendations on all five.</q> Nothing will be built until you do.</div></section>''')
+<div class="approve"><b>To approve:</b> reply in the Teckli session, e.g. <q>Approved: phases 0 and 1, recommendations on all five.</q> Nothing will be built until you do.</div></section>''')
 
 # coverage
 cr = []
 for c in sorted(COV, key=lambda c: c["page"]):
     cr.append(f'<tr><td>{e(c["page"])}</td><td class="mono">{e(c["url"])}</td><td class="num">{len(c["cfgs"])}/4</td><td class="num">{len(c["tabs"])}</td><td class="num">{len(c["drawers"])}</td><td class="num">{c["max_scroll_steps"]}</td><td class="num">{c["shots"]}</td></tr>')
 out.append(f'''<section id="coverage"><h2>Coverage</h2>
-<p class="sub">Every route in the app, Tekly Go, the public pages and the admin panel. Each one was captured at desktop and phone, light and dark, at the top and at every scroll step, plus every tab, the drawer behind the first row, and the main "New…" form.</p>
+<p class="sub">Every route in the app, Teckli Go, the public pages and the admin panel. Each one was captured at desktop and phone, light and dark, at the top and at every scroll step, plus every tab, the drawer behind the first row, and the main "New…" form.</p>
 <details class="more"><summary>All {len(COV)} screens checked</summary><div class="tablewrap"><table class="cov"><thead><tr><th>Screen</th><th>Address</th><th class="num">Views</th><th class="num">Tabs</th><th class="num">Drawers</th><th class="num">Scroll steps</th><th class="num">Shots</th></tr></thead><tbody>{"".join(cr)}</tbody></table></div></details>
 <details class="more"><summary>How this was done</summary><ul>
 <li>A fresh copy of the beta branch (roadmap/orderry-parity, at the merge of PR #94) ran on this Mac with the demo shop plus a till sale, a check-in point and a customer portal link. Your demo at :8090 was not touched.</li>
@@ -147,11 +147,11 @@ out.append(f'''<section id="coverage"><h2>Coverage</h2>
 body = "\n".join(out)
 page = f'''<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tekly Design Audit</title>
+<title>Teckli Design Audit</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-:root {{ /* Tekly's own palette: canvas, ink, sapphire. Calm single column, cards by role, Stripe-light. */
+:root {{ /* Teckli's own palette: canvas, ink, sapphire. Calm single column, cards by role, Stripe-light. */
   --bg:#f7f8fd; --card:#ffffff; --ink:#14213f; --ink2:#435577; --ink3:#5b6886; --line:#e3e7f0; --accent:#0059ba;
   --p0:#b42318; --p0bg:#fdecea; --p1:#9a5b00; --p1bg:#fff4e0; --p2:#3d5a80; --p2bg:#eaf0f8; --ok:#1a7f4b; --okbg:#e8f6ee;
   --display:"Geist", -apple-system, "Segoe UI", sans-serif; --body:"Geist", -apple-system, "Segoe UI", sans-serif; --mono:"Geist Mono", ui-monospace, Menlo, monospace;

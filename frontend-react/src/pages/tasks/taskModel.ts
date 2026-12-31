@@ -157,7 +157,7 @@ export function replaceTask(day: MyDay, id: string, withTask: Task | null): MyDa
 }
 
 /** What staff see on the chip for a task the system made (source != manual), and why. */
-export const AUTO_LABEL = "Made by Tekly";
+export const AUTO_LABEL = "Made by Teckli";
 export const AUTO_HINT = "Created automatically from a work order or a call";
 
 /** In the shop's pool: nobody is on it yet. */

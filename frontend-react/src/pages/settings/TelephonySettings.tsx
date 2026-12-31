@@ -233,7 +233,7 @@ export default function TelephonySettings() {
               <div className={heading}>Aircall account</div>
               {!cfg.aircall.available ? <p className={hint}>Aircall isn't switched on for this server yet.</p> : (
                 <>
-                  <p className={hint}>In Aircall, open Integrations → Webhook, add the address below, and paste the webhook's token here. Tekly checks the token on every call event.</p>
+                  <p className={hint}>In Aircall, open Integrations → Webhook, add the address below, and paste the webhook's token here. Teckli checks the token on every call event.</p>
                   <CopyRow label="Aircall webhook address" value={cfg.aircall.webhook_url} />
                   {cfg.aircall.connected
                     ? <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-ink-secondary">Token saved.</span><button className={ghost} disabled={busy === "aircall"} onClick={removeAircall}>Remove token</button></div>
@@ -255,7 +255,7 @@ export default function TelephonySettings() {
             <div className={`flex items-center gap-3 ${heading}`}>
               <Switch label="Create contacts from calls" on={auto.enabled} onChange={(v) => setAuto({ ...auto, enabled: v })} />Create contacts from calls
             </div>
-            <p className={hint}>When an unknown number calls, Tekly adds a contact named after the number and marks it "Created from call". Known numbers are matched, never duplicated.</p>
+            <p className={hint}>When an unknown number calls, Teckli adds a contact named after the number and marks it "Created from call". Known numbers are matched, never duplicated.</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="auto-dir" className={lbl}>Which calls</label>

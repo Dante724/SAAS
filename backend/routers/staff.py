@@ -407,7 +407,7 @@ async def _send_set_password_email(db: AsyncSession, emp: Employee, org_id: str)
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one_or_none()
     url = _link(f"/reset-password?token={raw}")
     await send_direct_email(
-        emp.email, "You've been added to your team on Tekly",
+        emp.email, "You've been added to your team on Teckli",
         f"Hi {emp.name},\n\nAn account has been created for you at {_shop_name(org)}. "
         f"Choose your password here:\n\n{url}\n\n"
         f"The link expires in 7 days and can be used once.")
@@ -540,7 +540,7 @@ async def send_password_reset(
     await db.commit()
     url = _link(f"/reset-password?token={raw}")
     await send_direct_email(
-        emp.email, "Set your Tekly password",
+        emp.email, "Set your Teckli password",
         f"An administrator asked us to help you set your password. Open this link:\n\n{url}\n\n"
         f"It expires in 1 hour and can be used once.")
     return {"ok": True}
@@ -626,7 +626,7 @@ async def create_invite(data: InviteIn, db: AsyncSession = Depends(get_db),
         raise HTTPException(400, "Someone with that email is already on the team")
     if dupe:
         # One email = one Tekly login today; accepting would fail on the unique email.
-        raise HTTPException(409, "That email already has a Tekly account at another shop. "
+        raise HTTPException(409, "That email already has a Teckli account at another shop. "
                                  "Invite them with a different email address.")
     open_inv = (await db.execute(select(Invite).where(
         Invite.org_id == current.org_id, Invite.email == email,
@@ -657,8 +657,8 @@ async def create_invite(data: InviteIn, db: AsyncSession = Depends(get_db),
     org_name = _shop_name(org)
     url = _link(f"/accept-invite?token={raw}")
     sent = await send_direct_email(
-        email, "You're invited to join your team on Tekly",
-        f"{(current.name or '')[:SHOP_NAME_IN_EMAIL_MAX]} invited you to join {org_name} on Tekly.\n\n"
+        email, "You're invited to join your team on Teckli",
+        f"{(current.name or '')[:SHOP_NAME_IN_EMAIL_MAX]} invited you to join {org_name} on Teckli.\n\n"
         f"Set your password and get started:\n\n{url}\n\n"
         f"This invitation expires in 7 days.")
     emailed = (sent or {}).get("status") == "sent"
@@ -930,7 +930,7 @@ async def get_company(
     from backend.services.auth import has_perm
     admin = await has_perm(db, current, "can_manage_settings")
     out = {
-        "name": org.name, "account_id": org.account_id,   # read-only; what Tekly support asks for
+        "name": org.name, "account_id": org.account_id,   # read-only; what Teckli support asks for
         "company_email": org.company_email, "company_phone": org.company_phone,
         "company_address": org.company_address, "company_details": org.company_details,
         "company_note": org.company_note, "website": org.website, "logo_data": org.logo_data,
@@ -1171,7 +1171,7 @@ class InventorySettingsIn(BaseModel):
     reservation_max_days: Optional[int] = Field(None, ge=0, le=3650)
     product_serial_template: Optional[str] = None
     asset_serial_template: Optional[str] = None
-    asset_sticker_auto: Optional[bool] = None    # print a sticker at intake for items Tekly numbers
+    asset_sticker_auto: Optional[bool] = None    # print a sticker at intake for items Teckli numbers
     sku_template: Optional[str] = None       # ii144a: empty = SKUs stay as typed
     bin_template: Optional[str] = None
     barcode_prefix: Optional[str] = None     # GS1 in-store 20–29
@@ -1361,7 +1361,7 @@ RESERVED_SUBDOMAINS = frozenset({
     "www", "api", "app", "admin", "book", "booking", "portal", "track", "status", "lookup",
     "public", "static", "assets", "media", "cdn", "mail", "email", "smtp", "help", "support",
     "docs", "blog", "login", "signin", "signup", "register", "dashboard", "account", "billing",
-    "tekly", "repairos", "staging", "dev", "test", "demo",
+    "teckli", "tekly", "repairos", "staging", "dev", "test", "demo",
 })
 
 

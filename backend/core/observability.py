@@ -171,7 +171,7 @@ def _rate_key(request) -> str:
     auth = request.headers.get("authorization", "")
     if auth[:7].lower() == "bearer ":
         tok = auth[7:].strip()
-        if tok.startswith(("tk_", "rok_")):   # API keys (rok_ = issued before the Tekly rename)
+        if tok.startswith(("tk_", "rok_")):   # API keys (rok_ = issued before the Teckli rename)
             return "k:" + tok               # verified in dispatch (_key_bucket) before it gets its own budget
         try:
             import jwt
@@ -321,6 +321,6 @@ class PublicApiTransportMiddleware:
                 from backend.config import settings
                 if settings.is_deployed and request_scheme(scope) != "https":
                     resp = JSONResponse(status_code=403, content={
-                        "detail": "The Tekly API is only available over HTTPS."})
+                        "detail": "The Teckli API is only available over HTTPS."})
                     return await resp(scope, receive, send)
         return await self.app(scope, receive, send)

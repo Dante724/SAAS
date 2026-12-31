@@ -1,5 +1,5 @@
 """WS-C — inquiries (leads): one place to create, update and convert them, and to turn a
-missed call into one. The staff web router, the public API v2 and Tekly Go all go through here,
+missed call into one. The staff web router, the public API v2 and Teckli Go all go through here,
 so the rules (tenant checks, respond-by times, custom fields, the timeline) are the same
 everywhere.
 
@@ -183,7 +183,7 @@ async def create_lead(db: AsyncSession, org_id: str, data: dict, *, actor: Optio
         if prior is None:
             raise
         return prior, False
-    who = actor.name if actor else ("the API" if via == "api" else "Tekly")
+    who = actor.name if actor else ("the API" if via == "api" else "Teckli")
     await _feed(db, org_id, lead.id, f"Inquiry logged by {who}" + (f" ({ltype.name})" if ltype else ""))
     await db.commit()
     await db.refresh(lead)

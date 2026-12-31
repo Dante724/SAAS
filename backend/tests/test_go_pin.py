@@ -1,4 +1,4 @@
-"""Tekly Go payment PIN: set needs the password, only a hash is stored, wrong PINs are capped.
+"""Teckli Go payment PIN: set needs the password, only a hash is stored, wrong PINs are capped.
 
 - POST /api/auth/pin sets/changes the PIN (4–6 digits, not 1111 / 1234) and needs the password
 - the stored value is a hash, never the PIN

@@ -220,7 +220,7 @@ function ForgotPassword() {
   if (sent)
     return (
       <AuthShell title="Check your email" icon={<MailCheck size={32} className="text-primary" aria-hidden="true" />}
-        sub={<>If <span className="font-medium text-ink-primary">{email.trim()}</span> has a Tekly account, a link to reset your password is on its way. It works for 1 hour.</>}>
+        sub={<>If <span className="font-medium text-ink-primary">{email.trim()}</span> has a Teckli account, a link to reset your password is on its way. It works for 1 hour.</>}>
         <a href="/login" className={buttonClass("primary", "lg", "w-full")}>Back to sign in</a>
         <p className="mt-5 text-center text-sm text-ink-secondary">No email? Check spam, or <button type="button" onClick={() => setSent(false)} className={link}>try another address</button>.</p>
       </AuthShell>

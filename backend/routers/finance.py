@@ -155,7 +155,7 @@ class ExpenseIn(BaseModel):
     location_id: Optional[str] = None
     expense_date: Optional[str] = None
     status: Optional[str] = None
-    receipt: Optional[InlineFileIn] = None     # P2-10: Tekly Go's Receipt button, photo and expense in one step
+    receipt: Optional[InlineFileIn] = None     # P2-10: Teckli Go's Receipt button, photo and expense in one step
 
     @field_validator("amount")
     @classmethod

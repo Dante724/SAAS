@@ -1,4 +1,4 @@
-"""Tekly Go shop pilot (docs/pilot/tekly-go-shop-pilot.md).
+"""Teckli Go shop pilot (docs/pilot/tekly-go-shop-pilot.md).
 
 The question: do bench techs pull out their phone to update jobs, or is Go a counter-and-owner
 app? Three pieces answer it:
@@ -114,7 +114,7 @@ def device_text(order: Order) -> str:
 
 
 def job_link(base: str, order_id: str) -> str:
-    """The label's QR: opens the job in Tekly Go. `via=qr` lets Go count the scan when the phone's
+    """The label's QR: opens the job in Teckli Go. `via=qr` lets Go count the scan when the phone's
     own camera opened the link."""
     return f"{base.rstrip('/')}/go/job/{order_id}?via=qr"
 
@@ -177,7 +177,7 @@ def render_job_labels(labels: list[dict], *, paper: str = "a4", org_name: str = 
     size = letter if paper == "letter" else A4
     buf = io.BytesIO()
     c = pdfcanvas.Canvas(buf, pagesize=size)
-    c.setTitle("Tekly Go job labels")
+    c.setTitle("Teckli Go job labels")
     page_w, page_h = size
     lw, lh, margin = LABEL_W_MM * mm, LABEL_H_MM * mm, 8 * mm
     cols = max(1, int((page_w - 2 * margin) // lw))
@@ -205,7 +205,7 @@ def render_job_labels(labels: list[dict], *, paper: str = "a4", org_name: str = 
             c.drawString(tx, y + lh - (20 + 3.6 * k) * mm, line)
         c.setFont("Helvetica", 6)
         c.setFillColor(colors.HexColor("#555555"))
-        c.drawString(tx, y + 4 * mm, "Scan with Tekly Go")
+        c.drawString(tx, y + 4 * mm, "Scan with Teckli Go")
         if org_name:
             c.drawString(tx, y + 1.8 * mm, _fit(c, org_name, "Helvetica", 6, tw))
     c.showPage()
@@ -244,7 +244,7 @@ async def pilot_job_ids(db, org_id: str, until: datetime) -> list[str]:
 async def go_report(db, org_id: str, start: date, end: date, *,
                     order_ids: Optional[Iterable[str]] = None,
                     employee_ids: Optional[Iterable[str]] = None, tzname: Optional[str] = "UTC") -> dict:
-    """Per-employee counts of what was done on Tekly Go vs everywhere, on the pilot's jobs.
+    """Per-employee counts of what was done on Teckli Go vs everywhere, on the pilot's jobs.
 
     Jobs: `order_ids` if given (only this org's count), else every job that got a pilot label.
     Lookups (scans and counter searches) aren't tied to one job, so they cover the whole range.
