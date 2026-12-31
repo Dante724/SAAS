@@ -6,9 +6,11 @@ import { ApiError } from "../api/client";
 import CustomerBox from "./CustomerBox";
 import type { ChangeCheck, ContactsServer, Customer, JobLink } from "./customerBox/server";
 
-vi.mock("./NewClientDrawer", () => ({ default: ({ prefillName, prefillPhone, onClose, onCreated, already }: any) => <div>
+vi.mock("./NewClientDrawer", () => ({ default: ({ prefillName, prefillPhone, onClose, onCreated, already, draft }: any) => <div>
   <div data-testid="full-form">{prefillName}|{prefillPhone}|{already?.id || ""}</div>
   <button onClick={() => onClose({ name: "Rohan M", phone: "555", email: "r@x.in" })}>Cancel panel</button>
+  <div data-testid="full-draft">{draft?.form.notes || ""}</div>
+  <button onClick={() => onClose({ name: "Rohan M", phone: "5550199", email: "" }, { form: { notes: "Gate 4" }, auto: null, typed: ["Notes"], has: ["Notes"] })}>Cancel with notes</button>
   <button onClick={() => onCreated({ id: "big1", name: prefillName, phone: prefillPhone, email: null })}>Save panel</button></div> }));
 
 const ANANYA: Customer = { id: "c1", name: "Ananya Iyer", phone: "+91-9777888999", email: null };
@@ -558,5 +560,30 @@ describe("in the create form (no job)", () => {
     await u.type(find(), "Rohan");
     await u.click(await screen.findByRole("option", { name: /Rohan Das/ }));
     await waitFor(() => expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ id: "c3" }), { added: true }));
+  });
+});
+
+describe("details left in the full form", () => {
+  const type = async () => {
+    const u = userEvent.setup(); noCustomer(); server.needs = vi.fn(async () => ({ email: false, more: ["Notes"] })) as any; show(null);
+    await u.click(screen.getByRole("button", { name: "Customer" })); await screen.findByText(/also asks for Notes/);
+    await u.click(screen.getByRole("button", { name: "More details" })); await u.click(screen.getByRole("button", { name: "Cancel with notes" }));
+    return u;
+  };
+  it("are named, there again, count for what the shop requires, and are saved with the small form", async () => {
+    const u = await type();
+    expect(screen.getByText("Will be saved too: Notes")).toBeInTheDocument(); expect(screen.queryByText(/also asks for/)).toBeNull();
+    await u.click(screen.getByRole("button", { name: "More details" })); expect(screen.getByTestId("full-draft")).toHaveTextContent("Gate 4");
+    await u.click(screen.getByRole("button", { name: "Cancel with notes" }));
+    await u.click(screen.getByRole("button", { name: "Add customer" }));
+    await waitFor(() => expect(job.attach).toHaveBeenCalledWith("new1", false));
+    expect(server.create).toHaveBeenCalledWith({ name: "Rohan M", phone: "5550199", email: "" }, expect.any(String), { notes: "Gate 4" });
+  });
+  it("are dropped by Back and by Discard", async () => {
+    const u = await type();
+    await u.click(screen.getByRole("button", { name: "Discard" })); expect(screen.getByRole("button", { name: "More details" })).toHaveFocus(); expect(screen.getByText(/also asks for Notes/)).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "More details" })); expect(screen.getByTestId("full-draft")).toBeEmptyDOMElement();
+    await u.click(screen.getByRole("button", { name: "Cancel with notes" })); await u.click(screen.getByRole("button", { name: "Back" })); await u.click(screen.getByRole("button", { name: "Customer" }));
+    expect(screen.queryByText(/Will be saved too/)).toBeNull();
   });
 });

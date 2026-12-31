@@ -10,7 +10,7 @@ import TeklySelect from "../../../components/TeklySelect";
 import { M } from "../../../components/Shell";
 import { LayoutFields, reqStar, type LayoutItem } from "../../../lib/formLayout";
 import { useTerminology } from "../../../lib/useTerminology";
-import { inGroup, numberFields, numberProblem, shopNeeds, type ItemDraft } from "./items";
+import { inGroup, numberFields, numberProblem, resume, shopNeeds, unsaved, type ItemDraft } from "./items";
 
 const LABEL = "mb-1.5 block text-label font-medium text-ink-secondary";
 const INPUT = "glass-input block w-full text-ink-primary";
@@ -32,7 +32,8 @@ export function PasscodeInput({ id, value, onChange }: { id: string; value: stri
 }
 
 /** Every field of the shop's item form, over the job. It works on its own copy of the item: the form
- *  behind gets it with Add or Save, and Cancel leaves the form as it was. Nothing is sent from here. */
+ *  behind gets it with Add or Save. Cancel leaves the item as it was, and hands back what was typed so that it
+ *  can go on from there. Nothing is sent from here. */
 export default function ItemPanel({ start, group: startGroup, groups, layout, client, passcodeMark, check, onSave, onClose }: {
   start: ItemDraft; group: string; groups: string[];
   layout: LayoutItem[] | null;                             // the shop's item form
@@ -41,17 +42,25 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
   /** Anything the form itself still wants, such as a number used by another item on it. */
   check?: (d: ItemDraft) => string | null;
   onSave: (d: ItemDraft) => void;
-  onClose: () => void;
+  onClose: (left: ItemDraft["left"]) => void;
 }) {
   const term = useTerminology();
   const noun = term.asset.toLowerCase(), id = useId();
-  const [d, setD] = useState<ItemDraft>({ ...start, group: startGroup, waiting: false });
+  const [d, setD] = useState<ItemDraft>(() => { const r = resume(start); return { ...r, group: r.group || startGroup, waiting: false }; });
+  const [began] = useState<ItemDraft>({ ...start, left: null });
   const set = (p: Partial<ItemDraft>) => { setD((was) => ({ ...was, ...p })); setErr(null); };
   const [err, setErr] = useState<string | null>(null);
   const head = useRef<HTMLSpanElement>(null), body = useRef<HTMLDivElement>(null);
   useEffect(() => { head.current?.focus({ preventScroll: true }); }, []);
   const [main, ...others] = numberFields(term, d.group);
 
+  const ownGroup = d.group === startGroup ? start.group : d.group;
+  function leave() {
+    // What the shop's rules filled in here is not typing.
+    const from = began.filled === "{}" ? { ...began, custom: { ...JSON.parse(d.filled), ...began.custom } } : began;
+    const left = { from, to: { ...d, group: ownGroup } };
+    onClose(unsaved({ ...from, left }, layout).length ? left : null);
+  }
   function save() {
     const none = numberProblem(d, main), need = none ? { text: none, key: "identifiers" } : shopNeeds(layout, d);
     const bad = need?.text || check?.(d);
@@ -61,7 +70,7 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
       body.current?.querySelector(`[data-part="${key}"], [data-field="${key}"]`)?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
       return;
     }
-    onSave({ ...d, group: d.group === startGroup ? start.group : d.group, full: start.full + 1 });
+    onSave({ ...d, left: null, group: ownGroup, full: start.full + 1 });
   }
 
   const cell = (key: string, label: string, el: ReactNode, mark: ReactNode = reqStar(layout, key)) =>
@@ -89,13 +98,13 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
   const hidesNumber = !!layout && !layout.some((i) => i.kind === "system" && i.key === "identifiers" && i.visible);
 
   return createPortal(
-    <Drawer label={`${term.asset} details`} onClose={onClose} size="form" z={60}
+    <Drawer label={`${term.asset} details`} onClose={leave} size="form" z={60}
       title={<span ref={head} tabIndex={-1} className="outline-none">{start.full ? `${term.asset} details` : `New ${noun}`}</span>}
       sub={client ? `For ${client.name || "this customer"}` : undefined}
       footer={<>
         {err && <p role="alert" className="flex w-full items-start gap-2 text-sm text-rose-700"><M n="error" c="mt-0.5 text-base" />{err}</p>}
         <ControlButton variant="main" className="max-sm:h-11 max-sm:px-4" onClick={save}>{d.item ? `Use this ${noun}` : start.full ? "Save" : `Add ${noun}`}</ControlButton>
-        <ControlButton className="max-sm:h-11" onClick={onClose}>Cancel</ControlButton>
+        <ControlButton className="max-sm:h-11" onClick={leave}>Cancel</ControlButton>
       </>}>
       <div ref={body} className="form-sheet space-y-3.5">
         {(d.item || hidesNumber) && numbers}
@@ -107,7 +116,8 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
           model: { half: true, el: cell("model", "Model", <NameSuggestInput id={`${id}-model`} field="model" brand={d.brand} group={d.group} template={term.key} value={d.model} onChange={(v) => set({ model: v })} className={INPUT} placeholder="Galaxy S24 Ultra" />) },
           color: { half: true, el: cell("color", "Color", <input id={`${id}-color`} autoComplete="off" value={d.color} onChange={(e) => set({ color: e.target.value })} className={INPUT} placeholder="Titanium Black" />) },
           passcode: { half: true, el: passcode },
-        }} custom={(ids) => <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 empty:hidden sm:grid-cols-6"><CustomFields entity="device" only={ids} cells="all" value={d.custom} onChange={(v) => set({ custom: v })} creating /></div>} />}
+        }} custom={(ids) => <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 empty:hidden sm:grid-cols-6"><CustomFields entity="device" only={ids} cells="all" value={d.custom} onChange={(v) => set({ custom: v })} creating
+          onAutofill={(v) => { if (began.filled === "{}" && !began.full) setD((was) => (was.filled === "{}" ? { ...was, custom: { ...v, ...was.custom }, filled: JSON.stringify(v) } : was)); }} /></div>} />}
         {d.item && <div className="grid grid-cols-2 gap-x-4"><div className="col-span-2 sm:col-span-1">{passcode}</div></div>}
       </div>
     </Drawer>, document.body);

@@ -1,5 +1,6 @@
 // The items typed in on a new job. One is open in the form at a time, the others are rows.
 import { itemNumber, type ItemMatch } from "../../../components/ItemNumberBox";
+import { api } from "../../../api/client";
 import { identifierFields, type IdentifierField } from "../../../lib/assetIdentifiers";
 import { has, missingRequired, type LayoutItem } from "../../../lib/formLayout";
 import type { Terminology } from "../../../lib/useTerminology";
@@ -15,15 +16,44 @@ export type ItemDraft = {
   filled: string;                   // what the shop's rules filled in there, so it isn't taken for typing
   wrong: string;
   waiting: boolean;                 // Generate was tapped and its number is on the way
+  left: { from: ItemDraft; to: ItemDraft } | null;     // its full form, closed without saving: how it began and how it was left
 };
 
 let made = 0;
 export const blankItem = (): ItemDraft => ({ id: `item-${++made}`, group: "", brand: "", model: "", serial: "", imei: "", vin: "", hin: "", color: "",
-  condition: "", full: 0, passcode: "", item: null, taken: "", newOwner: false, custom: {}, filled: "{}", wrong: "", waiting: false });
+  condition: "", full: 0, passcode: "", item: null, taken: "", newOwner: false, custom: {}, filled: "{}", wrong: "", waiting: false, left: null });
 
 /** Nothing typed, picked or generated for it yet. */
-export const isBlank = (r: ItemDraft) => !r.item && !r.waiting && JSON.stringify(r.custom) === r.filled
+export const isBlank = (r: ItemDraft) => !r.item && !r.waiting && !unsaved(r, null).length && JSON.stringify(r.custom) === r.filled
   && ![r.brand, r.model, r.serial, r.imei, r.vin, r.hin, r.color, r.condition, r.passcode, r.taken, r.wrong].some((v) => v.trim());
+
+/** What the shop's rules fill in on a new item. */
+export const itemDefaults = () => api.get<{ values?: Record<string, any> }>("/forms/autofill?entity=device").then((r) => r.values || {});
+/** A new item with them, unless its own fields were touched. */
+export const withDefaults = (r: ItemDraft, v: Record<string, any>): ItemDraft =>
+  (!r.item && r.filled === "{}" && !Object.keys(r.custom).length ? { ...r, custom: { ...v }, filled: JSON.stringify(v) } : r);
+
+const PARTS = ["group", "brand", "model", "serial", "imei", "vin", "hin", "color", "condition", "passcode", "item", "taken", "newOwner"] as const;
+const differs = (a: any, b: any) => JSON.stringify(a || "") !== JSON.stringify(b || "");
+/** The item as its full form was left, with anything changed on the short form since. */
+export function resume(r: ItemDraft): ItemDraft {
+  if (!r.left) return r;
+  const { from, to } = r.left, out: any = { ...r, left: null, custom: { ...r.custom } };
+  for (const k of PARTS) if (!differs(r[k], from[k])) out[k] = to[k];
+  for (const k of Object.keys(to.custom)) if (differs(to.custom[k], from.custom[k])) out.custom[k] = to.custom[k];
+  return out;
+}
+/** What was typed in the full form and is not on the item, by name. A number Tekly gave there is let go. */
+export function unsaved(r: ItemDraft, layout: LayoutItem[] | null): string[] {
+  if (!r.left) return [];
+  const to = resume(r), is = (...ks: (typeof PARTS)[number][]) => ks.some((k) => differs(to[k], r[k]));
+  return [...new Set([
+    is("serial", "imei", "vin", "hin", "item") && "Number", is("group") && "Group", is("brand") && "Brand", is("model") && "Model",
+    is("condition") && "Condition", is("color") && "Color", is("passcode") && "Passcode",
+    ...Object.keys(to.custom).filter((k) => differs(to.custom[k], r.custom[k])).map((k) => layout?.find((i) => i.kind === "custom" && i.key === k)?.label || "Other details"),
+  ].filter((n): n is string => !!n))];
+}
+export const unsavedProblem = (names: string[]) => (names.length ? `${names.join(", ")} ${names.length > 1 ? "are" : "is"} not saved yet. Open More details to add ${names.length > 1 ? "them" : "it"}, or discard.` : null);
 
 export const draftNumber = (r: ItemDraft) => [r.vin, r.hin, r.imei, r.serial, r.taken].map((v) => v.trim()).find(Boolean) || "";
 

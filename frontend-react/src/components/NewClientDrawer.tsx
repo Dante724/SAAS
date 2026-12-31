@@ -5,10 +5,10 @@ import TeklySelect from "./TeklySelect";
 import Drawer from "./Drawer";
 import ControlButton from "./ControlButton";
 import CustomFields from "./CustomFields";
-import AddressFields, { addressPayload, hasParts } from "./AddressFields";
+import AddressFields, { hasParts } from "./AddressFields";
 import { M } from "./Shell";
 import { api, idempotencyKey } from "../api/client";
-import { contactsServer, refusalOf, type Customer, type NewCustomer, type PhoneOwner } from "./customerBox/server";
+import { contactBody, contactsServer, refusalOf, type Customer, type FullDraft, type NewCustomer, type PhoneOwner } from "./customerBox/server";
 import { digits, EMAIL_OK } from "./customerBox/parts";
 import { useCurrencies } from "../hooks/useCurrencies";
 import { useFormLayout, LayoutFields, reqStar, missingRequired, has } from "../lib/formLayout";
@@ -22,10 +22,12 @@ const GAP = "gap-x-4 gap-y-3.5";
 // The whole contact form in a panel: from Contacts, from a sale, and over a job behind the three quick
 // fields. Name, phone and email come first; the rest keeps the shop's order (Settings, Forms, Customize).
 /* noun: "customer" when adding the person a job or sale is for; "contact" from the Contacts list. */
-export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmail, onClose, onCreated, onUse, already, byPhone = contactsServer.byPhone, noun = "customer" }: {
+export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmail, draft, onClose, onCreated, onUse, already, byPhone = contactsServer.byPhone, noun = "customer" }: {
   prefillName?: string; prefillPhone?: string; prefillEmail?: string;
-  /** Closed without adding: what was typed in the first three goes back to who opened it. */
-  onClose: (typed: NewCustomer) => void;
+  /** What was typed here before it was last closed. The first three come from the prefill, which may be newer. */
+  draft?: FullDraft | null;
+  /** Closed without adding: what was typed goes back to who opened it, the first three and the rest (null: nothing). */
+  onClose: (typed: NewCustomer, rest: FullDraft | null) => void;
   onCreated: (c: NewClient) => void;
   /** The number belongs to someone on file, and this place can take them instead. */
   onUse?: (c: Customer) => void;
@@ -34,7 +36,8 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
   byPhone?: (phone: string) => Promise<PhoneOwner>;
   noun?: "customer" | "contact";
 }) {
-  const [f, setF] = useState<any>({ name: prefillName || "", phone: prefillPhone || "", email: prefillEmail || "", client_type: "person", loyalty_tier: "standard" });
+  const [f, setF] = useState<any>({ client_type: "person", loyalty_tier: "standard", ...draft?.form, name: prefillName || "", phone: prefillPhone || "", email: prefillEmail || "" });
+  const auto = useRef(draft?.auto || null);      // what the shop's rules filled in, so it isn't taken for typing
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);      // state lags a fast second press; this doesn't
   const sent = useRef<{ sig: string; key: string } | null>(null);     // the same details again are the same contact
@@ -48,6 +51,22 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
   const layout = useFormLayout("client");
   const star = (k: string) => reqStar(layout, k);
   const typed = (): NewCustomer => ({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim() });
+
+  /** The fields behind the first three, by the names the shop gives them. */
+  function rest(): FullDraft | null {
+    const named = (k: string, label: string) => layout?.find((i) => i.kind === "system" && i.key === k)?.label || label;
+    const cd = f.custom_data || {}, was = auto.current || {}, flat = (v: any) => (has(v) && v !== false ? JSON.stringify(v) : "");
+    const rows: [string, boolean, boolean][] = [      // name, typed, filled in
+      ["Company", f.client_type === "company", false], ["Billing currency", has(f.currency_code), false],
+      [named("loyalty_tier", "Loyalty tier"), f.loyalty_tier !== "standard", true], [named("address", "Address"), hasParts(f), hasParts(f)],
+      ...([["source", "Lead source"], ["discount_card", "Discount card"], ["notes", "Notes"]].map(([k, l]) => [named(k, l), has(f[k]), has(f[k])]) as [string, boolean, boolean][]),
+      ...[...new Set([...Object.keys(cd), ...Object.keys(was)])].map((k): [string, boolean, boolean] =>
+        [layout?.find((i) => i.kind === "custom" && i.key === k)?.label || "Other details", flat(cd[k]) !== flat(was[k]), has(cd[k])]),
+    ];
+    const typed = [...new Set(rows.filter((r) => r[1]).map((r) => r[0]))];
+    return typed.length ? { form: f, auto: auto.current, typed, has: rows.filter((r) => r[2]).map((r) => r[0]) } : null;
+  }
+  const leave = () => onClose(typed(), rest());
 
   // Whose number this is, asked while it is typed, so the person on file is offered before a second contact is made.
   const number = digits(f.phone);
@@ -77,12 +96,7 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
     if (already && already.name === v.name && digits(already.phone || "") === number) {
       setOwner({ id: already.id, name: already.name, refused: `${already.name} is in Contacts already, added a moment ago.` }); boxes.phone.current?.focus(); return;
     }
-    const body = {
-      name: v.name, client_type: f.client_type, phone: v.phone || null, email: v.email || null,
-      ...(hasParts(f) ? addressPayload(f) : {}), source: f.source || null, loyalty_tier: f.loyalty_tier,
-      discount_card: f.discount_card || null, notes: f.notes || null, custom_data: f.custom_data || {},
-      currency_code: f.currency_code || null,
-    };
+    const body = contactBody(v, f);
     const sig = JSON.stringify(body);
     if (sent.current?.sig !== sig) sent.current = { sig, key: idempotencyKey() };
     lock.current = true; setBusy(true); setErr(null);
@@ -111,11 +125,11 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
 
   // In the page itself, not inside the panel that opened it: a moving or scrolling parent can't clip it.
   return createPortal(
-    <Drawer title={`New ${noun}`} label={`New ${noun}`} onClose={() => onClose(typed())} size="form" z={60}
+    <Drawer title={`New ${noun}`} label={`New ${noun}`} onClose={leave} size="form" z={60}
       footer={<>
         {err && <p role="alert" className="flex w-full items-start gap-2 text-sm text-rose-700"><M n="error" c="mt-0.5 text-base" />{err}</p>}
         <ControlButton variant="main" className="max-sm:h-11 max-sm:px-4" busy={busy} onClick={save}>{busy ? "Adding…" : `Add ${noun}`}</ControlButton>
-        <ControlButton className="max-sm:h-11" disabled={busy} onClick={() => onClose(typed())}>Cancel</ControlButton>
+        <ControlButton className="max-sm:h-11" disabled={busy} onClick={leave}>Cancel</ControlButton>
       </>}>
       <div className="form-sheet">
         <div className={`grid grid-cols-2 ${GAP} sm:grid-cols-3`}>
@@ -143,7 +157,13 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
             <TeklySelect id={`${id}-loyalty_tier`} value={f.loyalty_tier} onChange={(e) => set("loyalty_tier", e.target.value)} className={INPUT}><option value="standard">Standard</option><option value="silver">Silver</option><option value="gold">Gold</option><option value="vip">VIP</option></TeklySelect>) },
           discount_card: { half: true, el: cell("discount_card", "Discount card / Member ID", <input id={`${id}-discount_card`} autoComplete="off" value={f.discount_card || ""} onChange={(e) => set("discount_card", e.target.value)} className={`${INPUT} tabular-nums`} />) },
           notes: { el: cell("notes", "Notes", <textarea id={`${id}-notes`} rows={2} value={f.notes || ""} onChange={(e) => set("notes", e.target.value)} className={INPUT} placeholder="Only your team sees this" />) },
-        }} custom={(ids) => <div className={`grid grid-cols-2 ${GAP} empty:hidden sm:grid-cols-6`}><CustomFields entity="client" only={ids} cells="all" value={f.custom_data || {}} onChange={(cd) => set("custom_data", cd)} creating /></div>} />
+        }} custom={(ids) => <div className={`grid grid-cols-2 ${GAP} empty:hidden sm:grid-cols-6`}><CustomFields entity="client" only={ids} cells="all" value={f.custom_data || {}} onChange={(cd) => set("custom_data", cd)} creating
+          onAutofill={(v) => {
+            if (auto.current) return;      // filled in before: what was cleared since stays cleared
+            const own = draft?.form.custom_data || {};
+            auto.current = Object.fromEntries(Object.entries(v).filter(([k]) => !(k in own)));
+            setF((s: any) => ({ ...s, custom_data: { ...v, ...s.custom_data } }));
+          }} /></div>} />
         {multiCurrency && (
           <div className={`mt-3.5 grid grid-cols-2 ${GAP}`}><div className="col-span-2 sm:col-span-1">{cell("currency", "Billing currency",
             <TeklySelect id={`${id}-currency`} value={f.currency_code || ""} onChange={(e) => set("currency_code", e.target.value)} className={INPUT}>

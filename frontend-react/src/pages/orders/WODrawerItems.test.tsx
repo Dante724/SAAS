@@ -17,15 +17,16 @@ import WODrawer from "./WODrawer";
 const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 const order: any = { id: "o1", order_number: "WO-12", status: "new", client: { id: "c1", name: "Dana" }, lines: [], total: 0, complaint: "" };
 const item = (n: number) => ({ id: `i${n}`, asset_id: `a${n}`, asset: { id: `a${n}`, brand: "Phone", model: String(n), serial: `PHO-${n}` }, outcome: "open", line_count: 0, total: 0, is_primary: n === 1, complaint: null });
-let posts: [string, any][] = [], refuse = false, noLabels = false, lost = false, keys: (string | null)[] = [];
+let auto: Record<string, any> = {}, posts: [string, any][] = [], refuse = false, noLabels = false, lost = false, keys: (string | null)[] = [];
 beforeEach(() => {
-  printed.length = 0; posts = []; role.no = []; refuse = noLabels = lost = false; keys = []; asked.mockClear();
+  printed.length = 0; auto = {}; posts = []; role.no = []; refuse = noLabels = lost = false; keys = []; asked.mockClear();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith("/items/labels")) return noLabels ? reply({ detail: "no" }, 403) : reply({ css: "", items: [1, 2].map((n) => ({ id: `i${n}`, name: `Phone ${n}`, number: `PHO-${n}`, qr: "", bar: "", code: `<svg data-item='${n}'></svg>` })) });
     if (url.endsWith("/orders/o1/items") && init?.method === "POST") { keys.push(new Headers(init.headers).get("Idempotency-Key")); if (lost) throw new TypeError("Failed to fetch"); posts.push([url, JSON.parse(String(init.body))]); return refuse ? reply({ detail: { message: "That number is taken." } }, 409) : reply({ items: [item(1), item(2), item(3)] }, 201); }
     if (url.endsWith("/orders/o1/items")) return reply({ enabled: true, items: [item(1), item(2)] });
     if (url.includes("/order-barcode/")) return reply({ code: "9", svg: "<svg data-job='1'></svg>" });
     if (url.includes("/forms/layout")) return reply({ detail: "no" }, 403);     // the form then shows every built-in field
+    if (url.includes("/forms/autofill?entity=device")) return reply({ values: auto });
     if (url.includes("/generate-serial")) return reply({ serial: "PHO-3" });
     if (url.endsWith("/orders/o1")) return reply(order);
     return reply({ items: [] });
@@ -62,6 +63,26 @@ describe("items on an open job", () => {
     refuse = false; await u.click(screen.getByRole("button", { name: "Add item" }));
     expect(await screen.findByText("Phone 3")).toBeInTheDocument();
     expect(posts[1][1]).toMatchObject({ asset_generate: true, asset_serial: "PHO-3", asset_model: "3310", complaint: "Keys" });
+  });
+  it("what the shop's rules fill in goes with the item, though the full form was never opened", async () => {
+    auto = { carrier: "Unlocked" }; const u = await show();
+    await u.click(screen.getByRole("button", { name: "Add item" })); await new Promise((r) => setTimeout(r, 20));
+    await u.click(screen.getByRole("button", { name: "Cancel" })); await u.click(screen.getByRole("button", { name: "Add item" }));      // only filled in: not half typed
+    await u.click(screen.getByRole("button", { name: "Generate" })); await waitFor(() => expect(document.getElementById("item-number")).toHaveValue("PHO-3"));
+    expect(screen.queryByText("Unlocked")).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Add item" }));
+    await waitFor(() => expect(posts).toHaveLength(1)); expect(posts[0][1]).toMatchObject({ asset_serial: "PHO-3", asset_custom_data: { carrier: "Unlocked" } });
+  });
+  it("details left in the full form are not dropped by adding the item", async () => {
+    const u = await show(), p = () => within(screen.getByRole("dialog", { name: "Asset details" }));
+    await u.click(screen.getByRole("button", { name: "Add item" }));
+    await u.click(screen.getByRole("button", { name: "Generate" })); await waitFor(() => expect(document.getElementById("item-number")).toHaveValue("PHO-3"));
+    await u.click(screen.getByRole("button", { name: "More details" })); await u.type(p().getByLabelText("Color"), "Blue"); await u.click(p().getByRole("button", { name: "Cancel" }));
+    await u.click(screen.getByRole("button", { name: "Add item" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Color is not saved yet"); expect(posts).toHaveLength(0);
+    await u.click(screen.getByRole("button", { name: "More details" })); expect(p().getByLabelText("Color")).toHaveValue("Blue"); await u.click(p().getByRole("button", { name: "Add asset" }));
+    await u.click(screen.getByRole("button", { name: "Add item" }));
+    await waitFor(() => expect(posts[0][1]).toMatchObject({ asset_color: "Blue" }));
   });
   it("the + opens the whole item form, and its details go with the item", async () => {
     const u = await show();

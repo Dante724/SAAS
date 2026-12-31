@@ -1,5 +1,5 @@
 // The full customer and item forms over a new job: they start with what the short fields have, give back
-// what was filled in, and Cancel changes nothing.
+// what was filled in. Cancel changes nothing on the job, and what was typed is there the next time.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -20,9 +20,9 @@ const ANA = { id: "c1", name: "Ana Ruiz" };
 const OLD = { id: "d1", brand: "Nokia", model: "3310", serial: "N-1", client: ANA, owner_type: "client", same_client: true, exact: true, jobs: 1, recent_jobs: [] };
 const sys = (key: string, label: string, required = false) => ({ ref: `sys:${key}`, kind: "system", key, label, visible: true, required });
 const CARRIER = { id: "f1", field_key: "carrier", field_label: "Carrier", field_type: "text", required: false };
-let bodies: any[], people: any[], device: any[], given: number, hold: Promise<void> | null;
+let clientForm: any[], bodies: any[], people: any[], device: any[], given: number, hold: Promise<void> | null;
 beforeEach(() => {
-  shop.several = shop.assets = true; bodies = []; people = []; given = 0; hold = null;
+  shop.several = shop.assets = true; bodies = []; people = []; given = 0; hold = null; clientForm = [sys("phone", "Phone"), sys("email", "Email"), sys("notes", "Notes"), sys("source", "Lead source")];
   device = [sys("identifiers", "Serial"), sys("asset_type", "Type"), sys("brand", "Brand"), sys("model", "Model"), sys("condition", "Condition"), sys("color", "Color"), { ref: "cf:f1", kind: "custom", key: "carrier", label: "Carrier", visible: true, required: false, field: CARRIER }];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const post = init?.method === "POST" ? JSON.parse(String(init.body || "{}")) : null;
@@ -31,7 +31,7 @@ beforeEach(() => {
     if (url === "/api/assets/generate-serial") { const n = ++given; if (hold) await hold; return reply({ serial: `PHO-${n}` }); }
     if (url.startsWith("/api/assets/lookup")) return reply({ items: url.includes("q=N-1") ? [OLD] : [], more: false });
     if (url === "/api/forms/layout?form=device") return reply({ items: device });
-    if (url === "/api/forms/layout?form=client") return reply({ items: [sys("phone", "Phone"), sys("email", "Email")] });
+    if (url === "/api/forms/layout?form=client") return reply({ items: clientForm });
     if (url.startsWith("/api/forms/entity-fields?entity=device")) return reply({ items: [CARRIER] });
     if (url.startsWith("/api/forms/autofill?entity=device")) return reply({ values: { carrier: "Unlocked" } });
     if (url.startsWith("/api/clients/by-phone")) return reply({ match: null, in_use: false });
@@ -83,6 +83,37 @@ describe("the full item form", () => {
       expect(screen.getByRole("button", { name: "More details" })).toHaveFocus();
     }
     expect(onClose).not.toHaveBeenCalled();
+  });
+  it("Cancel keeps what was typed: named, there again on More details, and never dropped by saving the job", async () => {
+    const { u } = start(); await u.type(box(), "S-5"); await u.tab();
+    await u.click(screen.getByRole("button", { name: "More details" }));
+    await waitFor(() => expect(panel().getByLabelText("Carrier")).toHaveValue("Unlocked"));
+    await u.type(panel().getByLabelText("Color"), "Blue"); await u.type(panel().getByLabelText("Model"), "X9");
+    await u.clear(panel().getByLabelText("Carrier")); await u.type(panel().getByLabelText("Carrier"), "Vi"); await u.keyboard("{Escape}");
+    expect(screen.getByText("Not saved yet: Model, Color, Carrier")).toBeInTheDocument();
+    await save(u); expect(bodies).toHaveLength(0);
+    expect(screen.getByRole("alert")).toHaveTextContent("Model, Color, Carrier are not saved yet. Open More details to add them, or discard.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "More details" })).toHaveFocus());
+    await u.type(screen.getByLabelText("Model"), "X10");                                  // typed since, on the short form: it wins
+    expect(screen.getByText("Not saved yet: Color, Carrier")).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "More details" }));
+    expect(panel().getByLabelText("Color")).toHaveValue("Blue"); expect(panel().getByLabelText("Model")).toHaveValue("X10"); expect(await panel().findByLabelText("Carrier")).toHaveValue("Vi");
+    await u.click(panel().getByRole("button", { name: "Add asset" }));
+    expect(screen.queryByText(/Not saved yet/)).toBeNull();
+    await save(u); await waitFor(() => expect(bodies[0]).toMatchObject({ asset_color: "Blue", asset_model: "X10", asset_custom_data: { carrier: "Vi" } }));
+  });
+  it("Discard lets the job go without it, and opening and closing the form keeps nothing", async () => {
+    const { u } = start(); await u.type(box(), "S-5"); await u.tab();
+    await u.click(plus()); await panel().findByLabelText("Carrier"); await u.click(panel().getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/Not saved yet/)).toBeNull();
+    await u.click(plus()); await u.type(panel().getByLabelText("Color"), "Blue"); await u.click(panel().getByRole("button", { name: "Cancel" }));
+    await u.click(screen.getByRole("button", { name: "Discard" }));
+    await save(u); await waitFor(() => expect(bodies[0]).toMatchObject({ asset_serial: "S-5", asset_color: null, asset_custom_data: { carrier: "Unlocked" } }));
+  });
+  it("an item with only unsaved details is not left out when another is opened", async () => {
+    const { u } = start(); await u.type(box(), "S-1"); await u.tab(); await u.click(screen.getByRole("button", { name: /^Another/ }));
+    await u.click(plus()); await u.type(panel().getByLabelText("Color"), "Blue"); await u.click(panel().getByRole("button", { name: "Cancel" }));
+    await save(u); expect(bodies).toHaveLength(0); expect(screen.getByRole("alert")).toHaveTextContent("Color is not saved yet");
   });
   it("a number that arrives after the panel closed goes nowhere", async () => {
     let go!: () => void; hold = new Promise<void>((r) => { go = r; });
@@ -151,5 +182,34 @@ describe("the full customer form", () => {
     await u.click(screen.getByRole("button", { name: "Generate" })); await waitFor(() => expect(box()).toHaveValue("PHO-1"));
     await save(u); await waitFor(() => expect(bodies).toHaveLength(1));
     expect(people).toHaveLength(1); expect(bodies[0].client_id).toBe("n1"); expect(bodies[0]).not.toHaveProperty("new_client");
+  });
+  it("Cancel keeps the rest, and the job is not created without it", async () => {
+    const { u } = start(null), region = () => within(screen.getAllByRole("region", { name: "Customer" })[0]);
+    const form = () => within(screen.getByRole("dialog", { name: "New customer" }));
+    await u.type(box(), "S-5"); await u.tab(); await u.click(region().getByRole("button", { name: "Customer" }));
+    await u.type(region().getByLabelText(/^Name/), "Ro"); await u.type(region().getByLabelText(/^Phone/), "5550199");
+    await u.click(region().getByRole("button", { name: "More details" }));
+    await u.type(await form().findByLabelText("Notes"), "Gate 4"); await u.click(form().getByRole("radio", { name: "Company" })); await u.keyboard("{Escape}");
+    expect(region().getByText("Not saved yet: Company, Notes")).toBeInTheDocument();
+    await save(u); expect(bodies).toHaveLength(0); expect(people).toHaveLength(0);
+    expect(region().getByRole("alert")).toHaveTextContent("Company, Notes can't be saved from here. Add the customer under More details, or discard.");
+    expect(region().getByRole("button", { name: "More details" })).toHaveFocus();
+    await u.keyboard("{Enter}");
+    expect(await form().findByLabelText("Notes")).toHaveValue("Gate 4"); expect(form().getByRole("radio", { name: "Company" })).toBeChecked();
+    await u.click(form().getByRole("button", { name: "Add customer" }));
+    await waitFor(() => expect(region().getByRole("button", { name: "Change" })).toBeInTheDocument());
+    await save(u); await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(people).toEqual([expect.objectContaining({ name: "Ro", client_type: "company", notes: "Gate 4" })]); expect(bodies[0].client_id).toBe("n1");
+  });
+  it("Search instead drops it, and Discard saves the job with the short fields", async () => {
+    const { u } = start(null), region = () => within(screen.getAllByRole("region", { name: "Customer" })[0]);
+    const form = () => within(screen.getByRole("dialog", { name: "New customer" }));
+    const note = async () => { await u.click(region().getByRole("button", { name: "More details" })); await u.type(await form().findByLabelText("Notes"), "Gate 4"); await u.click(form().getByRole("button", { name: "Cancel" })); };
+    await u.type(box(), "S-5"); await u.tab(); await u.click(region().getByRole("button", { name: "Customer" })); await note();
+    await u.click(region().getByRole("button", { name: "Search instead" })); await u.click(region().getByRole("button", { name: "Customer" }));
+    expect(region().queryByText(/Not saved yet/)).toBeNull();
+    await u.type(region().getByLabelText(/^Name/), "Ro"); await u.type(region().getByLabelText(/^Phone/), "5550199"); await note();
+    await u.click(region().getByRole("button", { name: "Discard" }));
+    await save(u); await waitFor(() => expect(bodies[0]).toMatchObject({ new_client: { name: "Ro", phone: "5550199", email: null } })); expect(people).toHaveLength(0);
   });
 });

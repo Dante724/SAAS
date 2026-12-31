@@ -2,11 +2,15 @@
 // the create form and the tests each hand it their own answers.
 import { api, ApiError } from "../../api/client";
 import { isVisible } from "../CustomFields";
+import { addressPayload, hasParts } from "../AddressFields";
 import type { LayoutItem } from "../../lib/formLayout";
 
 export type Customer = { id: string; name: string; phone?: string | null; email?: string | null };
 export type Hit = Customer & { order_count?: number | null; devices?: { brand?: string | null; model?: string | null }[] };
 export type NewCustomer = { name: string; phone: string; email: string };
+/** The full contact form, left without adding: its fields, what the shop's rules filled in there, and by
+ *  name what was typed beyond the quick fields and what is filled in at all. */
+export type FullDraft = { form: Record<string, any>; auto: Record<string, any> | null; typed: string[]; has: string[] };
 export type PhoneOwner = { match: { id: string; name: string; phone?: string | null } | null; in_use: boolean };
 
 export type Needs = { email: boolean; more: string[] };
@@ -14,8 +18,9 @@ export type Needs = { email: boolean; more: string[] };
 export type ContactsServer = {
   search: (q: string) => Promise<Hit[]>;
   byPhone: (phone: string) => Promise<PhoneOwner>;
-  /** `key` is sent as the Idempotency-Key, so a repeat of the same add answers with the first contact. */
-  create: (c: NewCustomer, key: string) => Promise<Customer>;
+  /** `key` is sent as the Idempotency-Key, so a repeat of the same add answers with the first contact.
+   *  `full`: what was typed in the full form, saved with the quick fields. */
+  create: (c: NewCustomer, key: string, full?: FullDraft["form"]) => Promise<Customer>;
   /** What the shop's contact form asks for beyond a name and phone: the email, and fields only the full form has. */
   needs?: () => Promise<Needs>;
 };
@@ -37,6 +42,13 @@ export type JobLink = {
   isStale: (e: unknown) => boolean;
 };
 
+/** A contact as the server takes it: the quick fields, and the rest of the full form when there is any. */
+export const contactBody = (c: NewCustomer, f?: FullDraft["form"]) => ({
+  name: c.name, client_type: f?.client_type || "person", phone: c.phone || null, email: c.email || null,
+  ...(f ? { ...(hasParts(f) ? addressPayload(f) : {}), source: f.source || null, loyalty_tier: f.loyalty_tier, discount_card: f.discount_card || null,
+    notes: f.notes || null, custom_data: f.custom_data || {}, currency_code: f.currency_code || null } : {}),
+});
+
 export const contactsServer: ContactsServer = {
   search: (q) => api.get<{ items: Hit[] }>(`/clients?limit=6&search=${encodeURIComponent(q)}`).then((r) => r.items || []),
   byPhone: (phone) => api.get<PhoneOwner>(`/clients/by-phone?phone=${encodeURIComponent(phone)}`),
@@ -45,9 +57,8 @@ export const contactsServer: ContactsServer = {
     return { email: must.some((i) => i.kind === "system" && i.key === "email"),
       more: must.filter((i) => (i.kind === "system" ? !HERE.includes(i.key) : i.kind === "custom" && i.field && i.field.field_type !== "bool" && isVisible(i.field, {}))).map((i) => i.label) };
   },
-  create: async (c, key) => {
-    const r = await api.postOnce<{ id: string; name?: string }>("/clients",
-      { name: c.name, client_type: "person", phone: c.phone, email: c.email || null }, key);
+  create: async (c, key, full) => {
+    const r = await api.postOnce<{ id: string; name?: string }>("/clients", contactBody(c, full), key);
     // The reply names only the contact; the rest is what was just typed.
     return { id: r.id, name: r.name || c.name, phone: c.phone, email: c.email || null };
   },

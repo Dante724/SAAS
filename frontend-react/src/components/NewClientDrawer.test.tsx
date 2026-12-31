@@ -1,6 +1,6 @@
 // The whole contact form: the shop's fields and rules, whose number it is, and never two contacts from one press.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 vi.mock("./Shell", () => ({ M: () => null }));
 import NewClientDrawer from "./NewClientDrawer";
@@ -72,5 +72,35 @@ describe("the full contact form", () => {
     const { rerender } = render(both()); rerender(both());
     await userEvent.setup().keyboard("han{Escape}");
     expect(over).toHaveBeenCalledWith({ name: "Rohan", phone: "", email: "" }); expect(under).not.toHaveBeenCalled();
+  });
+});
+
+describe("closed without adding", () => {
+  const CARRIER = { id: "f1", field_key: "vat", field_label: "VAT group", field_type: "text", required: false };
+  beforeEach(() => {
+    layout.push({ ref: "cf:f1", kind: "custom", key: "vat", label: "VAT group", visible: true, required: false, field: CARRIER });
+    const was = fetch as any;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => url.startsWith("/api/forms/entity-fields") ? reply({ items: [CARRIER] })
+      : url.startsWith("/api/forms/autofill") ? reply({ values: { vat: "Standard" } }) : was(url, init)));
+  });
+  it("hands back every detail by name, and opens with it again", async () => {
+    const { u, onClose } = show({ prefillPhone: "5550199" });
+    await waitFor(() => expect(screen.getByLabelText("VAT group")).toHaveValue("Standard"));
+    await u.type(screen.getByLabelText("Notes"), "Gate 4"); await u.type(screen.getByLabelText("City"), "Pune"); await u.click(screen.getByRole("radio", { name: "Company" }));
+    await u.clear(screen.getByLabelText("VAT group")); await u.keyboard("{Escape}");
+    const [typed, draft] = onClose.mock.calls[0];
+    expect(typed).toEqual({ name: "Rohan", phone: "5550199", email: "" });
+    expect(draft.typed).toEqual(["Company", "Address", "Notes", "VAT group"]);
+    cleanup(); const again = show({ prefillName: "Rohan Co", prefillPhone: "5550199", draft });
+    expect(await screen.findByLabelText("Notes")).toHaveValue("Gate 4"); expect(screen.getByLabelText("City")).toHaveValue("Pune");
+    expect(screen.getByRole("radio", { name: "Company" })).toBeChecked(); expect(screen.getByLabelText(/^Company name/)).toHaveValue("Rohan Co");
+    await new Promise((r) => setTimeout(r, 20)); expect(screen.getByLabelText("VAT group")).toHaveValue("");      // cleared by hand stays cleared
+    await again.u.click(screen.getByRole("button", { name: "Add customer" }));
+    await waitFor(() => expect(sent[0]?.body).toMatchObject({ name: "Rohan Co", client_type: "company", notes: "Gate 4", addr_city: "Pune" }));
+  });
+  it("what the shop's rules filled in is not something typed", async () => {
+    const { u, onClose } = show(); await waitFor(() => expect(screen.getByLabelText("VAT group")).toHaveValue("Standard"));
+    await u.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledWith({ name: "Rohan", phone: "", email: "" }, null);
   });
 });

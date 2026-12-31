@@ -28,7 +28,8 @@ import NameSuggestInput from "../../components/NameSuggestInput";
 import { loadFailed, showDone } from "../../lib/notice";
 import { fmtDay } from "../../lib/serverTime";
 import { JobSuggestions } from "../../components/sense/Sense";
-import { blankItem, draftName, draftNumber, extras, inGroup, isBlank, itemBody, numberFields, numberProblem, sameNumber, shopNeeds, type ItemDraft } from "./create/items";
+import { blankItem, draftName, draftNumber, extras, inGroup, isBlank, itemBody, itemDefaults, numberFields, numberProblem, sameNumber, shopNeeds, unsaved, unsavedProblem, withDefaults, type ItemDraft } from "./create/items";
+import { KeptLine } from "../../components/customerBox/parts";
 import ItemPanel, { PasscodeInput } from "./create/ItemPanel";
 import ItemRow from "./create/ItemRow";
 import WorkTab, { lineId, type LineDraft } from "./create/WorkTab";
@@ -103,7 +104,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const customerBox = useRef<CustomerBoxHandle>(null);
   const [draft, setDraft] = useState<Draft | null>(null);      // someone new being typed in
   // Someone being typed in is who the job is for, even with a customer already chosen before them.
-  const typedNew = !!draft && !!(draft.name + draft.phone + draft.email).trim();
+  const typedNew = !!draft && (!!(draft.name + draft.phone + draft.email).trim() || !!draft.more.length);
   const chosen = typedNew ? null : client;
   const known = useCustomerHistory(chosen?.id || null);
   const [folded, setFolded] = useState(readFold);
@@ -139,12 +140,12 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const [panelFor, setPanelFor] = useState<string | null>(null);
   const deviceLayout = useFormLayout("device", assets);
   const defaults = useRef<Record<string, any>>({});      // what the shop's rules fill in on a new item
-  const newItem = (): ItemDraft => ({ ...blankItem(), custom: { ...defaults.current }, filled: JSON.stringify(defaults.current) });
+  const newItem = (): ItemDraft => withDefaults(blankItem(), defaults.current);
   useEffect(() => {
     if (!assets) return;
-    api.get<{ values?: Record<string, any> }>("/forms/autofill?entity=device").then((r) => {
-      defaults.current = r.values || {};
-      setRows((all) => all.map((x) => (!x.item && x.filled === "{}" && !Object.keys(x.custom).length ? { ...x, custom: { ...defaults.current }, filled: JSON.stringify(defaults.current) } : x)));
+    itemDefaults().then((v) => {
+      defaults.current = v;
+      setRows((all) => all.map((x) => withDefaults(x, v)));
     }).catch(() => { /* silent: a filled-in value is only a suggestion */ });
   }, [assets]);
   const deviceId = item?.id || null;       // an item the shop already has: the job goes on it, with its history
@@ -289,7 +290,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
 
   // ---- Leaving with something typed ----
   const start = useRef({ client: prefillClient?.id || null, assignee: prefillAssignee || "", scheduled: prefillScheduledFor || "" });
-  const dirty = (client?.id || null) !== start.current.client || !!(draft && (draft.name + draft.phone + draft.email).trim())
+  const dirty = (client?.id || null) !== start.current.client || typedNew
     || !!complaint.trim() || many || !isBlank(cur)
     || prepay.amount !== "" || prepay.bad || lines.length > 0 || checks.length > 0 || intakePhotos.length > 0 || priority !== 0 || !!managerId
     || assigneeId !== start.current.assignee || scheduled !== start.current.scheduled
@@ -433,6 +434,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     if (!isShown("asset")) return null;
     // An item on the form always has a number: its own, or one Tekly gives. Shops that don't
     // track items hide this part of the form (Customize form).
+    const left = unsavedProblem(unsaved(r, deviceLayout));
+    if (left) return { text: left, field: "more", item: r.id };
     const none = numberProblem(r, numberFields(term, groupOf(r))[0]);
     if (none) return { text: none, field: "asset", item: r.id };
     const twin = many ? rows.findIndex((x) => x.id !== r.id && sameNumber(x, r)) : -1;
@@ -512,7 +515,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
 
   const itemFor = typedNew ? { id: "", name: draft?.name.trim() || "The new customer" } : client ? { id: client.id, name: client.name } : null;
   const codeMark = codeField?.required && !item?.has_passcode ? <Star /> : codeField?.require === "close" ? closeTag : null;
-  const extra = extras(cur, primaryId.kind);
+  const extra = extras(cur, primaryId.kind), left = unsaved(cur, deviceLayout);
   /** The full form is done: its item goes back on the row it was opened on, or gives way to the one on file. */
   function fromPanel(d: ItemDraft) {
     setPanelFor(null); setErr(null);
@@ -549,7 +552,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         {!many && ownFields("checks", ids)}
 {!item && <span data-field="more" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <button type="button" onClick={() => setPanelFor(cur.id)} className="hit44 rounded text-sm font-medium text-primary hover:underline">More details</button>
-          {extra && <span className="min-w-0 truncate text-label text-ink-tertiary">{extra}</span>}</span>}
+          {extra && <span className="min-w-0 truncate text-label text-ink-tertiary">{extra}</span>}
+          {!!left.length && <KeptLine names={left} onDiscard={() => set({ left: null })} />}</span>}
       </div>
       {!many && photoList}
     </Grid>
@@ -695,7 +699,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     </Drawer>
     {panelFor === cur.id && !item && (
       <ItemPanel start={cur} group={group} groups={groups} layout={deviceLayout} client={itemFor} passcodeMark={codeMark}
-        check={(d) => itemProblem(d)?.text || null} onSave={fromPanel} onClose={() => setPanelFor(null)} />
+        check={(d) => itemProblem(d)?.text || null} onSave={fromPanel} onClose={(was) => { setPanelFor(null); setRows((all) => all.map((r) => (r.id === cur.id ? { ...r, left: was } : r))); }} />
     )}
     {annoPhoto && <PhotoAnnotator src={annoPhoto.url} onSave={(d) => saveMarkup(annoPhoto.id, d)} onClose={() => setAnnoPhoto(null)} />}
     {historyOpen && chosen && (
