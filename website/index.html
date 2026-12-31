@@ -27,8 +27,8 @@
   <link rel="manifest" href="/site.webmanifest">
   <link rel="preload" href="/assets/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" as="image" type="image/webp" href="/assets/photos/bench-hero-tall-750.webp" fetchpriority="high">
-  <link rel="modulepreload" href="/assets/site.js?v=20395ccf">
-  <link rel="stylesheet" href="/assets/site.css?v=7561bb89">
+  <link rel="modulepreload" href="/assets/site.js?v=795a11bd">
+  <link rel="stylesheet" href="/assets/site.css?v=9d54eca1">
   <script>document.documentElement.classList.add("js")</script>
   <script type="application/ld+json">
 [
@@ -301,7 +301,7 @@
             <a class="btn btn-light" data-app="signup" href="#start" data-spring="nudge">Start free trial <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
             <button class="btn btn-outline" type="button" data-open-demo>Book a demo</button>
           </div>
-          <p class="hero-fine"><b><span data-trial>14</span>-day Pro trial</b> · no card · free data migration · <a href="/pricing/">from $29/mo</a></p>
+          <p class="hero-fine"><b><span data-trial>14</span>-day Pro trial</b> · no card · free data migration · <a class="nb" href="/pricing/">from $29/mo</a></p>
         </div>
       </div>
     </div>
@@ -544,7 +544,7 @@
         </div>
 
         <div class="scene" id="sc-1" role="tabpanel" aria-labelledby="st-1" hidden>
-          <p class="scene-k"><span class="ai">AI</span>Drafted from the customer's words · check each price · tap a line to include or skip it</p>
+          <p class="scene-k"><span class="ai">AI</span>Drafted from the customer's words · tap a line to skip it</p>
           <ul class="lines" id="estLines">
             <li><button type="button" class="line on" data-amt="49"><i><svg><use href="#check"/></svg></i><span>Liquid-damage diagnostic<em>Labor · 0.5 h</em></span><b>$49.00</b></button></li>
             <li><button type="button" class="line on" data-amt="65"><i><svg><use href="#check"/></svg></i><span>Ultrasonic board clean<em>Labor · 0.75 h</em></span><b>$65.00</b></button></li>
@@ -610,8 +610,7 @@
 </section>
 
 <!-- ════════ EVERY REPAIR BUSINESS (trade cards; a swipeable row below 1025px) ════════ -->
-<section class="card-sec tint ghosted" id="industries" aria-labelledby="indTitle">
-  <div class="ghostwords" aria-hidden="true"><span data-ghost="-7">Electronics · Vehicles ·</span><span data-ghost="7">Tools · Marine · Fleets</span></div>
+<section class="card-sec tint" id="industries" aria-labelledby="indTitle">
   <div class="ind-head">
     <div>
       <p class="eyebrow">Every repair business</p>
@@ -634,7 +633,7 @@
       <ul class="tpl-covers" aria-label="Show a sample job for"><li><button type="button" class="cv on" aria-pressed="true" data-k="0">Phones</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="1">Tablets</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="2">Laptops</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="3">Desktops</button></li></ul>
       <div class="tpl-form" aria-label="Example intake"><div class="tpl-form-h"><span>New job · intake</span><span class="tpl-form-k">Phones</span></div><dl><div><dt>Device</dt><dd>iPhone 14 Pro</dd></div><div><dt>IMEI</dt><dd>35 291811 402177 3</dd></div><div><dt>Passcode</dt><dd>•••••• encrypted</dd></div><div><dt>Storage</dt><dd>256 GB</dd></div></dl></div>
       <p class="tpl-smart">Asks for the IMEI on phones and tablets, and the serial number on computers.</p>
-      <a class="link" href="/phone-repair-software/" data-spring="nudge">Phone &amp; computer repair software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
+      <a class="link" href="/phone-repair-software/" data-spring="nudge">Phone repair software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
     </article>
     <article class="tpl" role="group" aria-roledescription="slide" aria-label="Vehicles, 2 of 4">
       <div class="tile" data-tile><img src="/assets/photos/motorcycle-600.webp" srcset="/assets/photos/motorcycle-600.webp 600w, /assets/photos/motorcycle-960.webp 960w" sizes="(max-width: 639px) 85vw, 31rem" width="960" height="640" alt="A mechanic working on a motorcycle in a garage" loading="lazy" decoding="async" draggable="false" class="on"><div class="board"><div class="board-h"><span>Example job</span><span class="board-n">1 of 4</span></div><div class="board-win"><ol class="board-list"><li data-k="0" data-fields='[[&quot;Vehicle&quot;, &quot;2019 Honda CR-V&quot;], [&quot;VIN&quot;, &quot;2HKRW2H5…KH604117&quot;], [&quot;Plate&quot;, &quot;8KXM 214&quot;], [&quot;Mileage&quot;, &quot;61,240 mi&quot;]]'><div><b>Cars · 2019 Honda CR-V EX</b><span>Grinding noise when braking · $429</span></div><em class="st st-repair">In repair</em></li><li data-k="1" data-fields='[[&quot;Vehicle&quot;, &quot;2021 Ford F-150&quot;], [&quot;VIN&quot;, &quot;1FTFW1E5…MFA21877&quot;], [&quot;Unit&quot;, &quot;Fleet 14&quot;], [&quot;Mileage&quot;, &quot;48,915 mi&quot;]]'><div><b>Trucks · 2021 Ford F-150 XLT</b><span>Check engine light, rough idle when cold · $612</span></div><em class="st st-parts">Waiting parts</em></li><li data-k="2" data-fields='[[&quot;Vehicle&quot;, &quot;2018 Winnebago Vista&quot;], [&quot;VIN&quot;, &quot;1F66F5DY…J0A06612&quot;], [&quot;Plate&quot;, &quot;RV 4471&quot;], [&quot;Generator&quot;, &quot;612 hrs&quot;]]'><div><b>RVs · 2018 Winnebago Vista 31B</b><span>Slide-out won&#x27;t retract · $1,240</span></div><em class="st st-approved">Approved</em></li><li data-k="3" data-fields='[[&quot;Bike&quot;, &quot;Commuter e-bike&quot;], [&quot;Frame serial&quot;, &quot;WTU294C3318K&quot;], [&quot;Battery&quot;, &quot;500 Wh&quot;], [&quot;Odometer&quot;, &quot;1,840 mi&quot;]]'><div><b>Bikes · Commuter e-bike, 500 Wh</b><span>Cuts out on hills, battery drops to zero · $118</span></div><em class="st st-ready">Ready</em></li></ol></div></div></div>
@@ -811,6 +810,6 @@
 
 <script defer src="/site.config.js"></script>
 <script defer src="/marketing.js"></script>
-<script type="module" src="/assets/site.js?v=20395ccf"></script>
+<script type="module" src="/assets/site.js?v=795a11bd"></script>
 </body>
 </html>

@@ -421,7 +421,7 @@ LEGACY_FIXES = """
 .js .legacy .rv { transition-duration: .55s; }
 /* The card itself keeps the shell's shape (styles.css redefines --r-lg inside .legacy). */
 .card-sec.legacy { border-radius: 0; }
-.legacy .eyebrow { display: inline-block; font-family: "Geist", system-ui, sans-serif; font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; color: #1c5fd6; }
+.legacy .eyebrow { display: inline-block; font-family: "Geist", system-ui, sans-serif; font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; color: #0b49e0; }
 .legacy .eyebrow::before { content: none; }
 """
 
@@ -685,7 +685,7 @@ def main():
     (ROOT / "robots.txt").write_text(f"User-agent: *\nAllow: /\nDisallow: /tools/\nDisallow: /v2/\n\nSitemap: {DOMAIN}/sitemap.xml\n", encoding="utf-8")
     (ROOT / "site.webmanifest").write_text(json.dumps({
         "name": "Teckli", "short_name": "Teckli", "start_url": "/", "display": "standalone",
-        "background_color": "#ffffff", "theme_color": "#003dff",
+        "background_color": "#ffffff", "theme_color": "#0b49e0",
         "icons": [{"src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png"},
                   {"src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png"}]}, indent=2), encoding="utf-8")
     print("built", len(PAGES), "pages + sitemap.xml, robots.txt, site.webmanifest")

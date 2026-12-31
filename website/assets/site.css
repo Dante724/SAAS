@@ -22,7 +22,7 @@
   --navy: #071633; --navy-rgb: 7,22,51;
   --navy-2: #0d2149;
   --on-navy: #c4cee2;
-  --sapphire: #1c5fd6;
+  --sapphire: #0b49e0;
   --sapphire-2: #0a2f8f;
   --sky: #e8f0ff;
   --ok: #138a55;
@@ -99,7 +99,7 @@ main { display: block; }
   transition: background-color .18s, border-color .18s, color .18s; }
 .btn .arr { width: .875rem; height: .875rem; flex: none; }
 .btn-solid { --bg: var(--sapphire); --fg: #fff; }
-.btn-solid:hover { --bg: #164fb8; }
+.btn-solid:hover { --bg: #083ab8; }
 .btn-dark:hover { --bg: #1b2740; }
 .btn-light { --bg: #fff; --fg: var(--ink); }
 .btn-light:hover { --bg: #eef3ff; }
@@ -134,7 +134,7 @@ main { display: block; }
 
 /* ── Wordmark ── */
 .wordmark { display: inline-flex; align-items: center; color: #001027; }
-.wordmark svg { width: auto; height: 2.25rem; aspect-ratio: 1328 / 367; flex: none; }
+.wordmark svg { width: auto; height: 2rem; aspect-ratio: 1328 / 367; flex: none; }
 .foot .wordmark.on-navy { color: #fff; --lg-bar: #fff; --lg-stem: #7aa7ff; --lg-up: #7aa7ff; --lg-dn: #5b8df5; }
 
 /* ── Works-with strip under the hero ── */
@@ -365,7 +365,7 @@ main { display: block; }
 .board-list b { font-size: .8125rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .board-list span { font-size: .75rem; color: rgba(255,255,255,.75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st { flex: none; font-style: normal; font-size: .6875rem; font-weight: 500; padding: .125rem .5rem; border-radius: var(--pill); }
-.st-repair { background: #2c72d9; color: #fff; }
+.st-repair { background: var(--sapphire); color: #fff; }
 .st-parts { background: #f2c14e; color: #3b2a00; }
 .st-approved { background: #fff; color: var(--navy); }
 .st-ready { background: #3fcf8e; color: #04301c; }
@@ -545,7 +545,7 @@ main { display: block; }
 .form .opt { color: var(--faint); font-weight: 400; }
 .in { width: 100%; height: 3.25rem; border: 1px solid var(--line-2); border-radius: .875rem; padding: 0 1rem; font: inherit; font-size: var(--t-body); background: #fff; color: var(--ink); transition: border-color .2s, box-shadow .2s; }
 select.in { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%235a6680' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 1rem center; padding-right: 2.5rem; }
-.in:focus { outline: none; border-color: var(--sapphire); box-shadow: 0 0 0 .25rem rgba(28,95,214,.14); }
+.in:focus { outline: none; border-color: var(--sapphire); box-shadow: 0 0 0 .25rem rgba(11,73,224,.14); }
 .in.bad { border-color: #c2392b; }
 .err { display: none; color: #b42318; font-size: var(--t-small); margin-top: .375rem; }
 .err.show { display: block; }
@@ -781,7 +781,7 @@ body { font-feature-settings: "ss01", "cv11", "calt"; }
 ::selection { background: #cfe0ff; color: var(--navy); }
 :focus-visible { outline: 0; box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--sapphire); border-radius: .5rem; }
 .price, .kpis, .stat, .est, .tbl, .list-rows, .pt-p, .tnum { font-variant-numeric: tabular-nums; }
-p a:not(.btn):not(.link), .faq p a, .lede a:not(.btn) { color: var(--sapphire); text-decoration: underline; text-decoration-color: rgba(28,95,214,.3); text-underline-offset: .22em; text-decoration-thickness: 1px; transition: text-decoration-color var(--d-2); }
+p a:not(.btn):not(.link), .faq p a, .lede a:not(.btn) { color: var(--sapphire); text-decoration: underline; text-decoration-color: rgba(11,73,224,.3); text-underline-offset: .22em; text-decoration-thickness: 1px; transition: text-decoration-color var(--d-2); }
 p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color: currentColor; }
 
 /* Type: one headline clearly wins; labels read as engineered */
@@ -800,7 +800,7 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .btn { transition: background-color var(--d-2), border-color var(--d-2), color var(--d-2), box-shadow var(--d-2), transform var(--d-1) var(--e-press); }
 .btn:active { transform: scale(.98); }
 .btn-solid { background: var(--sapphire); box-shadow: 0 1px 2px rgba(var(--navy-rgb),.18); border-color: transparent; }
-.btn-solid:hover { background: #164fb8; box-shadow: 0 4px 10px -4px rgba(22,79,184,.45); }
+.btn-solid:hover { background: #083ab8; box-shadow: 0 4px 10px -4px rgba(8,58,184,.45); }
 .btn-outline { background: #fff; border-color: transparent; box-shadow: var(--shadow-sm); }
 .btn-outline:hover { box-shadow: var(--shadow-md); }
 .navy .btn-outline, .on-dark .btn-outline { background: transparent; box-shadow: inset 0 0 0 1px rgba(255,255,255,.3); }
@@ -1002,7 +1002,7 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .ui.app .actbar { margin-top: auto; padding-top: 1rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; border-top: 1px solid var(--line); }
 .ui.app .actbar .hint { font: .75rem var(--mono); color: var(--faint); }
 .ui.app .abtn { height: 2.375rem; padding: 0 1rem; border-radius: .625rem; background: var(--sapphire); color: #fff; font-size: .875rem; font-weight: 600; box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 1px 2px rgba(var(--navy-rgb),.2); transition: background-color .2s, transform .12s; }
-.ui.app .abtn:hover { background: #164fb8; } .ui.app .abtn:active { transform: scale(.97); }
+.ui.app .abtn:hover { background: #083ab8; } .ui.app .abtn:active { transform: scale(.97); }
 .ui.app .abtn.ok { background: #22a55e; }
 .ui.app .scene-k { display: flex; align-items: center; gap: .5rem; font: .75rem/1.4 var(--mono); color: var(--faint); }
 .ui.app .ai { font: 700 .625rem/1 var(--sans, inherit); letter-spacing: .04em; color: var(--sapphire-2); padding: .25rem .4rem; border-radius: .3rem; background: none; box-shadow: inset 0 0 0 1px var(--sapphire); }
@@ -1274,3 +1274,36 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 }
 @media (max-width: 1024px) { .prob-ui { max-width: 40rem; } }
 @media (max-width: 639px) { .pb-list { padding-inline: 1rem; } .pb-foot, .pb-photos { padding-inline: 1rem; } .prob h3 button { min-height: 4rem; } }
+
+/* ── Tidy pass: shared left edge, rows that line up across cards ── */
+.nb { white-space: nowrap; }
+.extras { display: grid; gap: .5rem; align-content: start; }
+.extras:empty { display: none; }
+.seats, .extra { text-wrap: balance; }
+.switch-grid span, .tpl-desc, .tpl-smart, .plan li, .plan .tagl { text-wrap: pretty; }
+.tpl-form { display: grid; grid-template-rows: auto 1fr; }
+.sec-head.center:has(> .bill:only-child) { justify-items: start; margin-bottom: 2rem; }
+.switch-grid li { align-content: start; }
+.ui.app .sum { padding-bottom: .875rem; }
+@media (min-width: 1025px) {
+  /* The headline starts on the same line as the logo and every section below it */
+  .hero-4 .hero-body { flex-basis: max(41%, calc((100% - var(--col)) / 2 + 31rem)); padding-left: max(1.5rem, calc((100% - var(--col)) / 2)); padding-right: 1.5rem; }
+  .hero-4 .hero-words { font-size: clamp(3.25rem, 5.4vw, 4.85rem); }
+  .hero .hero-fine { letter-spacing: -.02em; }
+  /* Every plus sign on one line, clear of the Ask Teckli button */
+  .tp .tp-btn { padding-bottom: 5.5rem; }
+  /* Trade cards: photo, text, chips, form and link each share a row */
+  .car-track { grid-template-rows: repeat(8, auto); }
+  .car-track .tpl { grid-row: span 8; grid-template-rows: subgrid; }
+  .tpl-covers { align-content: start; }
+  .tpl .link { align-self: start; }
+  /* Price cards: prices, limits and buttons share rows too */
+  .extras:empty { display: grid; }
+  .plans { grid-template-rows: repeat(8, auto); }
+  .plan { display: grid; grid-row: span 8; grid-template-rows: subgrid; row-gap: .875rem; align-content: start; }
+  .plan:has(.saving) { grid-row: span 9; }
+  .plans:has(.saving) { grid-template-rows: repeat(9, auto); }
+  .plan .btn { align-self: start; } .plan ul { align-content: start; }
+}
+@media (min-width: 640px) and (max-width: 1099px) { .hdr-in { padding-inline: 1.5rem; } .hero-4 .hero-body { padding-inline: 1.5rem; } }
+@media (max-width: 639px) { .hero-4 .hero-body { padding-inline: 1rem; } }

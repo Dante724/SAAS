@@ -421,8 +421,8 @@ if (plansBox) {
         <div class="price"><span class="c">${cur}</span><span class="a">${fmt(pm(p.monthly))}</span>${yearly ? `<span class="was">${cur}${fmt(p.monthly)}</span>` : ""}</div>
         <p class="unit">${p.unit}</p>
         ${saving}
-        ${extra}
-        <p class="seats">${p.seats}</p>
+        <div class="extras">${extra}</div>
+        <p class="seats">${p.seats.replace(/ · /g, "\u00a0· ")}</p>
         <a class="btn btn-wide ${p.featured ? "btn-solid" : "btn-outline"}" href="${appUrl}${C.signUpPath || "/signup"}?plan=${p.id}&billing=${yearly ? "year" : "month"}" data-spring="nudge">${p.cta} <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
         <ul>${p.features.map(x => `<li><svg aria-hidden="true"><use href="#check"/></svg>${x}</li>`).join("")}</ul>
       </article>`;

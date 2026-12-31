@@ -756,7 +756,7 @@
 .legacy .guide-toc { position: static; } }
 @font-face { font-family: "Geist"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/assets/fonts/geist-latin-wght-normal.woff2) format("woff2-variations"); }
 @font-face { font-family: "Geist Mono"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/assets/fonts/geist-mono-latin-wght-normal.woff2) format("woff2-variations"); }
-.legacy { --display: "Geist", system-ui, sans-serif; --text: "Geist", system-ui, sans-serif; --blue: #1c5fd6; --cobalt: #164fb8; --link-active: #164fb8;
+.legacy { --display: "Geist", system-ui, sans-serif; --text: "Geist", system-ui, sans-serif; --blue: #0b49e0; --cobalt: #083ab8; --link-active: #083ab8;
   --ink: #0b1324; --ink-2: #26324a; --ink-muted: #5a6680; --line: #e1e6ef; --deep: #071633; --caption: #9aa6c0; --ring: #5b8ff0; --r-md: 12px; --r-lg: 20px; }
 .legacy { font-feature-settings: "ss01", "cv11"; }
 .legacy .sub-hero { background: #071633; margin: 12px; border-radius: 32px; }
@@ -811,5 +811,5 @@
 .js .legacy .rv { transition-duration: .55s; }
 /* The card itself keeps the shell's shape (styles.css redefines --r-lg inside .legacy). */
 .card-sec.legacy { border-radius: 0; }
-.legacy .eyebrow { display: inline-block; font-family: "Geist", system-ui, sans-serif; font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; color: #1c5fd6; }
+.legacy .eyebrow { display: inline-block; font-family: "Geist", system-ui, sans-serif; font-size: 14px; font-weight: 500; letter-spacing: 0; text-transform: none; color: #0b49e0; }
 .legacy .eyebrow::before { content: none; }
