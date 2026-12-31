@@ -6150,7 +6150,7 @@ async def rounded_total(db, org_id: str, total):
 
 async def _recalc_order(db, order):
     """Recompute an order's labour/parts/total from its lines, and its unsent invoices with it."""
-    prev_total = float(order.total or 0)
+    prev_total, prev_tax = float(order.total or 0), float(order.tax or 0)
     lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == order.id))).scalars().all()
     labour = msum(l.total for l in lines if l.line_type == "labour")
     parts = msum(l.total for l in lines if l.line_type == "part")
@@ -6169,7 +6169,7 @@ async def _recalc_order(db, order):
     order.total = max(total, 0)   # (rounding can't push a 0 below zero; kept for clarity)
     order.tax = order_tax(lines)
     from backend.services.invoice_money import sync_order_invoices
-    await sync_order_invoices(db, order, prev_total)
+    await sync_order_invoices(db, order, prev_total, prev_tax)
 
 
 def _all_codes():
