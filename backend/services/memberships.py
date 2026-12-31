@@ -252,14 +252,13 @@ async def live_on_device(db: AsyncSession, org_id: str, device_id: str) -> list[
 
 
 async def live_on_client(db: AsyncSession, org_id: str, client_id: Optional[str]) -> list[Membership]:
-    """Plans on the customer rather than an item: how a shop that keeps no items sells them (Settings ›
-    Industry › Asset tracking off). They cover all of the customer's jobs."""
+    """In a shop that keeps no items (Settings › Industry › Asset tracking off) every plan is simply the
+    customer's, one sold for an item earlier too: these cover all of the customer's jobs."""
     from backend.services.asset_tracking import tracks_items
     if not client_id or await tracks_items(db, org_id):
         return []
     return list((await db.execute(select(Membership).where(
-        Membership.org_id == org_id, Membership.client_id == client_id, Membership.status.in_(LIVE),
-        ~select(MembershipAsset.id).where(MembershipAsset.membership_id == Membership.id).exists())
+        Membership.org_id == org_id, Membership.client_id == client_id, Membership.status.in_(LIVE))
         .order_by(Membership.created_at))).scalars().all())
 
 
@@ -314,7 +313,7 @@ async def sell(db: AsyncSession, *, org_id: str, actor: Employee, plan_id: str, 
             raise HTTPException(409, f"{plan.name} isn't for this kind of asset")
         if any(m.plan_id == plan.id for m in await live_on_device(db, org_id, device.id)):
             raise HTTPException(409, f"This asset already has {plan.name}")
-    elif any(m.plan_id == plan.id for m in await live_on_client(db, org_id, client.id)):
+    if any(m.plan_id == plan.id for m in await live_on_client(db, org_id, client.id)):
         raise HTTPException(409, f"This customer already has {plan.name}")
     order = None
     if order_id:
@@ -353,7 +352,8 @@ async def sell(db: AsyncSession, *, org_id: str, actor: Employee, plan_id: str, 
     db.add(period)
     await db.flush()
     await sync_tags(db, org_id, client.id)
-    if order and status == "active" and (order.device_id == device.id if device else await live_on_client(db, org_id, order.client_id)):
+    if order and status == "active" and (
+            (device and order.device_id == device.id) or await live_on_client(db, org_id, order.client_id)):
         await apply_to_order(db, order)
     # Welcome text: what's included and when it renews, so the customer leaves feeling a member.
     included = [label_of(it) for it in await plan_items(db, plan.id) if it.kind != "perk"][:4]
@@ -550,7 +550,8 @@ async def memberships_for_line(db: AsyncSession, order: Order, line: OrderLine) 
         return []
     asset = await line_asset(db, order, line)
     on_item = [m for m in await live_on_device(db, order.org_id, asset) if m.client_id == order.client_id] if asset else []
-    return on_item + await live_on_client(db, order.org_id, order.client_id)
+    seen = {m.id for m in on_item}
+    return on_item + [m for m in await live_on_client(db, order.org_id, order.client_id) if m.id not in seen]
 
 
 async def apply_to_order(db: AsyncSession, order: Order) -> int:
@@ -576,6 +577,10 @@ async def check_order_lines(db: AsyncSession, order: Order) -> list[OrderLine]:
         OrderLine.order_id == order.id, OrderLine.membership_id.isnot(None),
         OrderLine.kind != "membership"))).scalars().all()
     await lock_memberships(db, [l.membership_id for l in lines])
+    # A job without an item was covered while the shop kept none; keeping items again doesn't undo that.
+    from backend.models import OrderItem
+    no_item = bool(lines) and not order.device_id and (await db.execute(select(OrderItem.id).where(
+        OrderItem.order_id == order.id, OrderItem.asset_id.isnot(None)).limit(1))).first() is None
     dropped = []
     for line in lines:
         if (await db.execute(select(MembershipUsage.id).where(
@@ -585,7 +590,7 @@ async def check_order_lines(db: AsyncSession, order: Order) -> list[OrderLine]:
             Membership.id == line.membership_id, Membership.org_id == order.org_id))).scalar_one_or_none()
         ok = False
         asset = await line_asset(db, order, line)
-        if m and m.status == "active" and ((asset and asset in (await asset_ids(db, m)))
+        if m and m.status == "active" and (no_item or (asset and asset in (await asset_ids(db, m)))
                                            or m.id in {x.id for x in await live_on_client(db, order.org_id, order.client_id)}) \
                 and m.client_id == order.client_id and not order.is_estimate:
             for it in await plan_items(db, m.plan_id):

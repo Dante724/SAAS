@@ -442,7 +442,7 @@ async def for_order(order_id: str, db: AsyncSession = Depends(get_db),
             MembershipAsset.device_id == order.device_id))).scalars().all()
         ms = list((await db.execute(select(Membership).where(
             Membership.id.in_(ids or ["-"]), Membership.status.in_(svc.LIVE)))).scalars().all())
-    ms += await svc.live_on_client(db, current.org_id, order.client_id)
+    ms += [m for m in await svc.live_on_client(db, current.org_id, order.client_id) if m.id not in {x.id for x in ms}]
     if ms:
         plans = await _membership_rows(db, ms, show_money=await has_perm(db, current, "can_view_client_info"))
     coverable = 0

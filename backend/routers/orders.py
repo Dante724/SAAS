@@ -1727,7 +1727,16 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
     if data.new_client is not None:
         await _add_new_customer(data, db, current)
     from backend.services import asset_tracking
+    item_text = ""
     if not await asset_tracking.tracks_items(db, current.org_id):
+        if not data.device_id:     # a form opened before the switch: a code has nowhere locked to go
+            if (data.device_passcode or "").strip() or any(
+                    v and locked_codes.is_code_key(k) for k, v in (data.asset_custom_data or {}).items()) \
+                    or await locked_codes.item_codes_typed(db, current.org_id, data.type_id, data.custom_data):
+                raise HTTPException(422, locked_codes.NO_ITEM)
+            item_text = asset_tracking.item_text(
+                data.asset_brand, data.asset_model, data.asset_serial, data.asset_imei, data.asset_vin,
+                data.asset_hin, data.asset_color, data.asset_condition)
         asset_tracking.without_item(data)      # no item is made; one picked by id is still the job's
     await _item_on_file(data, db, current)
     # Build 144df: location is optional from the client — default to the org's
@@ -1766,6 +1775,8 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
         raise HTTPException(422, "Choose a customer first, or add a new one.")
     if _missing:
         raise HTTPException(422, f"Fill in {', '.join(_missing)} first.")
+    if item_text:
+        data.complaint = "\n".join(x for x in (data.complaint, item_text) if x)
 
     # Checklists picked on the form go on with the job (one set to attach by itself isn't added twice).
     from backend.models import ChecklistTemplate
@@ -5827,6 +5838,10 @@ async def save_custom_data(
     # Only a code typed now goes to the item: the form sends every field back, and an old code it
     # merely carries along must never replace the one the item has. The daily sweep moves that one.
     codes = {k: cur[k] for k in code_fields if k in cur and cur[k] != was.get(k)}
+    if codes and not order.device_id and await locked_codes.item_codes_typed(db, current.org_id, order.type_id, codes):
+        from backend.services.asset_tracking import tracks_items
+        if not await tracks_items(db, current.org_id):
+            raise HTTPException(422, locked_codes.NO_ITEM)
     if codes and dev is not None:
         kept = locked_codes.lock_new(dev, codes, code_fields, job=order.order_number)
         cur = {k: v for k, v in cur.items() if k not in codes or k in kept}

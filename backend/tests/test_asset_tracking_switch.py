@@ -358,3 +358,226 @@ async def test_messages_and_print_fields_say_nothing_about_items(client, tenant,
     assert await say(with_item) == full
     assert await say(without) == "Your order is ready. The order waits."
     assert "{Asset" not in await offered() and "{device}" not in await offered()
+
+
+# ── Work that straddles the switch ───────────────────────────────────────────
+async def _plan(client, h, **over):
+    svc = (await _new(client, "/api/catalog/services", h, name="Visit", price=80))["id"]
+    plan = await _new(client, "/api/memberships/plans", h, name="Home care", price_yearly=300,
+                      items=[{"kind": "service", "service_id": svc, "qty": 1}], **over)
+    c = (await _new(client, "/api/clients", h, name="Member", phone="+15550111"))["id"]
+    return svc, {"plan_id": plan["id"], "client_id": c, "billing": "yearly"}, c
+
+
+async def _visit(client, h, who, svc, **line):
+    oid = (await _new(client, "/api/orders", h, client_id=who, complaint="x"))["id"]
+    await _line(client, h, oid, svc, **line)
+    return oid
+
+
+async def _line(client, h, oid, svc, **line):
+    await _new(client, f"/api/orders/{oid}/lines", h, description="Visit", kind="service", ref_id=svc,
+               line_type="labour", qty=1, unit_price=80, **line)
+
+
+async def _total(client, h, oid):
+    return (await client.get(f"/api/orders/{oid}", headers=h)).json()["total"]
+
+
+async def _close(client, h, oid, done):
+    r = await client.patch(f"/api/orders/{oid}/status", json={"status": done}, headers=h)
+    assert r.status_code == 200, r.text
+
+
+async def test_a_plan_sold_for_an_item_covers_the_customer_while_off(client, tenant):
+    svc, sale, c = await _plan(client, tenant)
+    dev = (await _new(client, "/api/assets", tenant, owner_type="client", client_id=c, brand="DeWalt", serial="D-1"))["id"]
+    m = await _new(client, "/api/memberships", tenant, device_id=dev, **sale)
+    other = (await _new(client, "/api/clients", tenant, name="Not", phone="+15550112"))["id"]
+    assert await _total(client, tenant, await _visit(client, tenant, c, svc)) == 80      # on: only that item's jobs
+    await _switch(client, tenant, False)
+    oid = await _visit(client, tenant, c, svc)
+    got = (await client.get(f"/api/memberships/order/{oid}", headers=tenant)).json()
+    assert await _total(client, tenant, oid) == 0 and [p["id"] for p in got["plans"]] == [m["id"]] and got["offer"] is None
+    for body in (sale, {**sale, "device_id": dev}):
+        assert (await client.post("/api/memberships", json=body, headers=tenant)).status_code == 409
+    # the same limits, and nobody else's jobs
+    assert await _total(client, tenant, await _visit(client, tenant, c, svc)) == 80
+    assert await _total(client, tenant, await _visit(client, tenant, other, svc)) == 80
+    # a job that has the item lists the plan once
+    o = await _new(client, "/api/orders", tenant, client_id=c, device_id=dev, complaint="x")
+    assert len((await client.get(f"/api/memberships/order/{o['id']}", headers=tenant)).json()["plans"]) == 1
+    # another item doesn't make it a second plan
+    more = (await _new(client, "/api/assets", tenant, owner_type="client", client_id=c, brand="DeWalt", serial="D-2"))["id"]
+    assert (await client.post("/api/memberships", json={**sale, "device_id": more}, headers=tenant)).status_code == 409
+
+
+@pytest.mark.parametrize("paused", [False, True])
+async def test_cover_given_while_off_survives_switching_on(client, tenant, db, paused):
+    from backend.models import Membership, MembershipUsage
+    svc, sale, c = await _plan(client, tenant)
+    done = await _closing_status(client, tenant)
+    await _switch(client, tenant, False)
+    m = await _new(client, "/api/memberships", tenant, **sale)
+    oid = await _visit(client, tenant, c, svc)
+    assert await _total(client, tenant, oid) == 0
+    await _switch(client, tenant, True)
+    if paused:         # a plan that isn't running covers nothing, as ever
+        (await db.execute(select(Membership).where(Membership.id == m["id"]))).scalar_one().status = "paused"
+        await db.commit()
+    await _close(client, tenant, oid, done)
+    assert await _total(client, tenant, oid) == (80 if paused else 0)
+    used = (await db.execute(select(func.count()).select_from(MembershipUsage).where(MembershipUsage.order_id == oid))).scalar()
+    assert used == (0 if paused else 1)
+
+
+async def test_cover_goes_with_the_item_it_was_for(client, tenant):
+    """Items kept: a plan covers its own item, and taking that item off the job ends the cover."""
+    await client.put("/api/staff/company", json={"industry_template": "tools", "multi_asset_jobs": True}, headers=tenant)
+    svc, sale, c = await _plan(client, tenant)
+    dev = (await _new(client, "/api/assets", tenant, owner_type="client", client_id=c, brand="DeWalt", serial="D-1"))["id"]
+    await _new(client, "/api/memberships", tenant, device_id=dev, **sale)
+    oid = (await _new(client, "/api/orders", tenant, client_id=c, complaint="x"))["id"]
+    items = (await _new(client, f"/api/orders/{oid}/items", tenant, asset_id=dev))["items"]
+    await _line(client, tenant, oid, svc, order_item_id=items[0]["id"])
+    assert await _total(client, tenant, oid) == 0
+    r = await client.delete(f"/api/orders/{oid}/items/{items[0]['id']}", headers=tenant)
+    assert r.status_code == 200, r.text
+    assert await _total(client, tenant, oid) == 80
+
+
+async def _code_field(db, org, tid, label, key, **over):
+    db.add(CustomField(org_id=org, entity_type="order", type_id=tid, field_key=key, field_label=label,
+                       **{"field_type": "text", "required": True, **over}))
+    await db.commit()
+
+
+async def test_a_form_opened_before_the_switch(client, tenant, db):
+    """What was typed about the item stays readable on the job; an unlock code is never dropped quietly."""
+    org = (await _me(client, tenant))["org_id"]
+    tid = await _type(client, tenant)
+    await _code_field(db, org, tid, "PIN", "pin_9")
+    await _switch(client, tenant, False)
+    o = await _new(client, "/api/orders", tenant, type_id=tid, complaint="Broken", **NEW_ITEM, asset_color="Black")
+    assert o["device"] is None and o["complaint"] == "Broken\nItem: Apple iPhone 14 SN-1 Black"
+    before = (await db.execute(select(func.count()).select_from(Order))).scalar()
+    for body in ({"device_passcode": "4821"}, {"custom_data": {"pin_9": "4821"}},
+                 {"asset_custom_data": {"passcode": "4821"}},
+                 {"device_passcode": "4821", "new_client": {"name": "Fresh", "phone": "+15550166"}}):
+        r = await client.post("/api/orders", json={"type_id": tid, "complaint": "x", **body}, headers=tenant)
+        assert r.status_code == 422 and "Reload" in r.text and "4821" not in r.text
+    r = await client.patch(f"/api/orders/{o['id']}/custom-data", json={"custom_data": {"pin_9": "4821"}}, headers=tenant)
+    assert r.status_code == 422 and "Reload" in r.text
+    assert (await db.execute(select(func.count()).select_from(Order))).scalar() == before
+    assert (await db.execute(select(Client).where(Client.name == "Fresh"))).first() is None
+    # with an item on the job, its code is locked on the item as always
+    await _switch(client, tenant, True)
+    have = (await _new(client, "/api/orders", tenant, complaint="x", **NEW_ITEM))["device"]["id"]
+    await _switch(client, tenant, False)
+    o = await _new(client, "/api/orders", tenant, type_id=tid, complaint="x", device_id=have, device_passcode="4821")
+    assert o["device"]["has_passcode"] and o["complaint"] == "x"
+
+
+async def test_check_in_never_asks_for_an_unlock_code_while_off(client, tenant, db):
+    s = await _setup(client, tenant)
+    org = (await _me(client, tenant))["org_id"]
+    for label, key in (("Passcode", "code_1"), ("Gate unlock code", "gate_1")):
+        await _code_field(db, org, s["type_id"], label, key, ask_at_checkin=True)
+    url = f"/api/public/checkin/{s['token']}"
+
+    async def asked():
+        return {x["label"] for x in (await client.get(url)).json()["form"]["job_types"][0]["fields"]}
+    assert {"Passcode", "Gate unlock code"} <= await asked()
+    answers = {s["field_key"]: "Squeal", "code_1": "4821", "gate_1": "77"}
+    # one waiting from before the switch, and one from a page still open after it
+    assert (await client.post(url, json=_body(s, answers=answers))).status_code == 201
+    await _switch(client, tenant, False)
+    assert "Passcode" not in await asked() and "Gate unlock code" in await asked()
+    for n, body in enumerate((answers, {k: v for k, v in answers.items() if k != "code_1"})):
+        r = await client.post(url, json={**_body(s, answers=body), "phone": f"+1 555 014 330{n}"})
+        assert r.status_code == 201, r.text
+    for c in (await db.execute(select(Checkin).order_by(Checkin.queue_no))).scalars().all():
+        won = await client.post(f"/api/checkins/{c.id}/convert", headers=tenant)
+        assert won.status_code == 200, won.text
+        await db.refresh(c)
+        o = (await db.execute(select(Order).where(Order.id == won.json()["order_id"]))).scalar_one()
+        assert "4821" not in f"{o.custom_data}{o.complaint}{c.answers}" and o.custom_data["gate_1"] == "77"
+    first = (await db.execute(select(Checkin).order_by(Checkin.queue_no))).scalars().first()
+    feed = (await client.get(f"/api/orders/{first.converted_order_id}/activity", headers=tenant)).text
+    assert "unlock code from the check-in" in feed
+
+
+@pytest.mark.parametrize("label,of_item", [
+    ("Passcode", True), ("PIN", True), ("Pin code", True), ("Device passcode", True), ("Phone PIN", True), ("Password", True),
+    ("Computer password", True), ("Login password", True), ("Screen lock", True), ("Pattern lock", True), ("Unlock code", True),
+    ("Home screen passcode", True), ("iCloud password", True),
+    ("Door unlock code", False), ("Gate unlock code 2", False), ("Alarm unlock code", False), ("Phone banking password", False),
+    ("Wifi password", False), ("Wi-Fi password", False), ("Garage door password", False), ("Lockbox unlock code", False),
+    ("Accessories", False), ("Charging pin", False)])
+async def test_which_codes_go_with_the_item(client, tenant, db, label, of_item):
+    from backend.services import locked_codes
+    assert locked_codes.is_item_code_field(label, "text") is of_item
+    assert not locked_codes.is_item_code_field(label, "bool")
+    tid = await _type(client, tenant, asset="")
+    await _code_field(db, (await _me(client, tenant))["org_id"], tid, label, "f_1")
+    await _switch(client, tenant, False)
+    field = next(i for i in await _layout(client, tenant, tid) if i["key"] == "f_1")
+    assert bool(field.get("of_item")) is of_item and field["require"] == ("" if of_item else "intake")
+    await _new(client, "/api/orders", tenant, 201 if of_item else 422, type_id=tid, complaint="x")
+    body = {"type_id": tid, "complaint": "x", "custom_data": {"f_1": "77"}}
+    if of_item:
+        await _new(client, "/api/orders", tenant, 422, **body)
+    else:
+        assert (await _new(client, "/api/orders", tenant, **body))["custom_data"]["f_1"] == "77"
+    await _new(client, f"/api/forms/types/{tid}/fields", tenant, 422 if of_item else 201, field_label=label, field_type="text")
+
+
+async def test_no_blank_item_sticker(client, tenant):
+    for name, kind, body in (("Sticker", "label", "<p>SN {Asset Serial Number}</p>"), ("Sheet", "work_order", "<p>{Order Number}</p>")):
+        await _new(client, "/api/documents/templates", tenant, name=name, doc_type=kind, body_html=body, auto_print_on="create")
+    with_item = await _new(client, "/api/orders", tenant, complaint="x", **NEW_ITEM)
+    without = await _new(client, "/api/orders", tenant, complaint="x")
+
+    async def printed(o):
+        return [d["name"] for d in (await _new(client, f"/api/documents/auto-print/{o['id']}", tenant, 200))["docs"]]
+    assert await printed(with_item) == await printed(without) == ["Sheet", "Sticker"]
+    await _switch(client, tenant, False)
+    assert await printed(with_item) == ["Sheet", "Sticker"] and await printed(without) == ["Sheet"]
+
+
+async def test_a_form_customized_across_the_switch_keeps_the_item(client, tenant, db):
+    tid = await _type(client, tenant)
+    await _code_field(db, (await _me(client, tenant))["org_id"], tid, "Passcode", "code_1")
+    before = [(i["ref"], i["visible"], i["require"]) for i in await _layout(client, tenant, tid)]
+
+    async def save(rows):
+        r = await client.put("/api/forms/layout", json={"form": "order", "type_id": tid, "items": [
+            {"ref": i["ref"], "visible": True, "required": i["require"]} for i in rows]}, headers=tenant)
+        assert r.status_code == 200, r.text
+    await _switch(client, tenant, False)
+    now = await _layout(client, tenant, tid)
+    await save(now)                                       # with the hidden field sent back, blank
+    await _switch(client, tenant, True)
+    assert [(i["ref"], i["visible"], i["require"]) for i in await _layout(client, tenant, tid)] == before
+    await save([i for i in now if not i.get("of_item")])      # opened while off, saved after switching on
+    assert [(i["ref"], i["visible"], i["require"]) for i in await _layout(client, tenant, tid)] == before
+
+
+async def test_a_job_sheet_says_nothing_about_an_item_it_has_not(client, tenant):
+    from backend.routers.documents import DEFAULT_ESTIMATE_HTML
+    with_item = await _new(client, "/api/orders", tenant, complaint="x", **NEW_ITEM)
+    without = await _new(client, "/api/orders", tenant, complaint="x")
+    rows = ("<table><tbody><tr><td><b>Serial</b></td><td>{Asset Serial Number}</td></tr>"
+            "<tr><td>Cost</td><td>{Asset Cost}</td><td>Number</td><td>{Order Number}</td></tr></tbody></table>")
+
+    async def sheet(o, body):
+        return (await _new(client, "/api/documents/print-view", tenant, 200, body_html=body, doc_type="work_order", order_id=o["id"]))["html"]
+    full = await sheet(with_item, rows)
+    await _switch(client, tenant, False)
+    assert await sheet(with_item, rows) == full and "SN-1" in full
+    bare = await sheet(without, rows)
+    assert "Serial" not in bare and "Cost" not in bare and "0.00" not in bare
+    assert "Number" in bare and without["order_number"] in bare and bare.count("<td") == 4
+    estimate = await sheet(without, DEFAULT_ESTIMATE_HTML)
+    assert "Device" not in estimate and "Valid until" in estimate
+    assert "Device" in await sheet(with_item, DEFAULT_ESTIMATE_HTML)

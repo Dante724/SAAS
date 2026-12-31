@@ -19,7 +19,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -201,6 +201,28 @@ async def update_item(order_id: str, item_id: str, data: ItemUpdate, db: AsyncSe
     return {"ok": True, "items": await _list(db, order)}
 
 
+async def _drop_item_cover(db: AsyncSession, order: Order, item_id: str) -> None:
+    """A plan covered the work because it was for this item: with the item gone, so is the cover
+    (one already counted at a close stays)."""
+    from backend.models import MembershipUsage
+    from backend.routers.feed import log_system_event
+    from backend.routers.orders import _calc_line, _recalc_order
+    from backend.services.memberships import uncover
+    lines = (await db.execute(select(OrderLine).where(
+        OrderLine.order_id == order.id, OrderLine.membership_id.isnot(None), OrderLine.kind != "membership",
+        or_(OrderLine.order_item_id == item_id, OrderLine.order_item_id.is_(None)),
+        ~select(MembershipUsage.id).where(MembershipUsage.order_line_id == OrderLine.id).exists()))).scalars().all()
+    if not lines:
+        return
+    for ln in lines:
+        uncover(ln)
+        ln.total = _calc_line(ln)
+    await db.flush()
+    await _recalc_order(db, order)
+    await log_system_event(db, order.org_id, "order", order.id,
+                           "Plan no longer covers: " + ", ".join(ln.description for ln in lines))
+
+
 @router.delete("/{order_id}/items/{item_id}")
 async def remove_item(order_id: str, item_id: str, db: AsyncSession = Depends(get_db),
                       current: Employee = Depends(require_perm("can_create_tickets"))):
@@ -209,6 +231,8 @@ async def remove_item(order_id: str, item_id: str, db: AsyncSession = Depends(ge
     it = await ma.item_for_order(db, current.org_id, order.id, item_id)
     if it.asset_id and it.asset_id == order.device_id:
         raise HTTPException(409, "The job's main item can't be removed")
+    if it.asset_id and not order.device_id:
+        await _drop_item_cover(db, order, it.id)
     await db.execute(update(OrderLine).where(OrderLine.order_id == order.id, OrderLine.order_item_id == it.id)
                      .values(order_item_id=None))
     await db.execute(update(Recommendation).where(

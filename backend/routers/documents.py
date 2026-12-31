@@ -1588,6 +1588,10 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
         doc["{Price}"] = _NO_PRICE          # the first line's unit price
         doc["{Asset Cost}"] = _NO_PRICE     # what the device cost, never shown to price-blind staff
 
+    from backend.services import asset_tracking
+    if dev is None and not asset_tracking.on(org):      # the shop keeps no items: nothing about one is printed
+        doc.update({k: "" for k in doc if k.startswith("{Asset ")})
+        doc[_NO_ITEM_KEY] = True
     doc[_BRAND_KEY] = _brand_color(org)
     return doc, rows
 
@@ -1600,6 +1604,8 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
 _BRAND_KEY = "__brand_color__"
 # A preview with no record behind it: the layout's {placeholders} stay visible, as the designer wrote them.
 _NO_RECORD_KEY = "__no_record__"
+# A job without an item in a shop that keeps none (Settings › Industry › Asset tracking off).
+_NO_ITEM_KEY = "__no_item__"
 _HEX = re.compile(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?(?:[0-9a-fA-F]{2})?")
 
 
@@ -1679,6 +1685,37 @@ def _drop_blank(body: str, doc: dict) -> str:
     return body
 
 
+_ROW_RE = re.compile(r"<tr\b[^>]*>(?:(?!<tr\b).)*?</tr>", re.S | re.I)
+_CELL_RE = re.compile(r"(<t([dh])\b[^>]*>)((?:(?!</?t[dh]\b).)*)(</t\2>)", re.S | re.I)
+
+
+def _drop_item_cells(body: str) -> str:
+    """Empty the table cells that only name the item, and the label beside them ("Device"); a row with
+    nothing else goes."""
+    def words(html: str) -> str:
+        return _TAG_RE.sub("", html).replace("&nbsp;", " ").strip()
+
+    def row(m):
+        cells = list(_CELL_RE.finditer(m.group(0)))
+        empty = set()
+        for n, c in enumerate(cells):
+            found = _VAR_RE.findall(c.group(3))
+            if found and all(v.startswith("{Asset ") for v in found) and len(words(_VAR_RE.sub("", c.group(3))).split()) <= 3:
+                empty.add(n)
+                if n and "{" not in cells[n - 1].group(3):
+                    empty.add(n - 1)
+        if not empty:
+            return m.group(0)
+        if not any(words(c.group(3)) for n, c in enumerate(cells) if n not in empty):
+            return ""
+        out, at = [], 0
+        for n in sorted(empty):
+            out += [m.group(0)[at:cells[n].start(3)], "&nbsp;"]
+            at = cells[n].end(3)
+        return "".join(out) + m.group(0)[at:]
+    return _ROW_RE.sub(row, body)
+
+
 _CUR_BEFORE_RE = re.compile(r"\{Currency(?: Code)?\}\s?(\{[^{}]+\})")
 _CUR_AFTER_RE = re.compile(r"(\{[^{}]+\})\s?\{Currency(?: Code)?\}")
 
@@ -1751,6 +1788,8 @@ def _render(body: str, doc: dict, rows: list, *, single_record: bool = False) ->
     body = _conditionals(body, doc)    # 144id — resolve {#if}/{#unless} before expansion
     if not single_record:
         body = _TBODY_RE.sub(repeat, body)
+    if doc.get(_NO_ITEM_KEY):
+        body = _drop_item_cells(body)
     body = _drop_blank(_one_currency(body, doc), doc)
     for k, v in doc.items():
         if not k.startswith("__"):     # _BRAND_KEY, _NO_RECORD_KEY: settings, never text
@@ -2800,6 +2839,8 @@ async def auto_print(
             log.warning("auto-print skipped template %s: too big", tpl.id)
             continue
         if tpl.doc_type in ASSET_LABEL_TYPES:
+            if not assets and doc.get(_NO_ITEM_KEY):     # no items kept, none on the job: nothing to stick it on
+                continue
             tiles = []
             for a in assets or [None]:
                 varmap = {**{k: v for k, v in doc.items() if k != _BRAND_KEY},   # labels stay unbranded

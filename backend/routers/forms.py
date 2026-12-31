@@ -1177,8 +1177,19 @@ async def save_layout(
     # optional included. A save that doesn't say (`required` left out) decides nothing.
     undecided = data.form == "order" and await customer_rule_from(db, current.org_id) \
         and not await _saved_customer_choice(db, current.org_id, data.type_id)
+    # Item fields aren't on the screen while the shop keeps no items, nor on one opened back then: left
+    # out of the list, they stay as they were, behind the field they followed.
+    whole, no_items = [], False
+    if data.form in asset_tracking.ITEM_FIELDS:
+        whole = await build_layout(db, current.org_id, data.form, data.type_id, whole=True)
+        no_items = not await asset_tracking.tracks_items(db, current.org_id)
+    of_item = {i["ref"] for i in whole if (
+        i["key"] in asset_tracking.ITEM_FIELDS[data.form] if i["kind"] == "system" else data.form == "order"
+        and i["kind"] == "custom" and locked_codes.is_item_code_field(i["label"], i["_row"].field_type))}
     clean, order = [], 0
     for it in data.items:
+        if no_items and it.ref in of_item:
+            continue
         # A hidden field can't be required — it would block saving a form that doesn't show it.
         lvl = _level(it.required, data.form) if it.visible else ""
         if it.ref.startswith("sys:") and it.ref[4:] in sys_keys:
@@ -1195,16 +1206,12 @@ async def save_layout(
             # "At intake" stays on the field row (older readers enforce it); "Before closing" lives here.
             f.required = lvl == "intake"
             clean.append({"ref": it.ref, "visible": it.visible, **({"required": "close"} if lvl == "close" else {})})
-    if data.form in asset_tracking.ITEM_FIELDS and not await asset_tracking.tracks_items(db, current.org_id):
-        # Item fields aren't on the screen while the shop keeps no items: they stay as they were,
-        # behind the field they followed, for when it does again.
-        sent, before = {i["ref"] for i in clean}, None
-        for it in await build_layout(db, current.org_id, data.form, data.type_id, whole=True):
-            if it["ref"] not in sent and (it["key"] in asset_tracking.ITEM_FIELDS[data.form] if it["kind"] == "system"
-                                          else data.form == "order" and it["kind"] == "custom" and locked_codes.is_item_code_field(it["label"], it["_row"].field_type)):
-                at = next((n + 1 for n, i in enumerate(clean) if i["ref"] == before), 0)
-                clean.insert(at, {"ref": it["ref"], "visible": it["visible"], "required": it["require"]})
-            before = it["ref"]
+    sent, before = {i["ref"] for i in clean}, None
+    for it in whole:
+        if it["ref"] in of_item - sent:
+            at = next((n + 1 for n, i in enumerate(clean) if i["ref"] == before), 0)
+            clean.insert(at, {"ref": it["ref"], "visible": it["visible"], "required": it["require"]})
+        before = it["ref"]
     row = await _layout_row(db, current.org_id, data.form, data.type_id, fallback=False)
     if not row:
         row = FormLayout(org_id=current.org_id, entity=data.form, type_id=data.type_id or None)
