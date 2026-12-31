@@ -1457,7 +1457,8 @@ async def initial_job_status(db, org_id: str, *, is_estimate: bool = False, type
 async def assert_asset_free(db, org_id: str, device_id: Optional[str], *,
                             exclude_order_id: Optional[str] = None) -> None:
     """Q27: with "one open ticket per asset" on, refuse (409) a job for an asset that is already on
-    an open (non-terminal, not archived) work order. Estimates don't count: they aren't tickets."""
+    an open (non-terminal, not archived) work order. Estimates don't count: they aren't tickets. Nor does an item the customer has collected:
+    it left the shop, whatever its job still waits for."""
     if not device_id:
         return
     # A shop that keeps no items has no such rule to run into (Settings › Industry › Asset tracking).
@@ -1466,14 +1467,16 @@ async def assert_asset_free(db, org_id: str, device_id: Optional[str], *,
     if not on:
         return
     from backend.models import OrderItem
+    its = (OrderItem.org_id == org_id, OrderItem.asset_id == device_id)
+    here = select(OrderItem.order_id).where(*its, OrderItem.collected_at.is_(None))      # any of a job's items
+    gone = select(OrderItem.order_id).where(*its, OrderItem.collected_at.isnot(None))
     q = (select(Order.id).join(
             OrderStatus,
             (OrderStatus.key == Order.status) & (OrderStatus.org_id == Order.org_id)
             & (OrderStatus.record_type == "work_order"),
             isouter=True)
          .where(Order.org_id == org_id,
-                or_(Order.device_id == device_id, Order.id.in_(select(OrderItem.order_id).where(      # any of its items
-                    OrderItem.org_id == org_id, OrderItem.asset_id == device_id))),
+                or_(and_(Order.device_id == device_id, Order.id.notin_(gone)), Order.id.in_(here)),
                 Order.is_estimate == False, Order.archived_at.is_(None),  # noqa: E712
                 ((OrderStatus.is_terminal == False) | (OrderStatus.id.is_(None)))))  # noqa: E712
     if exclude_order_id:

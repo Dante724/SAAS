@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db import asset_numbers as _numbers
 from backend.db.database import get_db
-from backend.models import Client, Device, Employee, Order
+from backend.models import Client, Device, Employee, Order, OrderItem
 from backend.services import asset_catalog as _cat
 from backend.services import asset_merge as _merge
 from backend.services import identifiers as _ids
@@ -453,7 +453,7 @@ class PasscodeIn(BaseModel):
 async def _device_for_passcode(db, current, asset_id: str) -> Device:
     """The device, if this person may see its passcode: anyone whose role sees every job, or a
     restricted role (own jobs / some locations / hidden statuses) only through a job on this
-    device that they can see. The org-wide asset list would otherwise hand out every code."""
+    device (its first item or any other) that they can see. The org-wide asset list would otherwise hand out every code."""
     from backend.services import scoping
     d = (await db.execute(select(Device).where(
         Device.id == asset_id, Device.org_id == current.org_id))).scalar_one_or_none()
@@ -465,7 +465,9 @@ async def _device_for_passcode(db, current, asset_id: str) -> Device:
         and not scoping._ids(getattr(role, "hidden_status_keys", None)))
     if not unrestricted:
         jobs = (await db.execute(select(Order).where(
-            Order.device_id == d.id, Order.org_id == current.org_id))).scalars().all()
+            or_(Order.device_id == d.id, Order.id.in_(select(OrderItem.order_id).where(
+                OrderItem.org_id == current.org_id, OrderItem.asset_id == d.id))),
+            Order.org_id == current.org_id))).scalars().all()
         if not any([await scoping.can_view_order(db, current, o) for o in jobs]):
             raise HTTPException(403, "You can only see passcodes for devices on your jobs")
     return d

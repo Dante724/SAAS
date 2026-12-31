@@ -337,6 +337,9 @@ async def update_item(order_id: str, item_id: str, data: ItemUpdate, db: AsyncSe
     if "complaint" in p:
         it.complaint = (p["complaint"] or "").strip() or None
     if "collected" in p:
+        if it.collected_at and not p["collected"] and not order.is_estimate:      # back on this job: it may be on another by now
+            from backend.routers.orders import assert_asset_free
+            await assert_asset_free(db, current.org_id, it.asset_id, exclude_order_id=order.id)      # Q27
         it.collected_at = now_utc() if p["collected"] else None
     if "sort_order" in p:
         it.sort_order = p["sort_order"]
