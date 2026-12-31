@@ -208,7 +208,9 @@ describe("InvoiceDrawer", () => {
     await u.click(screen.getByRole("radio", { name: "One line" }));
     expect(posted("/finance/invoices/i1")[0].body).toEqual({ display_mode: "one_line" });
     expect(screen.getByRole("button", { name: "Record payment" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Create credit note" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Print / PDF" })).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Print itemised copy", "Create credit note"]);
   });
 
   it("reads as a statement: total, then each payment and credit note, then Balance due", async () => {

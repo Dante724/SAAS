@@ -4,15 +4,17 @@ import { api, openAuthedDoc } from "../../api/client";
 import { alertDialog } from "../../lib/dialog";
 import { humanize } from "../../lib/humanize";
 import { useMe } from "../../context/Me";
+import { useMedia } from "../../hooks/useMedia";
 import RecordPaymentDrawer from "./RecordPaymentDrawer";
 import CreditNoteDrawer from "./CreditNoteDrawer";
-import { DISPLAY_MODES, Drawer, ErrorNote, KIT_DISPLAYS, StatusPill, btnGhost, btnPrimary, cash, daysLate, fmtDate, isVoid, lateText, round2, sendInvoice, type InvoiceDetail } from "./billing";
+import { DISPLAY_MODES, Drawer, ErrorNote, KIT_DISPLAYS, MoreMenu, StatusPill, btnGhost, btnPrimary, cash, daysLate, fmtDate, isVoid, lateText, round2, sendInvoice, type InvoiceDetail } from "./billing";
 import SendMenu, { type SendWay } from "../../components/SendMenu";
 
 /* The invoice view, read like a statement: the lines (in the chosen display mode), the total,
    then every payment and credit note taken off it, a rule, and Balance due. Balance due is
    ink; it only turns red, with "N days late", once the due date has passed.
-   Actions: Record payment / Create credit note / Print. */
+   Actions: Record payment / Send / Print, with the itemised copy and credit note under "⋮"
+   (on a phone Print is there too, so the buttons stay on one line). */
 
 const KIND_LABEL: Record<string, string> = { payment: "Payment", prepayment: "Prepayment", refund: "Refund" };
 
@@ -30,6 +32,7 @@ function Choice({ label, options, value, disabled, onPick }: { label: string; op
 
 export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const { can } = useMe();
+  const phone = useMedia("(max-width: 639px)");
   const [inv, setInv] = useState<InvoiceDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [modeBusy, setModeBusy] = useState(false);
@@ -49,6 +52,9 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
     .catch((e) => setErr(e.message || "Could not load the invoice"));
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const changed = () => { load(); onChanged(); };
+
+  const print = (itemised = false) => openAuthedDoc(`/print/invoices/${id}${itemised ? "?itemised=true" : ""}`)
+    .catch(() => alertDialog(itemised ? "Could not open the itemised copy" : "Could not open invoice PDF"));
 
   async function setDisplay(change: { display_mode?: string; bundle_display?: string }) {
     setModeBusy(true);
@@ -89,10 +95,15 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
         sub={<>{billTo ? <>Bill to <span className="font-semibold text-ink-secondary">{billTo}</span> · </> : "Walk-in · "}Issued {fmtDate(inv.issued_at)}{inv.due_at ? <> · Due {fmtDate(inv.due_at)}{late > 0 && <span className="font-semibold text-rose-600"> · {lateText(late)}</span>}</> : null}</>}
         footer={<>
           {can("can_view_finance") && !voided && due > 0 && <button onClick={() => setPaying(true)} className={btnPrimary}>Record payment</button>}
-          {!voided && <SendMenu primary={false} label="Send invoice" busy={sending} onSend={send} />}
-          {can("can_create_credit_notes") && !voided && room > 0 && <button onClick={() => setNewNote(true)} className={btnGhost}>Create credit note</button>}
-          <button onClick={() => openAuthedDoc(`/print/invoices/${inv.id}`).catch(() => alertDialog("Could not open invoice PDF"))} className={`${btnGhost} ml-auto`}><M n="print" c="text-sm" />Print / PDF</button>
-          {can("can_print_itemised_copy") && <button onClick={() => openAuthedDoc(`/print/invoices/${inv.id}?itemised=true`).catch(() => alertDialog("Could not open the itemised copy"))} className={btnGhost} title="Every part and service on its own line, even when a kit prints as one line">Print itemised copy</button>}
+          {!voided && <SendMenu primary={false} label={phone ? "Send" : "Send invoice"} busy={sending} onSend={send} />}
+          <div className="ml-auto flex items-center gap-2">
+            {!phone && <button onClick={() => print()} className={btnGhost}><M n="print" c="text-sm" />Print / PDF</button>}
+            <MoreMenu align="end" items={[
+              { label: "Print / PDF", icon: "print", hidden: !phone, onClick: () => print() },
+              { label: "Print itemised copy", icon: "format_list_bulleted", hidden: !can("can_print_itemised_copy"), onClick: () => print(true) },
+              { label: "Create credit note", icon: "request_quote", hidden: !(can("can_create_credit_notes") && !voided && room > 0), onClick: () => setNewNote(true) },
+            ]} />
+          </div>
         </>}>
         {sent && <div role="status" className={`rounded-lg border text-xs px-3 py-2 ${sent.tone ? "bg-amber-50 border-amber-200 text-amber-800" : "bg-emerald-50 border-emerald-200 text-emerald-700"}`}>{sent.text}</div>}
         {voided && <div role="note" className="rounded-lg bg-slate-50 border border-slate-200 text-ink-secondary text-xs px-3 py-2">This invoice was cancelled. It no longer counts as owed.</div>}
