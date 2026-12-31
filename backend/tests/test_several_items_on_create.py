@@ -7,7 +7,7 @@ import uuid
 import pytest
 from sqlalchemy import func, select, update
 
-from backend.models import AssetNumber, Client, Device, Order, OrderItem, Organisation
+from backend.models import AssetNumber, Client, Device, Location, Order, OrderItem, Organisation, Role
 from backend.tests.test_locked_codes import _field
 from backend.tests.test_multi_asset_jobs import _on, _shop
 from backend.tests.test_printed_codes_scan import _read, _scan, _svg
@@ -328,3 +328,106 @@ async def test_a_job_opened_and_added_to_at_the_same_moment(client, db):
     got = await asyncio.gather(*[client.post(url, json={"label": f"z{n}"}, headers=h) for n in range(6)])
     assert sorted(r.status_code for r in got) == [201, 201, 422, 422, 422, 422]
     assert len(await _items(client, h, oid)) == 50
+
+
+async def test_a_collected_item_can_come_in_again(client, db):
+    h, cid = await _phones(client)
+    await db.execute(update(Organisation).values(asset_one_open_ticket=True))
+    await db.commit()
+
+    async def job(*numbers):
+        return await _create(client, h, {"client_id": cid, "complaint": "x", "asset_serial": numbers[0], "more_items": [{"asset_serial": n} for n in numbers[1:]]})
+    oid = (await job("P1", "P2", "P3")).json()["id"]
+    first, second, _ = await _items(client, h, oid)
+    assert [(await job(n)).status_code for n in ("P1", "P2", "P3")] == [409] * 3
+    for it in (first, second):
+        r = await client.patch(f"/api/orders/{oid}/items/{it['id']}", json={"collected": True}, headers=h)
+        assert r.status_code == 200, r.text
+    assert [(await job(n)).status_code for n in ("P1", "P2", "P3")] == [201, 201, 409]
+    # each is on its new job now, so it can't be put back on the old one, nor on a third
+    assert [(await job(n)).status_code for n in ("P1", "P2")] == [409, 409]
+    r = await client.patch(f"/api/orders/{oid}/items/{second['id']}", json={"collected": False}, headers=h)
+    assert r.status_code == 409 and "open work order" in r.text
+
+
+async def _worker(client, db, h, perms, **scope):
+    rid = (await client.post("/api/staff/roles", json={"name": "R" + uuid.uuid4().hex[:5], "permissions": perms}, headers=h)).json()["id"]
+    if scope:
+        await db.execute(update(Role).where(Role.id == rid).values(**scope))
+        await db.commit()
+    email = f"s{uuid.uuid4().hex[:6]}@test.dev"
+    r = await client.post("/api/staff/employees", json={"name": "Tech", "email": email, "password": "pw-test-12345", "role_id": rid}, headers=h)
+    assert r.status_code < 300, r.text
+    token = (await client.post("/api/auth/token", data={"username": email, "password": "pw-test-12345"})).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}, r.json()["id"]
+
+
+async def test_the_passcode_of_every_item_follows_the_first_items_limits(client, db):
+    h, cid = await _phones(client)
+    body = {"client_id": cid, "complaint": "x", "asset_serial": "A1", "device_passcode": "1111",
+            "more_items": [{"asset_serial": f"A{n}", "device_passcode": str(n) * 4} for n in (2, 3, 4)]}
+    r = await _create(client, h, body)
+    assert r.status_code == 201, r.text
+    oid = r.json()["id"]
+    items = await _items(client, h, oid)
+
+    async def codes(who):
+        return [(await client.get(f"/api/assets/{i['asset_id']}/passcode", headers=who)).status_code for i in items]
+
+    async def job(**values):
+        await db.execute(update(Order).where(Order.id == oid).values(**values))
+        await db.commit()
+    sees = {"can_view_asset_info": True, "can_create_tickets": True}
+    row = (await db.execute(select(Order).where(Order.id == oid))).scalar_one()
+    here, status = row.location_id, row.status
+    away = Location(org_id=row.org_id, name="Away")
+    db.add(away)
+    await db.commit()
+    away_id = away.id
+
+    own, me = await _worker(client, db, h, sees, order_scope="own")
+    await job(assigned_to_id=None, manager_id=None)
+    assert await codes(own) == [403] * 4
+    await job(assigned_to_id=me)
+    assert await codes(own) == [200] * 4
+    assert (await client.get(f"/api/assets/{items[1]['asset_id']}/passcode", headers=own)).json()["passcode"] == "2222"
+
+    there, _ = await _worker(client, db, h, sees, location_scope="selected", location_ids=f'["{here}"]')
+    assert await codes(there) == [200] * 4
+    await job(location_id=away_id)
+    assert await codes(there) == [403] * 4
+    await job(location_id=here)
+
+    hidden, _ = await _worker(client, db, h, sees, hidden_status_keys=f'["{status}"]')
+    other, _ = await _worker(client, db, h, sees, hidden_status_keys='["some_other"]')
+    assert (await codes(hidden), await codes(other)) == ([403] * 4, [200] * 4)
+
+    blind, them = await _worker(client, db, h, {"can_create_tickets": True}, order_scope="own")
+    await job(manager_id=them)
+    assert await codes(blind) == [403] * 4
+    theirs, _ = await _phones(client)
+    assert await codes(theirs) == [404] * 4
+
+    # taken off the job, or split off to someone else's: no longer theirs
+    url = f"/api/orders/{oid}/items"
+    assert (await client.delete(f"{url}/{items[2]['id']}", headers=h)).status_code == 200
+    r = await client.post(f"{url}/{items[3]['id']}/split", headers=h)
+    assert r.status_code == 201, r.text
+    await db.execute(update(Order).where(Order.split_from_order_id == oid).values(assigned_to_id=None, manager_id=None))
+    await db.commit()
+    assert await codes(own) == [200, 200, 403, 403]
+
+
+@on_postgres
+async def test_one_open_ticket_when_two_people_pick_and_type_the_same_item(client, db):
+    h, cid = await _phones(client)
+    await db.execute(update(Organisation).values(asset_one_open_ticket=True))
+    await db.commit()
+    for n in range(5):
+        item = (await client.post("/api/assets", json={"client_id": cid, "serial": f"RACE{n}Z", "imei": f"35209900176148{n}"}, headers=h)).json()["id"]
+        base = {"client_id": cid, "complaint": "x"}
+        got = await asyncio.gather(
+            _create(client, h, {**base, "device_id": item}),
+            _create(client, h, {**base, "asset_serial": f"OTHER{n}", "more_items": [{"asset_serial": f"race{n}z"}]}),
+            _create(client, h, {**base, "asset_imei": f"35209900176148{n}"}))
+        assert sorted(r.status_code for r in got) == [201, 409, 409], [r.text[:200] for r in got]

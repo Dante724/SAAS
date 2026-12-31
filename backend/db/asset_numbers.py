@@ -227,11 +227,19 @@ async def give_number(db, org_id: str, asset_type: str | None) -> str:
 
 async def take_turns(db, org_id: str, items: list) -> None:
     """Two saves that bring the same numbers or items go one after the other, whichever order they list
-    them in. Held until the save ends. ``items``: anything with asset_serial, asset_imei… and device_id."""
+    them in, and whether the item was picked or one of its numbers typed. Held until the save ends. ``items``: anything with asset_serial, asset_imei… and device_id."""
     if db.get_bind().dialect.name != "postgresql":
         return
-    said = {f"item:{x.device_id}" for x in items if x.device_id}
-    said |= {k for x in items for kind in KINDS if (k := ids.number_key(ids.normalize(kind, getattr(x, f"asset_{kind}"))))}
+    from backend.models import AssetNumber
+    picked = {x.device_id for x in items if x.device_id}
+    typed = {k for x in items for kind in KINDS if (k := ids.number_key(ids.normalize(kind, getattr(x, f"asset_{kind}"))))}
+    if not picked | typed:
+        return
+    # An item answers to every number it has: each of them, and the item itself, is taken.
+    mine = AssetNumber.org_id == org_id
+    held = (await db.execute(select(AssetNumber.key, AssetNumber.device_id).where(mine, AssetNumber.device_id.in_(
+        select(AssetNumber.device_id).where(mine, or_(AssetNumber.key.in_(typed), AssetNumber.device_id.in_(picked))))))).all()
+    said = typed | {k for k, _ in held} | {f"item:{i}" for i in picked | {d for _, d in held}}
     turns = {int.from_bytes(sha256(f"{org_id}:{k}".encode()).digest()[:8], "big", signed=True) for k in said}
     for turn in sorted(turns):
         await db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": turn})
