@@ -261,6 +261,10 @@ async def update_recommendation(
         raise HTTPException(422, "kind must be service|product|custom")
     if fields.get("media_data") and _media.too_large(fields["media_data"]):
         raise HTTPException(413, "Photo too large")
+    kind, ref_id = fields.get("kind", r.kind), fields.get("ref_id", r.ref_id)
+    if not sees and (kind, ref_id) != (r.kind, r.ref_id) and ref_id and kind in ("service", "product"):
+        from backend.routers.orders import _catalog_price
+        fields["unit_price"] = await _catalog_price(db, current.org_id, kind, ref_id)      # another item: its own price
     if "urgency" in fields:
         fields["urgency"] = URGENCY_ALIASES.get(fields["urgency"], fields["urgency"]) or None
         if fields["urgency"] and fields["urgency"] not in VALID_URGENCY:

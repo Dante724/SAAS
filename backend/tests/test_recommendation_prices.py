@@ -88,3 +88,18 @@ async def test_work_put_off_last_time_keeps_its_price(client, db):
     later, _ = await C.job(client, H, loc, client_id=cid)
     made = await _add(client, S, later)
     assert made["priced"] is True and await _price(db, made["id"]) == 3500
+
+
+async def test_another_product_brings_its_own_price(client, db):
+    H, S, _, loc, oid, _ = await _setup(client, db)
+    first, other = [await C.product(client, H, loc, price=n, name=f"Part {n}") for n in (45, 99)]
+    base = f"/api/orders/{oid}/recommendations"
+    rid = (await _add(client, H, oid, kind="product", ref_id=first, unit_price=40))["id"]
+    r = await client.patch(f"{base}/{rid}", json={"ref_id": first, "kind": "product", "title": "Same one"}, headers=S)
+    assert r.status_code == 200 and await _price(db, rid) == 40          # the same product keeps the price it was given
+    r = await client.patch(f"{base}/{rid}", json={"ref_id": other, "title": "Other", "unit_price": 1}, headers=S)
+    assert r.status_code == 200 and "unit_price" not in r.json()
+    assert await _price(db, rid) == 99
+    custom = (await _add(client, H, oid, unit_price=10))["id"]
+    await client.patch(f"{base}/{custom}", json={"kind": "product", "ref_id": first}, headers=S)
+    assert await _price(db, custom) == 45
