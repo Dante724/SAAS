@@ -3881,7 +3881,7 @@ async def order_labor(
     line_desc = {l.id: l.description for l in (await db.execute(select(OrderLine).where(
         OrderLine.order_id == order_id))).scalars().all()}
 
-    from backend.services.labour import entry_seconds as _sec, load_live
+    from backend.services.labour import clock_people, entry_seconds as _sec, load_live
     await load_live(db, entries)      # live seconds for the still-running ones
 
     total = sum(_sec(e) for e in entries)
@@ -3906,6 +3906,7 @@ async def order_labor(
             bl["running"] = True
     return {"order_id": order_id, "total_seconds": int(total), "running": running,
             "by_employee": list(by_emp.values()), "by_line": list(by_line.values()),
+            "people": await clock_people(db, order, entries, emp_names),
             "entries": [{"id": e.id, "employee_id": e.employee_id, "employee_name": emp_names.get(e.employee_id, "—"),
                          "category": e.category, "order_line_id": getattr(e, "order_line_id", None),
                          "line_description": line_desc.get(getattr(e, "order_line_id", None)),

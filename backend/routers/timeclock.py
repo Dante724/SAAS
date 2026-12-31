@@ -30,7 +30,7 @@ from backend.services.dates import (
     utc_iso,
     utc_to_wall,
 )
-from backend.services.labour import AUTO_STOP_HOURS, load_live, shared_entries, shared_seconds
+from backend.services.labour import AUTO_STOP_HOURS, PAUSED_FOR, load_live, shared_entries, shared_seconds
 from backend.services.labour import entry_seconds as _elapsed_sec
 from backend.services.money import Rate  # NUMERIC input bounds (N3)
 from backend.services.timesheet_rules import OT_DAILY_THRESHOLD_H  # noqa: F401 — re-exported
@@ -549,7 +549,6 @@ async def _stop_and_bill(db: AsyncSession, entries, *, pause: bool = False) -> O
 
 JOB_SWITCH = ("pause", "several", "ask")
 MAX_JOBS_RANGE = (2, 5)
-PAUSED_FOR = timedelta(hours=24)      # a paused job is offered for a day
 
 
 async def _job_switch(db: AsyncSession, emp: Employee) -> tuple[str, int]:

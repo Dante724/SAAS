@@ -1,4 +1,4 @@
-import { clockChanged, startJob } from "../../lib/jobClock";
+import { clockChanged, pauseJob, startJob } from "../../lib/jobClock";
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
@@ -8,6 +8,9 @@ import { ReadyWhy } from "../../components/sense/Sense";
 import PartsPOPanel from "./PartsPOPanel";
 import ServicesTab from "./work/ServicesTab";
 import { isLabour, type Line } from "./work/line";
+import { minutesText, useLabor } from "./work/clock";
+import JobTimer, { TimeSoFar } from "./work/JobTimer";
+import LineClock from "./work/LineClock";
 import { itemName, type JobItem } from "./jobItems";
 import { PartArrivedBanner, usePartArrival } from "./PartArrived";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -170,9 +173,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const [timing, setTiming] = useState<Timing | null>(null);
   const [toast, setToast] = useState<{ m: string; tone?: Tone } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [labor, setLabor] = useState<any>(null);   // 144v: who's timing this WO, per person + line
-  const loadLabor = () => api.get<any>(`/orders/${order.id}/labor`).then(setLabor).catch(() => setLabor(null));
-  useEffect(() => { loadLabor(); /* eslint-disable-next-line */ }, [order.id]);
+  const { labor, at: laborAt, load: loadLabor } = useLabor(order.id, activityKey);   // who's timing this job, per person and line
   // 144y/144as — procure the parts this WO needs: raise a PO for the shortfall, and/or
   // reserve on-hand stock for the job. Gated to staff with inventory access.
   const canBuy = can("can_manage_inventory") && hasFeature(me, "purchase_orders");   // POs are Pro
@@ -244,7 +245,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     try {
       const r = await api.patch<any>(`/orders/${order.id}/status`, { status: key, reason: reason || undefined, comment: extra.comment, allow_unpaid: extra.allow_unpaid || undefined });
       rememberOrderVersion(order.id, r?.updated_at);   // N6: our own status change isn't someone else's save
-      setGate(null); flash("Status updated"); void autoPrintIfClosed(order.id, r); onChanged?.(); reload(); loadLabor();
+      setGate(null); flash("Status updated"); void autoPrintIfClosed(order.id, r); onChanged?.(); reload();
       // Not after "Move to X unpaid": the user just chose to leave it owing.
       if (r?.triggers_payment && !(order as any).is_estimate && !extra.allow_unpaid) {
         if (can("can_view_invoices_tab") && can("can_take_payments")) { setTab("invoices"); setAskPay(true); }
@@ -411,44 +412,32 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     try { await patchOrderHeader(order.id, `/orders/${order.id}/schedule`, { scheduled_for: iso || null }); setD((p) => ({ ...p, scheduled_for: iso })); flash("Rescheduled"); bump(); onChanged?.(); }
     catch (e: any) { if (!staleReload(e)) flash(e.message || "That didn't save. Try again."); }
   }
-  // Start the job/labour timer on THIS work order (any running one follows the shop's setting),
-  // so the top-bar clock shows which job you're on and time is attributed here.
-  async function startTimer(lineId?: string) {
-    try {
-      const m = await startJob({ order_id: order.id, order_line_id: lineId || null }, woNum);
-      if (!m) return;
-      flash(m);
-      loadLabor();
-    } catch (e: any) { flash(e.message || "Could not start timer"); }
+  // The job's clocks: the timer in the header and one on each line of work. Another running job
+  // follows the shop's setting (lib/jobClock).
+  const [clocking, setClocking] = useState(false);
+  async function clock(fn: () => Promise<string | null>, failed: string) {
+    setClocking(true);
+    try { const m = await fn(); if (m) { flash(m); void fetchJob(); } }      // stopping can add a labour line to the job
+    catch (e: any) { flash(e.message || failed); void loadLabor(); }
+    finally { setClocking(false); }
   }
-  const secHM = (s: number) => { const h = Math.floor((s || 0) / 3600), m = Math.floor(((s || 0) % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; };
-  async function stopEntry(empId: string) {
-    // one person can have two lines of this job running
-    const mine = (labor?.entries || []).filter((e: any) => e.employee_id === empId && e.running);
-    if (!mine.length) return;
-    try { for (const e of mine) await api.post(`/timeclock/entries/${e.id}/stop`, {}); flash("Timer stopped"); clockChanged(); loadLabor(); }
-    catch (e: any) { flash(e.message || "Couldn't stop timer"); }
-  }
-  // 144au — job timer rollup for the header pill + Services-tab per-line clock-in.
+  const lineName = (l?: Line) => l?.description || "this line";
+  const startTimer = (l?: Line) => clock(() => startJob({ order_id: order.id, order_line_id: l?.id || null }, l ? lineName(l) : woNum), "Couldn't start the timer");
+  const pauseTimer = (l: Line, entryId: string) => clock(async () => { await pauseJob(entryId); return `Paused ${lineName(l)}`; }, "Couldn't pause the timer");
+  const stopTimer = (entryIds: string[], done: string) => clock(async () => {
+    try { for (const id of entryIds) await api.post(`/timeclock/entries/${id}/stop`, {}); } finally { clockChanged(); }
+    return done;
+  }, "Couldn't stop the timer");
   const byEmp = labor?.by_employee || [];
-  const lineClock = (l: Line) => {
-    if (!isLabour(l)) return null;
-    const sec = (labor?.by_line || []).find((b: any) => b.order_line_id === l.id)?.total_seconds || 0;
-    const running = (labor?.entries || []).some((e: any) => e.running && e.order_line_id === l.id);
-    if (viewOnly && !sec && !running) return null;
-    return (
-      <div className="col-span-full mt-1.5 flex items-center gap-3 text-label text-ink-secondary">
-        {running ? <span className="font-medium text-emerald-700">Running</span>
-          : !viewOnly && <ControlButton className={TOUCH} aria-label={`Clock in to ${l.description || "this line"}`} icon={<M n="play_arrow" c="text-base text-ink-tertiary" />} onClick={() => startTimer(l.id)}>Clock in</ControlButton>}
-        {sec > 0 && <span className="tabular-nums">{secHM(sec)} worked</span>}
-      </div>
-    );
-  };
-  const timerRunning = byEmp.some((b: any) => b.running);
-  const timerTotalSec = byEmp.reduce((n: number, b: any) => n + (b.total_seconds || 0), 0);
-  async function stopAllTimers() {
-    for (const b of byEmp.filter((x: any) => x.running)) await stopEntry(b.employee_id);
-  }
+  const people = labor?.people || [];
+  const canClock = can("can_edit_tickets") && hasFeature(me, "time_clock") && me?.clock_wo_enabled !== false;
+  // A line the shop bills from tracked time is that time already: it has no clock of its own.
+  const tracked = new Set((labor?.entries || []).map((e) => e.id));
+  const timed = (l: Line) => isLabour(l) && !(l.ref_id && tracked.has(l.ref_id));
+  const lineClock = (l: Line) => timed(l) && labor ? (
+    <LineClock name={lineName(l)} people={people.filter((p) => p.order_line_id === l.id)} at={laborAt} booked={Number(l.booked_hours || 0)} me={me?.id}
+      canClock={canClock} busy={clocking} onStart={() => startTimer(l)} onPause={(id) => pauseTimer(l, id)} onStop={(id) => stopTimer([id], `Clocked out of ${lineName(l)}`)} />
+  ) : null;
   async function printWO() {
     const css = `body{font-family:Inter,system-ui,sans-serif;margin:0;color:#14213f}.s{padding:22px;page-break-after:always}.s:last-child{page-break-after:auto}h1{font-size:16px;margin:0 0 4px}.k{font-size:10px;font-weight:800;text-transform:uppercase;color:#9aa7c4;letter-spacing:.05em;margin-top:12px}.v{font-size:14px;font-weight:600}.n{font-size:22px;font-weight:800;font-family:monospace}hr{border:none;border-top:1px dashed #c9d3ea;margin:12px 0}.b{margin-top:12px}.b svg{max-width:100%;height:auto}`;
     const head = `<h1>${escapeHtml(me?.org_name || "Tekly")}</h1>`;   // the shop's own name on its stickers
@@ -605,7 +594,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           <div className={`grid shrink-0 gap-x-5 gap-y-4 bg-white py-5 max-sm:grid-cols-2 sm:grid-cols-[112px_1.1fr_1.1fr_1fr] ${SHEET}`}>
             {seeMoney
               ? <Fact first label="Total"><span className="text-lg font-semibold tabular-nums">{money(d.total)}</span></Fact>
-              : <Fact first label="Time so far"><span className="text-lg font-semibold tabular-nums">{timerTotalSec > 0 ? secHM(timerTotalSec) : "None"}</span></Fact>}
+              : <Fact first label="Time so far"><TimeSoFar total={labor?.total_seconds || 0} people={people} at={laborAt} /></Fact>}
             <Fact label="Technician">
               {d.assigned_to?.id && <Avatar name={personName(d.assigned_to, emps)} personId={d.assigned_to.id} size={22} />}
               {viewOnly ? <span className={`truncate ${d.assigned_to?.id ? "" : "font-normal text-ink-tertiary"}`}>{personName(d.assigned_to, emps)}</span> : (
@@ -750,13 +739,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           </div>
           <div className="flex shrink-0 items-center gap-2.5 max-sm:ml-auto">
             {/* The job timer: reachable on every tab. */}
-            {!viewOnly && !isEst && hasFeature(me, "time_clock") && (timerRunning ? (
-              <ControlButton onClick={stopAllTimers} title="Stop the job timer" aria-label={`Stop the job timer, ${secHM(timerTotalSec)}`} className={TOUCH} icon={<span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}>
-                <span className="tabular-nums">{secHM(timerTotalSec)}</span><M n="stop" c="text-base text-ink-tertiary" /></ControlButton>
-            ) : (
-              <ControlButton onClick={() => startTimer()} title="Start the job timer" className={TOUCH} icon={<M n="play_arrow" c="text-base text-ink-tertiary" />}>
-                Timer{timerTotalSec > 0 && <span className="font-normal tabular-nums text-ink-tertiary max-sm:hidden">{secHM(timerTotalSec)}</span>}</ControlButton>
-            ))}
+            {canClock && !isEst && <JobTimer orderId={order.id} people={people} at={laborAt} me={me?.id} lines={((d.lines || []) as Line[]).filter(timed)} busy={clocking}
+              onStart={startTimer} onStop={(ids) => stopTimer(ids, "Timer stopped")} />}
             <div ref={menuRef} className="relative">
               <button aria-label="More actions" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}
                 className={controlClass("plain", false, "w-[34px] !px-0 max-sm:h-11 max-sm:w-11")} title="More actions"><M n="more_horiz" c="text-base text-ink-secondary" /></button>
@@ -920,11 +904,11 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 <Value label="Time on this job" className={byEmp.length ? "col-span-2" : ""}>
                   {byEmp.length > 0 ? (
                     <ul className="flex flex-col gap-2">
-                      {byEmp.map((b: any) => (
+                      {byEmp.map((b) => (
                         <li key={b.employee_id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <Avatar name={b.employee_name} personId={b.employee_id} size={22} /><span>{b.employee_name}</span>
-                          <span className="tabular-nums text-ink-secondary">{secHM(b.total_seconds)}{b.running ? ", running" : ""}</span>
-                          {b.running && !viewOnly && <button type="button" onClick={() => stopEntry(b.employee_id)} aria-label={`Stop ${b.employee_name}'s timer`} className="hit44 rounded text-label font-medium text-rose-700 hover:underline">Stop</button>}
+                          <span className="tabular-nums text-ink-secondary">{minutesText(b.total_seconds)}{b.running ? ", running" : ""}</span>
+                          {b.running && !viewOnly && <button type="button" onClick={() => void stopTimer((labor?.entries || []).filter((e) => e.running && e.employee_id === b.employee_id).map((e) => e.id), "Timer stopped")} aria-label={`Stop ${b.employee_name}'s timer`} className="hit44 rounded text-label font-medium text-rose-700 hover:underline">Stop</button>}
                         </li>
                       ))}
                     </ul>

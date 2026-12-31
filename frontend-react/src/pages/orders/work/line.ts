@@ -1,6 +1,6 @@
 // A line of a job: work or a part, on its own or inside a kit.
 export type Line = {
-  id: string; kind?: string; line_type?: string; description?: string; qty?: number; unit_price?: number; discount?: number; discount_type?: string;
+  id: string; kind?: string; line_type?: string; ref_id?: string | null; description?: string; qty?: number; unit_price?: number; discount?: number; discount_type?: string;
   technician_id?: string | null; work_share?: number; booked_hours?: number; co_technicians?: { employee_id: string; share: number }[];
   total?: number; in_stock?: boolean; order_item_id?: string | null; bins?: string[]; membership_id?: string | null; pending_stock?: number;
   bundle_group_id?: string | null; bundle_name?: string | null; bundle_print_mode?: string | null; bundle_price_locked?: number | null; bundle_qty?: number | null;
