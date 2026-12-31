@@ -201,9 +201,10 @@ async def _invoice_detail(db, inv) -> dict:
     """Build 144dt/144du — invoice header + resolved display lines + the work
     orders it bills."""
     from backend.models import Client
-    from backend.services.invoicing import display_lines, invoice_orders
+    from backend.services.invoicing import display_lines, has_folded_kits, invoice_orders
     out = _ser_invoice(inv)
     out["lines"] = await display_lines(db, inv)
+    out["has_folded_kits"] = await has_folded_kits(db, inv)     # the kit choice is offered only when it matters
     out["orders"] = [{"id": o.id, "order_number": o.order_number,
                       "complaint": getattr(o, "complaint", None),
                       "total": float(o.total or 0)} for o in await invoice_orders(db, inv)]
@@ -440,7 +441,12 @@ async def update_invoice(
             raise HTTPException(422, "display_mode must be detailed, simplified or one_line")
         inv.display_mode = mode
     bd = data.get("bundle_display")
-    if bd is not None:
+    if bd is not None and _bundle_display(bd) != (inv.bundle_display or "grouped"):
+        await assert_perm(db, current, "can_change_kit_print")      # the same right as on the job
+        from backend.services.audit import record as _audit
+        await _audit(db, org_id=current.org_id, actor_id=current.id, action="invoice.kit_display",
+                     entity_type="invoice", entity_id=inv.id,
+                     diff={"bundle_display": [inv.bundle_display or "grouped", _bundle_display(bd)]})
         inv.bundle_display = _bundle_display(bd)
     # 144dw — set/clear the payer (must be a client in this org). "" or null clears it.
     if "payer_client_id" in data:
@@ -490,6 +496,8 @@ async def create_invoice(
         except Exception:
             return None
 
+    if _bundle_display(data.bundle_display) == "ungrouped":
+        await assert_perm(db, current, "can_change_kit_print")
     mode = data.display_mode
     if mode is None:
         from backend.models import Organisation

@@ -72,7 +72,7 @@ def render_ubl(data: dict) -> str:
     for i, l in enumerate(data["lines"], start=1):
         qty = float(l.get("qty") or 1)
         price = float(l.get("unit_price") or 0)
-        amt = float(l.get("total") or qty * price)
+        amt = float(l["total"] if l.get("total") is not None else qty * price)   # a line at 0 stays 0
         line_xml.append(
             f"""  <cac:InvoiceLine>
     <cbc:ID>{i}</cbc:ID>

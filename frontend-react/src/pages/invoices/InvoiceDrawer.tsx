@@ -4,20 +4,35 @@ import { api, openAuthedDoc } from "../../api/client";
 import { alertDialog } from "../../lib/dialog";
 import { humanize } from "../../lib/humanize";
 import { useMe } from "../../context/Me";
+import { useMedia } from "../../hooks/useMedia";
 import RecordPaymentDrawer from "./RecordPaymentDrawer";
 import CreditNoteDrawer from "./CreditNoteDrawer";
-import { DISPLAY_MODES, Drawer, ErrorNote, StatusPill, btnGhost, btnPrimary, cash, daysLate, fmtDate, isVoid, lateText, round2, sendInvoice, type InvoiceDetail } from "./billing";
+import { DISPLAY_MODES, Drawer, ErrorNote, KIT_DISPLAYS, MoreMenu, StatusPill, btnGhost, btnPrimary, cash, daysLate, fmtDate, isVoid, lateText, round2, sendInvoice, type InvoiceDetail } from "./billing";
 import SendMenu, { type SendWay } from "../../components/SendMenu";
 
 /* The invoice view, read like a statement: the lines (in the chosen display mode), the total,
    then every payment and credit note taken off it, a rule, and Balance due. Balance due is
    ink; it only turns red, with "N days late", once the due date has passed.
-   Actions: Record payment / Create credit note / Print. */
+   Actions: Record payment / Send / Print, with the itemised copy and credit note under "⋮"
+   (on a phone Print is there too, so the buttons stay on one line). */
 
 const KIND_LABEL: Record<string, string> = { payment: "Payment", prepayment: "Prepayment", refund: "Refund" };
 
+function Choice({ label, options, value, disabled, onPick }: { label: string; options: { key: string; label: string; hint: string }[]; value: string; disabled: boolean; onPick: (key: string) => void }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex gap-0.5 rounded-lg bg-slate-100 p-0.5">
+      {options.map((o) => (
+        <button key={o.key} role="radio" aria-checked={value === o.key} title={o.hint} disabled={disabled}
+          onClick={() => { if (o.key !== value) onPick(o.key); }}
+          className={`hit44 px-2.5 py-1 rounded-md text-xs font-semibold disabled:cursor-not-allowed ${value === o.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-tertiary hover:text-ink-primary"}`}>{o.label}</button>
+      ))}
+    </div>
+  );
+}
+
 export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const { can } = useMe();
+  const phone = useMedia("(max-width: 639px)");
   const [inv, setInv] = useState<InvoiceDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [modeBusy, setModeBusy] = useState(false);
@@ -38,10 +53,12 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const changed = () => { load(); onChanged(); };
 
-  async function setMode(mode: string) {
-    if (!inv || mode === inv.display_mode) return;
+  const print = (itemised = false) => openAuthedDoc(`/print/invoices/${id}${itemised ? "?itemised=true" : ""}`)
+    .catch(() => alertDialog(itemised ? "Could not open the itemised copy" : "Could not open invoice PDF"));
+
+  async function setDisplay(change: { display_mode?: string; bundle_display?: string }) {
     setModeBusy(true);
-    try { setInv(await api.patch<InvoiceDetail>(`/finance/invoices/${id}`, { display_mode: mode })); onChanged(); }
+    try { setInv(await api.patch<InvoiceDetail>(`/finance/invoices/${id}`, change)); onChanged(); }
     catch (e: any) { await alertDialog(e.message || "Could not change the display"); }
     finally { setModeBusy(false); }
   }
@@ -54,6 +71,9 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
   const room = round2((inv.total || 0) - (inv.credited || 0));
   // The display switch is left out for a role that may not edit this invoice (like Orderry); greyed only once it's cancelled.
   const mayEditMode = can("can_edit_invoices") && ((inv.status || "draft") === "draft" || can("can_edit_issued_invoices"));
+  const mode = inv.display_mode || "detailed";
+  const kits = inv.bundle_display || "grouped";
+  const kitChoice = !!inv.has_folded_kits && mode === "detailed";
   const billTo = inv.payer?.name || inv.customer?.name;
   const late = daysLate(inv);
   const seeNotes = can("can_view_credit_notes");
@@ -75,24 +95,31 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
         sub={<>{billTo ? <>Bill to <span className="font-semibold text-ink-secondary">{billTo}</span> · </> : "Walk-in · "}Issued {fmtDate(inv.issued_at)}{inv.due_at ? <> · Due {fmtDate(inv.due_at)}{late > 0 && <span className="font-semibold text-rose-600"> · {lateText(late)}</span>}</> : null}</>}
         footer={<>
           {can("can_view_finance") && !voided && due > 0 && <button onClick={() => setPaying(true)} className={btnPrimary}>Record payment</button>}
-          {!voided && <SendMenu primary={false} label="Send invoice" busy={sending} onSend={send} />}
-          {can("can_create_credit_notes") && !voided && room > 0 && <button onClick={() => setNewNote(true)} className={btnGhost}>Create credit note</button>}
-          <button onClick={() => openAuthedDoc(`/print/invoices/${inv.id}`).catch(() => alertDialog("Could not open invoice PDF"))} className={`${btnGhost} ml-auto`}><M n="print" c="text-sm" />Print / PDF</button>
-          {can("can_print_itemised_copy") && <button onClick={() => openAuthedDoc(`/print/invoices/${inv.id}?itemised=true`).catch(() => alertDialog("Could not open the itemised copy"))} className={btnGhost} title="Every part and service on its own line, even when a kit prints as one line">Print itemised copy</button>}
+          {!voided && <SendMenu primary={false} label={phone ? "Send" : "Send invoice"} busy={sending} onSend={send} />}
+          <div className="ml-auto flex items-center gap-2">
+            {!phone && <button onClick={() => print()} className={btnGhost}><M n="print" c="text-sm" />Print / PDF</button>}
+            <MoreMenu align="end" items={[
+              { label: "Print / PDF", icon: "print", hidden: !phone, onClick: () => print() },
+              { label: "Print itemised copy", icon: "format_list_bulleted", hidden: !can("can_print_itemised_copy"), onClick: () => print(true) },
+              { label: "Create credit note", icon: "request_quote", hidden: !(can("can_create_credit_notes") && !voided && room > 0), onClick: () => setNewNote(true) },
+            ]} />
+          </div>
         </>}>
         {sent && <div role="status" className={`rounded-lg border text-xs px-3 py-2 ${sent.tone ? "bg-amber-50 border-amber-200 text-amber-800" : "bg-emerald-50 border-emerald-200 text-emerald-700"}`}>{sent.text}</div>}
         {voided && <div role="note" className="rounded-lg bg-slate-50 border border-slate-200 text-ink-secondary text-xs px-3 py-2">This invoice was cancelled. It no longer counts as owed.</div>}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-ink-primary">Statement</h3>
-          {mayEditMode && <div role="radiogroup" aria-label="Display on the invoice" className="inline-flex gap-0.5 rounded-lg bg-slate-100 p-0.5">
-            {DISPLAY_MODES.map((m) => (
-              <button key={m.key} role="radio" aria-checked={(inv.display_mode || "detailed") === m.key} title={m.hint}
-                disabled={voided || modeBusy} onClick={() => setMode(m.key)}
-                className={`hit44 px-2.5 py-1 rounded-md text-xs font-semibold disabled:cursor-not-allowed ${(inv.display_mode || "detailed") === m.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-tertiary hover:text-ink-primary"}`}>{m.label}</button>
-            ))}
-          </div>}
+          {mayEditMode && <Choice label="Display on the invoice" options={DISPLAY_MODES} value={mode} disabled={voided || modeBusy}
+            onPick={(v) => setDisplay({ display_mode: v })} />}
         </div>
+        {kitChoice && mayEditMode && can("can_change_kit_print") && (
+          <div className="-mt-1 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-ink-secondary">Kits</span>
+            <Choice label="Kits on the invoice" options={KIT_DISPLAYS} value={kits} disabled={voided || modeBusy}
+              onPick={(v) => setDisplay({ bundle_display: v })} />
+          </div>
+        )}
 
         <section aria-label="Balance due" className="-mt-1 rounded-2xl border border-slate-200 overflow-hidden">
           <ul aria-label="Lines" className="divide-y divide-slate-100">
@@ -141,7 +168,7 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
             </li>
           </ol>
         </section>
-        <p className="-mt-2 text-xs text-ink-tertiary">{DISPLAY_MODES.find((m) => m.key === (inv.display_mode || "detailed"))?.hint}. Only the printed lines change, not the amounts.</p>
+        <p className="-mt-2 text-xs text-ink-tertiary">{DISPLAY_MODES.find((m) => m.key === mode)?.hint}.{kitChoice && kits === "grouped" ? ` ${KIT_DISPLAYS[0].hint}.` : ""} Only the printed lines change, not the amounts.</p>
 
         {inv.comment ? (
           <div>
