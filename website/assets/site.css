@@ -1,6 +1,6 @@
 /* Teckli marketing site — shared styles for the pages built by tools/build_site.py. */
 /* ════════════════════════════════════════════════════════════════════════════
-   Teckli — "Daylight": a white page, full-width sections in a 1200px column, one sticky
+   Teckli — "Daylight": a white page, full-width sections to a 1760px column, one sticky
    header, Geist and midnight sapphire. Navy only for the closing call to action and
    footer. Nothing moves on its own; content fades in once as it scrolls into view.
    ════════════════════════════════════════════════════════════════════════════ */
@@ -33,7 +33,7 @@
 
   --r: 1rem; --r-lg: 1.25rem; --r-sm: .75rem; --r-xs: .5rem; --pill: 62.5rem;
   --hdr-h: 4rem;
-  --col: 75rem;
+  --col: 110rem; --side: 1.5rem;
   --gap: .75rem;
   --pad: 0.75rem;
   --ease-out-expo: cubic-bezier(.16, 1, .3, 1);
@@ -65,9 +65,9 @@ ul, ol { padding: 0; list-style: none; }
 .mono { font-family: var(--mono); letter-spacing: 0; }
 .tnum { font-variant-numeric: tabular-nums; }
 
-/* ── Page frame: full-width sections, content in a 1200px column ── */
+/* ── Page frame: full-width sections, content up to 1760px wide ── */
 main { display: block; }
-.card-sec { position: relative; background: var(--page); padding: 7rem max(1.5rem, calc((100% - var(--col)) / 2)); }
+.card-sec { position: relative; background: var(--page); padding: 7rem max(var(--side), calc((100% - var(--col)) / 2)); }
 .card-sec.tint { background: var(--card-2); }
 .card-sec.navy { background: var(--navy); color: #fff; }
 .card-sec:not(.tint):not(.navy) + .card-sec:not(.tint):not(.navy) { border-top: 1px solid var(--line); }
@@ -620,9 +620,9 @@ html.is-locked .ta { visibility: hidden; }
    ══════════════════════════════════════════════════════════════════════════ */
 
 /* ── Sticky header (one on every page) ── */
-.site-hdr { position: sticky; top: 0; z-index: 100; height: var(--hdr-h); background: rgba(255,255,255,.96); border-bottom: 1px solid transparent; transition: border-color .2s, box-shadow .2s; }
+.site-hdr { position: sticky; top: 0; z-index: 100; height: var(--hdr-h); background: #fff; border-bottom: 1px solid transparent; transition: border-color .2s, box-shadow .2s; }
 .site-hdr.scrolled { border-bottom-color: var(--line); box-shadow: 0 1px 2px rgba(11,19,36,.04); }
-.hdr-in { height: 100%; max-width: calc(var(--col) + 3rem); margin: 0 auto; padding: 0 1.5rem; display: flex; align-items: center; gap: 2rem; }
+.hdr-in { height: 100%; padding: 0 max(var(--side), calc((100% - var(--col)) / 2)); display: flex; align-items: center; gap: 2rem; }
 .hdr-in .wordmark { flex: none; }
 @media (max-width: 374px) { .hdr-in .wordmark svg { height: clamp(1.5rem, 8.2vw, 1.9rem); } }
 @media (max-width: 339px) { .hdr-in .wordmark svg { height: 1.4rem; } }
@@ -669,7 +669,7 @@ html.is-locked .ta { visibility: hidden; }
 .sheet-ctas .text-link { text-align: center; padding: .75rem; font-weight: 500; color: var(--ink-2); }
 
 /* ── Home hero (light) ── */
-.hero { display: grid; grid-template-columns: 1.02fr 1fr; gap: 4rem; align-items: center; padding: 4.5rem max(1.5rem, calc((100% - var(--col)) / 2)) 5.5rem; }
+.hero { display: grid; grid-template-columns: 1.02fr 1fr; gap: 4rem; align-items: center; padding: 4.5rem max(var(--side), calc((100% - var(--col)) / 2)) 5.5rem; }
 .hero h1 { display: grid; gap: 1.25rem; }
 .hero-kicker { font-size: var(--t-body); font-weight: 500; color: var(--sapphire); letter-spacing: 0; }
 .hero-words { font-size: 4rem; line-height: 1.04; letter-spacing: -.045em; font-weight: 600; color: var(--ink); }
@@ -696,7 +696,7 @@ html.is-locked .ta { visibility: hidden; }
 @media (max-width: 639px) { .hero { padding: 2.5rem 1rem 3.5rem; } .hero-words { font-size: 2.5rem; } .hero-lede { font-size: var(--t-body); } .hero-visual { padding: 0 0 6rem 0; } .est { width: calc(100% - 1.5rem); left: .75rem; } .hero-ctas .btn { flex: 1 1 auto; } }
 
 /* ── Inner page title (light) ── */
-.phero { padding: 4rem max(1.5rem, calc((100% - var(--col)) / 2)) 3.5rem; border-bottom: 1px solid var(--line); }
+.phero { padding: 4rem max(var(--side), calc((100% - var(--col)) / 2)) 3.5rem; border-bottom: 1px solid var(--line); }
 .phero-body { max-width: 50rem; }
 .phero h1 { font-size: var(--t-title); line-height: 1.05; letter-spacing: -.04em; font-weight: 600; text-wrap: balance; }
 .phero-lede { margin-top: 1.25rem; font-size: var(--t-body); line-height: 1.55; color: var(--muted); max-width: 42rem; text-wrap: pretty; }
@@ -707,8 +707,8 @@ html.is-locked .ta { visibility: hidden; }
 @media (max-width: 639px) { .phero { padding: 2.5rem 1rem 2.25rem; } .phero h1 { font-size: var(--t-title); } .phero-lede { font-size: var(--t-body); } }
 
 /* ── Product tabs: stick under the header ── */
-.subnav { position: sticky; top: var(--hdr-h); z-index: 50; display: flex; gap: .25rem; overflow-x: auto; scrollbar-width: none; background: rgba(255,255,255,.97); border-bottom: 1px solid var(--line);
-  padding: .5rem max(1.5rem, calc((100% - var(--col)) / 2)); }
+.subnav { position: sticky; top: var(--hdr-h); z-index: 50; display: flex; gap: .25rem; overflow-x: auto; scrollbar-width: none; background: #fff; border-bottom: 1px solid var(--line);
+  padding: .5rem max(var(--side), calc((100% - var(--col)) / 2)); }
 .subnav::-webkit-scrollbar { display: none; }
 .subnav a { flex: none; padding: .5rem .875rem; border-radius: .625rem; font-size: var(--t-body); font-weight: 500; color: var(--muted); transition: background-color .15s, color .15s; }
 .subnav a:hover { background: var(--card-2); color: var(--ink); }
@@ -1287,8 +1287,8 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .ui.app .sum { padding-bottom: .875rem; }
 @media (min-width: 1025px) {
   /* The headline starts on the same line as the logo and every section below it */
-  .hero-4 .hero-body { flex-basis: max(41%, calc((100% - var(--col)) / 2 + 31rem)); padding-left: max(1.5rem, calc((100% - var(--col)) / 2)); padding-right: 1.5rem; }
-  .hero-4 .hero-words { font-size: clamp(3.25rem, 5.4vw, 4.85rem); }
+  .hero-4 .hero-body { flex-basis: 41%; padding-left: max(var(--side), calc((100% - var(--col)) / 2)); padding-right: 1.5rem; }
+  .hero-4 .hero-words { font-size: clamp(3.25rem, 5.4vw, 6rem); }
   .hero .hero-fine { letter-spacing: -.02em; }
   /* Every plus sign on one line, clear of the Ask Teckli button */
   .tp .tp-btn { padding-bottom: 5.5rem; }
@@ -1307,3 +1307,4 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 }
 @media (min-width: 640px) and (max-width: 1099px) { .hdr-in { padding-inline: 1.5rem; } .hero-4 .hero-body { padding-inline: 1.5rem; } }
 @media (max-width: 639px) { .hero-4 .hero-body { padding-inline: 1rem; } }
+@media (min-width: 1280px) { :root { --side: 2.5rem; } }
