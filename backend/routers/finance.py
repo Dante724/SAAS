@@ -49,6 +49,7 @@ class InvoiceIn(BaseModel):
     client_id: Optional[str] = None
     payer_client_id: Optional[str] = None          # 144dr: bill a different party
     display_mode: Optional[str] = None              # 144dr: detailed|simplified|one_line (None → org default)
+    bundle_display: Optional[str] = None           # grouped|ungrouped
     subtotal: float = 0.0
     # Invoices store discount and tax as amounts. A manual invoice sets them as percentages:
     # discount_pct / tax_pct (tax on the discounted subtotal). Older clients send the
@@ -153,6 +154,7 @@ class ExpenseIn(BaseModel):
     category: Optional[str] = None
     location_id: Optional[str] = None
     expense_date: Optional[str] = None
+    status: Optional[str] = None
     receipt: Optional[InlineFileIn] = None     # P2-10: Tekly Go's Receipt button, photo and expense in one step
 
     @field_validator("amount")
@@ -162,6 +164,12 @@ class ExpenseIn(BaseModel):
         if not v:
             raise ValueError("An expense must be more than zero")
         return v
+
+def _bundle_display(value) -> str:
+    if value not in (None, "", "grouped", "ungrouped"):
+        raise HTTPException(422, "bundle_display must be grouped or ungrouped")
+    return value or "grouped"
+
 
 def _ser_invoice(inv: Invoice) -> dict:
     return {
@@ -177,6 +185,7 @@ def _ser_invoice(inv: Invoice) -> dict:
         "order_id": inv.order_id, "client_id": inv.client_id,
         "payer_client_id": getattr(inv, "payer_client_id", None),
         "display_mode": getattr(inv, "display_mode", "detailed"),
+        "bundle_display": getattr(inv, "bundle_display", "grouped"),
         "auto_drafted": getattr(inv, "auto_drafted", False),
         # 144if — e-invoicing status (XML fetched via the einvoice.xml endpoint, not inlined)
         "einvoice_status": getattr(inv, "einvoice_status", "none") or "none",
@@ -430,6 +439,9 @@ async def update_invoice(
         if mode not in DISPLAY_MODES:
             raise HTTPException(422, "display_mode must be detailed, simplified or one_line")
         inv.display_mode = mode
+    bd = data.get("bundle_display")
+    if bd is not None:
+        inv.bundle_display = _bundle_display(bd)
     # 144dw — set/clear the payer (must be a client in this org). "" or null clears it.
     if "payer_client_id" in data:
         pid = data.get("payer_client_id") or None
@@ -525,6 +537,7 @@ async def create_invoice(
         client_id=data.client_id, free_lines=[l.model_dump() for l in (data.lines or [])],
         subtotal=data.subtotal or None, discount_pct=discount_pct, tax_pct=tax_pct,
         display_mode=mode if mode in DISPLAY_MODES else "detailed",
+        bundle_display=_bundle_display(data.bundle_display),
         issued_at=_pdate(data.issued_at), due_at=_pdate(data.due_at),
         payer_client_id=data.payer_client_id, comment=(data.comment or "")[:1000])
     await db.commit()
@@ -1321,13 +1334,16 @@ async def add_expense(
 
 
 async def _add_expense(data: ExpenseIn, db: AsyncSession, current: Employee):
+    from backend.models import EXPENSE_STATUSES
+    if data.status and data.status not in EXPENSE_STATUSES:
+        raise HTTPException(422, f"status must be one of {list(EXPENSE_STATUSES)}")
     expense = Expense(
         org_id=current.org_id,
         location_id=data.location_id,
         category=data.category,
         recorded_by_id=current.id,
         description=data.description,
-        amount=data.amount,
+        amount=data.amount, status=data.status or "draft",
         expense_date=date.fromisoformat(data.expense_date) if data.expense_date else await shop_today(db, current.org_id),
     )
     if data.location_id:
@@ -1349,6 +1365,7 @@ async def _add_expense(data: ExpenseIn, db: AsyncSession, current: Employee):
 
 def _ser_expense(e: Expense, files: int, who: Optional[str] = None) -> dict:
     return {"id": e.id, "description": e.description, "category": e.category, "amount": e.amount,
+            "status": e.status,
             "expense_date": e.expense_date.isoformat() if e.expense_date else None,
             "location_id": e.location_id, "recorded_by": who, "attachment_count": files}
 

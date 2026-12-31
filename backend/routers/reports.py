@@ -1054,7 +1054,18 @@ async def _rep_activity_log(db, org, df, dt, **kw):
 
     # 1) the feed rows (work orders, customers, stock) — kept exactly as before.
     feed_conds = [EventFeedItem.org_id == org, EventFeedItem.created_at >= df,
-                  EventFeedItem.created_at <= dt, *_activity_conds(org, kw)]
+                  EventFeedItem.created_at <= dt, *_activity_conds(org, kw),
+                  EventFeedItem.deleted_at.is_(None)]
+    # An internal task comment is for its author and the people on the task, as in the task itself.
+    if viewer is None:
+        feed_conds.append(EventFeedItem.is_private == False)      # noqa: E712
+    else:
+        from backend.models import Task
+        from backend.services.task_visibility import involves_sql
+        feed_conds.append(or_(
+            EventFeedItem.is_private == False, EventFeedItem.author_id == viewer.id,      # noqa: E712
+            and_(EventFeedItem.entity_type == "task", EventFeedItem.entity_id.in_(
+                select(Task.id).where(Task.org_id == org, involves_sql(viewer.id))))))
     if lid:   # M-96: the branch filter actually narrows the list now (order-based rows at that branch)
         feed_conds.append(EventFeedItem.entity_id.in_(
             select(Order.id).where(Order.org_id == org, Order.location_id == lid)))

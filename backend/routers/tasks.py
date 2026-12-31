@@ -500,17 +500,32 @@ async def task_feed(
     from backend.models import EventFeedItem
     rows = (await db.execute(select(EventFeedItem).where(
         EventFeedItem.org_id == current.org_id, EventFeedItem.entity_type == "task",
-        EventFeedItem.entity_id == task_id)
+        EventFeedItem.entity_id == task_id, EventFeedItem.deleted_at.is_(None))
         .order_by(EventFeedItem.created_at.desc()))).scalars().all()
-    return {"items": [{
-        "id": f.id, "body": f.body, "kind": f.item_type,
-        "author_id": f.author_id, "author_name": f.author_name,
-        "created_at": f.created_at.isoformat() if f.created_at else None,
-    } for f in rows]}
+    task = await _load(db, current, task_id)
+    is_assignee = current.id in (task.assignee_ids or []) or current.id == task.assigned_to_id or current.id == task.created_by_id
+    items = []
+    for f in rows:
+        if f.is_private and not is_assignee and f.author_id != current.id:
+            continue
+        items.append({
+            "id": f.id, "body": f.body, "kind": f.item_type,
+            "author_id": f.author_id, "author_name": f.author_name,
+            "visibility": f.visibility, "is_private": f.is_private,
+            "edited_at": f.edited_at.isoformat() if f.edited_at else None,
+            "created_at": f.created_at.isoformat() if f.created_at else None,
+        })
+    return {"items": items}
 
 
 class CommentIn(BaseModel):
     body: str
+    is_private: bool = False
+
+
+class CommentPatch(BaseModel):
+    body: str = Field(min_length=1)
+    is_private: Optional[bool] = None       # left out: as it was
 
 
 @router.post("/{task_id}/comments", status_code=201)
@@ -519,5 +534,76 @@ async def add_comment(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    await core.comment(db, current, await _load(db, current, task_id), data.body)
+    await core.comment(db, current, await _load(db, current, task_id), data.body, is_private=data.is_private)
+    return {"ok": True}
+
+
+@router.patch("/{task_id}/comments/{comment_id}")
+async def edit_comment(
+    task_id: str, comment_id: str, data: CommentPatch,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    await _load(db, current, task_id)
+    from backend.models import EventFeedItem
+    from backend.services.dates import now_utc
+    item = (await db.execute(select(EventFeedItem).where(
+        EventFeedItem.id == comment_id, EventFeedItem.entity_id == task_id,
+        EventFeedItem.org_id == current.org_id, EventFeedItem.author_id == current.id,
+        EventFeedItem.item_type == "comment", EventFeedItem.deleted_at.is_(None),
+    ))).scalar_one_or_none()
+    if not item:
+        raise HTTPException(404, "Comment not found or not yours")
+    item.body = data.body
+    if data.is_private is not None:
+        item.is_private = data.is_private
+    item.edited_at = now_utc()
+    await db.commit()
+    return {"ok": True}
+
+
+@router.delete("/{task_id}/comments/{comment_id}")
+async def delete_comment(
+    task_id: str, comment_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    await _load(db, current, task_id)
+    from backend.models import EventFeedItem
+    from backend.services.dates import now_utc
+    item = (await db.execute(select(EventFeedItem).where(
+        EventFeedItem.id == comment_id, EventFeedItem.entity_id == task_id,
+        EventFeedItem.org_id == current.org_id, EventFeedItem.author_id == current.id,
+        EventFeedItem.item_type == "comment", EventFeedItem.deleted_at.is_(None),
+    ))).scalar_one_or_none()
+    if not item:
+        raise HTTPException(404, "Comment not found or not yours")
+    item.deleted_at = now_utc()
+    await db.commit()
+    return {"ok": True}
+
+
+class CommentVisibility(BaseModel):
+    visibility: str = Field(pattern="^(private|client)$")
+
+
+@router.patch("/{task_id}/comments/{comment_id}/visibility")
+async def set_comment_visibility(
+    task_id: str, comment_id: str, data: CommentVisibility,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    await _load(db, current, task_id)
+    from backend.models import EventFeedItem
+    row = (await db.execute(select(EventFeedItem).where(
+        EventFeedItem.id == comment_id, EventFeedItem.org_id == current.org_id,
+        EventFeedItem.entity_type == "task", EventFeedItem.entity_id == task_id,
+        EventFeedItem.author_id == current.id, EventFeedItem.item_type == "comment",
+        EventFeedItem.deleted_at.is_(None),
+    ))).scalar_one_or_none()
+    if not row:
+        raise HTTPException(404, "Comment not found or not yours")
+    row.visibility = data.visibility
+    row.is_private = data.visibility == "private"
+    await db.commit()
     return {"ok": True}

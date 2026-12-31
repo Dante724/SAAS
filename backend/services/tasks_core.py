@@ -16,8 +16,10 @@ Webhooks (services/webhooks.emit_event, written to the outbox in the same transa
   task.completed       the task was marked done
   task.overdue         sent by the overdue sweep (services/task_alerts), once per overdue spell
 """
+import calendar
+import json
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Union
 
 from fastapi import HTTPException
@@ -35,7 +37,8 @@ from backend.models import (
     normalise_task_priority,
 )
 from backend.services.auth import has_perm
-from backend.services.dates import now_utc, parse_date, parse_dt, range_edge, shop_tzname, wall_to_utc
+from backend.services.dates import now_utc, parse_date, parse_dt, range_edge, shop_tzname, utc_to_wall, wall_to_utc
+from backend.services.html_clean import clean_template_html, plain_text
 from backend.services.task_visibility import visibility_conds
 
 log = logging.getLogger("tekly.tasks")
@@ -47,6 +50,7 @@ STATUSES = list(TASK_STATUSES)   # todo|in_progress|done|cancelled
 class TaskIn(BaseModel):
     title: str
     description: Optional[str] = None
+    description_html: Optional[str] = None
     assigned_to_id: Optional[str] = None
     assignee_ids: Optional[list[str]] = None   # 144ex: multiple technicians
     priority: Union[int, str] = 0              # 0-3, or the legacy normal/high/urgent
@@ -56,6 +60,7 @@ class TaskIn(BaseModel):
     lead_id: Optional[str] = None
     location_id: Optional[str] = None
     parent_task_id: Optional[str] = None
+    recurrence_rule: Optional[str] = None
 
     @field_validator("priority", mode="before")
     @classmethod
@@ -66,6 +71,7 @@ class TaskIn(BaseModel):
 class TaskPatch(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
+    description_html: Optional[str] = None
     status: Optional[str] = None
     priority: Optional[Union[int, str]] = None   # 0-3, or the legacy normal/high/urgent
     assigned_to_id: Optional[str] = None
@@ -73,6 +79,7 @@ class TaskPatch(BaseModel):
     due_at: Optional[str] = None
     client_id: Optional[str] = None
     order_id: Optional[str] = None
+    recurrence_rule: Optional[str] = None
 
     @field_validator("priority", mode="before")
     @classmethod
@@ -86,6 +93,7 @@ def ser(t: Task, names: dict | None = None) -> dict:
                    and t.due_at < now_utc())
     return {
         "id": t.id, "title": t.title, "description": t.description,
+        "description_html": t.description_html,
         "status": t.status,
         "priority": normalise_task_priority(t.priority),
         "assigned_to_id": t.assigned_to_id, "assignee_name": names.get(t.assigned_to_id),
@@ -102,6 +110,9 @@ def ser(t: Task, names: dict | None = None) -> dict:
         "updated_at": t.updated_at.isoformat() if t.updated_at else None,
         "archived_at": t.archived_at.isoformat() if t.archived_at else None,
         "source": t.source or "manual", "source_ref": t.source_ref,
+        "recurrence_rule": t.recurrence_rule,
+        "recurrence_parent_id": t.recurrence_parent_id,
+        "recurrence_count": t.recurrence_count,
     }
 
 
@@ -285,10 +296,10 @@ async def load(db: AsyncSession, current: Employee, task_id: str) -> Task:
 
 # ── side effects ─────────────────────────────────────────────────────────────
 async def feed(db: AsyncSession, current: Employee, t: Task, body: str,
-               kind: str = "system") -> None:
+               kind: str = "system", is_private: bool = False) -> None:
     from backend.models import EventFeedItem
     db.add(EventFeedItem(org_id=current.org_id, entity_type="task", entity_id=t.id,
-                         item_type=kind, body=body,
+                         item_type=kind, body=body, is_private=is_private,
                          author_id=current.id, author_name=current.name))
 
 
@@ -339,16 +350,123 @@ async def prepare_create(db: AsyncSession, current: Employee, data: TaskIn) -> t
     return ids, primary
 
 
+FREQUENCIES = ("daily", "weekly", "monthly", "yearly")
+
+
+def clean_rule(value: Optional[str]) -> Optional[str]:
+    """A repeat rule as it is stored, or None for none. 422 when it can't be followed.
+    weekdays count from Sunday (0), as the screen's S M T W T F S does."""
+    if not value:
+        return None
+    try:
+        r = json.loads(value)
+        if r is None:
+            return None
+        out = {"frequency": r["frequency"], "interval": int(r.get("interval") or 1)}
+        if out["frequency"] not in FREQUENCIES or not 1 <= out["interval"] <= 99:
+            raise ValueError
+        days = sorted({int(d) for d in r.get("weekdays") or []})
+        if days and (out["frequency"] != "weekly" or days[0] < 0 or days[-1] > 6):
+            raise ValueError
+        if days:
+            out["weekdays"] = days
+        if r.get("day") and out["frequency"] in ("monthly", "yearly"):
+            out["day"] = int(r["day"])      # the day of the month it started on (_month_day)
+            if not 1 <= out["day"] <= 31:
+                raise ValueError
+        if r.get("end_after"):      # how many tasks in all, the first one included
+            out["end_after"] = int(r["end_after"])
+        if r.get("end_date"):
+            out["end_date"] = date.fromisoformat(str(r["end_date"])[:10]).isoformat()
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise HTTPException(422, "This repeat setting can't be used. Pick how often the task repeats again.")
+    return json.dumps(out)
+
+
+def _next_due(rule: dict, base: datetime) -> datetime:
+    """The next due time after `base`, both on the shop's clock."""
+    interval, freq = rule["interval"], rule["frequency"]
+    if freq == "daily":
+        return base + timedelta(days=interval)
+    if freq == "weekly":
+        days = rule.get("weekdays")
+        if not days:
+            return base + timedelta(weeks=interval)
+        today = (base.weekday() + 1) % 7        # Sunday is 0
+        later = [d for d in days if d > today]
+        return base + timedelta(days=later[0] - today if later else 7 * interval - today + days[0])
+    months = base.month - 1 + interval * (12 if freq == "yearly" else 1)
+    y, m = base.year + months // 12, months % 12 + 1
+    return base.replace(year=y, month=m, day=min(_month_day(rule, base), calendar.monthrange(y, m)[1]))
+
+
+def _month_day(rule: dict, base: datetime) -> int:
+    """The day a monthly repeat aims for: 31 stays 31 after a February, until someone moves the task."""
+    want = rule.get("day") or base.day
+    return want if base.day == min(want, calendar.monthrange(base.year, base.month)[1]) else base.day
+
+
+async def _spawn_next_recurrence(db: AsyncSession, current: Employee, t: Task) -> Optional[Task]:
+    """The next task of a repeating one, once: finishing the same task again makes no second."""
+    try:
+        rule = json.loads(clean_rule(t.recurrence_rule) or "null")
+    except HTTPException:
+        return None     # an old rule nothing can follow must not stop the task from being finished
+    if not rule:
+        return None
+    parent_id = t.recurrence_parent_id or t.id
+    parent = t if parent_id == t.id else (await db.execute(select(Task).where(
+        Task.id == parent_id, Task.org_id == t.org_id))).scalar_one_or_none()
+    if parent and rule.get("end_after") and (parent.recurrence_count or 0) + 1 >= rule["end_after"]:
+        return None
+    tz = await shop_tzname(db, t.org_id)
+    base, now = utc_to_wall(t.due_at or now_utc(), tz), utc_to_wall(now_utc(), tz)
+    if rule["frequency"] in ("monthly", "yearly"):
+        rule["day"] = _month_day(rule, base)
+    nxt = _next_due(rule, base)
+    while nxt <= now:       # finished late: the next one still to come, not one already overdue
+        nxt = _next_due(rule, nxt)
+    if rule.get("end_date") and nxt.date().isoformat() > rule["end_date"]:
+        return None
+    next_due = wall_to_utc(nxt, tz)
+    # The one after this task: made since it, in the same series.
+    if (await db.execute(select(Task.id).where(
+            Task.org_id == t.org_id, Task.recurrence_parent_id == parent_id, Task.id != t.id,
+            Task.created_at > t.created_at).limit(1))).scalar_one_or_none():
+        return None
+    child = Task(
+        org_id=t.org_id, title=t.title, description=t.description,
+        description_html=t.description_html,
+        assigned_to_id=t.assigned_to_id, assignee_ids=list(t.assignee_ids or []),
+        created_by_id=t.created_by_id, priority=t.priority,
+        location_id=t.location_id, client_id=t.client_id, order_id=t.order_id,
+        due_at=next_due, recurrence_rule=json.dumps(rule),
+        recurrence_parent_id=parent_id,
+        status="todo", source="recurrence")
+    db.add(child)
+    if parent:
+        parent.recurrence_count = (parent.recurrence_count or 0) + 1
+    await db.flush()
+    await feed(db, current, child, "Recurring task created")
+    from backend.services.notification_rules import task_people
+    await notify(db, current, child, "assigned", recipients=task_people(child))
+    await emit_created(db, child)
+    return child
+
+
 async def create(db: AsyncSession, current: Employee, data: TaskIn, ids: list, primary,
                  source: str = "manual") -> Task:
     """Insert the task, write its feed line, alert its people, queue its webhooks and commit."""
     t = Task(
-        org_id=current.org_id, title=data.title, description=data.description,
+        org_id=current.org_id, title=data.title,
+        description=data.description if data.description is not None else (plain_text(data.description_html) or None),
+        description_html=clean_template_html(data.description_html) or None,
         assigned_to_id=primary, assignee_ids=ids, created_by_id=current.id,
         order_id=data.order_id or None, client_id=data.client_id, lead_id=data.lead_id,
         location_id=data.location_id or current.location_id,
         parent_task_id=data.parent_task_id, priority=data.priority,
         due_at=await parse_due(db, current, data.due_at),
+        recurrence_rule=clean_rule(data.recurrence_rule),
         status="todo", source=source)
     db.add(t)
     await db.flush()
@@ -378,11 +496,20 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
     if data.order_id and data.order_id != t.order_id:
         await check_order_link(db, current, data.order_id)
 
-    for f in ("title", "description", "priority", "assigned_to_id", "client_id", "order_id"):
+    # Plain words from a screen without the editor (Tekly Go, the API) replace the formatted ones.
+    if data.description_html is not None:
+        data.description_html = clean_template_html(data.description_html)
+        if data.description is None:
+            data.description = plain_text(data.description_html)
+    elif data.description is not None and data.description != (t.description or ""):
+        t.description_html = None
+    if data.recurrence_rule is not None:
+        data.recurrence_rule = clean_rule(data.recurrence_rule) or ""
+    for f in ("title", "description", "description_html", "priority", "assigned_to_id", "client_id", "order_id", "recurrence_rule"):
         v = getattr(data, f)
         if v is not None:
             # an empty link means "unlink" (the job picker's Change → clear)
-            setattr(t, f, (v or None) if f in ("assigned_to_id", "client_id", "order_id") else v)
+            setattr(t, f, (v or None) if f in ("assigned_to_id", "client_id", "order_id", "recurrence_rule", "description_html") else v)
     if data.assignee_ids is not None:
         ids = list(dict.fromkeys(data.assignee_ids))
         # keep the primary owner inside the set (and default it if it fell out)
@@ -416,6 +543,8 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
                        + ("" if t.completed_on_time else " (late)"))
             await notify(db, current, t, "completed")
             await pay(db, current, t)
+            if t.recurrence_rule:
+                await _spawn_next_recurrence(db, current, t)
         elif data.status == "cancelled" and prev_status != "cancelled":
             t.completed_at, t.completed_on_time = now_utc(), None
             await feed(db, current, t, "Task cancelled")
@@ -478,9 +607,10 @@ async def restore(db: AsyncSession, current: Employee, t: Task) -> Task:
     return t
 
 
-async def comment(db: AsyncSession, current: Employee, t: Task, body: str) -> None:
-    await feed(db, current, t, body, kind="comment")
-    await notify(db, current, t, "changed")
+async def comment(db: AsyncSession, current: Employee, t: Task, body: str, *, is_private: bool = False) -> None:
+    await feed(db, current, t, body, kind="comment", is_private=is_private)
+    if not is_private:
+        await notify(db, current, t, "changed")
     await db.commit()
     await send_pushes(db)
 
@@ -492,7 +622,8 @@ def _iso(v) -> Optional[str]:
 
 def task_data(t: Task) -> dict:
     """A task as webhooks (and API v2) show it. Times are UTC with a Z."""
-    return {"id": t.id, "title": t.title, "description": t.description, "status": t.status,
+    return {"id": t.id, "title": t.title, "description": t.description,
+            "description_html": t.description_html, "status": t.status,
             "priority": normalise_task_priority(t.priority),
             "assigned_to_id": t.assigned_to_id, "assignee_ids": list(t.assignee_ids or []),
             "created_by_id": t.created_by_id, "order_id": t.order_id, "client_id": t.client_id,
@@ -508,6 +639,7 @@ def webhook_data(t: Task) -> dict:
     integration that needs it reads the task with tasks:read."""
     data = task_data(t)
     data.pop("description", None)
+    data.pop("description_html", None)
     return data
 
 

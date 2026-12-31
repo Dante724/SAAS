@@ -36,6 +36,7 @@ import {
   ShoppingBag, Split, Nfc, Phone, PhoneIncoming, PhoneOutgoing, PhoneMissed, Network, HelpCircle,
   LogOut, Menu as MenuIcon, PackageOpen, Info, UserCheck, KeyRound, MapPin, Crown,
   CircleDot, CloudOff, Footprints, Hand, Infinity as InfinityIcon, LayoutGrid, LogIn, MessageSquareText, MessagesSquare, MoveRight, Redo2, SquareCheck, Star, ThumbsDown, ThumbsUp, TriangleAlert, UserX,
+  ListOrdered, Quote, Repeat,
 } from "lucide-react";
 import { loadFailed } from "../lib/notice";
 import { supportContact } from "../lib/support";
@@ -96,8 +97,8 @@ const ICONS: Record<string, any> = {
   dashboard: LayoutDashboard, light_mode: Sun, dark_mode: Moon, language: Languages, logout: LogOut,
   // 144hx — document editor icons (were falling back to Circle)
   edit: Pencil, visibility: Eye, directions_car: Car, sailing: Sailboat, pedal_bike: Bike, laptop: Laptop, settings_suggest: Cog, upload: Upload, visibility_off: EyeOff, data_object: Braces, expand_less: ChevronUp,
-  format_bold: Bold, format_italic: Italic, format_underlined: Underline,
-  title: Heading1, text_fields: Heading2, format_list_bulleted: List,
+  format_bold: Bold, format_italic: Italic, format_underlined: Underline, format_strikethrough: Strikethrough,
+  title: Heading1, text_fields: Heading2, format_list_bulleted: List, format_list_numbered: ListOrdered, format_quote: Quote, repeat: Repeat,
   format_align_left: AlignLeft, format_align_center: AlignCenter, format_align_right: AlignRight,
   horizontal_rule: Minus, table: Table, format_color_text: Baseline, format_ink_highlighter: Highlighter,
   storefront: Store, gavel: Gavel, devices: MonitorSmartphone, badge: BadgeCheck,

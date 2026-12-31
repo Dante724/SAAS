@@ -288,6 +288,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
                   <span className="text-xs text-ink-tertiary">Used for birthday messages</span>
                 </div>
               </div>}
+              {!infoHidden && <DeliveryAddresses clientId={clientId} />}
               {!infoHidden && <DiscountMatrix disc={disc} onChange={setDisc} />}
               <GdprCard clientId={clientId} onErased={onClose} />
             </>
@@ -619,6 +620,62 @@ function DiscountMatrix({ disc, onChange }: { disc: any; onChange: (d: any) => v
         <p className="text-xs text-ink-tertiary mt-0.5">Applied automatically to this customer's work orders, invoices and sales.</p></div>
       <Row label={laborText("Services and labour")} mk="disc_services" />
       <Row label="Materials and products" mk="disc_materials" />
+    </div>
+  );
+}
+
+type DAddr = { id: string; label: string; street: string; city: string; region: string; postcode: string; country: string; delivery_method: string; is_default: boolean };
+function DeliveryAddresses({ clientId }: { clientId: string }) {
+  const { can } = useMe();
+  const mayEdit = can("can_create_clients");   // the right the server asks for
+  const [addrs, setAddrs] = useState<DAddr[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState({ label: "", street: "", city: "", region: "", postcode: "", country: "", delivery_method: "pickup", is_default: false });
+  const load = () => { api.get<{ items: DAddr[] }>(`/clients/${clientId}/delivery-addresses`).then((r) => setAddrs(r.items || [])).catch(() => setAddrs([])); };
+  useEffect(() => { load(); }, [clientId]);
+  const save = async () => {
+    if (!draft.label.trim()) return;
+    try { await api.post(`/clients/${clientId}/delivery-addresses`, draft); setAdding(false); setDraft({ label: "", street: "", city: "", region: "", postcode: "", country: "", delivery_method: "pickup", is_default: false }); load(); }
+    catch (e: any) { await alertDialog(e.message || "Couldn't save the address"); }
+  };
+  const remove = async (id: string) => { try { await api.del(`/clients/${clientId}/delivery-addresses/${id}`); load(); } catch (e: any) { await alertDialog(e.message || "Couldn't delete the address"); } };
+  return (
+    <div className={`${sectionCard} p-4 space-y-2.5`}>
+      <div className="flex items-center justify-between">
+        <div className="text-sm font-semibold text-ink-primary">Delivery addresses</div>
+        {mayEdit && !adding && addrs.length < 10 && <button type="button" onClick={() => setAdding(true)} className="text-xs text-primary hover:text-primary/80 font-semibold flex items-center gap-0.5"><M n="add" c="text-sm" />Add</button>}
+      </div>
+      {addrs.length === 0 && !adding && <p className="text-xs text-ink-tertiary">No delivery addresses yet.</p>}
+      {addrs.map((a) => (
+        <div key={a.id} className="flex items-start justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-ink-primary flex items-center gap-1.5">{a.label}{a.is_default && <span className="text-xs text-primary font-medium">(default)</span>}</div>
+            <div className="text-xs text-ink-tertiary">{[a.street, a.city, a.region, a.postcode, a.country].filter(Boolean).join(", ") || "No address"}</div>
+            <div className="text-xs text-ink-tertiary capitalize">{a.delivery_method}</div>
+          </div>
+          {mayEdit && <button type="button" aria-label={`Delete address ${a.label}`} onClick={() => remove(a.id)} className="text-ink-tertiary hover:text-rose-600 flex-shrink-0"><M n="delete" c="text-sm" /></button>}
+        </div>
+      ))}
+      {adding && (
+        <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-2">
+          <input value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} aria-label="Label" maxLength={100} placeholder="Label (e.g. Home, Office)" className="glass-input w-full px-3 py-2 rounded-xl text-xs" />
+          <input value={draft.street} onChange={(e) => setDraft({ ...draft, street: e.target.value })} aria-label="Street" maxLength={200} placeholder="Street" className="glass-input w-full px-3 py-2 rounded-xl text-xs" />
+          <div className="grid grid-cols-2 gap-2">
+            <input value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} aria-label="City" maxLength={120} placeholder="City" className="glass-input w-full px-3 py-2 rounded-xl text-xs" />
+            <input value={draft.postcode} onChange={(e) => setDraft({ ...draft, postcode: e.target.value })} aria-label="Postcode" maxLength={20} placeholder="Postcode" className="glass-input w-full px-3 py-2 rounded-xl text-xs" />
+          </div>
+          <div className="flex items-center gap-2">
+            <select aria-label="Delivery method" value={draft.delivery_method} onChange={(e) => setDraft({ ...draft, delivery_method: e.target.value })} className="glass-input px-3 py-2 rounded-xl text-xs">
+              <option value="pickup">Pickup</option><option value="courier">Courier</option><option value="post">Post</option>
+            </select>
+            <label className="flex items-center gap-1.5 text-xs text-ink-secondary cursor-pointer"><input type="checkbox" checked={draft.is_default} onChange={(e) => setDraft({ ...draft, is_default: e.target.checked })} className="w-3.5 h-3.5 rounded text-primary border-slate-300" />Default</label>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={save} className={buttonClass("primary", "sm")}>Save</button>
+            <button type="button" onClick={() => setAdding(false)} className={buttonClass("secondary", "sm")}>Cancel</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

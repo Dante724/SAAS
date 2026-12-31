@@ -5,14 +5,23 @@
 
 import { shopLocale } from "../../lib/shopTime";
 
+export type RecurrenceRule = {
+  frequency: "daily" | "weekly" | "monthly" | "yearly";
+  interval: number;
+  weekdays?: number[];
+  end_after?: number | null;
+  end_date?: string | null;
+};
+
 export type Task = {
-  id: string; title?: string; description?: string | null; status?: string | null;
+  id: string; title?: string; description?: string | null; description_html?: string | null; status?: string | null;
   priority?: number | string | null;
   assigned_to_id?: string | null; assignee_name?: string | null; assignee_ids?: string[]; assignee_names?: string[];
   created_by_id?: string | null; created_by?: string | null; source?: string | null;
   due_at?: string | null; completed_at?: string | null; overdue?: boolean;
   order_id?: string | null; order_number?: string | null; client_id?: string | null; client_name?: string | null;
   parent_task_id?: string | null; subtasks?: Task[];
+  recurrence_rule?: string | null; recurrence_parent_id?: string | null; recurrence_count?: number;
   /** due_at on the shop's wall clock (screen only, see withShopTimes); never sent back. */
   due_wall?: string | null;
 };
@@ -248,6 +257,18 @@ export function lateLabel(due: string | null | undefined, today: string): string
   const d = asLocal(k);
   // A clear date ("Fri 7 Nov"), never a bare weekday that could be this week or last.
   return d.toLocaleDateString(shopLocale() ?? [], { weekday: "short", day: "numeric", month: "short", ...(k.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }) });
+}
+
+const FREQ_LABEL: Record<string, string> = { daily: "day", weekly: "week", monthly: "month", yearly: "year" };
+export function recurrenceLabel(rule?: string | null): string | null {
+  if (!rule) return null;
+  try {
+    const r: RecurrenceRule = typeof rule === "string" ? JSON.parse(rule) : rule;
+    const freq = FREQ_LABEL[r.frequency] || r.frequency;
+    const every = r.interval > 1 ? `Every ${r.interval} ${freq}s` : `Every ${freq}`;
+    const days = r.weekdays?.length ? ` on ${r.weekdays.map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d] || "?").join(", ")}` : "";
+    return `${every}${days}`;
+  } catch { return null; }
 }
 
 export type QuickWhen = "today" | "tomorrow" | "pick";

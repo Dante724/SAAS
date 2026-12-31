@@ -549,6 +549,7 @@ export default function SettingsHub() {
             <div className="space-y-5">
               {coFailed && coError}
               {co && <WhatYouRepair {...company} industries={INDUSTRIES} />}
+              <AssetTrackingSwitch />
               {/* Both follow the trade, so a new one loads them again. */}
               <MultiAssetSwitch key={`items-${tradeRev}`} />
               <AssetCatalog key={`catalog-${tradeRev}`} />
@@ -2414,6 +2415,31 @@ function AssetCatalog() {
 
 // Several items per job — only offered to tools, small engine / equipment, phone and computer
 // shops (the server enforces the same list: services/multi_asset.ELIGIBLE). Other industries never see it.
+function AssetTrackingSwitch() {
+  const [st, setSt] = useState<{ on: boolean } | null>(null);
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { api.get<any>("/staff/company").then((c) => setSt({ on: c.enable_asset_tracking !== false })).catch(() => setSt(null)); }, []);
+  if (!st) return null;
+  async function flip() {
+    if (!st) return;
+    setBusy(true); setErr(null);
+    try { await api.put("/staff/company", { enable_asset_tracking: !st.on }); setSt({ on: !st.on }); }
+    catch (e: any) { setErr(e?.message || "Couldn't change this"); } finally { setBusy(false); }
+  }
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card px-5 py-4">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0">
+          <div className="text-sm font-semibold text-ink-primary">Asset tracking</div>
+          <div className="text-xs text-ink-tertiary leading-relaxed">Track customer devices and equipment. When off, the Assets tab and all asset fields are hidden throughout the app.</div>
+          {err && <div className="mt-1 text-xs text-rose-600">{err}</div>}
+        </div>
+        <span className="ml-auto"><Switch on={st.on} onChange={() => flip()} label="Asset tracking" disabled={busy} /></span>
+      </div>
+    </div>
+  );
+}
+
 function MultiAssetSwitch() {
   const [st, setSt] = useState<{ available: boolean; on: boolean } | null>(null);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);

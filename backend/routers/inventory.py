@@ -41,6 +41,7 @@ class PartIn(BaseModel):
     min_order_qty: Qty = 0
     weight: Optional[float] = None       # kg — used for weight-basis freight allocation (144ar)
     dimensions: Optional[str] = None     # "LxWxH" cm
+    track_inventory: Optional[bool] = None
     active: Optional[bool] = None        # false archives (refused while the product still has stock)
     write_off_remaining: Optional[bool] = None   # with active=false: write the stock off, then archive
 
@@ -117,6 +118,7 @@ def _ser_part(p: Part, stock: list[StockLevel], image=_FULL_PHOTO) -> dict:
         "min_order_qty": getattr(p, "min_order_qty", 0) or 0,
         "qty_available": total_qty, "qty_reserved": total_res,
         "low_stock": total_qty <= p.min_stock,
+        "track_inventory": getattr(p, "track_inventory", True),
         "created_at": p.created_at.isoformat(),
     }
 
@@ -229,8 +231,9 @@ async def create_part(
     if not payload.get("name"):
         raise HTTPException(422, "Name is required")
     payload.pop("write_off_remaining", None)
-    if payload.get("active") is None:
-        payload.pop("active", None)
+    for k in ("active", "track_inventory"):     # left out: the default
+        if payload.get(k) is None:
+            payload.pop(k, None)
     if not await can_see_costs(db, current):
         drop_cost_fields(payload)
     part = Part(org_id=current.org_id, **payload)
@@ -274,6 +277,8 @@ async def update_part(
     if "name" in payload and not payload["name"]:
         raise HTTPException(422, "Name is required")
     write_off = bool(payload.pop("write_off_remaining", None))
+    if payload.get("track_inventory", True) is None:
+        payload.pop("track_inventory")
     if not await can_see_costs(db, current):
         drop_cost_fields(payload)
     if "active" in payload:

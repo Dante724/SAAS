@@ -194,6 +194,7 @@ class Organisation(Base):
     public_employee_name: Mapped[str] = mapped_column(String(16), default="full", server_default="full")
     warranty_count_from: Mapped[str] = mapped_column(String(10), default="closure")  # closure|created
     asset_one_open_ticket: Mapped[bool] = mapped_column(Boolean, default=False)
+    enable_asset_tracking: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     # Several items per job (tools / equipment / device shops only — see services/multi_asset.py).
     multi_asset_jobs: Mapped[bool] = mapped_column(Boolean, default=False)
     rounding_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -536,9 +537,13 @@ class Client(OrgScoped, Base):
         _trgm_index("ix_clients_name_trgm", "name"),
         _trgm_index("ix_clients_phone_trgm", _search_stripped("phone", _SEARCH_PHONE_STRIP)),
         Index("ix_clients_payer_id", "payer_id"),
+        Index("uq_clients_org_number", "org_id", "client_number", unique=True,
+              sqlite_where=text("client_number IS NOT NULL"),
+              postgresql_where=text("client_number IS NOT NULL")),
     )
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    client_number: Mapped[Optional[int]] = mapped_column(Integer)
     name: Mapped[str] = mapped_column(String(200))
     # Memberships: "Not now" on the checkout plan offer hides it for this client until this date.
     membership_offer_snoozed_until: Mapped[Optional[date]] = mapped_column(Date)
@@ -598,6 +603,24 @@ class Client(OrgScoped, Base):
     orders: Mapped[list["Order"]] = relationship(back_populates="client", foreign_keys="Order.client_id")
     invoices: Mapped[list["Invoice"]] = relationship(back_populates="client", foreign_keys="Invoice.client_id")
     custom_data: Mapped[Optional[dict]] = mapped_column(SecretFieldsJSON, default=dict)  # values for org custom client fields
+
+
+class DeliveryAddress(OrgScoped, Base):
+    __tablename__ = "delivery_addresses"
+    __table_args__ = (Index("ix_delivery_addresses_client", "org_id", "client_id"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
+    client_id: Mapped[str] = mapped_column(String, ForeignKey("clients.id", ondelete="CASCADE"), index=True)
+    label: Mapped[str] = mapped_column(String(100), default="")
+    street: Mapped[Optional[str]] = mapped_column(String(200))
+    city: Mapped[Optional[str]] = mapped_column(String(120))
+    region: Mapped[Optional[str]] = mapped_column(String(120))
+    postcode: Mapped[Optional[str]] = mapped_column(String(20))
+    country: Mapped[Optional[str]] = mapped_column(String(2))
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    delivery_method: Mapped[Optional[str]] = mapped_column(String(30))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
 
 class ClientPortalLink(OrgScoped, Base):
     """A customer-portal magic link (/portal/{token}). Only the SHA-256 of the token is stored,
@@ -1102,6 +1125,7 @@ class Appointment(OrgScoped, Base):
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     client_name: Mapped[Optional[str]] = mapped_column(String(200))
     service_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("services.id"))
+    service_category_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("categories.id"), index=True)
     # 144dr — appointments without an assignee: take the request first, assign the tech
     # later (the repair flow). Nullable now; unassigned appointments show in a dedicated lane.
     employee_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
@@ -1235,6 +1259,7 @@ class Part(OrgScoped, Base):
     variant_attrs: Mapped[Optional[dict]] = mapped_column(JSON)         # {"Size":"L","Color":"Red"}
     # build 144as: values for org custom product fields (Settings → Forms → Products)
     custom_data: Mapped[Optional[dict]] = mapped_column(JSON, default=dict)
+    track_inventory: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     stock_levels: Mapped[list["StockLevel"]] = relationship(back_populates="part", foreign_keys="StockLevel.part_id")
@@ -1730,6 +1755,7 @@ class Invoice(OrgScoped, Base):
     # (B2B / insurance / fleet); display_mode controls line grouping on the doc.
     payer_client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     display_mode: Mapped[str] = mapped_column(String(12), default="detailed")  # detailed|simplified|one_line
+    bundle_display: Mapped[str] = mapped_column(String(12), default="grouped", server_default="grouped")  # grouped|ungrouped
     comment: Mapped[str] = mapped_column(String(1000), default="")              # 144ed: free-text note (Orderry parity)
     auto_drafted: Mapped[bool] = mapped_column(Boolean, default=False)          # created by the on-close automation
     status: Mapped[str] = mapped_column(String(30), default="draft")
@@ -1924,8 +1950,12 @@ class Expense(OrgScoped, Base):
     description: Mapped[str] = mapped_column(String(500))
     amount: Mapped[Decimal] = mapped_column(Money(12, 2))
     receipt_url: Mapped[Optional[str]] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")
     expense_date: Mapped[date] = mapped_column(Date, default=date.today)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+EXPENSE_STATUSES = ("draft", "accrued", "paid")
 
 
 class Account(OrgScoped, Base):
@@ -2113,6 +2143,7 @@ class Task(OrgScoped, Base):
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"))
     title: Mapped[str] = mapped_column(String(500))
     description: Mapped[Optional[str]] = mapped_column(Text)
+    description_html: Mapped[Optional[str]] = mapped_column(Text)
     assigned_to_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     assignee_ids: Mapped[Optional[list]] = mapped_column(JSON, default=list)  # 144ex: multiple technicians (primary owner stays assigned_to_id)
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
@@ -2145,8 +2176,30 @@ class Task(OrgScoped, Base):
     archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime)   # tk01: soft delete (restore clears it)
     # tk02: when the assignees were told the task is overdue (once); cleared when due_at moves later.
     overdue_alerted_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # G2: recurrence engine
+    recurrence_rule: Mapped[Optional[str]] = mapped_column(Text)
+    recurrence_parent_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("tasks.id"), index=True)
+    recurrence_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     assigned_employee: Mapped[Optional["Employee"]] = relationship(back_populates="tasks", foreign_keys=[assigned_to_id])
     order: Mapped[Optional["Order"]] = relationship(back_populates="tasks")
+
+
+class TaskTemplate(OrgScoped, Base):
+    __tablename__ = "task_templates"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    owner_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    title: Mapped[str] = mapped_column(String(500))
+    description: Mapped[Optional[str]] = mapped_column(Text)
+    description_html: Mapped[Optional[str]] = mapped_column(Text)
+    priority: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"), index=True)
+    assignee_ids: Mapped[Optional[list]] = mapped_column(JSON, default=list)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=_now, onupdate=_now)
+
 
 class NotificationTemplate(OrgScoped, Base):
     __tablename__ = "notification_templates"
@@ -2376,6 +2429,9 @@ for _sql in AUDIT_LOG_PG_TRIGGERS:
 from backend.db.activity import fill_audit_context as _fill_audit_context  # noqa: E402
 
 event.listen(AuditLog, "before_insert", _fill_audit_context)
+from backend.db.contact_numbers import number_contact as _number_contact  # noqa: E402
+
+event.listen(Client, "before_insert", _number_contact)
 
 
 class EventFeedItem(OrgScoped, Base):
@@ -2399,7 +2455,10 @@ class EventFeedItem(OrgScoped, Base):
     visibility: Mapped[str] = mapped_column(String(20), default="private")
     author_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     author_name: Mapped[Optional[str]] = mapped_column(String(200))
+    is_private: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    edited_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
 class Recommendation(OrgScoped, Base):

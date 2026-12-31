@@ -65,6 +65,7 @@ def _title(v: Optional[str]) -> Optional[str]:
 class TaskCreateIn(_In):
     title: str = Field(..., min_length=1, max_length=500)
     description: Optional[str] = Field(None, max_length=4000)
+    description_html: Optional[str] = Field(None, max_length=32000)
     assigned_to_id: Optional[str] = _ID
     assignee_ids: Optional[list[str]] = Field(None, max_length=20)
     priority: int = Field(0, ge=0, le=3, description="0 normal, 1 high, 2 urgent, 3 critical.")
@@ -82,6 +83,7 @@ class TaskCreateIn(_In):
 class TaskPatchIn(_In):
     title: Optional[str] = Field(None, min_length=1, max_length=500)
     description: Optional[str] = Field(None, max_length=4000)
+    description_html: Optional[str] = Field(None, max_length=32000)
     status: Optional[_Status] = None
     priority: Optional[int] = Field(None, ge=0, le=3)
     assigned_to_id: Optional[str] = Field(None, max_length=64, description="An empty string takes the owner off.")
