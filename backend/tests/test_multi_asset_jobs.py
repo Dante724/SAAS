@@ -168,13 +168,14 @@ async def test_nothing_crosses_shops_or_jobs(client):
 
 
 @pytest.mark.asyncio
-async def test_asset_must_belong_to_the_jobs_customer(client):
+async def test_another_customers_asset_keeps_its_owner(client):
     h = await _shop(client)
     await _on(client, h)
     oid, _, _ = await _job(client, h)
     other = (await client.post("/api/clients", json={"name": "Someone Else"}, headers=h)).json()["id"]
     theirs = (await client.post("/api/assets", json={"owner_type": "client", "client_id": other, "brand": "Bosch"}, headers=h)).json()["id"]
-    assert (await client.post(f"/api/orders/{oid}/items", json={"asset_id": theirs}, headers=h)).status_code == 422
+    r = await client.post(f"/api/orders/{oid}/items", json={"asset_id": theirs}, headers=h)      # the main item's rule
+    assert r.status_code == 201 and r.json()["items"][-1]["asset"]["client_id"] == other, r.text
 
 
 @pytest.mark.asyncio

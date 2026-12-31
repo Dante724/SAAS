@@ -45,7 +45,7 @@ export default function Drawer({ title, sub, label, onClose, children, footer, t
       if (e.key !== "Escape") return;
       const open = document.querySelectorAll('[aria-modal="true"]');
       if (open.length && open[open.length - 1] !== root.current) return;
-      e.stopImmediatePropagation();   // the panel underneath is top-most by the time its own listener runs
+      e.stopImmediatePropagation();     // one press closes one: what is under it must not see itself on top now
       onClose();
     };
     window.addEventListener("keydown", onKey);

@@ -91,6 +91,14 @@ describe("the full item form", () => {
     go(); await new Promise((r) => setTimeout(r, 30));
     expect(box()).toHaveValue("");
   });
+  it("a number asked for in the short form doesn't replace what the panel filled in since", async () => {
+    let go!: () => void; hold = new Promise<void>((r) => { go = r; });
+    const { u } = start(); await u.click(screen.getByRole("button", { name: "Generate" })); await u.click(plus());
+    await u.type(panel().getByLabelText(/^Serial number/), "S-9"); await u.click(panel().getByRole("button", { name: "Add asset" }));
+    go(); await new Promise((r) => setTimeout(r, 30));
+    expect(box()).toHaveValue("S-9");
+    await save(u); await waitFor(() => expect(bodies[0]).toMatchObject({ asset_serial: "S-9" })); expect(bodies[0]).not.toHaveProperty("asset_generate");
+  });
   it("an item on file found in the panel is used as it is, not added again", async () => {
     const { u } = start(); await u.click(plus());
     await u.type(panel().getByLabelText(/^Serial number/), "N-1"); await u.click(await panel().findByRole("option", { name: /Nokia 3310/ }));

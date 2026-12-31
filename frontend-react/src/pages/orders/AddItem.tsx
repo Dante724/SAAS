@@ -1,6 +1,6 @@
 // "Add item" on an open job: the same number box, Generate, names and full form as the new job form.
 // An item without a number can still go on by name only (a charger, a case).
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ItemNumberBox, { type ItemMatch } from "../../components/ItemNumberBox";
 import NameSuggestInput from "../../components/NameSuggestInput";
 import ControlButton from "../../components/ControlButton";
@@ -9,31 +9,37 @@ import { M } from "../../components/Shell";
 import { reqStar, useFormLayout } from "../../lib/formLayout";
 import { useTerminology } from "../../lib/useTerminology";
 import ItemPanel from "./create/ItemPanel";
-import { blankItem, extras, inGroup, itemBody, numberFields, numberProblem, shopNeeds, type ItemDraft } from "./create/items";
+import { blankItem, extras, inGroup, isBlank, itemBody, numberFields, numberProblem, shopNeeds, type ItemDraft } from "./create/items";
 
 const LABEL = "mb-1.5 block text-label font-medium text-ink-secondary";
 const INPUT = "glass-input block w-full text-ink-primary";
 
-export default function AddItem({ client, onAdd, onClose }: {
+type Typed = { nameOnly: boolean; name: string; item: ItemDraft };
+/** Kept by the job while it is open: what is half filled in, and the key a retry is sent with. */
+export type AddDraft = { typed: Typed | null; err: string | null; body: string; key: string };
+
+export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
   client: { id: string; name?: string } | null;
+  kept: AddDraft;
+  onPending: (save: (() => Promise<boolean>) | null) => void;      // half filled in: closing the job asks first
   onAdd: (body: Record<string, unknown>) => Promise<string | null>;      // what went wrong, or null
   onClose: () => void;
 }) {
   const term = useTerminology();
   const groups = term.groups.length ? term.groups.map((g) => g.label) : ["Device", "Vehicle", "Equipment"];
   const layout = useFormLayout("device");
-  const [d, setD] = useState<ItemDraft>(blankItem);
-  const set = (p: Partial<ItemDraft>) => setD((was) => ({ ...was, ...p }));
+  const [d, setD] = useState<ItemDraft>(kept.typed?.item || blankItem);
+  const set = (p: Partial<ItemDraft>) => setD((was) => (was.full === d.full ? { ...was, ...p } : was));     // a number asked for before the full form was saved comes too late
   const group = groups.includes(d.group) ? d.group : groups[0];
   const box = numberFields(term, group)[0];
   const { item } = d;
-  const [nameOnly, setNameOnly] = useState(false);
-  const [name, setName] = useState("");
+  const [nameOnly, setNameOnly] = useState(!!kept.typed?.nameOnly);
+  const [name, setName] = useState(kept.typed?.name || "");
   const [full, setFull] = useState(false);      // the whole item form is open
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const clear = () => setD((was) => ({ ...blankItem(), id: was.id, group: was.group, wrong: was.wrong, passcode: was.passcode }));
-  const pick = (m: ItemMatch, p?: ItemDraft) => { clear(); set({ item: m, brand: m.brand || "", model: m.model || "", ...(p ? { newOwner: p.newOwner, passcode: p.passcode } : {}) }); };
+  const [err, setErr] = useState(kept.err);
+  const clear = () => setD((was) => ({ ...blankItem(), id: was.id, full: was.full, group: was.group, wrong: was.wrong, passcode: was.passcode }));
+  const pick = (m: ItemMatch, p?: ItemDraft) => { clear(); set({ item: m, brand: m.brand || "", model: m.model || "", ...(p ? { newOwner: p.newOwner, passcode: p.passcode, full: p.full } : {}) }); };
   const extra = extras(d, box.kind);
 
   function problem(): string | null {
@@ -41,23 +47,30 @@ export default function AddItem({ client, onAdd, onClose }: {
     const need = shopNeeds(layout, d);
     return numberProblem(d, box) || (need && (need.key === "brand" || need.key === "model" ? need.text : `${need.text} under More details`));
   }
-  async function add() {
-    if (busy) return;
-    const wrong = problem(); if (wrong) { setErr(wrong); return; }
-    setBusy(true); setErr(null);
+  async function add(): Promise<boolean> {
+    if (busy) return false;
+    const wrong = problem(); if (wrong) { setErr(wrong); return false; }
+    setBusy(true); setErr(kept.err = null);
     const { device_id: _on, ...fresh } = itemBody(d, group, true);
     const details = nameOnly ? { label: name.trim() }
       : item ? { asset_id: item.id, ...(d.newOwner ? { asset_new_owner: true } : {}), ...(d.passcode.trim() ? { device_passcode: d.passcode.trim() } : {}) } : fresh;
     const bad = await onAdd({ ...details, complaint: d.wrong.trim() || null });
     setBusy(false);
+    kept.err = bad;
     if (bad) setErr(bad); else onClose();
+    return !bad;
   }
+  const some = !isBlank(d) || !!name.trim();
+  useEffect(() => {
+    kept.typed = some ? { nameOnly, name, item: { ...d, waiting: false } } : null;
+    onPending(some ? add : null);
+  });
 
   return (
     <div role="group" aria-label="Add item" className="form-sheet border-b border-hairline px-4 py-4">
       <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 sm:grid-cols-6">
         {nameOnly ? <div className="col-span-full"><label htmlFor="add-name" className={LABEL}>What it is</label>
-          <input id="add-name" autoFocus value={name} maxLength={200} onChange={(e) => setName(e.target.value)} className={INPUT} placeholder="Charger" /></div>
+          <input id="add-name" autoFocus value={name} maxLength={100} onChange={(e) => setName(e.target.value)} className={INPUT} placeholder="Charger" /></div>
           : <>
             <div className="col-span-full"><ItemNumberBox label={box.label} kind={box.kind} placeholder={box.placeholder} value={d[box.kind]} onChange={(v) => set({ [box.kind]: v })} client={client}
               picked={item} onPick={(m) => pick(m)} onClear={clear} given={d.serial.trim() ? "" : d.taken} onGiven={(n) => set({ taken: n })} type={group} newOwner={d.newOwner} onNewOwner={(on) => set({ newOwner: on })}
@@ -82,7 +95,7 @@ export default function AddItem({ client, onAdd, onClose }: {
       </div>
       {err && <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-rose-700"><M n="error" c="mt-0.5 text-base" />{err}</p>}
       <div className="mt-4 flex items-center gap-2.5">
-        <ControlButton variant="main" className="max-sm:h-11" busy={busy} onClick={add}>Add item</ControlButton>
+        <ControlButton variant="main" className="max-sm:h-11" busy={busy} onClick={() => { void add(); }}>Add item</ControlButton>
         <ControlButton className="max-sm:h-11" onClick={onClose}>Cancel</ControlButton>
       </div>
       {full && <ItemPanel start={d} group={group} groups={groups} layout={layout} client={client} onClose={() => setFull(false)}

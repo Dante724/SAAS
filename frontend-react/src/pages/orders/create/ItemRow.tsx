@@ -11,7 +11,7 @@ export default function ItemRow({ n, name, number, wrong, open, onOpen, onRemove
   const remove = <button type="button" onClick={onRemove} aria-label={`Remove item ${n}, ${name}`} title="Remove" className={`${ICON} hover:text-rose-600`}><M n="delete" c="text-base" /></button>;
   if (open) return (
     <li aria-current="true" className="border-b border-hairline pb-4">
-      <div className="flex items-center gap-3 py-3">{badge}<span className="min-w-0 flex-1 truncate text-sm font-medium text-ink-primary">{name}</span>{remove}</div>
+      <div className="flex items-center gap-3 py-3">{badge}<span tabIndex={-1} data-item-head className="min-w-0 flex-1 truncate rounded text-sm font-medium text-ink-primary"><span className="sr-only">Item {n}, </span>{name}</span>{remove}</div>
       {children}
     </li>
   );

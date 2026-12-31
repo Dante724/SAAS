@@ -45,7 +45,7 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
 }) {
   const term = useTerminology();
   const noun = term.asset.toLowerCase(), id = useId();
-  const [d, setD] = useState<ItemDraft>({ ...start, group: startGroup });
+  const [d, setD] = useState<ItemDraft>({ ...start, group: startGroup, waiting: false });
   const set = (p: Partial<ItemDraft>) => { setD((was) => ({ ...was, ...p })); setErr(null); };
   const [err, setErr] = useState<string | null>(null);
   const head = useRef<HTMLSpanElement>(null), body = useRef<HTMLDivElement>(null);
@@ -61,7 +61,7 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
       body.current?.querySelector(`[data-part="${key}"], [data-field="${key}"]`)?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
       return;
     }
-    onSave({ ...d, group: d.group === startGroup ? start.group : d.group, detailed: true });
+    onSave({ ...d, group: d.group === startGroup ? start.group : d.group, full: start.full + 1 });
   }
 
   const cell = (key: string, label: string, el: ReactNode, mark: ReactNode = reqStar(layout, key)) =>
@@ -90,11 +90,11 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
 
   return createPortal(
     <Drawer label={`${term.asset} details`} onClose={onClose} size="form" z={60}
-      title={<span ref={head} tabIndex={-1} className="outline-none">{start.detailed ? `${term.asset} details` : `New ${noun}`}</span>}
+      title={<span ref={head} tabIndex={-1} className="outline-none">{start.full ? `${term.asset} details` : `New ${noun}`}</span>}
       sub={client ? `For ${client.name || "this customer"}` : undefined}
       footer={<>
         {err && <p role="alert" className="flex w-full items-start gap-2 text-sm text-rose-700"><M n="error" c="mt-0.5 text-base" />{err}</p>}
-        <ControlButton variant="main" className="max-sm:h-11 max-sm:px-4" onClick={save}>{d.item ? `Use this ${noun}` : start.detailed ? "Save" : `Add ${noun}`}</ControlButton>
+        <ControlButton variant="main" className="max-sm:h-11 max-sm:px-4" onClick={save}>{d.item ? `Use this ${noun}` : start.full ? "Save" : `Add ${noun}`}</ControlButton>
         <ControlButton className="max-sm:h-11" onClick={onClose}>Cancel</ControlButton>
       </>}>
       <div ref={body} className="form-sheet space-y-3.5">

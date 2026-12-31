@@ -1,16 +1,19 @@
 """A new job with several items: saved in one go or not at all, each item under the first one's rules,
 and every item prints a label of its own that scans back to it."""
+import asyncio
+import os
 import uuid
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
-from backend.models import AssetNumber, Client, Device, Order, OrderItem
+from backend.models import AssetNumber, Client, Device, Order, OrderItem, Organisation
 from backend.tests.test_locked_codes import _field
 from backend.tests.test_multi_asset_jobs import _on, _shop
 from backend.tests.test_printed_codes_scan import _read, _scan, _svg
 
 pytestmark = pytest.mark.asyncio
+on_postgres = pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL", "").startswith("postgresql"), reason="needs real row locks")
 VIN = "1HGCM82633A004352"
 
 
@@ -75,7 +78,7 @@ def _width(html):
 async def test_a_refused_item_leaves_nothing_behind(client, db):
     h, cid = await _phones(client)
     other = (await client.post("/api/clients", json={"name": "Bob", "phone": "+15550002"}, headers=h)).json()["id"]
-    bobs = (await client.post("/api/assets", json={"client_id": other, "brand": "Nokia", "imei": "352099001761481"}, headers=h)).json()["id"]
+    await client.post("/api/assets", json={"client_id": other, "brand": "Nokia", "imei": "352099001761481"}, headers=h)
     a, b, c = [await _given(client, h, m) for m in "ABC"]
     before = await _counts(db)
     new = {"new_client": {"name": "Cy", "phone": "+15550003"}, "complaint": "x"}
@@ -84,7 +87,6 @@ async def test_a_refused_item_leaves_nothing_behind(client, db):
             ([b, {**c, "asset_serial": b["asset_serial"].lower().replace("-", " ")}], 409, 2),
             ([{**c, "asset_serial": a["asset_serial"]}], 409, 1),
             ([b, {"asset_imei": "35-209900-176148-1"}], 409, 2),
-            ([b, {"device_id": bobs}], 422, 2),
             ([{"device_id": "nope"}], 404, 1),
             ([{**b, "device_passcode": "9" * 65}], 422, 1),
             ([{"asset_serial": "S" * 120}], 422, 1)]:
@@ -195,3 +197,134 @@ async def test_a_code_the_form_asks_for_is_asked_of_each_item(client, db):
     assert r.status_code == 422 and r.json()["detail"]["item"] == 1, r.text
     r = await _create(client, h, {**body, "more_items": [{**b, "device_passcode": "2"}]})
     assert r.status_code == 201, r.text
+
+
+async def _bob(client, h):
+    bob = (await client.post("/api/clients", json={"name": "Bob", "phone": "+15550002"}, headers=h)).json()["id"]
+    return bob, (await client.post("/api/assets", json={"client_id": bob, "brand": "Nokia", "serial": "BOB1"}, headers=h)).json()["id"]
+
+
+async def _items(client, h, oid):
+    return (await client.get(f"/api/orders/{oid}/items", headers=h)).json()["items"]
+
+
+async def test_the_problem_of_a_single_item_is_kept(client, db):
+    h, cid = await _phones(client)
+    r = await _create(client, h, {"client_id": cid, "complaint": "Two came in", "item_complaint": "No sound", "asset_serial": "K1"})
+    assert r.status_code == 201, r.text
+    assert [i["complaint"] for i in await _items(client, h, r.json()["id"])] == ["No sound"]
+    # nothing to keep it on: it goes with what the customer said
+    r = await _create(client, h, {"client_id": cid, "complaint": "Came in", "item_complaint": "No sound"})
+    assert r.json()["complaint"] == "Came in\nNo sound", r.text
+    await client.put("/api/staff/company", json={"multi_asset_jobs": False}, headers=h)
+    r = await _create(client, h, {"client_id": cid, "item_complaint": "No sound", "asset_serial": "K2"})
+    assert r.status_code == 201 and r.json()["complaint"] == "No sound", r.text
+
+
+async def test_a_retried_add_adds_one_item(client, db):
+    h, cid = await _phones(client)
+    oid = (await _create(client, h, {"client_id": cid, "complaint": "x", **await _given(client, h, "A")})).json()["id"]
+    url = f"/api/orders/{oid}/items"
+    for body in (await _given(client, h, "B"), {"label": "Charger"}):
+        key = {**h, "Idempotency-Key": uuid.uuid4().hex}
+        one, two = [await client.post(url, json=body, headers=key) for _ in range(2)]
+        assert (one.status_code, two.json()["id"]) == (201, one.json()["id"]), two.text
+    assert len(await _items(client, h, oid)) == 3
+    # sent again under another key: it says where the number is, and nothing is added
+    b = (await _items(client, h, oid))[1]["asset"]["serial"]
+    r = await client.post(url, json={"asset_generate": True, "asset_serial": b}, headers=h)
+    assert r.status_code == 409 and "already on this job" in r.json()["detail"], r.text
+    assert len(await _items(client, h, oid)) == 3
+
+
+async def test_another_customers_item_follows_the_first_items_rule(client, db):
+    h, cid = await _phones(client)
+    bob, bobs = await _bob(client, h)
+    r = await _create(client, h, {"client_id": cid, "complaint": "x", "asset_serial": "K1", "more_items": [{"device_id": bobs}]})
+    assert r.status_code == 201, r.text
+    assert [i["asset"]["client_id"] for i in await _items(client, h, r.json()["id"])] == [cid, bob]     # the owner stays the same
+    oid = (await _create(client, h, {"client_id": cid, "complaint": "x", "asset_serial": "K2"})).json()["id"]
+    r = await client.post(f"/api/orders/{oid}/items", json={"asset_id": bobs}, headers=h)
+    assert r.status_code == 201 and r.json()["items"][1]["asset"]["client_id"] == bob, r.text
+    # typed, not picked: still refused by name, and never another shop's
+    r = await client.post(f"/api/orders/{oid}/items", json={"asset_serial": "bob-1"}, headers=h)
+    assert r.status_code == 409
+    theirs, _ = await _phones(client)
+    _, far = await _bob(client, theirs)
+    assert (await client.post(f"/api/orders/{oid}/items", json={"asset_id": far}, headers=h)).status_code == 422
+    assert (await _create(client, h, {"client_id": cid, "complaint": "x", "asset_serial": "K3", "more_items": [{"device_id": far}]})).status_code == 404
+
+
+async def test_words_that_are_not_numbers(client, db):
+    h, cid = await _phones(client)
+    oid = (await _create(client, h, {"client_id": cid, "complaint": "x", "asset_serial": "K1"})).json()["id"]
+    before = await _counts(db)
+    for text in ("N/A", "---"):
+        r = await client.post(f"/api/orders/{oid}/items", json={"asset_serial": text, "label": "Case"}, headers=h)
+        assert r.status_code == 422 and "Generate" in r.json()["detail"], r.text
+    assert (await _counts(db))[1:4] == before[1:4]
+    r = await client.post(f"/api/orders/{oid}/items", json={"asset_serial": "K9", "label": "Case"}, headers=h)
+    assert r.json()["items"][1]["label"] == "Case"
+
+
+async def test_a_named_item_gets_the_kind_of_the_main_one(client, db):
+    h, cid = await _phones(client)
+    oid = (await _create(client, h, {"client_id": cid, "complaint": "x", "asset_serial": "K1", "asset_type": "Tablet"})).json()["id"]
+    bare = (await _create(client, h, {"client_id": cid, "complaint": "x"})).json()["id"]
+    name = "n" * 96 + " END"
+    first = (await client.get("/api/settings/asset-groups", headers=h)).json()["items"][0]["label"]
+    for job, kind in ((oid, "Tablet"), (bare, first)):
+        url = f"/api/orders/{job}/items"
+        assert (await client.post(url, json={"label": name + "x"}, headers=h)).status_code == 422
+        iid = (await client.post(url, json={"label": name}, headers=h)).json()["id"]
+        it = (await client.post(f"{url}/{iid}/number", headers=h)).json()["items"][-1]["asset"]
+        assert (it["model"], it["asset_type"]) == (name, kind)
+
+
+async def test_one_open_ticket_looks_at_every_item(client, db):
+    h, cid = await _phones(client)
+    await db.execute(update(Organisation).values(asset_one_open_ticket=True))
+    await db.commit()
+    r = await _create(client, h, {"client_id": cid, "complaint": "x", "asset_serial": "P1", "more_items": [{"asset_serial": "P2"}]})
+    assert r.status_code == 201, r.text
+    r = await _create(client, h, {"client_id": cid, "complaint": "x", "asset_serial": "P2"})
+    assert r.status_code == 409 and "open work order" in r.text
+    r = await _create(client, h, {"client_id": cid, "complaint": "x", "asset_serial": "P3", "more_items": [{"asset_serial": "P2"}]})
+    assert r.status_code == 409 and r.json()["detail"]["item"] == 1
+    oid = (await _create(client, h, {"client_id": cid, "complaint": "x", "asset_serial": "P4"})).json()["id"]
+    r = await client.post(f"/api/orders/{oid}/items", json={"asset_serial": "P2"}, headers=h)
+    assert r.status_code == 409 and "open work order" in r.text
+    # an estimate is not a ticket, until it becomes a job
+    est = await _create(client, h, {"client_id": cid, "complaint": "x", "is_estimate": True, "asset_serial": "P5", "more_items": [{"asset_serial": "P2"}]})
+    assert est.status_code == 201, est.text
+    r = await client.post(f"/api/orders/{est.json()['id']}/convert", json={}, headers=h)
+    assert r.status_code == 409 and "open work order" in r.text
+
+
+@on_postgres
+async def test_two_jobs_with_the_same_numbers_the_other_way_round(client, db):
+    h, cid = await _phones(client)
+
+    def job(n):
+        return {"client_id": cid, "complaint": "x", "asset_serial": n[0], "more_items": [{"asset_serial": s} for s in n[1:]]}
+    for t in range(4):
+        n = [f"S{t}A{i}X" for i in range(8)]
+        got = await asyncio.gather(_create(client, h, job(n)), _create(client, h, job(n[::-1])))
+        assert {r.status_code for r in got} <= {201, 409}, [r.text for r in got]
+        assert 201 in {r.status_code for r in got}
+    assert (await _counts(db))[1:3] == [32, 32]
+
+
+@on_postgres
+async def test_a_job_opened_and_added_to_at_the_same_moment(client, db):
+    h, cid = await _phones(client)
+    oid = (await _create(client, h, {"client_id": cid, "complaint": "x", **await _given(client, h, "A")})).json()["id"]
+    url = f"/api/orders/{oid}/items"
+    got = await asyncio.gather(*[client.post(f"{url}/labels", json={}, headers=h) for _ in range(4)],
+                               *[client.get(url, headers=h) for _ in range(3)])
+    assert {r.status_code for r in got} == {200} and len(await _items(client, h, oid)) == 1
+    for n in range(47):
+        assert (await client.post(url, json={"label": f"c{n}"}, headers=h)).status_code == 201
+    got = await asyncio.gather(*[client.post(url, json={"label": f"z{n}"}, headers=h) for n in range(6)])
+    assert sorted(r.status_code for r in got) == [201, 201, 422, 422, 422, 422]
+    assert len(await _items(client, h, oid)) == 50

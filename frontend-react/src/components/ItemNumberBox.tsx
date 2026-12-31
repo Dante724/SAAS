@@ -34,11 +34,12 @@ function Photo({ m, size }: { m: ItemMatch; size: string }) {
     : <span className={`${size} grid shrink-0 place-items-center rounded-lg bg-slate-100 text-ink-tertiary`}><M n="devices" c="text-base" /></span>;
 }
 
-export default function ItemNumberBox({ label, kind, placeholder, value, onChange, client, picked, onPick, onClear, given, onGiven, type, newOwner, onNewOwner, id = "item-number", more }: {
+export default function ItemNumberBox({ label, kind, placeholder, value, onChange, client, picked, onPick, onClear, given, onGiven, onWaiting, type, newOwner, onNewOwner, id = "item-number", more }: {
   label: string; kind: string; placeholder?: string; value: string; onChange: (v: string) => void;
   client: { id: string; name?: string } | null;
   picked: ItemMatch | null; onPick: (m: ItemMatch) => void; onClear: () => void;
   given: string; onGiven: (n: string) => void; type?: string;     // the number Tekly gave, or ""
+  onWaiting?: (on: boolean) => void;     // Generate was tapped and the number is on its way
   newOwner: boolean; onNewOwner: (on: boolean) => void;
   id?: string;
   more?: { label: string; open: () => void };     // "+": the whole item form
@@ -86,17 +87,17 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
     return () => clearTimeout(t);
   }, [key, open, picked, given]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const stopTaking = () => { take.current++; setTaking(false); setFailed(false); };     // a late number never replaces what was typed or picked
+  const stopTaking = () => { take.current++; if (taking) onWaiting?.(false); setTaking(false); setFailed(false); };     // a late number never replaces what was typed or picked
   const generate = async () => {
     setOpen(false); settle.current = false;
     if (taking) return;
     const n = ++take.current;
-    setTaking(true); setFailed(false);
+    setTaking(true); setFailed(false); onWaiting?.(true);
     try {
       const number = await takeItemNumber(type);
       if (n === take.current) { if (picked) onClear(); onChange(""); onGiven(number); }
     } catch { if (n === take.current) setFailed(true); }
-    if (n === take.current) setTaking(false);
+    if (n === take.current) { setTaking(false); onWaiting?.(false); }
   };
   // Typing over the number of an item on file lets go of that item.
   const typed = (v: string) => { stopTaking(); if (picked) onClear(); onGiven(""); onChange(v); };
