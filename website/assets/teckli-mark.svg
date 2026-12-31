@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="219 235.5 430 430">
-  <defs><linearGradient id="a" gradientUnits="userSpaceOnUse" x1="235" y1="370" x2="600" y2="290"><stop offset="0" stop-color="#004bff"/><stop offset=".5" stop-color="#0030b4"/><stop offset="1" stop-color="#001257"/></linearGradient><linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="380" x2="0" y2="610"><stop offset="0" stop-color="#003bd0"/><stop offset="1" stop-color="#004dff"/></linearGradient></defs>
-  <style>.a{fill:url(#a)}.b{fill:url(#b)}@media (prefers-color-scheme:dark){.a{fill:#fff}.b{fill:#5b8df5}}</style>
-  <path class="a" d="M221 380L288 287Q302 267 326 267H647L582 361Q568 380 546 380Z"/><path class="b" d="M424 380H490V526L346 634V474C346 428 382 402 424 380Z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#071633"/><g transform="translate(7.04 7.04) scale(0.11609) translate(-219 -235.5)"><path fill="#fff" d="M221 380L288 287Q302 267 326 267H647L582 361Q568 380 546 380Z"/><path fill="#7aa7ff" d="M424 380H490V526L346 634V474C346 428 382 402 424 380Z"/></g></svg>
