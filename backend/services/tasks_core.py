@@ -38,7 +38,7 @@ from backend.models import (
 )
 from backend.services.auth import has_perm
 from backend.services.dates import now_utc, parse_date, parse_dt, range_edge, shop_tzname, utc_to_wall, wall_to_utc
-from backend.services.html_clean import clean_template_html
+from backend.services.html_clean import clean_template_html, plain_text
 from backend.services.task_visibility import visibility_conds
 
 log = logging.getLogger("tekly.tasks")
@@ -370,7 +370,11 @@ def clean_rule(value: Optional[str]) -> Optional[str]:
             raise ValueError
         if days:
             out["weekdays"] = days
-        if r.get("end_after"):
+        if r.get("day") and out["frequency"] in ("monthly", "yearly"):
+            out["day"] = int(r["day"])      # the day of the month it started on (_month_day)
+            if not 1 <= out["day"] <= 31:
+                raise ValueError
+        if r.get("end_after"):      # how many tasks in all, the first one included
             out["end_after"] = int(r["end_after"])
         if r.get("end_date"):
             out["end_date"] = date.fromisoformat(str(r["end_date"])[:10]).isoformat()
@@ -393,7 +397,13 @@ def _next_due(rule: dict, base: datetime) -> datetime:
         return base + timedelta(days=later[0] - today if later else 7 * interval - today + days[0])
     months = base.month - 1 + interval * (12 if freq == "yearly" else 1)
     y, m = base.year + months // 12, months % 12 + 1
-    return base.replace(year=y, month=m, day=min(base.day, calendar.monthrange(y, m)[1]))
+    return base.replace(year=y, month=m, day=min(_month_day(rule, base), calendar.monthrange(y, m)[1]))
+
+
+def _month_day(rule: dict, base: datetime) -> int:
+    """The day a monthly repeat aims for: 31 stays 31 after a February, until someone moves the task."""
+    want = rule.get("day") or base.day
+    return want if base.day == min(want, calendar.monthrange(base.year, base.month)[1]) else base.day
 
 
 async def _spawn_next_recurrence(db: AsyncSession, current: Employee, t: Task) -> Optional[Task]:
@@ -407,10 +417,15 @@ async def _spawn_next_recurrence(db: AsyncSession, current: Employee, t: Task) -
     parent_id = t.recurrence_parent_id or t.id
     parent = t if parent_id == t.id else (await db.execute(select(Task).where(
         Task.id == parent_id, Task.org_id == t.org_id))).scalar_one_or_none()
-    if parent and rule.get("end_after") and (parent.recurrence_count or 0) >= rule["end_after"]:
+    if parent and rule.get("end_after") and (parent.recurrence_count or 0) + 1 >= rule["end_after"]:
         return None
     tz = await shop_tzname(db, t.org_id)
-    nxt = _next_due(rule, utc_to_wall(t.due_at or now_utc(), tz))
+    base, now = utc_to_wall(t.due_at or now_utc(), tz), utc_to_wall(now_utc(), tz)
+    if rule["frequency"] in ("monthly", "yearly"):
+        rule["day"] = _month_day(rule, base)
+    nxt = _next_due(rule, base)
+    while nxt <= now:       # finished late: the next one still to come, not one already overdue
+        nxt = _next_due(rule, nxt)
     if rule.get("end_date") and nxt.date().isoformat() > rule["end_date"]:
         return None
     next_due = wall_to_utc(nxt, tz)
@@ -425,7 +440,7 @@ async def _spawn_next_recurrence(db: AsyncSession, current: Employee, t: Task) -
         assigned_to_id=t.assigned_to_id, assignee_ids=list(t.assignee_ids or []),
         created_by_id=t.created_by_id, priority=t.priority,
         location_id=t.location_id, client_id=t.client_id, order_id=t.order_id,
-        due_at=next_due, recurrence_rule=t.recurrence_rule,
+        due_at=next_due, recurrence_rule=json.dumps(rule),
         recurrence_parent_id=parent_id,
         status="todo", source="recurrence")
     db.add(child)
@@ -433,6 +448,9 @@ async def _spawn_next_recurrence(db: AsyncSession, current: Employee, t: Task) -
         parent.recurrence_count = (parent.recurrence_count or 0) + 1
     await db.flush()
     await feed(db, current, child, "Recurring task created")
+    from backend.services.notification_rules import task_people
+    await notify(db, current, child, "assigned", recipients=task_people(child))
+    await emit_created(db, child)
     return child
 
 
@@ -440,7 +458,8 @@ async def create(db: AsyncSession, current: Employee, data: TaskIn, ids: list, p
                  source: str = "manual") -> Task:
     """Insert the task, write its feed line, alert its people, queue its webhooks and commit."""
     t = Task(
-        org_id=current.org_id, title=data.title, description=data.description,
+        org_id=current.org_id, title=data.title,
+        description=data.description if data.description is not None else (plain_text(data.description_html) or None),
         description_html=clean_template_html(data.description_html) or None,
         assigned_to_id=primary, assignee_ids=ids, created_by_id=current.id,
         order_id=data.order_id or None, client_id=data.client_id, lead_id=data.lead_id,
@@ -480,6 +499,8 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
     # Plain words from a screen without the editor (Tekly Go, the API) replace the formatted ones.
     if data.description_html is not None:
         data.description_html = clean_template_html(data.description_html)
+        if data.description is None:
+            data.description = plain_text(data.description_html)
     elif data.description is not None and data.description != (t.description or ""):
         t.description_html = None
     if data.recurrence_rule is not None:

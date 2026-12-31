@@ -113,8 +113,13 @@ async def gdpr_export(
     await db.commit()
     from backend.services import locked_codes
     code_keys = await locked_codes.code_keys(db, current.org_id, "client")
+    from backend.models import DeliveryAddress
+    addresses = await rows(DeliveryAddress, DeliveryAddress.org_id == current.org_id,
+                           DeliveryAddress.client_id == client_id, order=DeliveryAddress.created_at)
     return {
         "exported_at": now_utc().isoformat(),
+        "delivery_addresses": [{"label": a.label, "street": a.street, "city": a.city, "region": a.region,
+                                "postcode": a.postcode, "country": a.country} for a in addresses],
         "client": {"id": cl.id, "name": cl.name,
                    "phone": getattr(cl, "phone", None), "email": getattr(cl, "email", None),
                    "address": getattr(cl, "address", None), "client_type": cl.client_type},

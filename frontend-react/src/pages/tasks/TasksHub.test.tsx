@@ -24,17 +24,18 @@ const ITEMS = [
 ];
 let calls: { method: string; url: string; body: any }[] = [];
 let paged = false;
+let mine = true;
 
 beforeEach(() => {
   document.elementFromPoint = () => null;   // jsdom has no layout; the description editor asks for it
-  calls = []; paged = false; manager = true;
+  calls = []; paged = false; manager = true; mine = true;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method || "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : null });
     // This file covers the List view: a server without /tasks/my-day falls back to it.
     if (method === "GET" && url.startsWith("/api/tasks/my-day")) return { ok: false, status: 404, statusText: "Not Found", headers: new Headers(), json: async () => ({ detail: "Not Found" }), text: async () => '{"detail":"Not Found"}' } as Response;
     if (method === "GET" && url.startsWith("/api/tasks?")) return reply(paged ? { items: ITEMS, total: ITEMS.length } : { items: ITEMS, statuses: ["todo", "in_progress", "done"] });
-    if (method === "GET" && url === "/api/tasks/t1") return reply({ ...ITEMS[0], description: "Old note", assignee_ids: ["me", "e2"], subtasks: [{ id: "s1", title: "Remove the old one", status: "done", completed_at: "2026-01-01T00:00:00Z" }] });
+    if (method === "GET" && url === "/api/tasks/t1") return reply({ ...ITEMS[0], description: "Old note", assignee_ids: mine ? ["me", "e2"] : [], subtasks: [{ id: "s1", title: "Remove the old one", status: "done", completed_at: "2026-01-01T00:00:00Z" }] });
     if (method === "GET" && url.endsWith("/feed")) return reply({ items: [] });
     if (method === "GET" && url.startsWith("/api/staff/employees")) return reply({ items: [{ id: "me", name: "Me" }, { id: "e2", name: "Sam" }] });
     return reply({ ok: true });
@@ -109,6 +110,16 @@ describe("TasksHub", () => {
     expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(1);
     await u.selectOptions(screen.getByLabelText("Priority"), "1");
     expect(calls.filter((c) => c.method === "PATCH").pop()!.body).toEqual({ priority: 1 });
+  });
+
+  it("someone who can't change a task reads its description, without an editor or repeat settings", async () => {
+    manager = false; mine = false;
+    const u = userEvent.setup();
+    render(<MemoryRouter><TasksHub /></MemoryRouter>);
+    await u.click(await screen.findByText("Order the screen"));
+    expect(await screen.findByText("Old note")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Description" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Set recurrence/ })).not.toBeInTheDocument();
   });
 
   it("deletes after an in-page confirm and offers Undo on the soft-delete API", async () => {

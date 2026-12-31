@@ -29,42 +29,46 @@ async def _next(client, h, first):
     return made[0]
 
 
-# Tuesday 5 January 2027, 6 pm in New York (23:00 UTC). Weekdays count from Sunday.
+# Tuesday 5 January 2055, 6 pm in New York (23:00 UTC). Weekdays count from Sunday.
 @pytest.mark.parametrize("rule,due", [
-    ({"frequency": "daily", "interval": 2}, "2027-01-07T23:00"),
-    ({"frequency": "weekly", "interval": 1, "weekdays": [2, 4]}, "2027-01-07T23:00"),   # Thursday
-    ({"frequency": "weekly", "interval": 1, "weekdays": [0]}, "2027-01-10T23:00"),      # Sunday
-    ({"frequency": "weekly", "interval": 1, "weekdays": [1]}, "2027-01-11T23:00"),      # Monday
-    ({"frequency": "monthly", "interval": 1}, "2027-02-05T23:00"),
-    ({"frequency": "monthly", "interval": 6}, "2027-07-05T22:00"),                      # still 6 pm, in summer time
-    ({"frequency": "yearly", "interval": 1}, "2028-01-05T23:00"),
+    ({"frequency": "daily", "interval": 2}, "2055-01-07T23:00"),
+    ({"frequency": "weekly", "interval": 1, "weekdays": [2, 4]}, "2055-01-07T23:00"),   # Thursday
+    ({"frequency": "weekly", "interval": 1, "weekdays": [0]}, "2055-01-10T23:00"),      # Sunday
+    ({"frequency": "weekly", "interval": 1, "weekdays": [1]}, "2055-01-11T23:00"),      # Monday
+    ({"frequency": "monthly", "interval": 1}, "2055-02-05T23:00"),
+    ({"frequency": "monthly", "interval": 6}, "2055-07-05T22:00"),                      # still 6 pm, in summer time
+    ({"frequency": "yearly", "interval": 1}, "2056-01-05T23:00"),
 ])
 @pytest.mark.asyncio
 async def test_the_next_one_is_due_on_the_shops_clock(client, tenant, rule, due):
     r = await client.put("/api/staff/company", json={"timezone": "America/New_York"}, headers=tenant)
     assert r.status_code == 200, r.text
-    first = await _task(client, tenant, due_at="2027-01-05T23:00:00Z", recurrence_rule=json.dumps(rule))
+    first = await _task(client, tenant, due_at="2055-01-05T23:00:00Z", recurrence_rule=json.dumps(rule))
     assert (await _next(client, tenant, first))["due_at"][:16] == due
 
 
 @pytest.mark.asyncio
 async def test_a_31st_lands_on_the_last_day_of_a_short_month(client, tenant):
-    first = await _task(client, tenant, due_at="2027-01-31T12:00:00Z",
+    first = await _task(client, tenant, due_at="2055-01-31T12:00:00Z",
                         recurrence_rule='{"frequency": "monthly", "interval": 1}')
-    assert (await _next(client, tenant, first))["due_at"][:10] == "2027-02-28"
+    feb = await _next(client, tenant, first)
+    assert feb["due_at"][:10] == "2055-02-28"
+    await _done(client, tenant, feb["id"])
+    days = sorted(t["due_at"][:10] for t in await _series(client, tenant))
+    assert days == ["2055-01-31", "2055-02-28", "2055-03-31"]       # and back to the 31st
 
 
 @pytest.mark.asyncio
 async def test_an_end_date_ends_it_and_the_task_can_still_be_finished(client, tenant):
-    first = await _task(client, tenant, due_at="2027-01-05T12:00:00Z",
-                        recurrence_rule='{"frequency": "weekly", "interval": 1, "end_date": "2027-01-10"}')
+    first = await _task(client, tenant, due_at="2055-01-05T12:00:00Z",
+                        recurrence_rule='{"frequency": "weekly", "interval": 1, "end_date": "2055-01-10"}')
     await _done(client, tenant, first["id"])
     assert len(await _series(client, tenant)) == 1
 
 
 @pytest.mark.asyncio
 async def test_finishing_the_same_task_twice_makes_one_next_task(client, tenant):
-    first = await _task(client, tenant, due_at="2027-01-05T12:00:00Z",
+    first = await _task(client, tenant, due_at="2055-01-05T12:00:00Z",
                         recurrence_rule='{"frequency": "daily", "interval": 1}')
     await _next(client, tenant, first)
     await _done(client, tenant, first["id"], "todo")
@@ -161,3 +165,111 @@ async def test_older_screens_that_send_none_of_the_new_fields_still_save(client,
     assert [e["status"] for e in listed["items"] if e["description"] == "Tea"] == ["paid"]
     r = await client.post("/api/finance/expenses", json={"description": "Tea", "amount": 3, "status": "maybe"}, headers=tenant)
     assert r.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_late_one_is_followed_by_one_still_to_come(client, tenant):
+    from datetime import timedelta
+
+    from backend.services.dates import now_utc
+    late = now_utc() - timedelta(days=30, hours=1)
+    first = await _task(client, tenant, due_at=late.isoformat() + "Z",
+                        recurrence_rule='{"frequency": "daily", "interval": 1}')
+    assert (await _next(client, tenant, first))["due_at"][:19] > now_utc().isoformat()[:19]
+
+
+@pytest.mark.asyncio
+async def test_end_after_counts_every_task(client, tenant):
+    t = await _task(client, tenant, due_at="2055-01-05T12:00:00Z",
+                    recurrence_rule='{"frequency": "daily", "interval": 1, "end_after": 2}')
+    nxt = await _next(client, tenant, t)
+    await _done(client, tenant, nxt["id"])
+    assert len(await _series(client, tenant)) == 2
+
+
+@pytest.mark.asyncio
+async def test_formatted_words_alone_fill_the_plain_ones(client, tenant):
+    t = await _task(client, tenant, description_html="<p>Ask &amp; order</p><ul><li><p>Two</p></li></ul>")
+    assert t["description"] == "Ask & order\nTwo"
+    r = await client.patch(f"{T}/{t['id']}", json={"description_html": "<p>New</p>"}, headers=tenant)
+    assert r.json()["description"] == "New"
+
+
+async def _contact(client, h, name, address=None):
+    r = await client.post("/api/clients", json={"name": name}, headers=h)
+    assert r.status_code == 201, r.text
+    cid = r.json()["id"]
+    if address:
+        a = await client.post(f"/api/clients/{cid}/delivery-addresses",
+                              json={"label": address, "is_default": True}, headers=h)
+        assert a.status_code == 201, a.text
+    return cid
+
+
+async def _number(client, h, cid):
+    return (await client.get(f"/api/clients/{cid}", headers=h)).json()["client_number"]
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_contact_comes_back_with_its_number_and_addresses(client, tenant):
+    gone = await _contact(client, tenant, "Asha", "Home")
+    n = await _number(client, tenant, gone)
+    r = await client.delete(f"/api/clients/{gone}", headers=tenant)      # an address alone isn't history
+    assert r.status_code == 200, r.text
+    newer = await _contact(client, tenant, "Ben")
+    assert await _number(client, tenant, newer) == n + 1                 # never the same number again
+    r = await client.post(f"/api/clients/recently-deleted/{gone}/restore", headers=tenant)
+    assert r.status_code == 200, r.text
+    assert await _number(client, tenant, gone) == n
+    items = (await client.get(f"/api/clients/{gone}/delivery-addresses", headers=tenant)).json()["items"]
+    assert [(i["label"], i["is_default"]) for i in items] == [("Home", True)]
+
+
+@pytest.mark.asyncio
+async def test_a_merge_keeps_one_default_address_and_can_be_undone(client, tenant):
+    kept, dup = await _contact(client, tenant, "Asha", "Home"), await _contact(client, tenant, "Asha K", "Office")
+    n = await _number(client, tenant, dup)
+    r = await client.post("/api/clients/merge", json={"target_id": kept, "source_ids": [dup]}, headers=tenant)
+    assert r.status_code == 200, r.text
+    items = (await client.get(f"/api/clients/{kept}/delivery-addresses", headers=tenant)).json()["items"]
+    assert {i["label"]: i["is_default"] for i in items} == {"Home": True, "Office": False}
+    await _contact(client, tenant, "Ben")
+    u = await client.post(f"/api/clients/merge/{r.json()['merge_log_id']}/undo", headers=tenant)
+    assert u.status_code == 200, u.text
+    assert await _number(client, tenant, dup) == n
+
+
+@pytest.mark.asyncio
+async def test_a_contact_added_another_way_is_numbered_too(client, tenant, db):
+    from sqlalchemy import select
+
+    from backend.models import Client
+    a = await _contact(client, tenant, "Asha")
+    org = (await db.execute(select(Client.org_id).where(Client.id == a))).scalar_one()
+    made = [Client(org_id=org, name=f"Imported {i}") for i in range(3)]
+    db.add_all(made)
+    await db.commit()
+    first = await _number(client, tenant, a)
+    assert sorted(c.client_number for c in made) == [first + 1, first + 2, first + 3]
+
+
+@pytest.mark.asyncio
+async def test_the_activity_log_leaves_out_internal_and_deleted_comments(client, tenant, db):
+    from backend.tests.test_batch4_perms import _me, _staff
+    me = await _me(client, tenant)
+    other, _, _ = await _staff(client, db, me["org_id"], "second@x.co",
+                               perms={"can_view_reports": True, "can_assign_staff": True, "can_view_all_orders": True})
+    t = await _task(client, tenant)
+    url = f"{T}/{t['id']}/comments"
+    for body, private in (("Everyone reads this", False), ("Only us", True), ("Taken back", False)):
+        assert (await client.post(url, json={"body": body, "is_private": private}, headers=tenant)).status_code == 201
+    feed = (await client.get(f"{T}/{t['id']}/feed", headers=tenant)).json()["items"]
+    await client.delete(f"{url}/{next(f['id'] for f in feed if f['body'] == 'Taken back')}", headers=tenant)
+
+    async def log(h):
+        r = await client.get("/api/reports/run/activity_log", headers=h)
+        assert r.status_code == 200, r.text
+        return str(r.json()["rows"])
+    mine, theirs = await log(tenant), await log(other)
+    assert "Only us" in mine and "Taken back" not in mine
+    assert "Everyone reads this" in theirs and "Only us" not in theirs and "Taken back" not in theirs

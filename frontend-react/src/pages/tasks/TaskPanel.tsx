@@ -41,7 +41,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
   flash: (msg: string, undo?: () => void) => void;
   softDelete: (reply: any) => boolean;      // whether this API can bring a deleted task back
 }) {
-  const { me } = useMe();
+  const { me, can } = useMe();
   const clockOk = hasFeature(me, "time_clock");   // task timer: Shop plan
   const { tz: shopTz, failed: tzFailed, retry: retryTz } = useShopClock();
   const tz = shopTz || "UTC";
@@ -144,6 +144,8 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
     try { const m = await startJob({ task_id: id }, sel?.title || "this task"); if (m) flash(m); }
     catch (e: any) { flash(e.message?.includes("turned off") ? "Work-order timer is off in Settings" : "Couldn't start the timer. Try again."); }
   }
+  // The server's rule (tasks_core.check_may_change): its maker, its people, or someone who assigns work.
+  const mayChange = can("can_assign_staff") || (!!me && (sel?.created_by_id === me.id || sel?.assigned_to_id === me.id || !!sel?.assignee_ids?.includes(me.id || "")));
   const selIds = (sel?.assignee_ids && sel.assignee_ids.length ? sel.assignee_ids : (sel?.assigned_to_id ? [sel.assigned_to_id] : []));
   function toggleAssignee(id: string) {
     if (!sel) return;
@@ -194,10 +196,10 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
               ))}
               {clockOk && <button onClick={() => startTimer(sel.id)} className="hit44 ml-auto px-3 min-h-8 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold flex items-center gap-1 hover:bg-emerald-100"><M n="play_arrow" c="text-sm" />Start timer</button>}
             </div>
-            <div><label className="block font-semibold text-ink-tertiary mb-1">Description</label>
-              <Suspense fallback={<div className="glass-input w-full py-2 px-3 text-xs rounded-lg h-20 animate-pulse" />}>
+            {(mayChange || sel.description) && <div><div className="font-semibold text-ink-tertiary mb-1">Description</div>
+              {!mayChange ? <p className="whitespace-pre-wrap text-sm text-ink-primary">{sel.description}</p> : <Suspense fallback={<div className="glass-input w-full py-2 px-3 text-xs rounded-lg h-20 animate-pulse" />}>
                 <TaskRichEditor key={sel.id} html={draft.description_html} onSave={saveRichDesc} />
-              </Suspense></div>
+              </Suspense>}</div>}
             <div className="grid grid-cols-2 gap-3">
               <div><label className="block font-semibold text-ink-tertiary mb-1">Due</label>
                 <DateField mode="datetime" value={(toShopWall(sel.due_at, tz) || "").slice(0, 16)} onChange={(v) => patch(sel.id, { due_at: v ? fromShopWall(v, tz) : "" }, v ? "Due date saved" : "Due date cleared")} /></div>
@@ -208,7 +210,8 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
                 </TeklySelect></div>
             </div>
             {/* Recurrence */}
-            <RecurrenceRow rule={sel.recurrence_rule} onChange={(r) => patch(sel.id, { recurrence_rule: r || "" }, r ? "Recurrence set" : "Recurrence removed")} />
+            {!mayChange ? (sel.recurrence_rule && <span className="flex items-center gap-1.5 text-xs text-ink-secondary"><M n="repeat" c="text-sm" />{recurrenceLabel(sel.recurrence_rule)}</span>) :
+            <RecurrenceRow rule={sel.recurrence_rule} onChange={(r) => patch(sel.id, { recurrence_rule: r || "" }, r ? "Recurrence set" : "Recurrence removed")} />}
             <div>
               <label className="block font-semibold text-ink-tertiary mb-1">Assigned to</label>
               <div className="flex flex-wrap gap-1.5 mb-2">
