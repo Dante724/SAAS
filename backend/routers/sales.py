@@ -608,6 +608,7 @@ async def delete_sale(
     lines = (await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id))).scalars().all()
     if any(_returned(ln) > 0 for ln in lines):   # B5: the return already put stock and money back
         raise HTTPException(409, "Items from this sale were returned, so it can't be deleted.")
+    await stock_rows.tracked_ids(db, [ln.ref_id for ln in lines if ln.kind == "product"])
     for ln in lines:
         if ln.kind != "product" or not ln.ref_id or not await shelf_took(db, ln):
             continue
@@ -747,6 +748,7 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     total_cost = 0.0
     from backend.services.tax import pos_line_tax
     sale_lines = []
+    await stock_rows.tracked_ids(db, [li.ref_id for li in data.lines if li.kind == "product"])
     for at, li in enumerate(data.lines):
         line_total = q2(li.unit_price * li.qty * (1 - (li.discount or 0) / 100))
         cost = 0.0

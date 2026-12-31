@@ -47,12 +47,15 @@ async def tracked(db, part_id: Optional[str]) -> bool:
 
 
 async def tracked_ids(db, part_ids, *, lock: bool = True) -> set:
-    """Which of these products have a quantity: `tracked` for a whole list. `lock=False` only to show it."""
+    """Which of these products have a quantity: `tracked` for a whole list, held in id order. Work on
+    several products asks this first, so it can't deadlock with an import that switches some of them.
+    `lock=False` only to show it."""
     ids = sorted({p for p in part_ids if p})
-    out: set = set()
+    out = set(ids)
     for i in range(0, len(ids), 500):
-        q = select(Part.id).where(Part.id.in_(ids[i:i + 500]), TRACKED).order_by(Part.id)
-        out |= set((await db.execute(q.with_for_update(read=True, key_share=True) if lock else q)).scalars().all())
+        q = select(Part.id, Part.track_inventory).where(Part.id.in_(ids[i:i + 500])).order_by(Part.id)
+        rows = (await db.execute(q.with_for_update(read=True, key_share=True) if lock else q)).all()
+        out -= {pid for pid, on in rows if on is False}
     return out
 
 

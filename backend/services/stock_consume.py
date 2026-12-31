@@ -113,17 +113,28 @@ def note_draw(line, batch_id: str, location_id: str, qty: float) -> None:
 
 # Units put on a job while the product's Track inventory was off never left the shelf. The line
 # keeps how many beside its layers, {"untracked": n}, so nothing hands them back later, even when
-# tracking was switched on in between.
+# tracking was switched on in between; "untracked_back" of them the customer already returned.
+# Any other key on the line belongs to another feature: it is kept, and never read as stock.
 
 def untracked_qty(line) -> float:
     return float((getattr(line, "stock_draws", None) or {}).get("untracked") or 0)
 
 
-def note_untracked(line, delta: float) -> None:
+def untracked_out(line) -> float:
+    """The line's never-counted units that are still with the customer."""
+    return untracked_qty(line) - float((getattr(line, "stock_draws", None) or {}).get("untracked_back") or 0)
+
+
+def note_untracked(line, delta: float, back: float = 0.0) -> None:
+    """`delta` never-counted units more (or fewer) on the line, `back` more of them returned. Units
+    taken off the line are the ones still out first, as with counted stock."""
+    returned = untracked_qty(line) - untracked_out(line) + back
     n = round(max(untracked_qty(line) + delta, 0.0), 6)
-    draws = {k: v for k, v in (line.stock_draws or {}).items() if k != "untracked"}
+    draws = {k: v for k, v in (line.stock_draws or {}).items() if k not in ("untracked", "untracked_back")}
     if n > _EPS:
         draws["untracked"] = n
+        if min(returned, n) > _EPS:
+            draws["untracked_back"] = round(min(returned, n), 6)
     line.stock_draws = draws or None
 
 
@@ -146,7 +157,13 @@ async def _journal_lines(db, order_id, part_id, line=None) -> list:
     return rows
 
 
-async def _restore_from_journal(db, org_id, part_id, location_id, qty: Decimal, lines) -> Decimal:
+async def forget_draws(db, order_id, part_id, location_id, qty) -> None:
+    """Units a job gives back while the product isn't tracked: off the journals, on no layer."""
+    await _restore_from_journal(db, None, part_id, location_id, Decimal(str(qty)),
+                                await _journal_lines(db, order_id, part_id), refill=False)
+
+
+async def _restore_from_journal(db, org_id, part_id, location_id, qty: Decimal, lines, *, refill=True) -> Decimal:
     """Put up to `qty` back on the layers the lines' journals name at `location_id`, the last
     drawn first; each journal entry shrinks by what went back. Returns the units restored."""
     from backend.models import StockItemBatch
@@ -165,7 +182,7 @@ async def _restore_from_journal(db, org_id, part_id, location_id, qty: Decimal, 
             b = (await db.execute(select(StockItemBatch).where(
                 StockItemBatch.id == d["batch_id"], StockItemBatch.org_id == org_id,
                 StockItemBatch.part_id == part_id, StockItemBatch.location_id == location_id)
-                .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+                .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none() if refill else None
             back = Decimal("0")
             if b is not None:
                 room = Decimal(str(b.qty_received or 0)) - Decimal(str(b.qty_remaining or 0))

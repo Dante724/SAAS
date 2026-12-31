@@ -851,6 +851,9 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
         ok_rows = keep
 
     # Pass 3 — apply.
+    await stock_tracking.lock_changing(db, [
+        (r["existing"], r["track"], r["fields"]["serialized"] and "Serialized" in idx, None)
+        for r in ok_rows if r["existing"]])
     mpn_rows = []
     for r in ok_rows:
         name, fields, existing = r["name"], r["fields"], r["existing"]

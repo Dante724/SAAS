@@ -27,22 +27,36 @@ def check_new(track: Optional[bool], serialized, expiry) -> None:
         raise HTTPException(409, _SERIALS)
 
 
+def _changes(part: Part, track, serialized=None, expiry=None) -> bool:
+    return bool((track is not None and bool(track) != is_tracked(part))
+                or (serialized and not part.serialized) or (expiry and not part.expiry_tracking))
+
+
+async def lock_changing(db, wanted) -> None:
+    """Before a file is applied: lock every product whose switch it changes, in id order, whatever the
+    order of its rows. `wanted` = [(part, track, serialized, expiry), ...] as given to `apply`."""
+    from backend.services.stock_posting import lock_parts
+    ids = sorted({w[0].id for w in wanted if _changes(*w)})
+    for i in range(0, len(ids), 500):
+        await lock_parts(db, ids[i:i + 500], alone=True)
+
+
 async def apply(db, part: Part, track: Optional[bool], *, serialized=None, expiry=None,
                 fields: Optional[dict] = None) -> None:
     """Save the switch on `part` (None = not sent) and check that serial numbers and expiry dates
     aren't being turned on for a product with no quantity. `fields` are the other values the caller
     writes next: an empty cost price there gives way to the one kept here. The caller commits."""
     from backend.services.stock_posting import lock_parts
+    if not _changes(part, track, serialized, expiry):
+        return                  # saved as it was: nobody has to wait for that
     turning_on = (serialized and not part.serialized) or (expiry and not part.expiry_tracking)
-    if track is None and not turning_on:
-        return
     # Everything that counts on the product being tracked holds a share lock on it until it commits
     # (stock_rows.tracked, and any row pointing at it), so after this lock what is read here is final.
     await lock_parts(db, [part.id], alone=True)
-    await db.refresh(part, ["track_inventory", "serialized", "avg_cost", "cost_price", "low_stock_alerted"])
+    await db.refresh(part, ["track_inventory", "serialized", "expiry_tracking", "avg_cost", "cost_price", "low_stock_alerted"])
     if track is not None and bool(track) != is_tracked(part):
         if not track:
-            why = await _off_blocker(db, part)
+            why = await _off_blocker(db, part, part.expiry_tracking if expiry is None else expiry)
             if why:
                 raise HTTPException(409, f"Track inventory can't be turned off for “{part.name}”: {why}.")
             # its own cost price is its cost from now on, not an average of deliveries
@@ -56,10 +70,12 @@ async def apply(db, part: Part, track: Optional[bool], *, serialized=None, expir
         raise HTTPException(409, _SERIALS)
 
 
-async def _off_blocker(db, part: Part) -> Optional[str]:
+async def _off_blocker(db, part: Part, expiry) -> Optional[str]:
     """What still counts on the quantity, and what to do about it, or None."""
     if part.serialized:
         return "it is tracked by serial number, and that can't be turned off"
+    if expiry:
+        return "it tracks expiry dates. Turn that off first"
     on_hand, reserved = (await db.execute(select(
         func.coalesce(func.sum(StockLevel.qty_available), 0), func.coalesce(func.sum(StockLevel.qty_reserved), 0))
         .where(StockLevel.part_id == part.id))).one()

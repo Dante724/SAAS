@@ -443,7 +443,7 @@ class Products(Kind):
         if not values.get("track_inventory", stock_rows.is_tracked(row.target)):
             if rec.get("opening_qty") or serials:
                 row.errors.append("A product that isn't tracked in stock can't have opening stock")
-            if is_serial or values.get("expiry_tracking"):
+            if is_serial or values.get("expiry_tracking", getattr(row.target, "expiry_tracking", False)):
                 row.errors.append("Serial numbers and expiry dates need Track inventory")
         self._plan_stock(ctx, row, is_serial, serials)
         if row.target is not None and row.extra.get("stock"):
@@ -1132,6 +1132,10 @@ async def run(db, current, kind_key: str, headers: list, rows: list, mapping: di
     await db.flush()
     ctx.batch_id = batch.id
     created = updated = 0
+    if kind_key == "products":
+        await stock_tracking.lock_changing(db, [
+            (r.target, *(r.changes.get(k) for k in ("track_inventory", "serialized", "expiry_tracking")))
+            for r in planned if r.action == "update"])
     for r in planned:
         if r.action not in ("create", "update"):
             continue
@@ -1322,6 +1326,9 @@ async def undo(db, current, batch: ImportBatch) -> dict:
         raise HTTPException(409, "This import was already undone")
 
     created_parts = set(created.get("parts", []))
+    switched = [(await db.get(Part, e[1]), e[2]["track_inventory"], None, None) for e in u.get("updated", [])
+                if e[0] == "parts" and "track_inventory" in e[2]]
+    await stock_tracking.lock_changing(db, [w for w in switched if w[0] is not None])
     for s in stock:
         if s["part_id"] in created_parts:
             continue            # the product itself goes below, with every row it ever had
@@ -1338,8 +1345,10 @@ async def undo(db, current, batch: ImportBatch) -> dict:
                 kept += 1         # changed again after the import: the newer value wins
                 continue
             if t == "parts" and k == "track_inventory":
+                dates = "expiry_tracking"       # put back with it, unless changed again since
+                undone = dates in before and _same(_jsonable(obj.expiry_tracking), after.get(dates))
                 try:
-                    await stock_tracking.apply(db, obj, v)
+                    await stock_tracking.apply(db, obj, v, expiry=before[dates] if undone else None)
                 except HTTPException:      # in use since: it stays as it is
                     kept += 1
                 continue

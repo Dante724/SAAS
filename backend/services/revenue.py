@@ -223,7 +223,8 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
             .join(unit, (unit.c.order_id == ClientReturn.order_id) & (unit.c.ref_id == ClientReturnLine.part_id))
             .where(ClientReturnLine.restock == True)  # noqa: E712
             .group_by(ClientReturn.order_id))).all():
-        fig(oid)["parts_cost"] -= float(back or 0)
+        f = fig(oid)       # never below nothing: lines removed after their goods came back cost no more
+        f["parts_cost"] = max(0.0, f["parts_cost"] - float(back or 0))
     # What a dropped job never took (still pending, or given back when jobs returned their parts on a
     # drop) isn't a cost of the job either. The parts it did take are.
     if dropped and any(f["status"] in dropped for f in out.values()):
