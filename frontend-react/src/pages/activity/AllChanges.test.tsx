@@ -1,6 +1,6 @@
 // The one Activity log: "All changes" (formerly Reports › Activity log) lists every change in the
 // date range, searches it, and says plainly when the person may not see it.
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -14,6 +14,11 @@ const RUN = { columns: ["When", "Entity", "Event"], rows: [
   ["2026-12-11 23:03", "order", "Status changed: diagnosed → ready"],
   ["2026-12-11 21:51", "order", "Priority changed: High → Normal"],
 ] };
+
+// Midday UTC, when this computer and the shop are on the same date: on different dates the page
+// moves its range to the shop's day and loads again, halfway through a test.
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T12:00:00Z") }); });
+afterEach(() => { vi.useRealTimers(); });
 
 beforeEach(() => {
   get.mockReset();

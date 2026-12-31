@@ -49,6 +49,12 @@ async def _ago(db, eid, minutes):
     await db.commit()
 
 
+async def _midday(client, tenant):
+    """Put the shop's clock around noon, so a timer started an hour or two ago started today."""
+    offset = 12 - now_utc().hour                                       # -11 to 12
+    await _setting(client, tenant, timezone=f"Etc/GMT{-offset:+d}")    # these names count west as plus
+
+
 async def _entry(db, eid):
     db.expire_all()
     return (await db.execute(select(TimeEntry).where(TimeEntry.id == eid))).scalar_one()
@@ -72,6 +78,7 @@ def near(sec, minutes, slack=5):
 
 # ── pause the previous job (the default) ──
 async def test_default_pauses_the_previous_job_and_offers_resume(client, tenant, db):
+    await _midday(client, tenant)
     a, b = await _jobs(client, tenant, 2)
     first = await _start(client, tenant, a)
     await _ago(db, first["id"], 60)
