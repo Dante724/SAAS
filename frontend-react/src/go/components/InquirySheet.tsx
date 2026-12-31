@@ -3,6 +3,7 @@
 // retry (or a replay after being offline) never makes a second inquiry.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
+import { useAssets } from "../../hooks/useAssets";
 import { PrimaryButton, Sheet, goArea, goField } from "./ui";
 import Chip from "./Chip";
 import { goQueue } from "../lib/offlineQueue";
@@ -25,6 +26,7 @@ const Label = ({ children }: { children: string }) => <span className="mb-1.5 bl
 
 export default function InquirySheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
+  const assets = useAssets();
   const [d, setD] = useState<InquiryDraft>(emptyDraft());
   const [types, setTypes] = useState<InquiryType[]>([]);
   const [busy, setBusy] = useState(false);
@@ -72,12 +74,12 @@ export default function InquirySheet({ open, onClose }: { open: boolean; onClose
             </div>
           </div>
         )}
-        <div className="grid grid-cols-2 gap-3">
+        {assets && <><div className="grid grid-cols-2 gap-3">
           <label><Label>Brand</Label><input value={d.brand} onChange={set("brand")} placeholder="Apple" autoComplete="off" className={field} /></label>
           <label><Label>Model</Label><input value={d.model} onChange={set("model")} placeholder="iPhone 14" autoComplete="off" className={field} /></label>
         </div>
         <label className="block"><Label>Serial or IMEI</Label>
-          <input value={d.serial} onChange={set("serial")} placeholder="Optional" autoComplete="off" autoCapitalize="characters" className={goField("font-mono")} /></label>
+          <input value={d.serial} onChange={set("serial")} placeholder="Optional" autoComplete="off" autoCapitalize="characters" className={goField("font-mono")} /></label></>}
         <label className="block"><Label>What they asked for</Label>
           <textarea value={d.inquiry} onChange={set("inquiry")} rows={3} placeholder="Screen price, how long it takes…" className={goArea("min-h-[5.5rem]")} /></label>
         <PrimaryButton onClick={save} disabled={!d.name.trim() || busy}>{busy ? "Saving…" : "Add inquiry"}</PrimaryButton>
