@@ -99,12 +99,13 @@ export function MoreMenu({ items, label = "More actions", className = "", align 
   useEffect(() => {
     if (!pos) return;
     const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setPos(null); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setPos(null); };
+    // Escape closes just the menu: caught first, so the drawer around it stays open.
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setPos(null); btn.current?.focus(); } };
     const close = () => setPos(null);
-    document.addEventListener("mousedown", away); document.addEventListener("keydown", esc);
+    document.addEventListener("mousedown", away); document.addEventListener("keydown", esc, true);
     window.addEventListener("resize", close); window.addEventListener("scroll", close, true);
     return () => {
-      document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc);
+      document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc, true);
       window.removeEventListener("resize", close); window.removeEventListener("scroll", close, true);
     };
   }, [pos]);
@@ -126,7 +127,7 @@ export function MoreMenu({ items, label = "More actions", className = "", align 
         <div role="menu" style={{ position: "fixed", left: pos.left, right: pos.right, top: pos.top, bottom: pos.bottom }}
           className="z-[80] min-w-[200px] bg-white border border-slate-200 rounded-xl shadow-menu p-1.5">
           {shown.map((i) => (
-            <button key={i.label} role="menuitem" type="button" disabled={i.disabled} title={i.title} onClick={() => { setPos(null); i.onClick(); }}
+            <button key={i.label} role="menuitem" type="button" disabled={i.disabled} title={i.title} onClick={() => { setPos(null); btn.current?.focus(); i.onClick(); /* a panel it opens hands the keyboard back to this button */ }}
               className={`w-full flex ${i.note ? "items-start" : "items-center"} gap-2.5 px-2.5 py-2 rounded-lg text-left text-sm whitespace-nowrap disabled:text-ink-disabled disabled:cursor-not-allowed disabled:hover:bg-transparent ${i.danger ? "text-rose-700 hover:bg-rose-50" : "text-ink-primary hover:bg-slate-50"}`}>
               {i.icon && <M n={i.icon} c={`text-base ${i.disabled ? "text-ink-disabled" : i.danger ? "" : "text-ink-tertiary"}`} />}
               {i.note ? <span>{i.label}<span className="block text-xs font-normal leading-snug text-ink-tertiary mt-0.5">{i.note}</span></span> : i.label}

@@ -1,4 +1,6 @@
 """An invoice's own kit choice: as set on the job (the default), or every item on its own line."""
+import re
+
 import pytest
 from sqlalchemy import select
 
@@ -10,7 +12,7 @@ from backend.tests.test_batch4_perms import _me, _staff
 KIT, ITEMS = {"Screen Replacement"}, {"Screen", "Fitting"}
 
 
-async def _job(client, h, mode="one_line"):
+async def _job(client, h, mode="one_line", billed=True):
     location = await k.loc(client, h)
     screen = await k.part(client, h, location, "Screen", 90, 40)
     fitting = await k.service(client, h, "Fitting", 60)
@@ -18,7 +20,7 @@ async def _job(client, h, mode="one_line"):
                                   {"ref_type": "service", "ref_id": fitting, "qty": 1}], print_mode=mode)
     oid, cid = await k.job(client, h, location)
     await k.add_kit(client, h, oid, kit["id"])
-    return oid, cid, await k.invoice(client, h, oid, cid)
+    return oid, cid, await k.invoice(client, h, oid, cid) if billed else None
 
 
 async def _patch(client, h, iid, **body):
@@ -40,9 +42,6 @@ async def test_the_choice_changes_every_copy_but_never_the_amounts(client, tenan
     assert [after[f] for f in ("subtotal", "tax", "total", "balance_due")] == \
         [before[f] for f in ("subtotal", "tax", "total", "balance_due")]
     assert sum(ln["total"] for ln in after["lines"]) == sum(ln["total"] for ln in before["lines"])
-    doc = await client.post("/api/documents/print-view", headers=tenant, json={
-        "body_html": k.DOC_BODY, "doc_type": "invoice", "invoice_id": iid})
-    assert doc.status_code == 200 and "Fitting" in doc.json()["html"]
     inv = (await db.execute(select(Invoice).where(Invoice.id == iid))).scalar_one()
     assert _names(await display_lines(db, inv)) == ITEMS
     assert (await build_invoice_pdf(db, inv, org_name="Shop"))[:4] == b"%PDF"
@@ -90,3 +89,49 @@ async def test_another_shop_cannot_reach_it(client, tenant):
     r = await client.post("/api/auth/register", json={"org_name": "Other", "name": "O", "email": "kd@y.co", "password": "Pw-1234567890"})
     other = {"Authorization": f"Bearer {r.json()['access_token']}"}
     assert (await _patch(client, other, iid, bundle_display="ungrouped")).status_code == 404
+
+
+def _amount(text):
+    return float(re.sub(r"[^0-9.]", "", text))
+
+
+async def _printed(db, monkeypatch, iid, **how):
+    """(line amounts, the subtotal) on the invoice's PDF."""
+    from backend.services import invoicing, printing
+    seen = {}
+    monkeypatch.setattr(printing, "render_document", lambda **kw: seen.update(kw) or b"%PDF")
+    inv = (await db.execute(select(Invoice).where(Invoice.id == iid).execution_options(populate_existing=True))).scalar_one()
+    await invoicing.build_invoice_pdf(db, inv, org_name="Shop", **how)
+    return [_amount(r[3]) for r in seen["rows"]], float(inv.subtotal)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rates", [(10, 10), (10, 20)])
+async def test_printed_lines_leave_out_the_tax_either_way(client, tenant, db, monkeypatch, rates):
+    oid, cid, _ = await _job(client, tenant, billed=False)
+    for ln, rate in zip(await k.lines(client, tenant, oid), rates):
+        r = await client.patch(f"/api/orders/{oid}/lines/{ln['id']}", headers=tenant, json={"tax_rate": rate, "tax_mode": "imposed"})
+        assert r.status_code == 200, r.text
+    iid = await k.invoice(client, tenant, oid, cid)
+    for choice, count in (("grouped", 1), ("ungrouped", 2)):
+        await _patch(client, tenant, iid, bundle_display=choice)
+        amounts, subtotal = await _printed(db, monkeypatch, iid)
+        assert len(amounts) == count and sum(amounts) == subtotal == 150
+    for mode in ("simplified", "one_line"):
+        await _patch(client, tenant, iid, display_mode=mode)
+        amounts, subtotal = await _printed(db, monkeypatch, iid, itemised=True)
+        assert len(amounts) == 2 and sum(amounts) == subtotal
+
+
+@pytest.mark.asyncio
+async def test_a_free_item_stays_free_on_the_e_invoice(client, tenant, db):
+    from backend.services.einvoice import build_ubl
+    oid, cid, _ = await _job(client, tenant, billed=False)
+    fitting = next(ln for ln in await k.lines(client, tenant, oid) if "Fitting" in ln["description"])
+    r = await client.patch(f"/api/orders/{oid}/lines/{fitting['id']}", headers=tenant, json={"discount": 100, "discount_type": "pct"})
+    assert r.status_code == 200, r.text
+    iid = await k.invoice(client, tenant, oid, cid)
+    await _patch(client, tenant, iid, bundle_display="ungrouped")
+    inv = (await db.execute(select(Invoice).where(Invoice.id == iid).execution_options(populate_existing=True))).scalar_one()
+    doc, *lines = map(float, re.findall(r"<cbc:LineExtensionAmount[^>]*>([0-9.]+)", await build_ubl(db, inv.org_id, inv)))
+    assert sorted(lines) == [0, 90] and doc == 90

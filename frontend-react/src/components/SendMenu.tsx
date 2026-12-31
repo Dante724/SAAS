@@ -1,7 +1,7 @@
 // A "Send …" button with a small menu to pick how it goes: the main click sends the default
 // way (whatever the customer can get), the arrow offers Email or Text. The menu is portaled
 // so a table or card with overflow-hidden can't clip it.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { M } from "./Shell";
 
@@ -14,6 +14,13 @@ export default function SendMenu({ label, busy, onSend, primary = true, small, s
 }) {
   const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
   const caret = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!pos) return;
+    // Escape closes just this menu, not the drawer around it.
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setPos(null); caret.current?.focus(); } };
+    document.addEventListener("keydown", esc, true);
+    return () => document.removeEventListener("keydown", esc, true);
+  }, [pos]);
   const pad = sheet ? "hit44 h-[34px] px-3 text-sm max-sm:h-11" : small ? "h-8 px-2.5 text-xs" : "h-9 px-3.5 text-xs";
   const tone = sheet ? (primary ? "bg-primary text-white hover:bg-primary-container border-primary" : "bg-white text-ink-primary hover:bg-slate-50 border-hairline") : primary
     ? "bg-primary text-white hover:brightness-110 border-primary"

@@ -12,7 +12,7 @@ vi.mock("../../lib/dialog", () => ({ confirmDialog: vi.fn(async () => true), ale
 import RecordPaymentDrawer from "./RecordPaymentDrawer";
 import CreditNoteDrawer, { linesFromInvoice, lineAmounts } from "./CreditNoteDrawer";
 import InvoiceDrawer from "./InvoiceDrawer";
-import type { InvoiceDetail } from "./billing";
+import { round2, type InvoiceDetail } from "./billing";
 
 type Call = { url: string; method: string; body: any };
 let calls: Call[] = [];
@@ -132,6 +132,22 @@ describe("CreditNoteDrawer", () => {
     expect(linesFromInvoice(inv({ credited: 40, tax: 0 }))[0]).toMatchObject({ unit_price: 60, qty: 1 });
   });
 
+  it("credits the whole invoice whichever way its kit is printed", () => {
+    const L = (description: string, qty: number, unit_price: number, total: number) => ({ description, qty, unit_price, total });
+    const cases = [
+      { subtotal: 150, tax: 15, total: 165, kit: L("Kit", 1, 165, 165), items: [L("Screen", 1, 90, 99), L("Fitting", 1, 60, 66)] },   // tax on top
+      { subtotal: 105, tax: 0, total: 105, kit: L("Kit", 1, 105, 105), items: [L("Screen", 1, 90, 45), L("Fitting", 1, 60, 60)] },     // half off one item
+      { subtotal: 90, tax: 0, total: 90, kit: L("Kit", 1, 90, 90), items: [L("Screen", 1, 90, 90), L("Fitting", 1, 60, 0)] },          // a free item
+      { subtotal: 100, tax: 0, total: 100, kit: L("Kit", 1, 100, 100), items: [L("Screen", 3, 20, 60), L("Fitting", 3, 13.33, 40)] },  // doesn't divide
+      { subtotal: 10.03, tax: 0.75, total: 10.78, kit: L("Kit", 1, 10.78, 10.78), items: [L("A", 1, 3.34, 3.59), L("B", 1, 3.34, 3.59), L("C", 1, 3.35, 3.6)] },
+    ];
+    for (const { kit, items, ...money } of cases) for (const lines of [[kit], items]) {
+      const got = linesFromInvoice(inv({ ...money, lines }));
+      expect(round2(got.reduce((s, l) => s + lineAmounts(l).total, 0))).toBe(money.total);
+    }
+    expect(linesFromInvoice(inv({ ...cases[3], lines: cases[3].items }))[1]).toMatchObject({ description: "Fitting × 3", qty: 1, unit_price: 40 });
+  });
+
   it("saves the draft and issues it", async () => {
     const u = userEvent.setup(); const onChanged = vi.fn();
     const note = { id: "cn1", status: "draft", invoice_id: "i1", invoice_number: "INV-00007", client_id: "c1", client_name: "Ravi",
@@ -211,6 +227,27 @@ describe("InvoiceDrawer", () => {
     expect(screen.getByRole("button", { name: "Print / PDF" })).toBeTruthy();
     await u.click(screen.getByRole("button", { name: "More actions" }));
     expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Print itemised copy", "Create credit note"]);
+  });
+
+  it("Escape closes an open menu but not the panel, and the keyboard goes back to the menu button", async () => {
+    const u = userEvent.setup(); const onClose = vi.fn();
+    routes["GET /api/finance/invoices/i1"] = () => inv();
+    render(<InvoiceDrawer id="i1" onClose={onClose} onChanged={() => {}} />);
+    const more = await screen.findByRole("button", { name: "More actions" });
+    for (const opener of [more, screen.getByRole("button", { name: /choose email or text/ })]) {
+      await u.click(opener);
+      expect(screen.getByRole("menu")).toBeTruthy();
+      await u.keyboard("{Escape}");
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    }
+    expect(onClose).not.toHaveBeenCalled();
+    await u.click(more);
+    await u.click(screen.getByRole("menuitem", { name: "Create credit note" }));
+    await u.click(within(screen.getByRole("dialog", { name: "New credit note" })).getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(more);
+    await u.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("reads as a statement: total, then each payment and credit note, then Balance due", async () => {

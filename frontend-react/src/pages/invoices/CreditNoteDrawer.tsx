@@ -32,21 +32,36 @@ export function lineAmounts(l: Line) {
 // A new note raised from an invoice starts as a full credit of what the invoice can still take:
 // its lines at the invoice's discount and tax, or one line for the remainder once part is credited.
 export function linesFromInvoice(inv: InvoiceDetail): Line[] {
-  // Invoice.discount is a money AMOUNT off the subtotal (not a percent), so each line is scaled by
-  // the same share the discount left: (subtotal − discount) / subtotal.
+  // Invoice.discount is a money AMOUNT off the subtotal (not a percent).
   const sub = Number(inv.subtotal) || 0;
-  const disc = Math.min(Math.max(Number(inv.discount) || 0, 0), sub);
-  const base = round2(sub - disc);
-  const factor = sub > 0 ? base / sub : 1;
+  const base = round2(sub - Math.min(Math.max(Number(inv.discount) || 0, 0), sub));
   // Effective tax rate from the invoice's own numbers — Invoice.tax is an amount, never a rate.
   const tax = base > 0 ? Math.max(0, Math.round(((Number(inv.total) || 0) / base - 1) * 100000) / 1000) : 0;
   const room = round2((inv.total || 0) - (inv.credited || 0));
-  if ((inv.credited || 0) > 0 || !inv.lines?.length) {
+  // What each line came to, after its own discount. A line's total may already hold its tax, so only
+  // its share counts: the amount before tax is split by it, whichever way kits are printed.
+  const billed = (inv.lines || []).map((l) => ({ name: l.description || "Item", qty: Number(l.qty) || 1,
+    amount: Number(l.total ?? (l.qty ?? 1) * (l.unit_price ?? 0)) || 0 })).filter((l) => l.amount > 0);
+  const all = billed.reduce((s, l) => s + l.amount, 0);
+  if ((inv.credited || 0) > 0 || !billed.length || base <= 0) {
     const net = round2(room / (1 + tax / 100));
     return [{ description: `Credit for invoice ${inv.invoice_number || ""}`.trim(), qty: 1, unit_price: net, tax_rate: tax }];
   }
-  return inv.lines.map((l) => ({ description: l.description || "Item", qty: l.qty ?? 1,
-    unit_price: round2((Number(l.unit_price) || 0) * factor), tax_rate: tax }));
+  const nets = billed.map((l) => round2((base * l.amount) / all));
+  const big = nets.indexOf(Math.max(...nets));
+  nets[big] = round2(nets[big] + base - nets.reduce((s, n) => s + n, 0));
+  // Tax is rounded per line: take any stray cent off the biggest line, so it credits the invoice exactly.
+  for (let i = 0; i < 3; i++) {
+    const off = round2(room - nets.reduce((s, n) => s + lineAmounts({ description: "", qty: 1, unit_price: n, tax_rate: tax }).total, 0));
+    if (!off) break;
+    nets[big] = round2(nets[big] + off);
+  }
+  return billed.map((l, i) => {
+    const unit = round2(nets[i] / l.qty);
+    // An amount that doesn't divide into whole cents goes on as one, with the quantity in the name.
+    return round2(unit * l.qty) === nets[i] ? { description: l.name, qty: l.qty, unit_price: unit, tax_rate: tax }
+      : { description: `${l.name} × ${l.qty}`, qty: 1, unit_price: nets[i], tax_rate: tax };
+  });
 }
 
 export default function CreditNoteDrawer({ id, invoice, clientId, onClose, onChanged }: {
