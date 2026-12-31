@@ -35,6 +35,8 @@ type Props = {
   onChanged?: () => void;
   /** What is being written, kept by the job so it survives a tab change or a fold. */
   draft?: ActivityDraft;
+  /** What to know before starting, pinned above the days whatever is filtered or loaded. */
+  know?: { /** Said on the folded strip: "2 to know". */ mark?: string; notes: (touch: boolean) => ReactNode; /** Goes up to unfold the panel. */ reveal: number };
 };
 
 const foldKey = (personId?: string) => `tekly:activity-folded:${personId || "me"}`;
@@ -341,7 +343,7 @@ export default function ActivityPanel(props: Props) {
   return <JobActivity key={props.orderId} {...props} />;
 }
 
-function JobActivity({ orderId, refreshKey, layout, onChanged, draft: kept }: Props) {
+function JobActivity({ orderId, refreshKey, layout, onChanged, draft: kept, know }: Props) {
   const [own] = useState(newActivityDraft);
   const draft = kept ?? own;
   const saved = useDraft(draft, (d) => d.saved);
@@ -364,6 +366,11 @@ function JobActivity({ orderId, refreshKey, layout, onChanged, draft: kept }: Pr
 
   useEffect(() => { setFolded(readFolded(me?.id)); }, [me?.id]);
   const fold = (on: boolean) => { setFolded(on); try { localStorage.setItem(foldKey(me?.id), on ? "1" : "0"); } catch { /* the choice lasts for this visit */ } };
+
+  // Asked for from the job's menu while folded: it unfolds for now, and the person's own choice stays.
+  const reveal = know?.reveal ?? 0;
+  const revealed = useRef(reveal);
+  useEffect(() => { if (reveal !== revealed.current) { revealed.current = reveal; setFolded(false); } }, [reveal]);
 
   const path = useCallback((cursor?: string | null) => {
     const q = new URLSearchParams({ limit: String(PAGE) });
@@ -422,12 +429,13 @@ function JobActivity({ orderId, refreshKey, layout, onChanged, draft: kept }: Pr
   if (folded && !tab) {
     return (
       <aside aria-label="Activity" className={`side-panel flex w-12 shrink-0 flex-col border-l border-hairline ${ours ? "side-panel-turn" : ""}`}>
-        <button type="button" onClick={() => fold(false)} aria-expanded={false} aria-label={`Open activity${stand ? `. ${stand.head} ${stand.since}` : ""}`}
+        <button type="button" onClick={() => fold(false)} aria-expanded={false} aria-label={`Open activity${stand ? `. ${stand.head} ${stand.since}` : ""}${know?.mark ? `. ${know.mark} about this job` : ""}`}
           className={`flex min-h-0 flex-1 flex-col items-center pt-[27px] text-ink-tertiary hover:text-ink-primary ${ours ? "" : "hover:bg-slate-100"}`}>
           <M n="chevron_left" c="text-xl" />
           <span className="mt-6 flex items-center gap-3 whitespace-nowrap text-label [writing-mode:vertical-rl]">
             <span className="text-sm font-semibold text-ink-primary">Activity</span>
             {stand && <span className={ours ? "font-medium text-primary" : "text-ink-secondary"}>{stand.head} {stand.since}</span>}
+            {know?.mark && <span className="font-medium text-amber-800">{know.mark}</span>}
           </span>
         </button>
       </aside>
@@ -478,8 +486,11 @@ function JobActivity({ orderId, refreshKey, layout, onChanged, draft: kept }: Pr
           )}
     </div>
   );
+  const writes = !!data && (data.can.note || !!(data.customer && data.can.message));
+  const pinnedNotes = know?.notes(tab);
   const body = (
     <>
+      {!writes && (data || failed) && pinnedNotes && <div className="pt-6 empty:hidden">{pinnedNotes}</div>}
       {failed && !data && (
         <div role="alert" className="pt-6">
           <p className="text-sm leading-[22px] text-ink-secondary">The activity for this job didn't load.</p>
@@ -489,9 +500,10 @@ function JobActivity({ orderId, refreshKey, layout, onChanged, draft: kept }: Pr
       {!data && !failed && <Loading />}
       {data && (
         <>
-          {(data.can.note || (data.customer && data.can.message)) && (
+          {writes && (
             <div className="py-6"><Composer orderId={orderId} data={data} touch={tab} aside={tab ? filterButton : undefined} draft={draft} onSaved={() => changed.current?.()} /></div>
           )}
+          {writes && pinnedNotes}
           {failed && (
             <div role="alert" className="mb-5 flex items-center justify-between gap-3 text-label text-ink-secondary">
               <span>The newest activity didn't load.</span><button type="button" onClick={load} className={TEXT_BUTTON}>Try again</button>

@@ -42,3 +42,25 @@ async def test_comeback_gated(client, tenant):
     h = {"Authorization": f"Bearer {tok}"}
     r = await client.get(f"/api/orders/{o['id']}/comeback", headers=h)
     assert r.status_code == 403, r.text
+
+
+@pytest.mark.asyncio
+async def test_the_earlier_job_is_a_link_only_for_someone_who_may_open_it(client, db):
+    from backend.models import Order, Role
+    from backend.tests import secfix_c_helpers as C
+    H, org, loc = await C.shop(client)
+    cid = await _client(client, H)
+    body = {"client_id": cid, "complaint": "won't charge", "location_id": loc}
+    first = (await client.post("/api/orders", json={**body, "asset_serial": "CB-2"}, headers=H)).json()
+    again = (await client.post("/api/orders", json={**body, "device_id": first["device"]["id"]}, headers=H)).json()
+    owner = await client.get(f"/api/orders/{again['id']}/comeback", headers=H)
+    assert owner.json()["prior_order_id"] == first["id"]
+    rid = await C.role(db, org, can_view_tickets=True, can_view_comeback_alerts=True)
+    S, sid = await C.staff(client, H, rid, location_id=loc)
+    (await db.get(Role, rid)).order_scope = "own"
+    (await db.get(Order, again["id"])).assigned_to_id = sid
+    (await db.get(Order, first["id"])).assigned_to_id = (await client.get("/api/auth/me", headers=H)).json()["id"]
+    await db.commit()
+    r = await client.get(f"/api/orders/{again['id']}/comeback", headers=S)
+    assert r.status_code == 200, r.text
+    assert r.json()["prior_order_id"] is None and r.json()["prior_order_number"] == first["order_number"]

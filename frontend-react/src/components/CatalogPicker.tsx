@@ -34,11 +34,12 @@ function groupByCategory(items: CatalogItem[]) {
   return groups.sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title));
 }
 
-export default function CatalogPicker({ type = "all", placeholder = "Search services & products…", onPick, deviceId, openOnFocus = true, kits = true, label }: {
+export default function CatalogPicker({ type = "all", placeholder = "Search services & products…", onPick, deviceId, openOnFocus = true, kits = true, label, sheet }: {
   type?: "all" | "service" | "product" | "bundle"; placeholder?: string; onPick: (i: CatalogItem) => void;
   deviceId?: string;   // 144jt: when set, products get a "Fits" badge for this device
   kits?: boolean;      // false: one part or service only, never a kit
   label?: string;      // the box's name for screen readers, when a page has several
+  sheet?: boolean;     // on a job's own page: a plain field with a search icon
   openOnFocus?: boolean;   // focus shows the catalog to browse (dropdown-style), no typing needed
 }) {
   const [q, setQ] = useState("");
@@ -69,10 +70,11 @@ export default function CatalogPicker({ type = "all", placeholder = "Search serv
   const allOpen = groups.every((g) => openCats.has(g.title));
   return (
     <div className="relative" ref={box}>
+      {sheet && <M n="search" c="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base text-ink-tertiary" />}
       <input value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} placeholder={placeholder} aria-label={label} role="combobox" aria-expanded={open} autoComplete="off"
         onFocus={() => { if (openOnFocus) setBrowse(true); setOpen(true); }} onClick={() => { if (openOnFocus) setBrowse(true); setOpen(true); }}
-        onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}
-        className="glass-input h-9 w-full px-3 rounded-xl text-sm font-semibold text-ink-primary" />
+        onKeyDown={(e) => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); setBrowse(false); } /* the list closes, not the page it is on */ }}
+        className={sheet ? "glass-input block w-full !pl-9 text-ink-primary max-sm:!pr-1 max-sm:placeholder:text-sm" : "glass-input h-9 w-full px-3 rounded-xl text-sm font-semibold text-ink-primary"} />
       {open && (items.length > 0 || (loaded && q.trim())) && (
         <>
           <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setOpen(false)} />

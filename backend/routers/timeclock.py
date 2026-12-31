@@ -30,7 +30,7 @@ from backend.services.dates import (
     utc_iso,
     utc_to_wall,
 )
-from backend.services.labour import AUTO_STOP_HOURS, load_live, shared_entries, shared_seconds
+from backend.services.labour import AUTO_STOP_HOURS, PAUSED_FOR, load_live, seconds_left, shared_entries, shared_seconds
 from backend.services.labour import entry_seconds as _elapsed_sec
 from backend.services.money import Rate  # NUMERIC input bounds (N3)
 from backend.services.timesheet_rules import OT_DAILY_THRESHOLD_H  # noqa: F401 — re-exported
@@ -478,6 +478,7 @@ def _ser(e: TimeEntry, order_no: Optional[str] = None, emp_name: Optional[str] =
         "ended_at": utc_iso(e.ended_at),
         "duration_sec": sec, "duration_min": round(sec / 60, 1),
         "running": e.ended_at is None and e.state == "running",
+        "left_sec": seconds_left(e) if e.ended_at is None and e.started_at else None,   # a clock on screen stops counting there
         "shared": bool(e.shared),        # ran beside another job: the duration is this job's share
         "billable": e.billable, "cost_rate": e.cost_rate, "billable_rate": e.billable_rate,
         "labor_cost": q2(sec / 3600 * (e.cost_rate or 0)),
@@ -549,7 +550,6 @@ async def _stop_and_bill(db: AsyncSession, entries, *, pause: bool = False) -> O
 
 JOB_SWITCH = ("pause", "several", "ask")
 MAX_JOBS_RANGE = (2, 5)
-PAUSED_FOR = timedelta(hours=24)      # a paused job is offered for a day
 
 
 async def _job_switch(db: AsyncSession, emp: Employee) -> tuple[str, int]:

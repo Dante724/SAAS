@@ -64,5 +64,6 @@ describe("liveSec", () => {
     expect(liveSec(e(1), { running: [e(1)] }, 30)).toBe(90);
     expect(liveSec(e(1), { running: [e(1), e(2)] }, 30)).toBe(75);
     expect(liveSec(e(1, { day_sec: 600 }), { running: [e(1)] }, 30)).toBe(630);
+    expect(liveSec(e(1, { left_sec: 10 }), { running: [e(1)] }, 30)).toBe(70);      // it is stopped at 12 h
   });
 });

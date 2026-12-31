@@ -7,23 +7,34 @@ live-aware for a still-running timer, excluding voided entries.
 
 from datetime import timedelta
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from backend.models import TimeEntry
 from backend.services.dates import now_utc
 
+PAUSED_FOR = timedelta(hours=24)      # a paused job is offered for a day
 AUTO_STOP_HOURS = 12          # a timer left running longer than this is force-stopped + flagged
 
 
 def entry_seconds(e, now=None) -> int:
-    """Clocked seconds for one entry; counts a still-running timer up to now. A running timer that
+    """Clocked seconds for one entry; counts a still-running timer up to now, or to
+    the limit it will be stopped at. A running timer that
     shares its time with another needs load_live() first, which works out its share."""
     if e.ended_at:
         return int(e.duration_sec or 0)
     live = getattr(e, "_live_sec", None)
     if live is not None:
         return live
-    return max(0, int(((now or now_utc()) - e.started_at).total_seconds())) if e.started_at else 0
+    if not e.started_at:
+        return 0
+    lo, hi = span(e, now or now_utc())
+    return max(0, int((hi - lo).total_seconds()))
+
+
+def seconds_left(e, now=None) -> int:
+    """How much longer a running timer counts before the limit it will be stopped at."""
+    lo, _ = span(e, now or now_utc())
+    return max(0, int((lo + timedelta(hours=AUTO_STOP_HOURS) - (now or now_utc())).total_seconds()))
 
 
 # ── several jobs at once ──
@@ -73,6 +84,42 @@ async def load_live(db, entries) -> None:
 
 def is_job_actual(e) -> bool:
     return e.category == "job" and e.state != "void"
+
+
+async def clock_people(db, order, entries, names: dict) -> list:
+    """Who has worked on each line of a job, for its clock: one row per person and line (a null line
+    is the whole job) with all their time on it, whether they are on it now or paused it, and how
+    many jobs they are running at once, since those share each second. Two of their timers can be on
+    the same row (a line removed while both ran), so `entry_ids` names every running one.
+    `left_seconds`: how long they still count. Call after load_live()."""
+    rows: dict = {}
+    fresh = now_utc() - PAUSED_FOR
+    resumable = order.closed_at is None and not order.archived
+    for e in entries:
+        if not is_job_actual(e):
+            continue
+        p = rows.setdefault((e.employee_id, e.order_line_id), {
+            "employee_id": e.employee_id, "name": names.get(e.employee_id, "—"), "order_line_id": e.order_line_id,
+            "total_seconds": 0, "running": False, "paused": False, "entry_ids": [], "left_seconds": None, "jobs": 1, "_shared": False})
+        p["total_seconds"] += entry_seconds(e)
+        if e.ended_at is None:
+            p.update(running=True, left_seconds=max(p["left_seconds"] or 0, seconds_left(e)),
+                     _shared=p["_shared"] or bool(e.shared))
+            p["entry_ids"].append(e.id)
+        elif resumable and e.paused and e.state in ("stopped", "approved") and e.ended_at > fresh:
+            p["paused"] = True
+    sharing = {k[0] for k, p in rows.items() if p["_shared"]}
+    if sharing:
+        many = dict((await db.execute(select(TimeEntry.employee_id, func.count()).where(
+            TimeEntry.org_id == order.org_id, TimeEntry.employee_id.in_(sharing), TimeEntry.shared == True,  # noqa: E712
+            TimeEntry.ended_at.is_(None), TimeEntry.state != "void").group_by(TimeEntry.employee_id))).all())
+        for (emp, _), p in rows.items():
+            if p["_shared"]:
+                p["jobs"] = max(1, many.get(emp, 1))
+    for p in rows.values():
+        p["paused"] = p["paused"] and not p["running"]
+        del p["_shared"]
+    return list(rows.values())
 
 
 async def line_actual_seconds(db, order_id) -> dict:

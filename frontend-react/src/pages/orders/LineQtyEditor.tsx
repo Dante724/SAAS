@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { M } from "../../components/Shell";
 import FloatingMenu from "../../components/FloatingMenu";
-import Button from "../../components/Button";
+import ControlButton from "../../components/ControlButton";
 import { parseMoneyInput } from "../../lib/moneyInput";
 import { readQtyInput, sanitizeQtyKeystroke } from "../../lib/numberField";
 
@@ -29,30 +29,30 @@ export default function LineQtyEditor({ lineId, label, qty, discount, canDiscoun
     onClose();
   }
   const step = (n: number) => setQ(String(Math.max(1, (readQtyInput(q) ?? 1) + n)));
-  const stepBtn = "grid h-10 w-10 place-items-center rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary";
+  const stepBtn = "grid h-[34px] w-9 max-sm:h-11 max-sm:w-11 place-items-center rounded-md text-ink-secondary hover:bg-slate-100 hover:text-ink-primary";
   return (
     <FloatingMenu anchorSel={qtyAnchor(lineId)} onClose={onClose} width={248}>
       <form role="dialog" aria-label={`Quantity for ${label}`} className="space-y-3 p-3" onSubmit={(e) => { e.preventDefault(); done(); }}>
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xs font-medium text-ink-secondary">Quantity</span>
-          <span className="flex items-center rounded-xl border border-slate-200 bg-white">
+          <span className="text-label font-medium text-ink-secondary">Quantity</span>
+          <span className="flex items-center rounded-md border border-slate-200 bg-white">
             <button type="button" aria-label="Decrease quantity" onClick={() => step(-1)} className={stepBtn}><M n="remove" c="text-base" /></button>
             <input autoFocus inputMode="decimal" value={q} onChange={(e) => setQ(sanitizeQtyKeystroke(e.target.value))} onFocus={(e) => e.target.select()} aria-label="Quantity"
-              className="w-9 bg-transparent text-center text-sm font-semibold tabular-nums text-ink-primary outline-none" />
+              className="w-9 bg-transparent text-center text-sm font-medium tabular-nums text-ink-primary outline-none" />
             <button type="button" aria-label="Increase quantity" onClick={() => step(1)} className={stepBtn}><M n="add" c="text-base" /></button>
           </span>
         </div>
         {canDiscount && (
           <label className="flex items-center justify-between gap-3">
-            <span className="text-xs font-medium text-ink-secondary">Discount</span>
-            <span className="flex h-10 w-[120px] items-center rounded-xl border border-slate-200 bg-white px-3 focus-within:border-primary/50">
+            <span className="text-label font-medium text-ink-secondary">Discount</span>
+            <span className="flex h-[34px] w-[108px] max-sm:h-11 max-sm:w-[124px] items-center rounded-md border border-slate-200 bg-white px-3 focus-within:border-primary/50">
               <input inputMode="decimal" value={d} placeholder="0" onChange={(e) => setD(e.target.value.replace(/[^\d.,]/g, ""))} aria-label="Discount percent"
                 className="w-full min-w-0 bg-transparent text-right text-sm font-medium tabular-nums text-ink-primary outline-none" />
               <span className="ml-1 text-xs text-ink-tertiary">%</span>
             </span>
           </label>
         )}
-        <Button type="submit" variant="primary" className="w-full">Done</Button>
+        <ControlButton type="submit" variant="main" className="w-full max-sm:h-11">Done</ControlButton>
       </form>
     </FloatingMenu>
   );

@@ -16,7 +16,7 @@ vi.mock("../../components/CatalogPicker", () => ({
 vi.mock("../../lib/scanner", async (orig) => ({ ...(await orig<any>()), scanBeep: vi.fn() }));
 
 import SalesPOS, { ReturnSheet } from "../sales/SalesPOS";
-import { ServicesTab } from "../orders/WODrawer";
+import ServicesTab from "../orders/work/ServicesTab";
 import InventoryHub from "./InventoryHub";
 import InventoryDrawer from "./InventoryDrawer";
 import SupplierReturnModal from "./SupplierReturnModal";

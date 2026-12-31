@@ -16,7 +16,7 @@ from sqlalchemy.orm import defer
 
 from backend.db.database import get_db
 from backend.models import Employee, Order, OrderLine, Organisation, Recommendation
-from backend.services.auth import get_current_employee, require_perm, record_scope
+from backend.services.auth import get_current_employee, has_perm, require_perm, record_scope
 from backend.services import media as _media
 from backend.services.money import q2
 from backend.services.dates import now_utc
@@ -81,6 +81,7 @@ def _media_url(r: Recommendation, has_media: Optional[bool]) -> Optional[str]:
 
 
 def serialize_rec(r: Recommendation, has_media: Optional[bool] = None) -> dict:
+    """Everything about it, price included. Replies to staff go through _for()."""
     return {
         "id": r.id,
         "order_id": r.order_id,
@@ -91,6 +92,7 @@ def serialize_rec(r: Recommendation, has_media: Optional[bool] = None) -> dict:
         "qty": r.qty,
         "unit_price": r.unit_price,
         "line_total": q2((r.qty or 0) * (r.unit_price or 0)),
+        "priced": bool(r.unit_price),
         "media_data": None,
         "media_url": _media_url(r, has_media),
         "status": r.status,
@@ -106,6 +108,35 @@ def serialize_rec(r: Recommendation, has_media: Optional[bool] = None) -> dict:
         "published_at": r.published_at.isoformat() if r.published_at else None,
         "decided_at": r.decided_at.isoformat() if r.decided_at else None,
     }
+
+
+REC_PRICE_KEYS = ("unit_price", "line_total")
+
+
+async def _sees_prices(db: AsyncSession, current: Employee) -> bool:
+    return await has_perm(db, current, "can_view_item_prices")
+
+
+def _for(sees: bool, row: dict) -> dict:
+    """A recommendation as this person may read it: `priced` still says whether it has a price."""
+    return row if sees else {k: v for k, v in row.items() if k not in REC_PRICE_KEYS}
+
+
+async def _known_price(db: AsyncSession, order: Order, kind: str, ref_id: Optional[str], title: str) -> float:
+    """The price of something added by a person who isn't shown prices, so it isn't lost: from the
+    catalog, or from the suggestion they added it from (put off last time, or due for service)."""
+    if ref_id and kind in ("service", "product"):
+        from backend.routers.orders import _catalog_price
+        return await _catalog_price(db, order.org_id, kind, ref_id)
+    from backend.services import sense
+    want = sense._norm(title)
+    for feature, name, found in (("deferred", "title", sense.deferred_for),
+                                 ("service_due", "description", sense.service_due_for)):
+        if await sense.is_on(db, order.org_id, feature):
+            for i in await found(db, order):
+                if sense._norm(i[name]) == want:
+                    return float(i["unit_price"] or 0)
+    return 0.0
 
 
 async def _order(db: AsyncSession, org_id: str, order_id: str) -> Order:
@@ -137,7 +168,8 @@ async def list_recommendations(
                              .where(Recommendation.order_id == order_id,
                                     Recommendation.org_id == current.org_id)
                              .order_by(Recommendation.created_at))).all()
-    return {"items": [serialize_rec(r, bool(m)) for r, m in rows]}
+    sees = await _sees_prices(db, current)
+    return {"items": [_for(sees, serialize_rec(r, bool(m))) for r, m in rows]}
 
 
 @router.get("/{order_id}/recommendations/{rec_id}/media")
@@ -184,7 +216,7 @@ async def add_recommendation(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_recommend")),
 ):
-    await _order(db, current.org_id, order_id)
+    order = await _order(db, current.org_id, order_id)
     if not (data.title or "").strip():
         raise HTTPException(400, "Title is required")
     if data.kind not in VALID_KIND:
@@ -194,6 +226,9 @@ async def add_recommendation(
     data.urgency = URGENCY_ALIASES.get(data.urgency, data.urgency)
     if data.urgency and data.urgency not in VALID_URGENCY:
         raise HTTPException(422, _URGENCY_MSG)
+    sees = await _sees_prices(db, current)
+    if not sees and not data.unit_price:
+        data.unit_price = await _known_price(db, order, data.kind, data.ref_id, data.title)
     r = Recommendation(
         org_id=current.org_id, order_id=order_id, title=data.title.strip(),
         note=data.note, kind=data.kind, ref_id=data.ref_id,
@@ -204,7 +239,7 @@ async def add_recommendation(
     db.add(r)
     await db.commit()
     await db.refresh(r)
-    return serialize_rec(r)
+    return _for(sees, serialize_rec(r))
 
 
 @router.patch("/{order_id}/recommendations/{rec_id}")
@@ -219,10 +254,17 @@ async def update_recommendation(
     if r.status in ("approved", "declined"):
         raise HTTPException(409, "This recommendation was already decided by the customer")
     fields = data.model_dump(exclude_unset=True)
+    sees = await _sees_prices(db, current)
+    if not sees:
+        fields.pop("unit_price", None)      # they are not shown the price, so a save leaves it as it is
     if "kind" in fields and fields["kind"] not in VALID_KIND:
         raise HTTPException(422, "kind must be service|product|custom")
     if fields.get("media_data") and _media.too_large(fields["media_data"]):
         raise HTTPException(413, "Photo too large")
+    kind, ref_id = fields.get("kind", r.kind), fields.get("ref_id", r.ref_id)
+    if not sees and (kind, ref_id) != (r.kind, r.ref_id) and ref_id and kind in ("service", "product"):
+        from backend.routers.orders import _catalog_price
+        fields["unit_price"] = await _catalog_price(db, current.org_id, kind, ref_id)      # another item: its own price
     if "urgency" in fields:
         fields["urgency"] = URGENCY_ALIASES.get(fields["urgency"], fields["urgency"]) or None
         if fields["urgency"] and fields["urgency"] not in VALID_URGENCY:
@@ -237,7 +279,7 @@ async def update_recommendation(
         setattr(r, k, v)
     await db.commit()
     await db.refresh(r)
-    return serialize_rec(r)
+    return _for(sees, serialize_rec(r))
 
 
 @router.post("/{order_id}/recommendations/{rec_id}/publish")
@@ -257,7 +299,7 @@ async def publish_recommendation(
         await db.commit()
         await _shared(db, current, order_id, delivery)
         await db.refresh(r)
-    return {**serialize_rec(r), "delivery": delivery}
+    return {**_for(await _sees_prices(db, current), serialize_rec(r)), "delivery": delivery}
 
 
 async def _shared(db, current, order_id: str, delivery: dict) -> None:
@@ -322,7 +364,7 @@ async def unpublish_recommendation(
         r.published_at = None
         await db.commit()
         await db.refresh(r)
-    return serialize_rec(r)
+    return _for(await _sees_prices(db, current), serialize_rec(r))
 
 
 @router.delete("/{order_id}/recommendations/{rec_id}", status_code=204)
@@ -389,7 +431,7 @@ async def approve_for_customer(
     await customer_approved_work(db, order, f"{who} ({'by phone' if data.how == 'phone' else 'in person'})")
     await db.commit()
     await db.refresh(r)
-    return serialize_rec(r)
+    return _for(await _sees_prices(db, current), serialize_rec(r))
 
 
 class ReplyIn(BaseModel):
