@@ -611,3 +611,52 @@ async def test_staff_are_offered_only_the_ways_a_customer_can_be_reached(client,
     assert await ways(phone="+12025550143", email="asha@example.com") == [("sms", "+12025550143"), ("email", "asha@example.com")]
     assert await ways(email="asha2@example.com") == [("email", "asha2@example.com")]
     assert await ways(phone="+12025550144", email="asha3@example.com", consent_phone=False) == [("email", "asha3@example.com")]
+
+
+async def test_a_customer_who_wants_no_texts_or_emails_is_not_offered_one(client, tenant):
+    """Opted out of both: the message is only shown on their job page, and nothing says "Text to"."""
+    async def person(**who):
+        r = await client.post("/api/clients", headers=tenant, json={"name": "Asha Rao", **who})
+        assert r.status_code == 201, r.text
+        o = await client.post("/api/orders", headers=tenant, json={"complaint": "x", "client_id": r.json()["id"]})
+        return (await _activity(client, tenant, o.json()["id"]))["customer"]
+    out = await person(phone="+12025550143", email="asha@example.com", consent_phone=False, consent_email=False)
+    assert (out["channel"], out["address"], out["channels"], out["opted_out"]) == (None, None, [], True)
+    nothing = await person()
+    assert (nothing["channel"], nothing["channels"], nothing["opted_out"]) == (None, [], False)
+    assert (await person(phone="+12025550144"))["opted_out"] is False
+
+
+async def _went_to(db, oid):
+    db.expire_all()
+    logs = (await db.execute(select(NotificationLog).where(
+        NotificationLog.order_id == oid, NotificationLog.trigger_event == "comment_added",
+        NotificationLog.scope == "client"))).scalars().all()
+    said = (await db.execute(select(OrderComment).where(
+        OrderComment.order_id == oid, OrderComment.visible_to_client == True))).scalars().all()  # noqa: E712
+    return [n.client_id for n in logs], len(said)
+
+
+async def test_a_message_never_goes_to_someone_else_than_the_screen_showed(client, tenant, db):
+    """The job's customer changed after the box was opened: nothing is saved or sent (409)."""
+    oid = await _job(client, tenant)
+    shown = (await _activity(client, tenant, oid))["customer"]
+    b = (await client.post("/api/clients", headers=tenant, json={"name": "Bina", "phone": "+12025550199"})).json()["id"]
+    r = await client.post(f"/api/orders/{oid}/customer", headers=tenant, json={"client_id": b})
+    assert r.status_code == 200, r.text
+    msg, key = {"body": "Hi Ananya, your bill is 500", "client_id": shown["id"]}, {**tenant, "Idempotency-Key": "changed-1"}
+    for _ in range(2):       # a retry with the same key is refused the same way
+        r = await client.post(f"/api/orders/{oid}/thread", headers=key, json=msg)
+        assert r.status_code == 409 and "different customer" in r.json()["detail"], r.text
+    assert await _went_to(db, oid) == ([], 0)
+    now = (await _activity(client, tenant, oid))["customer"]
+    assert now["id"] == b
+    r = await client.post(f"/api/orders/{oid}/thread", headers=tenant, json={"body": "Hi Bina", "client_id": now["id"]})
+    assert r.status_code == 201, r.text
+    assert await _went_to(db, oid) == ([b], 1)
+    # Callers that don't say who they saw are answered as before.
+    assert (await client.post(f"/api/orders/{oid}/thread", headers=tenant, json={"body": "Hello"})).status_code == 201
+    (await _order(db, oid)).client_id = None
+    await db.commit()
+    r = await client.post(f"/api/orders/{oid}/thread", headers=tenant, json={"body": "Hello", "client_id": b})
+    assert r.status_code == 409 and "no customer" in r.json()["detail"]

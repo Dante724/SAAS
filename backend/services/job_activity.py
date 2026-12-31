@@ -696,9 +696,10 @@ async def read(db, viewer, order: Order, *, limit: int = PAGE_DEFAULT, cursor: O
     channel, channels = None, []
     if client is not None:
         from backend.services.customer_messages import pick_channel, reachable_on
-        channel = await pick_channel(db, order.org_id, client)
-        channels = [{"channel": ch, "address": to if rights.contact else None}
-                    for ch, to in reachable_on(client)]
+        ways = reachable_on(client)
+        # Opted out of both, or nothing on file: no text or email is offered, only the job page.
+        channel = await pick_channel(db, order.org_id, client) if ways else None
+        channels = [{"channel": ch, "address": to if rights.contact else None} for ch, to in ways]
     return {
         "items": [_public(e) for e in page],
         "next_cursor": encode_cursor(page[-1]["_at"], page[-1]["id"]) if more else None,
@@ -707,9 +708,10 @@ async def read(db, viewer, order: Order, *, limit: int = PAGE_DEFAULT, cursor: O
         "waiting": waiting,
         "unread": int(order.client_msg_unread or 0) if rights.chats else 0,
         "customer": None if client is None else {
-            "name": client.name, "first_name": _first_name(client.name), "channel": channel,
+            "id": client.id, "name": client.name, "first_name": _first_name(client.name), "channel": channel,
             "address": ((client.email if channel == "email" else client.phone) or None)
             if (rights.contact and channel) else None,
+            "opted_out": not channels and bool((client.phone or "").strip() or (client.email or "").strip()),
             "channels": channels},      # the ways a message can be sent, for staff who choose one
         "can": {
             "see_messages": rights.chats,

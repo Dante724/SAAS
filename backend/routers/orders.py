@@ -7503,6 +7503,7 @@ async def comeback_check(
 class ThreadMsgIn(BaseModel):
     body: str
     channel: Optional[str] = None   # auto (default) | email | sms
+    client_id: Optional[str] = None  # the customer the sender saw: refused (409) if the job is for someone else now
 
 
 @router.get("/{order_id}/thread")
@@ -7559,7 +7560,7 @@ async def order_thread_post(
     Idempotency-Key gets the first answer and sends nothing again."""
     from backend.services.idempotency import run_once
     return await run_once(db, current.org_id, request, "orders.thread", {"order_id": order_id, "body": data},
-                          lambda: post_customer_message(db, current, order_id, data.body, data.channel))
+                          lambda: post_customer_message(db, current, order_id, data.body, data.channel, data.client_id))
 
 
 @router.get("/{order_id}/activity")
@@ -7613,17 +7614,27 @@ async def order_activity_read(
     return {"ok": True, "cleared": cleared}
 
 
-async def post_customer_message(db, current, order_id: str, body: str, channel: Optional[str] = None) -> dict:
+async def post_customer_message(db, current, order_id: str, body: str, channel: Optional[str] = None,
+                                client_id: Optional[str] = None) -> dict:
     """The one "message the customer" path (flow check G3), used by the job's conversation box
     (/thread) and the activity reply box (/customer-reply). Saves the message where the
     customer's page and the job thread both read it (a client-visible comment), sends it by
-    text or email as the customer prefers, and says honestly whether it went out."""
+    text or email as the customer prefers, and says honestly whether it went out.
+    ``client_id`` is who the sender wrote to: nothing is saved or sent if the job's customer is
+    someone else by now."""
     from backend.services.customer_messages import send_to_customer
     order = (await db.execute(select(Order).where(
-        Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
+        Order.id == order_id, Order.org_id == current.org_id)
+        .execution_options(populate_existing=True))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
     await _guard_order_access(db, current, order)
+    # The one customer this message is for, read once: checked here and written to below. A change
+    # of customer that lands after this read can't redirect it.
+    to_id = order.client_id
+    if client_id and client_id != to_id:
+        raise HTTPException(409, "This job is for a different customer now, so your message wasn't sent." if to_id
+                            else "This job has no customer now, so your message wasn't sent.")
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
     if org is not None and getattr(org, "oe_allow_staff_reply", True) is False:
         raise HTTPException(403, "Replying to customers is turned off for this shop")
@@ -7636,7 +7647,7 @@ async def post_customer_message(db, current, order_id: str, body: str, channel: 
     db.add(c)
     await db.flush()
     client = (await db.execute(select(Client).where(
-        Client.id == order.client_id, Client.org_id == current.org_id))).scalar_one_or_none() if order.client_id else None
+        Client.id == to_id, Client.org_id == current.org_id))).scalar_one_or_none() if to_id else None
     shop = org.name if org else "the shop"
     text = f"{body}\n\n{shop} · {order.order_number}"
     delivery = await send_to_customer(db, org_id=current.org_id, client=client, body=text,
