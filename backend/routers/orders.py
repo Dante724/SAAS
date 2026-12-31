@@ -671,6 +671,14 @@ def _hide_client_contact(row: dict) -> dict:
     return row
 
 
+def _hide_customer_money(row: dict) -> dict:
+    """Without "View prices" a job says nothing of what its customer owes, has in credit or prepaid."""
+    if row.get("client"):
+        row["client"] = {**row["client"], "balance": None}
+    row["prepayment_total"] = None
+    return row
+
+
 async def _devices_with_images(db, device_ids) -> set:
     """Which of these devices carry a photo — one query, without reading the photo bytes."""
     from backend.models import Device
@@ -762,11 +770,14 @@ async def list_orders(
     with_img = await _devices_with_images(db, [o.device_id for o in orders])
     wall_now = await wall_now_for(db, current.org_id)
     show_info = await has_perm(db, current, "can_view_client_info")
+    show_money = await has_perm(db, current, "can_view_item_prices")
     items = []
     for o in orders:
         row = _serialize_order_row(o, o.device_id in with_img, wall_now(o.location_id))
         row["invoice_status"] = inv_status.get(o.id)  # None = not invoiced
         row["checklists_pending"] = o.id in pending_cl
+        if not show_money:
+            _hide_customer_money(row)
         items.append(row if show_info else _hide_client_contact(row))
     out = {"total": total, "items": items, "skip": skip, "limit": limit}
     if facets:
@@ -2004,6 +2015,8 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
     )
     created = result.scalar_one()
     row = _serialize_order(created, (await wall_now_for(db, current.org_id))(created.location_id))
+    if not await has_perm(db, current, "can_view_item_prices"):
+        _hide_customer_money(row)
     return row if await has_perm(db, current, "can_view_client_info") else _hide_client_contact(row)
 
 @router.get("/board")
@@ -2230,11 +2243,24 @@ async def get_order(
         for ln in data["lines"]:
             for k in LINE_PRICE_KEYS:
                 ln.pop(k, None)
+        _hide_customer_money(data)
     if not await has_perm(db, current, "can_view_client_info"):
         _hide_client_contact(data)
-    from backend.services.order_money import balance_due as _job_due
-    data["job_due"] = (await _job_due(db, order) if not order.is_estimate
-                       and await has_perm(db, current, "can_view_item_prices") else None)
+    # Comments and status notes: the same rights as the job's Activity.
+    from backend.services import job_activity
+    _notes = [(f"log{n}", "note", s["note"], True) for n, s in enumerate(data["status_logs"])]
+    rights, seen = await job_activity.screen(db, current, order, _notes + [
+        (c["id"], "staff_reply" if c["visible_to_client"] else "note", c["body"], True) for c in data["comments"]])
+    data["comments"] = [c | {"body": seen[c["id"]]} for c in data["comments"] if c["id"] in seen]
+    for n, s in enumerate(data["status_logs"]):
+        s["note"] = seen[f"log{n}"]
+    if not rights.chats:
+        data["client_msg_unread"] = 0     # no badge for messages this role can't open
+    from backend.services.order_money import balance_due as _job_due, net_paid as _net_paid
+    see_money = await has_perm(db, current, "can_view_item_prices")
+    data["job_due"] = await _job_due(db, order) if see_money and not order.is_estimate else None
+    # What the customer has paid on this job, less what went back: the line under the Billing tab.
+    data["job_paid"] = await _net_paid(db, order.id) if see_money else None
     # P2-13: the closed job's profit line, for people who may see profit and what it's made of
     # (parts cost is a purchase price). Anyone else never receives it.
     if (order.closed_at is not None and await has_perm(db, current, "can_see_profit")
@@ -2260,14 +2286,16 @@ async def get_order(
     # QA L6: a reopened, paid job read "Credit ₹7,328" on its client card. Closing bills the job;
     # reopening reverses the bill and keeps the payments, so that money is this job's prepayment,
     # not credit. Split the client's credit: what this job holds (its own ledger rows: the money
-    # taken for it less what it was charged; 0 for a job paid from credit or billed at close),
+    # taken for it, less what was paid back, less what it was charged; 0 for a job paid from credit or billed at close),
     # and what is really free (not held for any open job, the figure "Pay from balance" spends).
-    if order.client_id and float(getattr(order.client, "balance", 0) or 0) < 0:
-        from backend.models import ClientLedgerEntry as _CLE, Payment as _Pay
+    if see_money and order.client_id and float(getattr(order.client, "balance", 0) or 0) < 0:
+        from backend.models import ClientLedgerEntry as _CLE, Payment as _Pay, Refund as _Ref
         from backend.services.ledger import available_credit as _free
         own = float((await db.execute(select(func.coalesce(func.sum(_CLE.amount), 0)).where(
             _CLE.client_id == order.client_id,
             ((_CLE.ref_type == "payment") & _CLE.ref_id.in_(select(_Pay.id).where(_Pay.order_id == order.id)))
+            | (_CLE.ref_type.in_(("refund", "refund_void"))
+               & _CLE.ref_id.in_(select(_Ref.id).where(_Ref.order_id == order.id)))
             | ((_CLE.ref_type == "order") & (_CLE.ref_id == order.id))))).scalar() or 0)
         data["client_held_here"] = q2(max(0.0, -own))
         data["client_credit_free"] = await _free(db, current.org_id, order.client_id)
@@ -7475,6 +7503,7 @@ async def comeback_check(
 class ThreadMsgIn(BaseModel):
     body: str
     channel: Optional[str] = None   # auto (default) | email | sms
+    client_id: Optional[str] = None  # the customer the sender saw: refused (409) if the job is for someone else now
 
 
 @router.get("/{order_id}/thread")
@@ -7508,34 +7537,104 @@ async def order_thread(
               "who": e.author_name or ("Customer" if e.item_type == "client_message" else "Staff"),
               "body": e.body, "at": e.created_at.isoformat()} for e in evs]
     msgs.sort(key=lambda m: m["at"])
-    if order.client_msg_unread:
+    # Same rights as the job's Activity: a role that can't see customer messages gets none, and
+    # opening this doesn't mark them read.
+    from backend.services import job_activity
+    rights, seen = await job_activity.screen(db, current, order, [
+        (m["id"], "client_message" if m["from"] == "customer" else "staff_reply", m["body"], True) for m in msgs])
+    if rights.chats and order.client_msg_unread:
         order.client_msg_unread = 0
         await db.commit()
-    return {"items": msgs}
+    return {"items": [m | {"body": seen[m["id"]]} for m in msgs if m["id"] in seen]}
 
 
 @router.post("/{order_id}/thread", status_code=201)
 async def order_thread_post(
     order_id: str,
     data: ThreadMsgIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_reply_customer")),
 ):
-    """Staff messages the customer from the job (the conversation box)."""
-    return await post_customer_message(db, current, order_id, data.body, data.channel)
+    """Staff messages the customer from the job (the conversation box). A retry with the same
+    Idempotency-Key gets the first answer and sends nothing again."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "orders.thread", {"order_id": order_id, "body": data},
+                          lambda: post_customer_message(db, current, order_id, data.body, data.channel, data.client_id))
 
 
-async def post_customer_message(db, current, order_id: str, body: str, channel: Optional[str] = None) -> dict:
+@router.get("/{order_id}/activity")
+async def order_activity(
+    order_id: str,
+    limit: int = Query(30, ge=1, le=100),
+    cursor: Optional[str] = Query(None, max_length=400),
+    only: Optional[str] = Query(None, max_length=20),   # messages | notes | status | payments | files
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Everything that happened on a job as one list, newest first, for whoever may open the job.
+    Each entry is checked against the caller's rights (services/job_activity). Reading changes
+    nothing: the unread customer-message count is cleared by POST .../activity/read."""
+    from backend.services import job_activity, scoping
+    order = await scoping.require_order(db, current, order_id)
+    return await job_activity.read(db, current, order, limit=limit, cursor=cursor, group=only)
+
+
+class ActivityReadIn(BaseModel):
+    up_to: Optional[datetime] = None    # the newest customer message that was on screen
+
+
+@router.post("/{order_id}/activity/read")
+async def order_activity_read(
+    order_id: str,
+    data: Optional[ActivityReadIn] = None,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_view_chats")),
+):
+    """The caller has looked at the customer's messages on this job: clear its unread count. With
+    ``up_to``, a message that came in after it stays unread."""
+    from backend.services import scoping
+    order = await scoping.require_order(db, current, order_id)
+    unread, left = int(order.client_msg_unread or 0), 0
+    if unread and data and data.up_to:
+        from backend.models import EventFeedItem
+        seen = data.up_to
+        if seen.tzinfo is not None:
+            seen = seen.astimezone(timezone.utc).replace(tzinfo=None)
+        left = min(unread, (await db.execute(select(func.count(EventFeedItem.id)).where(
+            EventFeedItem.org_id == current.org_id, EventFeedItem.entity_type == "order",
+            EventFeedItem.entity_id == order.id, EventFeedItem.item_type == "client_message",
+            EventFeedItem.created_at > seen))).scalar() or 0)
+    cleared = unread - left
+    if cleared:
+        # Only the count: `updated_at` is the job's save version and must not move here.
+        await db.execute(update(Order).where(Order.id == order.id, Order.org_id == current.org_id)
+                         .values(client_msg_unread=left, updated_at=Order.updated_at))
+        await db.commit()
+    return {"ok": True, "cleared": cleared}
+
+
+async def post_customer_message(db, current, order_id: str, body: str, channel: Optional[str] = None,
+                                client_id: Optional[str] = None) -> dict:
     """The one "message the customer" path (flow check G3), used by the job's conversation box
     (/thread) and the activity reply box (/customer-reply). Saves the message where the
     customer's page and the job thread both read it (a client-visible comment), sends it by
-    text or email as the customer prefers, and says honestly whether it went out."""
+    text or email as the customer prefers, and says honestly whether it went out.
+    ``client_id`` is who the sender wrote to: nothing is saved or sent if the job's customer is
+    someone else by now."""
     from backend.services.customer_messages import send_to_customer
     order = (await db.execute(select(Order).where(
-        Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
+        Order.id == order_id, Order.org_id == current.org_id)
+        .execution_options(populate_existing=True))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
     await _guard_order_access(db, current, order)
+    # The one customer this message is for, read once: checked here and written to below. A change
+    # of customer that lands after this read can't redirect it.
+    to_id = order.client_id
+    if client_id and client_id != to_id:
+        raise HTTPException(409, "This job is for a different customer now, so your message wasn't sent." if to_id
+                            else "This job has no customer now, so your message wasn't sent.")
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
     if org is not None and getattr(org, "oe_allow_staff_reply", True) is False:
         raise HTTPException(403, "Replying to customers is turned off for this shop")
@@ -7548,7 +7647,7 @@ async def post_customer_message(db, current, order_id: str, body: str, channel: 
     db.add(c)
     await db.flush()
     client = (await db.execute(select(Client).where(
-        Client.id == order.client_id, Client.org_id == current.org_id))).scalar_one_or_none() if order.client_id else None
+        Client.id == to_id, Client.org_id == current.org_id))).scalar_one_or_none() if to_id else None
     shop = org.name if org else "the shop"
     text = f"{body}\n\n{shop} · {order.order_number}"
     delivery = await send_to_customer(db, org_id=current.org_id, client=client, body=text,

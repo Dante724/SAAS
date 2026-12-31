@@ -503,7 +503,9 @@ async def test_a_note_row_fits_the_columns(db, client, tenant):
 # ── who reads the column ─────────────────────────────────────────────────────
 
 READERS = {"routers/ai.py", "routers/chats.py", "routers/clients.py", "routers/compliance.py",
-           "services/chat_status.py", "services/retention.py", "migrations/versions/ch01_chat_kind.py"}
+           "services/chat_status.py", "services/retention.py",
+           "services/job_activity.py",      # the job's Activity: signed-in staff endpoints only
+           "migrations/versions/ch01_chat_kind.py"}
 
 
 def test_reader_list_of_chat_message_kind_is_pinned():

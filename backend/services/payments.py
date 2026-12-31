@@ -430,6 +430,7 @@ async def _mark_succeeded(db: AsyncSession, intent: PaymentIntent) -> PaymentInt
                 from backend.services.money import add_to_column
                 await add_to_column(db, inv, "amount_paid", float(rest.amount))
             pays.append(rest)
+            im.one_payment(*pays)
     elif order:
         pays = await im.apply_order_payment(db, order, amount, **fields)
     else:

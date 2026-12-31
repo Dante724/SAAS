@@ -376,6 +376,8 @@ async def create_refund(
     answer back instead of paying out again; without a key, the same refund again within a few
     seconds is refused as a double click."""
     from backend.services.idempotency import run_once
+    if not (data.reason or "").strip():
+        raise HTTPException(400, "Say why the money is going back. The reason is kept with the payout.")
     return await run_once(db, current.org_id, request, "returns.refund", data,
                           lambda: _create_refund(data, db, current, keyed=_keyed(request)))
 

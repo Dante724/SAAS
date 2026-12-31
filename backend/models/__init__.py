@@ -1848,6 +1848,9 @@ class Payment(OrgScoped, Base):
     reference: Mapped[Optional[str]] = mapped_column(String(200))
     provider_ref: Mapped[Optional[str]] = mapped_column(String(120))   # F2: card-reader charge id (pi_… / Square checkout)
     paid_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    # Set when one payment was put on several invoices or jobs: its rows share this id, so staff see
+    # one payment. Two payments never share it. Rows from before it was kept have none.
+    split_id: Mapped[Optional[str]] = mapped_column(String)
     # Audit DB-11: money rows are voided, never deleted. The refund a kind='refund' row was written
     # for (so a void finds exactly its own rows), and when/who voided it. A voided row stays on
     # record; reads leave it out unless they ask for it (db/soft_void.py). refund_id has no FK:

@@ -38,7 +38,7 @@ async def test_refund_cannot_exceed_paid_and_posts_ledger(client, tenant):
     await client.post(f"/api/cash/orders/{oid}/pay", json={"method": "cash", "account_id": aid, "amount": 100}, headers=tenant)
 
     # Over-refund is refused.
-    r = await client.post("/api/returns/refunds", json={"account_id": aid, "amount": 150, "order_id": oid}, headers=tenant)
+    r = await client.post("/api/returns/refunds", json={"account_id": aid, "amount": 150, "order_id": oid, "reason": "Goodwill"}, headers=tenant)
     assert r.status_code == 400, r.text
 
     before = (await client.get(f"/api/clients/{cid}", headers=tenant)).json()["balance"]

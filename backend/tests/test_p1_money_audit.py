@@ -134,7 +134,7 @@ async def test_cashbox_restricted_role_cannot_read_or_move_money_in_other_accoun
     r = await client.post(f"/api/cash/orders/{oid}/pay", json={"method": "cash", "account_id": till,
                                                                "amount": 40}, headers=tenant)
     assert r.status_code == 200, r.text
-    r = await client.post("/api/returns/refunds", json={"account_id": safe, "amount": 10, "order_id": oid},
+    r = await client.post("/api/returns/refunds", json={"account_id": safe, "amount": 10, "order_id": oid, "reason": "Goodwill"},
                           headers=s)
     assert r.status_code == 403, r.text
     assert await _balance(db, safe) == 500.0

@@ -169,14 +169,14 @@ export default function PrintMenu({ orderId, status, canInvoices = true, onStick
     </button>
   );
   return (
-    <div className="flex items-stretch">
+    <div className="flex items-stretch rounded-md bg-white shadow-control">
       <button type="button" onClick={() => print(choice)} disabled={busy}
-        className="hit44 h-9 px-3.5 text-xs text-ink-primary font-semibold flex items-center gap-1.5 border border-slate-200 rounded-l-xl bg-white hover:bg-slate-50 disabled:opacity-60">
-        <M n="print" c="text-sm" />{busy ? "Preparing…" : `Print ${midSentence(nameOf(choice))}`}</button>
+        className="hit44 inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-l-md px-3 text-sm font-medium text-ink-primary hover:bg-slate-50 disabled:opacity-60 max-sm:h-11">
+        <M n="print" c="text-base text-ink-tertiary" />{busy ? "Preparing…" : `Print ${midSentence(nameOf(choice))}`}</button>
       <button type="button" data-print-menu={orderId} aria-label="Choose what to print" aria-expanded={open}
         onClick={() => setOpen((v) => !v)} disabled={busy}
-        className="hit44 h-9 px-2 text-ink-secondary hover:text-ink-primary border border-l-0 border-slate-200 rounded-r-xl bg-white hover:bg-slate-50">
-        <M n="expand_more" c="text-[14px]" /></button>
+        className="hit44 grid h-[34px] place-items-center rounded-r-md border-l border-hairline px-2 text-ink-tertiary hover:bg-slate-50 hover:text-ink-primary max-sm:h-11">
+        <M n="expand_more" c="text-base" /></button>
       {open && (
         <FloatingMenu anchorSel={`[data-print-menu="${orderId}"]`} onClose={() => { setOpen(false); setUndo(null); }} width={300}>
           <div className="-m-1.5">

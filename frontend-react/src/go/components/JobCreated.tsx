@@ -10,7 +10,7 @@ import { printTicket, trackingUrl } from "../lib/ticket";
 import { useToast } from "../lib/useGo";
 
 export default function JobCreated({ job, isEstimate, customer, onOpen, onAnother }: {
-  job: { id: string; order_number: string }; isEstimate: boolean; customer?: { name: string; phone?: string | null } | null;
+  job: { id: string; order_number: string }; isEstimate: boolean; customer?: { id?: string; name: string; phone?: string | null } | null;
   onOpen: () => void; onAnother: () => void;
 }) {
   const { can } = useMe();
@@ -56,7 +56,7 @@ export default function JobCreated({ job, isEstimate, customer, onOpen, onAnothe
         </div>
       </Card>
       <PrimaryButton onClick={onAnother} className="mt-5"><Plus size={20} />Book in another</PrimaryButton>
-      <MessageSheet open={msg} onClose={() => setMsg(false)} orderId={job.id} onRead={() => {}} />
+      <MessageSheet open={msg} onClose={() => setMsg(false)} orderId={job.id} customerId={customer?.id} onRead={() => {}} />
     </div>
   );
 }

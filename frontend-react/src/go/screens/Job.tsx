@@ -447,7 +447,7 @@ export default function Job() {
       <PaySheet open={open === "pay"} onClose={() => setOpen(null)} orderId={order.id} orderNumber={order.order_number} customer={order.client?.name}
         finishTo={finishPay && !isClosed ? target : null} onFinished={() => { finishAfterPay.current = false; setBalance(0); finished(); }}
         onPaid={(left) => { setBalance(left); if (left <= 0.009 && finishAfterPay.current && !isClosed) { finishAfterPay.current = false; closeJob(); } else load(); }} />
-      <MessageSheet open={open === "msg"} onClose={() => setOpen(null)} orderId={order.id}
+      <MessageSheet open={open === "msg"} onClose={() => setOpen(null)} orderId={order.id} customerId={order.client?.id}
         onRead={() => setOrder((o) => (o ? { ...o, client_msg_unread: 0 } : o))} />
       <Sheet open={!!customerOpen} onClose={() => setCustomerOpen(null)} title={customerOpen?.why ? "Add a customer first" : "Customer"}>
         <div className="px-2 pb-1">

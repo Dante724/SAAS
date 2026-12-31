@@ -152,11 +152,11 @@ async def test_partial_refund_claws_back_its_share(client, db):
     await _status(client, H, o["id"], done)
 
     r = await client.post("/api/returns/refunds", json={
-        "account_id": till, "amount": 100, "order_id": o["id"]}, headers=H)
+        "account_id": till, "amount": 100, "order_id": o["id"], "reason": "Goodwill"}, headers=H)
     assert r.status_code == 201, r.text
     assert await _commission(db, org, tech) == 40           # was 0: any refund took it all
     r = await client.post("/api/returns/refunds", json={
-        "account_id": till, "amount": 200, "order_id": o["id"]}, headers=H)
+        "account_id": till, "amount": 200, "order_id": o["id"], "reason": "Goodwill"}, headers=H)
     assert await _commission(db, org, tech) == 20           # 300 of 500 refunded
 
     # a reopen + re-close pays on what the shop kept, not the full order
@@ -168,7 +168,7 @@ async def test_partial_refund_claws_back_its_share(client, db):
     # the rest refunded → nothing left, and an archive takes nothing more. The same amount again
     # seconds later is a new refund only with its own Idempotency-Key (FIN-01 double-click guard).
     r = await client.post("/api/returns/refunds", json={
-        "account_id": till, "amount": 200, "order_id": o["id"]},
+        "account_id": till, "amount": 200, "order_id": o["id"], "reason": "Goodwill"},
         headers={**H, "Idempotency-Key": f"rest-{uuid.uuid4().hex[:8]}"})
     assert r.status_code == 201, r.text
     assert await _commission(db, org, tech) == 0
@@ -326,5 +326,5 @@ async def test_close_commission_after_a_refund_counts_the_refund_once(client, db
     o = await _labour_order(client, H, tech)
     await _pay_order(client, H, o["id"], till, 500)
     await _status(client, H, o["id"], done)
-    await client.post("/api/returns/refunds", json={"account_id": till, "amount": 125, "order_id": o["id"]}, headers=H)
+    await client.post("/api/returns/refunds", json={"account_id": till, "amount": 125, "order_id": o["id"], "reason": "Goodwill"}, headers=H)
     assert await _commission(db, org, tech) == 37.5         # a quarter refunded, not a third

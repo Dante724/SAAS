@@ -191,7 +191,7 @@ async def test_refund_void_undoes_cash_payment_ledger_and_clawback(client, db):
     assert await _commission(db, org, tech) == 50
     client_before = await _client_balance(db, cl)
 
-    r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": 100, "order_id": oid}, headers=H)
+    r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": 100, "order_id": oid, "reason": "Goodwill"}, headers=H)
     assert r.status_code == 201, r.text
     rid = r.json()["id"]
     assert await _commission(db, org, tech) == 40
@@ -223,7 +223,7 @@ async def test_refund_void_undoes_cash_payment_ledger_and_clawback(client, db):
 
     # the order counts as fully paid again, and the deleted refund no longer counts as refunded:
     # a new 100 refund takes its share of the full 500 (10), not of the 400 left (12.50)
-    r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": 500, "order_id": oid}, headers=H)
+    r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": 500, "order_id": oid, "reason": "Goodwill"}, headers=H)
     assert r.status_code == 201, r.text
     assert await _commission(db, org, tech) == 0
 
@@ -233,10 +233,10 @@ async def test_refund_void_share_ignores_deleted_refunds(client, db):
     H, org = await _register(client)
     till = await _till(client, H)
     oid, _cl, tech = await _paid_closed_order(client, H, db, org, till)
-    rid = (await client.post("/api/returns/refunds", json={"account_id": till, "amount": 100, "order_id": oid},
+    rid = (await client.post("/api/returns/refunds", json={"account_id": till, "amount": 100, "order_id": oid, "reason": "Goodwill"},
                              headers=H)).json()["id"]
     assert (await client.delete(f"/api/returns/refunds/{rid}", headers=H)).status_code == 200
-    await client.post("/api/returns/refunds", json={"account_id": till, "amount": 100, "order_id": oid}, headers=H)
+    await client.post("/api/returns/refunds", json={"account_id": till, "amount": 100, "order_id": oid, "reason": "Goodwill"}, headers=H)
     assert await _commission(db, org, tech) == 40
 
 

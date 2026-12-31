@@ -103,7 +103,7 @@ describe("WODrawer customer card", () => {
     expect(card.textContent).not.toMatch(/No phone|700|owed/);
   });
 
-  it("blocked: the full row, the server's words, and Open Billing lands on Invoices & payments", async () => {
+  it("blocked: the full row, the server's words, and Open Billing lands on the Billing tab", async () => {
     const u = userEvent.setup();
     routes = (_m, url) => url.includes("/customer-change")
       ? reply({ from: { id: "c1", name: "Ananya Iyer" }, to: null, blocked: { code: "paid", message: "Ananya Iyer already paid $200 on this job. Refund it, change the customer, then take the payment again.", open: "billing" }, warnings: [], items: null })
@@ -114,7 +114,7 @@ describe("WODrawer customer card", () => {
     expect(await within(card).findByRole("heading", { name: "The customer can't be changed yet" })).toBeInTheDocument();
     expect(within(card).getByText(/already paid \$200 on this job/)).toBeInTheDocument();
     await u.click(within(card).getByRole("button", { name: "Open Billing" }));
-    await waitFor(() => expect(screen.getByRole("tab", { name: /Invoices & payments/ })).toHaveAttribute("aria-selected", "true"));
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Billing/ })).toHaveAttribute("aria-selected", "true"));
   });
 
   it("someone else saved first: reloads the job, keeps the pick, and the second press carries the new version", async () => {

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import { isStaleOrder, patchOrderHeader } from "../pages/orders/orderVersion";
+import { controlClass } from "./ControlButton";
 import CustomFields from "./CustomFields";
 
 // The work order's own form fields (Passcode, Accessories…) on the job card, editable after intake.
@@ -12,12 +13,13 @@ type LayoutItem = { ref: string; kind: string; key: string; label: string; visib
 const asText = (v: any) => v === true ? "Yes" : v === false ? "No" : Array.isArray(v) ? (v.length ? v.join(", ") : "—")
   : v == null || String(v).trim() === "" ? "—" : String(v);
 
-export default function JobCardFields({ orderId, typeId, value, onSaved, onFlash, onStale, readOnly, hasCode = false, passcode }: {
+export default function JobCardFields({ orderId, typeId, value, onSaved, onFlash, onStale, readOnly, hasCode = false, passcode, sheet = false }: {
   orderId: string; typeId?: string | null; value?: Record<string, any> | null;
   onSaved: (v: Record<string, any>) => void; onFlash: (m: string) => void;
   onStale?: () => void;   // someone else saved the job first: reload it
   readOnly?: boolean;
   hasCode?: boolean;      // the item has an unlock code: the form's own passcode field counts as filled in
+  /** On an open job: no box of its own, the sheet's sizes. */ sheet?: boolean;
   passcode?: ReactNode;   // the item's locked passcode, shown where the form asks for it. None when there is no item.
 }) {
   const [layout, setLayout] = useState<LayoutItem[] | null>(null);
@@ -54,15 +56,17 @@ export default function JobCardFields({ orderId, typeId, value, onSaved, onFlash
     } finally { setBusy(false); }
   }
 
+  const box = sheet ? "mt-6 space-y-4" : "p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-3";
+  const head = sheet ? "text-sm font-medium text-ink-primary" : "text-xs font-semibold text-ink-tertiary";
   if (readOnly) {
     const items = shown.map((id) => layout.find((i) => i.ref === `cf:${id}`)).filter(Boolean) as LayoutItem[];
     return (
-      <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-3">
-        <span className="text-xs font-semibold text-ink-tertiary">Details</span>
+      <div className={box}>
+        <span className={head}>Details</span>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
           {items.map((i) => i.kind === "header"
             ? <p key={i.ref} className="sm:col-span-2 text-xs font-semibold text-ink-secondary pt-1">{i.label}</p>
-            : <div key={i.ref}><div className="text-xs font-medium text-ink-secondary mb-1.5">{i.field?.field_label || i.label}</div>
+            : <div key={i.ref}><div className={sheet ? "mb-1 text-label text-ink-tertiary" : "text-xs font-medium text-ink-secondary mb-1.5"}>{i.field?.field_label || i.label}</div>
                 <div className="text-sm text-ink-primary break-words">{i.field?.locked_code ? (hasCode ? "Locked on the item" : (value || {})[i.field.field_key || i.key] ? "\u2022\u2022\u2022\u2022" : "—")
                   : asText((value || {})[i.field?.field_key || i.key])}</div></div>)}
         </div>
@@ -71,10 +75,10 @@ export default function JobCardFields({ orderId, typeId, value, onSaved, onFlash
   }
 
   return (
-    <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-3">
+    <div className={box}>
       <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold text-ink-tertiary ">Details</span>
-        {dirty && <button type="button" disabled={busy} onClick={save} className="hit44 px-3 min-h-8 py-1 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60">{busy ? "Saving…" : "Save"}</button>}
+        <span className={head}>Details</span>
+        {dirty && <button type="button" disabled={busy} onClick={save} className={sheet ? controlClass("main", false, "max-sm:h-11") : "hit44 px-3 min-h-8 py-1 rounded-xl bg-primary text-white text-xs font-semibold disabled:opacity-60"}>{busy ? "Saving…" : "Save"}</button>}
       </div>
       {codeField && (
         <div role="group" aria-label={codeField.label}>

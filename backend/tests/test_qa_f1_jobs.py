@@ -190,7 +190,7 @@ async def test_return_and_refund_take_the_item_off_the_job(client, tenant):
                                                   "lines": [{"part_id": pid, "qty": 1}]}, headers=tenant)
     assert ret.status_code == 201, ret.text
     r = await client.post("/api/returns/refunds", json={
-        "account_id": till, "amount": total, "order_id": oid, "return_id": ret.json()["id"]}, headers=tenant)
+        "account_id": till, "amount": total, "order_id": oid, "return_id": ret.json()["id"], "reason": "Goodwill"}, headers=tenant)
     assert r.status_code == 201, r.text
     o = await K.order(client, tenant, oid)
     assert o["total"] == pytest.approx(0)
@@ -205,7 +205,7 @@ async def test_refunding_an_overpayment_leaves_the_job_total(client, tenant, db)
     from backend.models import Payment
     db.add(Payment(order_id=oid, client_id=cid, method="cash", kind="payment", amount=20, account_id=till))
     await db.commit()
-    r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": 30, "order_id": oid},
+    r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": 30, "order_id": oid, "reason": "Goodwill"},
                           headers=tenant)
     assert r.status_code == 201, r.text
     assert (await K.order(client, tenant, oid))["total"] == pytest.approx(total - 10)   # 20 was theirs anyway
@@ -214,7 +214,7 @@ async def test_refunding_an_overpayment_leaves_the_job_total(client, tenant, db)
 @pytest.mark.asyncio
 async def test_deleting_a_refund_puts_the_job_total_back(client, tenant):
     oid, cid, _, till, total = await _paid_closed_job(client, tenant)
-    rid = (await client.post("/api/returns/refunds", json={"account_id": till, "amount": 25, "order_id": oid},
+    rid = (await client.post("/api/returns/refunds", json={"account_id": till, "amount": 25, "order_id": oid, "reason": "Goodwill"},
                              headers=tenant)).json()["id"]
     r = await client.delete(f"/api/returns/refunds/{rid}", headers=tenant)
     assert r.status_code == 200, r.text
@@ -332,7 +332,7 @@ async def test_two_quick_adds_of_one_part_make_one_line(client, tenant):
 @pytest.mark.asyncio
 async def test_refund_line_belongs_to_the_refund(client, tenant):
     oid, _, _, till, _ = await _paid_closed_job(client, tenant)
-    await client.post("/api/returns/refunds", json={"account_id": till, "amount": 25, "order_id": oid}, headers=tenant)
+    await client.post("/api/returns/refunds", json={"account_id": till, "amount": 25, "order_id": oid, "reason": "Goodwill"}, headers=tenant)
     line = next(ln for ln in (await K.order(client, tenant, oid))["lines"] if ln["total"] < 0)
     assert (await client.delete(f"/api/orders/{oid}/lines/{line['id']}", headers=tenant)).status_code in (403, 409)
     assert (await client.patch(f"/api/orders/{oid}/lines/{line['id']}", json={"qty": 2},
@@ -402,11 +402,11 @@ async def test_desk_refunds_cash_without_finance_and_a_technician_cant(client, t
     oid, _, _, till, _ = await _paid_closed_job(client, tenant)
     desk = await _staff(client, tenant, {"can_make_client_payments": True, "can_create_invoices": True,
                                          "can_create_returns": True, "can_view_finance": False})
-    r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": 10, "order_id": oid}, headers=desk)
+    r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": 10, "order_id": oid, "reason": "Goodwill"}, headers=desk)
     assert r.status_code == 201, r.text
     tech = await _staff(client, tenant, {"can_make_client_payments": False, "can_view_finance": False,
                                          "can_create_returns": True})
-    r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": 10, "order_id": oid}, headers=tech)
+    r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": 10, "order_id": oid, "reason": "Goodwill"}, headers=tech)
     assert r.status_code == 403, r.text
     assert "can_" not in r.json()["detail"]
 
@@ -418,7 +418,7 @@ async def test_card_refund_needs_the_card_refund_right(client, tenant):
                               headers=tenant)).json()["id"]
     desk = await _staff(client, tenant, {"can_make_client_payments": True, "can_create_returns": True,
                                          "can_view_finance": False, "can_refund_card_payments": False})
-    r = await client.post("/api/returns/refunds", json={"account_id": card, "amount": 10, "order_id": oid}, headers=desk)
+    r = await client.post("/api/returns/refunds", json={"account_id": card, "amount": 10, "order_id": oid, "reason": "Goodwill"}, headers=desk)
     assert r.status_code == 403 and "card" in r.json()["detail"], r.text
 
 
@@ -429,7 +429,7 @@ async def test_a_refund_on_a_part_paid_job_comes_off_revenue_once(client, tenant
     till = await _till(client, tenant)
     await client.post(f"/api/cash/orders/{oid}/pay", json={"method": "cash", "account_id": till, "amount": 50},
                       headers=tenant)
-    assert (await client.post("/api/returns/refunds", json={"account_id": till, "amount": 20, "order_id": oid},
+    assert (await client.post("/api/returns/refunds", json={"account_id": till, "amount": 20, "order_id": oid, "reason": "Goodwill"},
                               headers=tenant)).status_code == 201
     r = await client.patch(f"/api/orders/{oid}/status", json={"status": "done"}, headers=tenant)
     assert r.status_code == 200, r.text

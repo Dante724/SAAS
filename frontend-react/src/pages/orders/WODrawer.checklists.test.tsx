@@ -56,10 +56,10 @@ async function openTab() {
   await userEvent.click(await screen.findByRole("tab", { name: /Checklists/ }));
   await screen.findByText("Intake check");
 }
-const dot = () => screen.queryByRole("img", { name: "Checklist incomplete" });
+const dot = () => screen.queryByText(/required check isn't done/);
 
 describe("Checklists tab", () => {
-  it("answers a part or service from the catalogue, and the dot goes at once", async () => {
+  it("answers a part or service from the catalogue, and the tab's warning goes at once", async () => {
     await openTab();
     await waitFor(() => expect(dot()).toBeInTheDocument());
     await userEvent.type(screen.getByRole("combobox", { name: "Part used" }), "back");
