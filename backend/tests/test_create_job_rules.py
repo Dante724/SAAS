@@ -174,6 +174,60 @@ async def test_a_new_customer_follows_the_rules_of_adding_one(client, tenant, db
     assert r.status_code == 403
 
 
+FULL = {"name": "Nair Co", "phone": "+14165550177", "email": "n@example.com", "client_type": "company", "addr_street": "12 High St",
+        "addr_city": "Pune", "addr_region": "MH", "addr_postcode": "411001", "addr_country": "IN", "source": "Referral",
+        "loyalty_tier": "gold", "discount_card": "D-9", "notes": "Gate 4", "currency_code": "INR"}
+
+
+async def test_the_full_contact_form_is_saved_with_the_job_as_contacts_saves_it(client, tenant, db):
+    tid = await _type(client, tenant)
+    f = await client.post("/api/forms/entity-fields", json={"entity_type": "client", "field_label": "VAT group", "field_type": "text"}, headers=tenant)
+    assert f.status_code == 201, f.text
+    full, H = {**FULL, "custom_data": {f.json()["field_key"]: "Standard"}}, {**tenant, "Idempotency-Key": "job-full"}
+    job = {"type_id": tid, "new_client": full, "asset_serial": "N1"}
+    r = await client.post("/api/orders", json=job, headers=H)
+    assert r.status_code == 201, r.text
+    assert (await client.post("/api/orders", json=job, headers=H)).json()["id"] == r.json()["id"]
+    alone = await client.post("/api/clients", json={**full, "phone": "+14165550188", "email": "o@example.com"}, headers=tenant)
+    db.expire_all()
+    rows = (await db.execute(select(Client).where(Client.name == "Nair Co"))).scalars().all()
+    assert len(rows) == 2
+    skip = {"id", "phone", "email", "created_at", "updated_at"}
+    ours, theirs = sorted(rows, key=lambda c: c.id == alone.json()["id"])
+    diff = [c.key for c in Client.__table__.columns if c.key not in skip and getattr(ours, c.key) != getattr(theirs, c.key)]
+    assert [k for k in diff if "token" not in k and "number" not in k] == []
+    assert ours.address and ours.addr_city == "Pune" and ours.notes == "Gate 4" and ours.custom_data == full["custom_data"]
+
+
+async def test_the_full_contact_form_keeps_the_shops_rules_and_is_all_or_nothing(client, tenant):
+    tid = await _type(client, tenant)
+    f = await client.post("/api/forms/entity-fields", json={"entity_type": "client", "field_label": "VAT group", "field_type": "text", "required": True}, headers=tenant)
+    key = f.json()["field_key"]
+    lay = (await client.get("/api/forms/layout?form=client", headers=tenant)).json()["items"]
+    items = [{"ref": i["ref"], "visible": True, "required": "intake" if i["ref"] == "sys:source" else i["require"]} for i in lay]
+    assert (await client.put("/api/forms/layout", json={"form": "client", "items": items}, headers=tenant)).status_code == 200
+    ok = {**FULL, "custom_data": {key: "Standard"}}
+    for who, extra in [({**ok, "source": None}, {}), ({**ok, "custom_data": {}}, {}), (ok, {"device_passcode": "9" * 65}), ({**ok, "client_type": None}, {})]:
+        r = await client.post("/api/orders", json={"type_id": tid, "new_client": who, "asset_serial": "N1", **extra}, headers=tenant)
+        assert r.status_code == 422, r.text
+        alone = await client.post("/api/clients", json=who, headers=tenant) if not extra else None
+        if alone is not None:
+            assert alone.status_code == 422
+            if who["client_type"]:
+                told, own = r.json()["detail"], alone.json()["detail"]
+                assert told["about"] == "customer" and told["message"] == (own["message"] if isinstance(own, dict) else own)
+        assert await _names(client, tenant) == []
+    r = await client.post("/api/orders", json={"type_id": tid, "new_client": ok, "asset_serial": "N1"}, headers=tenant)
+    assert r.status_code == 201, r.text
+
+
+async def test_the_public_api_takes_no_new_customer_on_a_job():
+    from backend.routers import v1
+    assert set(v1.OrderIn.model_fields) == {"client_id", "location_id", "complaint", "assigned_to_id", "duration_min"}
+    assert v1.OrderIn.model_config["extra"] == "forbid"
+    assert set(v1.ContactIn.model_fields) == {"name", "phone", "email", "address", "client_type"}
+
+
 # ── Unlock codes ─────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("label,secret", [
     ("Passcode", True), ("Device passcode", True), ("Login password", True), ("Pattern lock", True), ("PIN", True),

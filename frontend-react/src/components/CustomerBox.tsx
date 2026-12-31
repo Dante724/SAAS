@@ -49,8 +49,8 @@ type Props = {
 export type Draft = { name: string; phone: string; email: string; taken: boolean; more: string[] };
 /** What a form that holds the box can ask of it. */
 export type CustomerBoxHandle = {
-  /** The person being typed in, checked. Null when a field needs fixing: the box says which. */
-  readDraft: () => NewCustomer | null;
+  /** The person being typed in, checked, with what was typed in the full form. Null when a field needs fixing: the box says which. */
+  readDraft: () => (NewCustomer & { full?: FullDraft["form"] }) | null;
   /** The server refused the person typed in: the box says why, and offers the one on file or more fields. */
   refused: (e: unknown) => void;
   /** Words left in the search with nobody chosen from it. */
@@ -79,7 +79,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
   const [bad, setBad] = useState<Partial<typeof EMPTY>>({});
   const [owner, setOwner] = useState<{ id?: string; name?: string; hidden?: boolean; refused?: string } | null>(null);
   const [fullForm, setFullForm] = useState(false);
-  const [kept, setKept] = useState<FullDraft | null>(null);      // typed in the full form, which was closed without adding
+  const [kept, setKept] = useState<FullDraft | null>(null);      // typed in the full form, which was then closed: saved with the quick fields
   const [needs, setNeeds] = useState<Needs | null>(null);     // what this shop's contact form asks for
   // The contact this form already created, and the key it was sent with: pressing Add again
   // with the same details must never make a second contact.
@@ -271,14 +271,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
   }, [customer?.id]);
 
   useImperativeHandle(handle, () => ({
-    readDraft: () => {
-      setError(null);
-      const v = readNew();
-      if (!v || !kept) return v;
-      // A new job takes a name, phone and email. The rest is saved by the full form, so it is not dropped here.
-      setError(`${kept.typed.join(", ")} can't be saved from here. Add the customer under More details, or discard.`); moreRef.current?.focus();
-      return null;
-    },
+    readDraft: () => { setError(null); const v = readNew(); return v && { ...v, full: kept?.form }; },
     refused: refusedNew,
     searchText: () => term,
     focus: () => (mode === "add" ? (form.name.trim() ? phoneRef : nameRef) : findRef).current?.focus(),
@@ -313,7 +306,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
         {same && <Btn touch={touch} disabled={!!busy} onClick={() => choose(same, "add")}>Use this customer</Btn>}
       </div>
     );
-    const left = kept && <KeptLine touch={touch} label={frame === "form" ? "Not saved yet" : "Will be saved too"} names={kept.typed} disabled={!!busy}
+    const left = !!kept?.typed.length && <KeptLine touch={touch} names={kept.typed} disabled={!!busy}
       onDiscard={() => { setKept(null); setError(null); moreRef.current?.focus(); }} />;
     const asks = !error && !!asked.length && <p className="text-label text-ink-secondary">This shop also asks for {asked.join(", ")}. {asked.length > 1 ? "They are" : "It is"} under More details.</p>;
     return { whose, asks, left,

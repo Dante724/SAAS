@@ -167,11 +167,11 @@ export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
   );
 });
 
-/** What was typed in a full form that was closed without saving: named, so it is never lost without a word. */
-export function KeptLine({ label = "Not saved yet", names, onDiscard, touch, disabled }: { label?: string; names: string[]; onDiscard: () => void; touch?: boolean; disabled?: boolean }) {
+/** What was typed in a full form that was then closed: it is saved with the rest, unless discarded. */
+export function KeptLine({ names, onDiscard, touch, disabled }: { names: string[]; onDiscard: () => void; touch?: boolean; disabled?: boolean }) {
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-label text-ink-secondary">
-      <span role="status" className="min-w-0 break-words">{label}: {names.join(", ")}</span>
+      <span role="status" className="min-w-0 break-words">Also saved: {names.join(", ")}</span>
       <button type="button" disabled={disabled} onClick={onDiscard} className={`hit44 rounded font-medium text-primary hover:underline ${touch ? "min-h-[44px]" : ""}`}>Discard</button>
     </p>
   );

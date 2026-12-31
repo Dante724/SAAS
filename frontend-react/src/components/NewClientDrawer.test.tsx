@@ -90,7 +90,7 @@ describe("closed without adding", () => {
     await u.clear(screen.getByLabelText("VAT group")); await u.keyboard("{Escape}");
     const [typed, draft] = onClose.mock.calls[0];
     expect(typed).toEqual({ name: "Rohan", phone: "5550199", email: "" });
-    expect(draft.typed).toEqual(["Company", "Address", "Notes", "VAT group"]);
+    expect(draft.typed).toEqual(["Company", "Address", "Notes"]);
     cleanup(); const again = show({ prefillName: "Rohan Co", prefillPhone: "5550199", draft });
     expect(await screen.findByLabelText("Notes")).toHaveValue("Gate 4"); expect(screen.getByLabelText("City")).toHaveValue("Pune");
     expect(screen.getByRole("radio", { name: "Company" })).toBeChecked(); expect(screen.getByLabelText(/^Company name/)).toHaveValue("Rohan Co");

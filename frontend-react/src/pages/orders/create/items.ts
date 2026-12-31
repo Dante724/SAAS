@@ -1,4 +1,5 @@
 // The items typed in on a new job. One is open in the form at a time, the others are rows.
+import { useEffect, useRef } from "react";
 import { itemNumber, type ItemMatch } from "../../../components/ItemNumberBox";
 import { api } from "../../../api/client";
 import { identifierFields, type IdentifierField } from "../../../lib/assetIdentifiers";
@@ -16,15 +17,15 @@ export type ItemDraft = {
   filled: string;                   // what the shop's rules filled in there, so it isn't taken for typing
   wrong: string;
   waiting: boolean;                 // Generate was tapped and its number is on the way
-  left: { from: ItemDraft; to: ItemDraft } | null;     // its full form, closed without saving: how it began and how it was left
+  before: ItemDraft | null;         // how it was before its full form was closed without saving, for Discard
 };
 
 let made = 0;
 export const blankItem = (): ItemDraft => ({ id: `item-${++made}`, group: "", brand: "", model: "", serial: "", imei: "", vin: "", hin: "", color: "",
-  condition: "", full: 0, passcode: "", item: null, taken: "", newOwner: false, custom: {}, filled: "{}", wrong: "", waiting: false, left: null });
+  condition: "", full: 0, passcode: "", item: null, taken: "", newOwner: false, custom: {}, filled: "{}", wrong: "", waiting: false, before: null });
 
 /** Nothing typed, picked or generated for it yet. */
-export const isBlank = (r: ItemDraft) => !r.item && !r.waiting && !unsaved(r, null).length && JSON.stringify(r.custom) === r.filled
+export const isBlank = (r: ItemDraft) => !r.item && !r.waiting && JSON.stringify(r.custom) === r.filled
   && ![r.brand, r.model, r.serial, r.imei, r.vin, r.hin, r.color, r.condition, r.passcode, r.taken, r.wrong].some((v) => v.trim());
 
 /** What the shop's rules fill in on a new item. */
@@ -33,27 +34,36 @@ export const itemDefaults = () => api.get<{ values?: Record<string, any> }>("/fo
 export const withDefaults = (r: ItemDraft, v: Record<string, any>): ItemDraft =>
   (!r.item && r.filled === "{}" && !Object.keys(r.custom).length ? { ...r, custom: { ...v }, filled: JSON.stringify(v) } : r);
 
-const PARTS = ["group", "brand", "model", "serial", "imei", "vin", "hin", "color", "condition", "passcode", "item", "taken", "newOwner"] as const;
+const PARTS = ["group", "brand", "model", "serial", "imei", "vin", "hin", "color", "condition", "passcode", "taken"] as const;
 const differs = (a: any, b: any) => JSON.stringify(a || "") !== JSON.stringify(b || "");
-/** The item as its full form was left, with anything changed on the short form since. */
-export function resume(r: ItemDraft): ItemDraft {
-  if (!r.left) return r;
-  const { from, to } = r.left, out: any = { ...r, left: null, custom: { ...r.custom } };
-  for (const k of PARTS) if (!differs(r[k], from[k])) out[k] = to[k];
-  for (const k of Object.keys(to.custom)) if (differs(to.custom[k], from.custom[k])) out.custom[k] = to.custom[k];
-  return out;
+/** The full form was closed without Add or Save: what was typed there still goes on the item. `began` is how
+ *  the form started, so a field it didn't touch stays as the short form has it now. */
+export function closed(r: ItemDraft, began: ItemDraft, d: ItemDraft): ItemDraft {
+  if (r.item) return r;
+  const out: any = { ...r, custom: { ...r.custom } };
+  let from = began.custom;
+  if (r.filled === "{}" && d.filled !== "{}") { from = { ...JSON.parse(d.filled), ...from }; out.custom = { ...JSON.parse(d.filled), ...r.custom }; out.filled = d.filled; }     // filled in by the shop's rules while the form was open
+  const before: ItemDraft = r.before || { ...out, custom: { ...out.custom } };
+  let changed = false;
+  // An item found there and not used is let go, and so is the number it was looked up by.
+  for (const k of PARTS) if (differs(d[k], began[k]) && !(d.item && ["serial", "imei", "vin", "hin", "taken"].includes(k))) { out[k] = d[k]; changed = true; }
+  for (const k of new Set([...Object.keys(d.custom), ...Object.keys(from)])) if (differs(d.custom[k], from[k])) { out.custom[k] = d.custom[k]; changed = true; }
+  return changed ? { ...out, before, full: r.full + 1 } : out;
 }
-/** What was typed in the full form and is not on the item, by name. A number Tekly gave there is let go. */
-export function unsaved(r: ItemDraft, layout: LayoutItem[] | null): string[] {
-  if (!r.left) return [];
-  const to = resume(r), is = (...ks: (typeof PARTS)[number][]) => ks.some((k) => differs(to[k], r[k]));
-  return [...new Set([
-    is("serial", "imei", "vin", "hin", "item") && "Number", is("group") && "Group", is("brand") && "Brand", is("model") && "Model",
-    is("condition") && "Condition", is("color") && "Color", is("passcode") && "Passcode",
-    ...Object.keys(to.custom).filter((k) => differs(to.custom[k], r.custom[k])).map((k) => layout?.find((i) => i.kind === "custom" && i.key === k)?.label || "Other details"),
-  ].filter((n): n is string => !!n))];
+/** What `closed` put on the item that the short form has no box for, by name. */
+export function alsoSaved(r: ItemDraft, fields: IdentifierField[], layout: LayoutItem[] | null): string[] {
+  const { before } = r;
+  if (!before || r.item) return [];
+  const names = [...fields.slice(1).filter((f) => r[f.kind].trim() && differs(r[f.kind], before[f.kind])).map((f) => f.label),
+    r.condition && differs(r.condition, before.condition) && "Condition", r.color.trim() && differs(r.color, before.color) && "Color",
+    ...Object.keys(r.custom).filter((k) => has(r.custom[k]) && r.custom[k] !== false && differs(r.custom[k], before.custom[k]))
+      .map((k) => layout?.find((i) => i.kind === "custom" && i.key === k)?.label || "Other details")];
+  return [...new Set(names.filter((n): n is string => !!n))];
 }
-export const unsavedProblem = (names: string[]) => (names.length ? `${names.join(", ")} ${names.length > 1 ? "are" : "is"} not saved yet. Open More details to add ${names.length > 1 ? "them" : "it"}, or discard.` : null);
+/** Discard: those go back to what they were. The boxes on the short form keep what they show. */
+export const discarded = (r: ItemDraft, fields: IdentifierField[]): Partial<ItemDraft> => (r.before ? {
+  ...Object.fromEntries(fields.slice(1).map((f) => [f.kind, r.before![f.kind]])),
+  condition: r.before.condition, color: r.before.color, custom: r.before.custom, before: null } : {});
 
 export const draftNumber = (r: ItemDraft) => [r.vin, r.hin, r.imei, r.serial, r.taken].map((v) => v.trim()).find(Boolean) || "";
 
@@ -74,6 +84,17 @@ export const numberFields = (term: Terminology, group: string): IdentifierField[
 export function inGroup(r: ItemDraft, term: Terminology, from: string, to: string): Partial<ItemDraft> {
   const was = numberFields(term, from)[0].kind, now = numberFields(term, to)[0].kind;
   return { group: to, ...(was !== now && r[was] && !r[now] ? { [now]: r[was], [was]: "" } : {}) };
+}
+
+/** The number box can change its kind under what was typed: another group or job type, or the shop's wording
+ *  arriving after the first key. The number moves with it, never left where no box shows it. */
+export function useNumberMoves(r: ItemDraft, kind: IdentifierField["kind"], set: (p: Partial<ItemDraft>) => void) {
+  const shown = useRef({ id: r.id, kind });
+  useEffect(() => {
+    const was = shown.current;
+    shown.current = { id: r.id, kind };
+    if (was.id === r.id && was.kind !== kind && r[was.kind] && !r[kind]) set({ [kind]: r[was.kind], [was.kind]: "" });
+  }, [r.id, kind]);   // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** An item on a job always has a number: its own, or one Tekly gives. */

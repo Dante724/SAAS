@@ -9,7 +9,7 @@ export type Customer = { id: string; name: string; phone?: string | null; email?
 export type Hit = Customer & { order_count?: number | null; devices?: { brand?: string | null; model?: string | null }[] };
 export type NewCustomer = { name: string; phone: string; email: string };
 /** The full contact form, left without adding: its fields, what the shop's rules filled in there, and by
- *  name what was typed beyond the quick fields and what is filled in at all. */
+ *  name what was typed beyond the quick fields and all that is filled in. */
 export type FullDraft = { form: Record<string, any>; auto: Record<string, any> | null; typed: string[]; has: string[] };
 export type PhoneOwner = { match: { id: string; name: string; phone?: string | null } | null; in_use: boolean };
 

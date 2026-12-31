@@ -10,7 +10,7 @@ import TeklySelect from "../../../components/TeklySelect";
 import { M } from "../../../components/Shell";
 import { LayoutFields, reqStar, type LayoutItem } from "../../../lib/formLayout";
 import { useTerminology } from "../../../lib/useTerminology";
-import { inGroup, numberFields, numberProblem, resume, shopNeeds, unsaved, type ItemDraft } from "./items";
+import { inGroup, numberFields, numberProblem, shopNeeds, type ItemDraft } from "./items";
 
 const LABEL = "mb-1.5 block text-label font-medium text-ink-secondary";
 const INPUT = "glass-input block w-full text-ink-primary";
@@ -32,8 +32,7 @@ export function PasscodeInput({ id, value, onChange }: { id: string; value: stri
 }
 
 /** Every field of the shop's item form, over the job. It works on its own copy of the item: the form
- *  behind gets it with Add or Save. Cancel leaves the item as it was, and hands back what was typed so that it
- *  can go on from there. Nothing is sent from here. */
+ *  behind gets it with Add or Save. Cancel hands back what was typed, unchecked. Nothing is sent from here. */
 export default function ItemPanel({ start, group: startGroup, groups, layout, client, passcodeMark, check, onSave, onClose }: {
   start: ItemDraft; group: string; groups: string[];
   layout: LayoutItem[] | null;                             // the shop's item form
@@ -42,12 +41,13 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
   /** Anything the form itself still wants, such as a number used by another item on it. */
   check?: (d: ItemDraft) => string | null;
   onSave: (d: ItemDraft) => void;
-  onClose: (left: ItemDraft["left"]) => void;
+  /** Closed without Add or Save: how it began, and how it was left. */
+  onClose: (began: ItemDraft, left: ItemDraft) => void;
 }) {
   const term = useTerminology();
   const noun = term.asset.toLowerCase(), id = useId();
-  const [d, setD] = useState<ItemDraft>(() => { const r = resume(start); return { ...r, group: r.group || startGroup, waiting: false }; });
-  const [began] = useState<ItemDraft>({ ...start, left: null });
+  const [d, setD] = useState<ItemDraft>({ ...start, group: startGroup, waiting: false });
+  const [began] = useState(start);
   const set = (p: Partial<ItemDraft>) => { setD((was) => ({ ...was, ...p })); setErr(null); };
   const [err, setErr] = useState<string | null>(null);
   const head = useRef<HTMLSpanElement>(null), body = useRef<HTMLDivElement>(null);
@@ -55,12 +55,7 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
   const [main, ...others] = numberFields(term, d.group);
 
   const ownGroup = d.group === startGroup ? start.group : d.group;
-  function leave() {
-    // What the shop's rules filled in here is not typing.
-    const from = began.filled === "{}" ? { ...began, custom: { ...JSON.parse(d.filled), ...began.custom } } : began;
-    const left = { from, to: { ...d, group: ownGroup } };
-    onClose(unsaved({ ...from, left }, layout).length ? left : null);
-  }
+  const leave = () => onClose(began, { ...d, group: ownGroup });
   function save() {
     const none = numberProblem(d, main), need = none ? { text: none, key: "identifiers" } : shopNeeds(layout, d);
     const bad = need?.text || check?.(d);
@@ -70,7 +65,7 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
       body.current?.querySelector(`[data-part="${key}"], [data-field="${key}"]`)?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
       return;
     }
-    onSave({ ...d, left: null, group: ownGroup, full: start.full + 1 });
+    onSave({ ...d, before: null, group: ownGroup, full: start.full + 1 });
   }
 
   const cell = (key: string, label: string, el: ReactNode, mark: ReactNode = reqStar(layout, key)) =>

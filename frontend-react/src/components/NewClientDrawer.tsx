@@ -56,15 +56,19 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
   function rest(): FullDraft | null {
     const named = (k: string, label: string) => layout?.find((i) => i.kind === "system" && i.key === k)?.label || label;
     const cd = f.custom_data || {}, was = auto.current || {}, flat = (v: any) => (has(v) && v !== false ? JSON.stringify(v) : "");
+    let cleared = false;      // a value the shop's rules filled in, emptied by hand
     const rows: [string, boolean, boolean][] = [      // name, typed, filled in
       ["Company", f.client_type === "company", false], ["Billing currency", has(f.currency_code), false],
       [named("loyalty_tier", "Loyalty tier"), f.loyalty_tier !== "standard", true], [named("address", "Address"), hasParts(f), hasParts(f)],
       ...([["source", "Lead source"], ["discount_card", "Discount card"], ["notes", "Notes"]].map(([k, l]) => [named(k, l), has(f[k]), has(f[k])]) as [string, boolean, boolean][]),
-      ...[...new Set([...Object.keys(cd), ...Object.keys(was)])].map((k): [string, boolean, boolean] =>
-        [layout?.find((i) => i.kind === "custom" && i.key === k)?.label || "Other details", flat(cd[k]) !== flat(was[k]), has(cd[k])]),
+      ...[...new Set([...Object.keys(cd), ...Object.keys(was)])].map((k): [string, boolean, boolean] => {
+        const now = flat(cd[k]), changed = now !== flat(was[k]);
+        if (changed && !now) cleared = true;
+        return [layout?.find((i) => i.kind === "custom" && i.key === k)?.label || "Other details", changed && !!now, has(cd[k])];
+      }),
     ];
     const typed = [...new Set(rows.filter((r) => r[1]).map((r) => r[0]))];
-    return typed.length ? { form: f, auto: auto.current, typed, has: rows.filter((r) => r[2]).map((r) => r[0]) } : null;
+    return typed.length || cleared ? { form: f, auto: auto.current, typed, has: rows.filter((r) => r[2]).map((r) => r[0]) } : null;
   }
   const leave = () => onClose(typed(), rest());
 

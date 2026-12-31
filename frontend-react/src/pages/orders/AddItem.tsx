@@ -10,7 +10,7 @@ import { M } from "../../components/Shell";
 import { reqStar, useFormLayout } from "../../lib/formLayout";
 import { useTerminology } from "../../lib/useTerminology";
 import ItemPanel from "./create/ItemPanel";
-import { blankItem, extras, inGroup, isBlank, itemBody, itemDefaults, numberFields, numberProblem, shopNeeds, unsaved, unsavedProblem, withDefaults, type ItemDraft } from "./create/items";
+import { alsoSaved, blankItem, closed, discarded, extras, inGroup, isBlank, itemBody, itemDefaults, numberFields, numberProblem, shopNeeds, useNumberMoves, withDefaults, type ItemDraft } from "./create/items";
 
 const LABEL = "mb-1.5 block text-label font-medium text-ink-secondary";
 const INPUT = "glass-input block w-full text-ink-primary";
@@ -33,9 +33,11 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
   const set = (p: Partial<ItemDraft>) => setD((was) => (was.full === d.full ? { ...was, ...p } : was));     // a number asked for before the full form was saved comes too late
   const group = groups.includes(d.group) ? d.group : groups[0];
   const box = numberFields(term, group)[0];
+  useNumberMoves(d, box.kind, set);
   const { item } = d;
   const [nameOnly, setNameOnly] = useState(!!kept.typed?.nameOnly);
   const [name, setName] = useState(kept.typed?.name || "");
+  const more = useRef<HTMLButtonElement>(null);
   const [full, setFull] = useState(false);      // the whole item form is open
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(kept.err);
@@ -47,12 +49,12 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
   }, []);
   const clear = () => setD((was) => ({ ...withDefaults(blankItem(), defaults.current), id: was.id, full: was.full, group: was.group, wrong: was.wrong, passcode: was.passcode }));
   const pick = (m: ItemMatch, p?: ItemDraft) => { clear(); set({ item: m, brand: m.brand || "", model: m.model || "", ...(p ? { newOwner: p.newOwner, passcode: p.passcode, full: p.full } : {}) }); };
-  const extra = extras(d, box.kind), left = unsaved(d, layout);
+  const extra = extras(d, box.kind), also = item ? [] : alsoSaved(d, numberFields(term, group), layout);
 
   function problem(): string | null {
     if (nameOnly) return name.trim() ? null : "Type what it is";
     const need = shopNeeds(layout, d);
-    return unsavedProblem(left) || numberProblem(d, box) || (need && (need.key === "brand" || need.key === "model" ? need.text : `${need.text} under More details`));
+    return numberProblem(d, box) || (need && (need.key === "brand" || need.key === "model" ? need.text : `${need.text} under More details`));
   }
   async function add(): Promise<boolean> {
     if (busy) return false;
@@ -96,9 +98,9 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
           <input id="add-passcode" type="password" autoComplete="off" value={d.passcode} onChange={(e) => set({ passcode: e.target.value })} title="Kept locked on the item. Only staff who are allowed can see it." className={INPUT} placeholder="Optional" /></div>}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
-        {!nameOnly && !item && <button type="button" onClick={() => setFull(true)} className="hit44 rounded text-sm font-medium text-primary hover:underline">More details</button>}
-        {!nameOnly && !item && extra && <span className="-ml-2 min-w-0 truncate text-label text-ink-tertiary">{extra}</span>}
-        {!nameOnly && !!left.length && <KeptLine names={left} onDiscard={() => { set({ left: null }); setErr(null); }} />}
+        {!nameOnly && !item && <button ref={more} type="button" onClick={() => setFull(true)} className="hit44 rounded text-sm font-medium text-primary hover:underline">More details</button>}
+        {!nameOnly && !item && extra && !also.length && <span className="-ml-2 min-w-0 truncate text-label text-ink-tertiary">{extra}</span>}
+        {!nameOnly && !!also.length && <KeptLine names={also} onDiscard={() => { set(discarded(d, numberFields(term, group))); more.current?.focus(); }} />}
         <button type="button" onClick={() => { setNameOnly((v) => !v); setErr(null); }} className="hit44 rounded text-sm font-medium text-primary hover:underline">{nameOnly ? "It has a number" : "Add it by name only"}</button>
       </div>
       {err && <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-rose-700"><M n="error" c="mt-0.5 text-base" />{err}</p>}
@@ -106,7 +108,7 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
         <ControlButton variant="main" className="max-sm:h-11" busy={busy} onClick={() => { void add(); }}>Add item</ControlButton>
         <ControlButton className="max-sm:h-11" onClick={onClose}>Cancel</ControlButton>
       </div>
-      {full && <ItemPanel start={d} group={group} groups={groups} layout={layout} client={client} onClose={(was) => { setFull(false); setErr(null); setD((now) => ({ ...now, left: was })); }}
+      {full && <ItemPanel start={d} group={group} groups={groups} layout={layout} client={client} onClose={(began, left) => { setFull(false); setErr(null); setD((now) => closed(now, began, left)); }}
         onSave={(next) => { setFull(false); setErr(null); if (next.item) pick(next.item, next); else setD(next); }} />}
     </div>
   );

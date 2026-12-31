@@ -7,7 +7,7 @@ import Tabs from "../../components/Tabs";
 import { M } from "../../components/Shell";
 import DateField from "../../components/DateField";
 import CustomerBox, { type CustomerBoxHandle, type Draft } from "../../components/CustomerBox";
-import { contactsServer, refusalOf, type Customer } from "../../components/customerBox/server";
+import { contactBody, contactsServer, refusalOf, type Customer } from "../../components/customerBox/server";
 import { api, idempotencyKey } from "../../api/client";
 import { autoPrintForJob } from "../../lib/autoPrint";
 import AutoPrintPicker from "../../components/AutoPrintPicker";
@@ -28,7 +28,7 @@ import NameSuggestInput from "../../components/NameSuggestInput";
 import { loadFailed, showDone } from "../../lib/notice";
 import { fmtDay } from "../../lib/serverTime";
 import { JobSuggestions } from "../../components/sense/Sense";
-import { blankItem, draftName, draftNumber, extras, inGroup, isBlank, itemBody, itemDefaults, numberFields, numberProblem, sameNumber, shopNeeds, unsaved, unsavedProblem, withDefaults, type ItemDraft } from "./create/items";
+import { alsoSaved, blankItem, closed, discarded, draftName, draftNumber, extras, isBlank, itemBody, itemDefaults, numberFields, numberProblem, sameNumber, shopNeeds, useNumberMoves, withDefaults, type ItemDraft } from "./create/items";
 import { KeptLine } from "../../components/customerBox/parts";
 import ItemPanel, { PasscodeInput } from "./create/ItemPanel";
 import ItemRow from "./create/ItemRow";
@@ -349,7 +349,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     try {
       const created = await api.postOnce<any>("/orders", {
         client_id: fresh ? null : client?.id || null,
-        ...(fresh ? { new_client: { name: fresh.name, phone: fresh.phone, email: fresh.email || null } } : {}),
+        ...(fresh ? { new_client: contactBody(fresh, fresh.full) } : {}),
         type_id: typeId,
         custom_data: woCustom,
         complaint: reported,
@@ -387,7 +387,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
       onCreated();
       if (!reopen) { closeRef.current(); return; }
       // The next one is usually for the same person: keep the customer, clear the rest.
-      const who: ClientLite | null = fresh ? { ...fresh, id: created.client?.id, name: created.client?.name || fresh.name } : client;
+      const who: ClientLite | null = fresh ? { id: created.client?.id, name: created.client?.name || fresh.name, phone: fresh.phone, email: fresh.email } : client;
       const next = newItem(); setRows([next]); setOpenId(next.id); setItemsClient(false); setClient(who); start.current = { client: who?.id || null, assignee: "", scheduled };
       setComplaint(""); setPriority(0); setAssigneeId(""); setDuration(null); setIntakePhotos([]);
       setPrepay((p) => ({ ...p, amount: "", bad: false })); setLines([]); setChecks([]); setWoCustom({}); autofilled.current = "{}"; setTab("details");
@@ -401,13 +401,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   // The number follows the shop's kind of work: a phone shows IMEI, a vehicle VIN, a boat HIN. The
   // others an item can have are in its full form.
   const primaryId = numberFields(term, group)[0];
-  // The job type can change the group too: what was typed moves with the box.
-  const shownGroup = useRef({ id: cur.id, group });
-  useEffect(() => {
-    const was = shownGroup.current;
-    shownGroup.current = { id: cur.id, group };
-    if (was.id === cur.id && was.group !== group) { const { group: _g, ...moved } = inGroup(cur, term, was.group, group); if (Object.keys(moved).length) set(moved); }
-  }, [cur.id, group]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useNumberMoves(cur, primaryId.kind, set);
 
   const rule = (k: string) => (layout || []).find((i) => i.kind === "system" && i.key === k && i.visible);
   const isShown = (k: string) => (k !== "asset" || assets) && (!layout || !!rule(k));
@@ -434,8 +428,6 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     if (!isShown("asset")) return null;
     // An item on the form always has a number: its own, or one Tekly gives. Shops that don't
     // track items hide this part of the form (Customize form).
-    const left = unsavedProblem(unsaved(r, deviceLayout));
-    if (left) return { text: left, field: "more", item: r.id };
     const none = numberProblem(r, numberFields(term, groupOf(r))[0]);
     if (none) return { text: none, field: "asset", item: r.id };
     const twin = many ? rows.findIndex((x) => x.id !== r.id && sameNumber(x, r)) : -1;
@@ -517,7 +509,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
 
   const itemFor = typedNew ? { id: "", name: draft?.name.trim() || "The new customer" } : client ? { id: client.id, name: client.name } : null;
   const codeMark = codeField?.required && !item?.has_passcode ? <Star /> : codeField?.require === "close" ? closeTag : null;
-  const extra = extras(cur, primaryId.kind), left = unsaved(cur, deviceLayout);
+  const extra = extras(cur, primaryId.kind), also = alsoSaved(cur, numberFields(term, group), deviceLayout);
   /** The full form is done: its item goes back on the row it was opened on, or gives way to the one on file. */
   function fromPanel(d: ItemDraft) {
     setPanelFor(null); setErr(null);
@@ -554,8 +546,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         {!many && ownFields("checks", ids)}
 {!item && <span data-field="more" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <button type="button" onClick={() => setPanelFor(cur.id)} className="hit44 rounded text-sm font-medium text-primary hover:underline">More details</button>
-          {extra && <span className="min-w-0 truncate text-label text-ink-tertiary">{extra}</span>}
-          {!!left.length && <KeptLine names={left} onDiscard={() => set({ left: null })} />}</span>}
+          {extra && !also.length && <span className="min-w-0 truncate text-label text-ink-tertiary">{extra}</span>}
+          {!!also.length && <KeptLine names={also} onDiscard={() => { set(discarded(cur, numberFields(term, group))); showField("more"); }} />}</span>}
       </div>
       {!many && photoList}
     </Grid>
@@ -701,7 +693,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     </Drawer>
     {panelFor === cur.id && !item && (
       <ItemPanel start={cur} group={group} groups={groups} layout={deviceLayout} client={itemFor} passcodeMark={codeMark}
-        check={(d) => itemProblem(d)?.text || null} onSave={fromPanel} onClose={(was) => { setPanelFor(null); setRows((all) => all.map((r) => (r.id === cur.id ? { ...r, left: was } : r))); }} />
+        check={(d) => itemProblem(d)?.text || null} onSave={fromPanel} onClose={(began, left) => { setPanelFor(null); setRows((all) => all.map((r) => (r.id === began.id ? closed(r, began, left) : r))); }} />
     )}
     {annoPhoto && <PhotoAnnotator src={annoPhoto.url} onSave={(d) => saveMarkup(annoPhoto.id, d)} onClose={() => setAnnoPhoto(null)} />}
     {historyOpen && chosen && (

@@ -572,7 +572,7 @@ describe("details left in the full form", () => {
   };
   it("are named, there again, count for what the shop requires, and are saved with the small form", async () => {
     const u = await type();
-    expect(screen.getByText("Will be saved too: Notes")).toBeInTheDocument(); expect(screen.queryByText(/also asks for/)).toBeNull();
+    expect(screen.getByText("Also saved: Notes")).toBeInTheDocument(); expect(screen.queryByText(/also asks for/)).toBeNull();
     await u.click(screen.getByRole("button", { name: "More details" })); expect(screen.getByTestId("full-draft")).toHaveTextContent("Gate 4");
     await u.click(screen.getByRole("button", { name: "Cancel with notes" }));
     await u.click(screen.getByRole("button", { name: "Add customer" }));
@@ -584,6 +584,6 @@ describe("details left in the full form", () => {
     await u.click(screen.getByRole("button", { name: "Discard" })); expect(screen.getByRole("button", { name: "More details" })).toHaveFocus(); expect(screen.getByText(/also asks for Notes/)).toBeInTheDocument();
     await u.click(screen.getByRole("button", { name: "More details" })); expect(screen.getByTestId("full-draft")).toBeEmptyDOMElement();
     await u.click(screen.getByRole("button", { name: "Cancel with notes" })); await u.click(screen.getByRole("button", { name: "Back" })); await u.click(screen.getByRole("button", { name: "Customer" }));
-    expect(screen.queryByText(/Will be saved too/)).toBeNull();
+    expect(screen.queryByText(/Also saved/)).toBeNull();
   });
 });
