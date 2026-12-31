@@ -10,6 +10,7 @@ import { confirmDialog } from "../../lib/dialog";
 import { Avatar } from "../orders/look";
 import { clickable } from "../../lib/clickable";
 import { useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { laborText } from "../../lib/labor";
 
 /* Settings › Team & roles — people (with pending invites), roles (who has each one and what it
@@ -38,6 +39,12 @@ const PRESETS: [string, string, string][] = [
 // One avatar look app-wide: the tinted initials from the work order screens (re-exported for SettingsHub).
 export { Avatar };
 
+// Rights about customers' items: not listed (or counted) while the shop keeps none. What a role has saved stays.
+const ITEM_RIGHTS = new Set(["can_view_asset_info", "can_see_asset_cost", "can_convert_product_to_asset", "can_convert_asset_to_product"]);
+function listedRights<T extends { code: string }>(catalog: Record<string, T[]>, assets: boolean): Record<string, T[]> {
+  return assets ? catalog : Object.fromEntries(Object.entries(catalog).map(([g, codes]) => [g, codes.filter((c) => !ITEM_RIGHTS.has(c.code))]));
+}
+
 type Tab = "people" | "roles" | "pay" | "signin";
 
 export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEditPerson, onNewPerson, onInvite, onEditRole, onNewRole, onEditRule, onNewRule, onChanged, onFlash, showPay = true, follows, showPeople = true, signIn }: {
@@ -56,7 +63,8 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
   const [showBlocked, setShowBlocked] = useState(false);
   const people = team || [];
   const roleName = (id?: string) => roles?.find((r) => r.id === id)?.name;
-  const liveCodes = catalog ? Object.values(catalog).flat().map((c: any) => c.code as string) : [];
+  const assets = useAssets();
+  const liveCodes = catalog ? Object.values(listedRights(catalog, assets)).flat().map((c: any) => c.code as string) : [];
   const totalPerms = liveCodes.length;
   const blocked = people.filter((p) => p.active === false).length;
   const ql = q.trim().toLowerCase();
@@ -443,15 +451,17 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = 
     setPerms((p) => ({ ...p, [base]: v !== "no", [direct]: v === "yes" }));
   };
   const ql = q.trim().toLowerCase();
-  const filtered = useMemo(() => Object.entries(catalog)
+  const assets = useAssets();
+  const listed = useMemo(() => listedRights(catalog, assets), [catalog, assets]);
+  const filtered = useMemo(() => Object.entries(listed)
     .map(([g, codes]) => {
       const hit = (label: string) => !ql || label.toLowerCase().includes(ql) || g.toLowerCase().includes(ql);
       const lv = Object.entries(levels).filter(([, l]) => l.group === g && hit(l.label)).map(([k]) => k);
       const lim = Object.entries(limits).filter(([, l]) => l.group === g && (lv.length > 0 || hit(l.label))).map(([k]) => k);
       return [g, codes.filter((c) => !levelCodes.has(c.code) && hit(c.label)), lv, lim] as [string, { code: string; label: string }[], string[], string[]];
     })
-    .filter(([, codes, lv]) => codes.length + lv.length > 0), [catalog, levels, limits, levelCodes, ql]);
-  const all = Object.values(catalog).flat();
+    .filter(([, codes, lv]) => codes.length + lv.length > 0), [listed, levels, limits, levelCodes, ql]);
+  const all = Object.values(listed).flat();
   const totalOn = all.filter((c) => allowed(c.code)).length;
 
   async function save() {
@@ -471,7 +481,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = 
     // Rights shown through what they follow are saved as shown (not for a new role from a preset:
     // the server fills those from the preset itself).
     // An existing role sends every switch as shown, so saving with no changes changes nothing.
-    const followed = isNew && preset ? {} : Object.fromEntries(all.map((c) => c.code)
+    const followed = isNew && preset ? {} : Object.fromEntries(Object.values(catalog).flat().map((c) => c.code)
       .filter((c) => !(c in perms) && (!!role?.effective || c in follows.all || c in follows.any)).map((c) => [c, allowed(c)]));
     const body: any = {
       name: name.trim(), permissions: { ...perms, ...followed },

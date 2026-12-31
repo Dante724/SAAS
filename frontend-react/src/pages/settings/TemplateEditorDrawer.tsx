@@ -17,6 +17,7 @@ import LayoutGallery from "./templateEditor/LayoutGallery";
 import { proposeFix, type Fix } from "./templateEditor/autoFix";
 import { fetchFieldValues, fieldDisplay, type FieldValues } from "./templateEditor/fieldValues";
 import type { PageBox } from "./templateEditor/types";
+import { useAssets } from "../../hooks/useAssets";
 
 /* Full-screen document template editor. One stored HTML template, edited in
      Design — drag-and-drop page builder (GrapesJS, loaded on demand)
@@ -89,6 +90,7 @@ export function pickView(reasons: Record<ModeId, string | null>, preferred: stri
 export default function TemplateEditorDrawer({ initial, onClose, reload }: {
   initial: any; onClose: () => void; reload?: () => void;
 }) {
+  const assets = useAssets();
   const [meta, setMeta] = useState<Meta>(() => metaOf(initial));
   // The template body, exactly as stored. Every view reads and writes this one string.
   const [html, setHtml] = useState<string>(initial?.body_html || "");
@@ -393,7 +395,7 @@ export default function TemplateEditorDrawer({ initial, onClose, reload }: {
               <div><label className="block text-sm font-medium text-ink-primary mb-1">Default font</label>
                 <TeklySelect value={meta.font_family} onChange={(e) => setMeta({ ...meta, font_family: e.target.value })} className="glass-input h-9 w-full rounded-xl px-3 text-sm">{FONTS.map((f) => <option key={f} value={f}>{f}</option>)}</TeklySelect></div>
               <div className="flex items-center gap-2 text-sm text-ink-secondary"><Switch size="sm" label="Default for this type" on={!!meta.is_default} onChange={(v) => setMeta({ ...meta, is_default: v })} /> Default for this type</div>
-              {autoPrintChoices(meta.doc_type).length > 0 && (
+              {autoPrintChoices(meta.doc_type).length > 0 && (assets || meta.doc_type !== "label") && (
                 <fieldset><legend className="block text-sm font-medium text-ink-primary mb-1">Print automatically when</legend>
                   {autoPrintChoices(meta.doc_type).map(([ev, label]) => {
                     const on = (meta.auto_print_on || "").split(",").includes(ev);

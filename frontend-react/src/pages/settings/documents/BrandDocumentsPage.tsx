@@ -16,6 +16,7 @@ import { applyEdit, editBase, moveSectionAt, setEditCleaner } from "../templateE
 import { FEATURES, SUGGESTED, detailFor, detailState, featureLocked, featureOn, setFeature, toggleDetail, type DocKind } from "../templateEditor/docFeatures";
 import DocPreview, { type EditOp } from "./DocPreview";
 import { KINDS, PAPERS, STANDARD, STYLES, metaOf, pageBox, payloadFor, pickTemplate, styleOf, withStyle, type Meta } from "./shopDocuments";
+import { useAssets } from "../../../hooks/useAssets";
 
 // Edits and the preview both work on the template as it will be saved (cleaned), so the numbers
 // a click carries always point at the same section.
@@ -210,12 +211,13 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
   const source = useMemo(() => (doc ? editBase(doc.html) : ""), [doc?.html]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // what each switch shows for the document on screen (worked out once per change of the page)
-  const featureStates = useMemo(() => FEATURES.map((f) => {
+  const assets = useAssets();
+  const featureStates = useMemo(() => FEATURES.filter((f) => assets || f.key !== "device").map((f) => {
     const can = !!doc && !!f.snippet(doc.kind);
     const on = !!doc && featureOn(doc.html, f);
     const locked = doc && can ? featureLocked(doc.html, f) : null;
     return { f, can, on, locked, reason: !doc ? null : !can ? f.reason(doc.kind) : locked };
-  }), [doc?.html, doc?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [doc?.html, doc?.kind, assets]); // eslint-disable-line react-hooks/exhaustive-deps
   const style = doc ? styleOf(doc.meta) : null;
   const box = doc ? pageBox(doc.meta) : { w: 794, h: 1123, pad: 38 };
   const anyDirty = Object.values(docs).some(isDirty);
@@ -370,6 +372,7 @@ function AddDetail({ html, kind, onToggle, onClose }: { html: string; kind: DocK
     const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
     window.addEventListener("mousedown", close); return () => window.removeEventListener("mousedown", close);
   }, [onClose]);
+  const assets = useAssets();
   const ql = q.trim().toLowerCase();
   const found = useMemo(() => (ql ? Array.from(new Set(all)).filter((t) => t.toLowerCase().includes(ql)).slice(0, 30) : []), [all, ql]);
   const row = (d: { label: string; tok: string }) => {
@@ -388,7 +391,7 @@ function AddDetail({ html, kind, onToggle, onClose }: { html: string; kind: DocK
   return (
     <div ref={ref} role="dialog" aria-label="Add detail" className="absolute right-0 top-10 z-30 w-80 bg-white border border-slate-200 rounded-xl shadow-drawer p-2">
       <div className="px-1 pb-1 text-xs font-semibold text-ink-tertiary">Suggested for this document</div>
-      <ul>{SUGGESTED[kind].map(row)}</ul>
+      <ul>{SUGGESTED[kind].filter((d) => assets || !d.tok.startsWith("{Asset ")).map(row)}</ul>
       <label className="hit44 mt-2 flex items-center gap-1.5 px-2 h-8 rounded-lg border border-slate-200 focus-within:border-primary">
         <Search size={14} className="text-ink-tertiary" aria-hidden />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search all fields" aria-label="Search all fields" className="flex-1 bg-transparent text-xs outline-none text-ink-primary" />

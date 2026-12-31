@@ -15,6 +15,7 @@ import Pager from "../../components/Pager";
 import { useTerminology } from "../../lib/useTerminology";
 import { getLocale } from "../../i18n";
 import { useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { useNavigate } from "react-router-dom";
 import { buildReportConfig, isMoneyColumn, pickChartColumns } from "./reportConfig";
 import TotalProfit from "./TotalProfit";
@@ -824,6 +825,7 @@ function ReportsPage() {
 // productivity and per-location comparison. Read-only; range in days.
 function FleetAnalytics() {
   const term = useTerminology();
+  const assets = useAssets();
   const assetsLc = term.assets.toLowerCase();   // "vehicles" / "devices" / "vessels" …
   const [days, setDays] = useState(30);
   const [ins, setIns] = useState<any>(null);
@@ -881,7 +883,7 @@ function FleetAnalytics() {
             {fleet.map((c) => (
               <div key={c.client_id} className="px-4 py-2.5 flex items-center justify-between text-xs">
                 <span className="font-semibold text-ink-primary truncate">{c.name}</span>
-                <span className="text-ink-secondary shrink-0">{c.vehicle_count} {assetsLc} · <span className={c.open_tickets ? "text-amber-600 font-semibold" : ""}>{c.open_tickets} open</span></span>
+                <span className="text-ink-secondary shrink-0">{assets && <>{c.vehicle_count} {assetsLc} · </>}<span className={c.open_tickets ? "text-amber-600 font-semibold" : ""}>{c.open_tickets} open</span></span>
               </div>
             ))}
           </div>

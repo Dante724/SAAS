@@ -21,6 +21,7 @@ import { useCurrencies } from "../../hooks/useCurrencies";
 import { useTerminology } from "../../lib/useTerminology";
 import { identifierFields } from "../../lib/assetIdentifiers";
 import { useMe, hasFeature } from "../../context/Me";
+import { useAssets, useAssetsCheck } from "../../hooks/useAssets";
 import ItemNumberBox, { itemNumber, type ItemMatch } from "../../components/ItemNumberBox";
 import { autoPrintSticker } from "../../lib/itemSticker";
 import NameSuggestInput from "../../components/NameSuggestInput";
@@ -35,7 +36,7 @@ import { HistoryBody, HistoryPanel, HistorySummary, useCustomerHistory } from ".
 type ClientLite = { id: string; name?: string; phone?: string | null; email?: string | null };
 type Emp = { id: string; name: string; in_managers?: boolean; in_assignees?: boolean };
 type WOType = { id: string; name: string; color?: string | null; default_asset_type?: string | null; sched_default_duration?: number | null };
-type LayoutItem = { ref: string; kind: string; key: string; label: string; visible: boolean; required: boolean; require?: "" | "intake" | "close"; field?: any };
+type LayoutItem = { ref: string; kind: string; key: string; label: string; visible: boolean; required: boolean; require?: "" | "intake" | "close"; field?: any; /** about the item, in a shop that keeps none */ of_item?: boolean };
 type FormLayout = { items: LayoutItem[]; customer_required_from?: string | null };
 type Tab = "details" | "work" | "checks";
 type Photo = { id: string; url: string };
@@ -73,6 +74,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const term = useTerminology();
   const navigate = useNavigate();
   const { can, me } = useMe();
+  const assets = useAssets(), checkAssets = useAssetsCheck();
   const canCustomize = can("can_manage_settings");
   const canCheck = can("can_create_checklist");
   const infoHidden = !can("can_view_client_info");
@@ -90,7 +92,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   useEffect(() => {
     if (!typeId) { setForm(null); return; }
     let live = true;
-    api.get<FormLayout>(`/forms/layout?form=order&type_id=${typeId}`).then((r) => { if (live) setForm(r.items ? r : null); }).catch(() => { if (live) setForm(null); });
+    api.get<FormLayout>(`/forms/layout?form=order&type_id=${typeId}`).then((r) => { if (!live) return; checkAssets(r.items || []); setForm(r.items ? { ...r, items: r.items.filter((i) => !i.of_item) } : null); }).catch(() => { if (live) setForm(null); });
     return () => { live = false; };
   }, [typeId]);
 
@@ -314,13 +316,13 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         duration_min: duration || 60,
         device_id: deviceId,
         ...(item && newOwner && (fresh || client) ? { asset_new_owner: true } : {}),
-        ...(!item ? { asset_type: group } : {}),
+        ...(!item && assets ? { asset_type: group } : {}),
         ...(checks.length ? { checklist_template_ids: checks.map((c) => c.id) } : {}),
         ...(!item && given ? { asset_generate: true } : {}),
         asset_brand: brand || null, asset_model: model || null, asset_serial: serial || given || null,
         asset_imei: imei || null, asset_vin: vin || null, asset_hin: hin || null,
         asset_color: color || null, asset_condition: condition || null,
-        asset_custom_data: assetCustom,
+        asset_custom_data: assets ? assetCustom : {},
         ...(passcode.trim() ? { device_passcode: passcode.trim() } : {}),
         intake_photos: intakePhotos.map((p) => p.id),
         is_estimate: estimate,
@@ -370,7 +372,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   }, [primaryId.kind]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const rule = (k: string) => (layout || []).find((i) => i.kind === "system" && i.key === k && i.visible);
-  const isShown = (k: string) => !layout || !!rule(k);
+  const isShown = (k: string) => (k !== "asset" || assets) && (!layout || !!rule(k));
   const closeTag = <span className="ml-1.5 rounded bg-amber-50 px-1.5 py-px text-xs font-medium text-amber-700">Needed to close</span>;
   const mark = (k: string) => (rule(k)?.required ? <Star /> : rule(k)?.require === "close" ? closeTag : null);
   // Without job types there is no form to say otherwise, so a job needs its customer.
@@ -410,7 +412,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     <TeklySelect id={id} value={value} onChange={(e) => on(e.target.value)} className={`${INPUT} ${empty ? "is-empty" : ""}`}>{options}</TeklySelect>;
   const jobFields: Record<string, ReactNode> = {
     complaint: <Cell key="complaint" name="complaint" className={FULL} label="What the customer reported" mark={mark("complaint")} htmlFor="job-complaint">
-      <textarea id="job-complaint" value={complaint} onChange={(e) => setComplaint(e.target.value)} rows={2} className={INPUT} placeholder="Screen cracked after a drop, touch still works" /></Cell>,
+      <textarea id="job-complaint" value={complaint} onChange={(e) => setComplaint(e.target.value)} rows={2} className={INPUT} placeholder={assets ? "Screen cracked after a drop, touch still works" : "What needs doing, in their words"} /></Cell>,
     priority: <Cell key="priority" name="priority" className={HALF} label="Priority" mark={mark("priority")} htmlFor="job-priority">
       {select("job-priority", priority, (v) => setPriority(Number(v)), <><option value={0}>Normal</option><option value={1}>High</option><option value={2}>Urgent</option></>)}</Cell>,
     manager: <Cell key="manager" name="manager" className={HALF} label="Manager" mark={mark("manager")} htmlFor="job-manager">
@@ -435,6 +437,23 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const ownFields = (which: "fields" | "checks", ids?: string[]) => (typeId && (!ids || ids.length) ? (
     <CustomFields key={`${which}-${ids?.[0] || "all"}`} typeId={typeId} only={ids} closeIds={closeIds} cells={which} value={woCustom} onChange={setWoCustom} creating held={hasCode} codeHere={!isShown("asset")}
       onAutofill={(v) => { autofilled.current = JSON.stringify(v); setWoCustom(v); }} />) : null);
+
+  // On the item's part of the form; in the job's when the shop keeps no items.
+  const photosWord = assets ? "Condition photos" : "Photos";
+  const addPhotos = <>
+    <input ref={fileBox} type="file" accept="image/*" multiple tabIndex={-1} aria-label={photosWord} className="hidden" onChange={(e) => { addIntakePhotos(e.target.files); e.currentTarget.value = ""; }} />
+    <ControlButton className="max-sm:h-11" busy={upBusy} icon={<M n="add" c="text-base text-ink-tertiary" />} onClick={() => fileBox.current?.click()}>{upBusy ? "Uploading…" : photosWord}</ControlButton>
+  </>;
+  const photoList = intakePhotos.length > 0 && (
+    <ul aria-label={`${photosWord} added`} className={`${FULL} flex flex-wrap gap-2.5`}>
+      {intakePhotos.map((p, i) => (
+        <li key={p.id} className="flex flex-col items-center gap-1">
+          <button type="button" onClick={() => setAnnoPhoto(p)} aria-label={`Mark up photo ${i + 1}`} title="Mark up" className="rounded-md"><AuthedImage src={p.url} alt="" className="h-16 w-16 rounded-md bg-slate-100 object-cover" /></button>
+          <button type="button" onClick={() => setIntakePhotos((cur) => cur.filter((x) => x.id !== p.id))} aria-label={`Remove photo ${i + 1}`} className="hit44 rounded text-xs text-ink-secondary hover:text-rose-600 hover:underline">Remove</button>
+        </li>
+      ))}
+    </ul>
+  );
 
   const itemBlock = (ids?: string[]) => (
     <Grid>
@@ -475,21 +494,11 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
       {!item && <CustomFields entity="device" value={assetCustom} onChange={setAssetCustom} creating cells="all"
         onAutofill={(v) => { assetAutofilled.current = JSON.stringify(v); setAssetCustom(v); }} />}
       <div className={`${FULL} flex flex-wrap items-center gap-x-6 gap-y-2`}>
-        <input ref={fileBox} type="file" accept="image/*" multiple tabIndex={-1} aria-label="Condition photos" className="hidden" onChange={(e) => { addIntakePhotos(e.target.files); e.currentTarget.value = ""; }} />
-        <ControlButton className="max-sm:h-11" busy={upBusy} icon={<M n="add" c="text-base text-ink-tertiary" />} onClick={() => fileBox.current?.click()}>{upBusy ? "Uploading…" : "Condition photos"}</ControlButton>
+        {addPhotos}
         {ownFields("checks", ids)}
         {!item && <button type="button" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)} className="hit44 rounded text-sm font-medium text-primary hover:underline">{moreOpen ? "Fewer details" : "More details"}</button>}
       </div>
-      {intakePhotos.length > 0 && (
-        <ul aria-label="Condition photos added" className={`${FULL} flex flex-wrap gap-2.5`}>
-          {intakePhotos.map((p, i) => (
-            <li key={p.id} className="flex flex-col items-center gap-1">
-              <button type="button" onClick={() => setAnnoPhoto(p)} aria-label={`Mark up photo ${i + 1}`} title="Mark up" className="rounded-md"><AuthedImage src={p.url} alt="" className="h-16 w-16 rounded-md bg-slate-100 object-cover" /></button>
-              <button type="button" onClick={() => setIntakePhotos((cur) => cur.filter((x) => x.id !== p.id))} aria-label={`Remove photo ${i + 1}`} className="hit44 rounded text-xs text-ink-secondary hover:text-rose-600 hover:underline">Remove</button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {photoList}
     </Grid>
   );
 
@@ -511,15 +520,19 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     const open = (t: Part["title"]) => { const last = parts[parts.length - 1]; if (last?.title === t) return last; const p: Part = { title: t, keys: [], ids: [], cells: [] }; parts.push(p); return p; };
     const order: LayoutItem[] = layout || ["client", "asset", "complaint", "priority", "manager", "assignee", "scheduled_for"].map((key) => ({ ref: `sys:${key}`, kind: "system", key, label: key, visible: true, required: false }));
     let run: string[] = [];
+    // Without items, the shop's own fields that sat with the item (before any job field) go last in the job.
+    const later: string[] = [];
+    const own = (ids: string[]) => [ownFields("fields", ids), <div key={`checks-${ids[0]}`} className={`${FULL} flex flex-wrap items-center gap-x-6 empty:hidden`}>{ownFields("checks", ids)}</div>];
     const flush = () => {
       if (!run.length) return;
       const last = parts[parts.length - 1];
+      if (!assets && last?.title !== "job") { later.push(...run); run = []; return; }
       if (last?.title === "asset") last.ids.push(...run);
-      else open(last?.title === "client" ? "job" : last?.title || "job").cells.push(ownFields("fields", run), <div key={`checks-${run[0]}`} className={`${FULL} flex flex-wrap items-center gap-x-6 empty:hidden`}>{ownFields("checks", run)}</div>);
+      else open(last?.title === "client" ? "job" : last?.title || "job").cells.push(...own(run));
       run = [];
     };
     for (const it of order) {
-      if (!it.visible) continue;
+      if (!it.visible || (it.key === "asset" && !assets)) continue;
       if (it.kind !== "system") { run.push(it.ref.slice(3)); continue; }
       flush();
       if (it.key === "client" || it.key === "asset") open(it.key);
@@ -531,17 +544,19 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     const home = jobs.find((p) => p.cells.includes("type-here")) || jobs[0] || open("job");
     const at = home.cells.indexOf("type-here");
     if (at >= 0) home.cells[at] = typeField; else home.cells.unshift(typeField);
+    if (later.length) home.cells.push(...own(later));
     const blocks = parts.map((p, i) => (
       p.title === "client" ? <Block key="client" title="Customer" mark={needsClient ? <Star /> : mark("client")} sub={needsClient || rule("client")?.require === "close" ? undefined : "Optional"}>{customerBlock}</Block>
         : p.title === "asset" ? <Block key="asset" title={term.asset}>{itemBlock(layout ? p.ids : undefined)}</Block>
-          : <Block key={`job-${i}`} title={p === home ? "Job" : "Other details"}><Grid>{p.cells}{!layout && ownFields("fields")}</Grid></Block>
+          : <Block key={`job-${i}`} title={p === home ? "Job" : "Other details"}><Grid>{p.cells}{!layout && ownFields("fields")}
+            {p === home && !assets && <><div key="photos" className={FULL}>{addPhotos}</div>{photoList}</>}</Grid></Block>
     ));
     return takesMoney ? [...blocks, <Block key="prepay" title="Prepayment"><Prepayment value={prepay} onChange={setPrepay} currency={multiCurrency ? base?.code : undefined} /></Block>] : blocks;
   }
 
   const subWork = lines.length ? `${lines.length} added, ${money(total)}` : "Optional, add any time";
   const tabs: { id: Tab; label: string; sub: string }[] = [
-    { id: "details", label: "Details", sub: `Customer, ${term.asset.toLowerCase()}, job` },
+    { id: "details", label: "Details", sub: assets ? `Customer, ${term.asset.toLowerCase()}, job` : "Customer, job" },
     { id: "work", label: "Work & parts", sub: subWork },
     ...(canCheck ? [{ id: "checks" as Tab, label: "Checklists", sub: checks.length ? `${checks.length} added` : "Optional" }] : []),
   ];

@@ -18,6 +18,7 @@ import { fmtDay } from "../../lib/serverTime";
 import { api, openAuthedDoc } from "../../api/client";
 import { alertDialog, confirmDialog } from "../../lib/dialog";
 import { useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import AddCredit from "./AddCredit";
 import { money } from "./types";
 import AddressFields, { ADDRESS_KEYS, addressPayload, type Address } from "../../components/AddressFields";
@@ -83,6 +84,7 @@ function formValues(s: { info: Info; cd: Record<string, any>; isSupplier: boolea
 
 export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: { woNum?: string; clientId: string; onClose: () => void; onOpenAsset?: () => void }) {
   const { can } = useMe();
+  const assets = useAssets();
   const mayDelete = can("can_delete_clients");
   const nav = useNavigate();
   // Open a work order in the work orders hub (it reads ?open=<id>), and close this drawer.
@@ -196,7 +198,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               count: i === 1 && c.devices ? c.devices.length : i === 2 && c.order_count != null ? c.order_count : null,
             // F14: the customer's messages need "See customer chats"; without it the tab is left out
             // (22 Dec 2026, like Orderry). Ids stay the tab's index, so the others don't shift.
-            })).filter((t) => t.id !== String(COMMS_TAB) || can("can_view_chats"))} />
+            })).filter((t) => (t.id !== String(COMMS_TAB) || can("can_view_chats")) && (t.id !== "1" || assets))} />
         </header>}
       footer={<>
           <button onClick={save} disabled={busy || !base} className={buttonClass("primary", "md")}>{busy ? "Saving…" : "Save"}</button>
@@ -293,7 +295,7 @@ export default function ClientDrawer({ woNum, clientId, onClose, onOpenAsset }: 
               <GdprCard clientId={clientId} onErased={onClose} />
             </>
           ) : tab === 1 ? (
-            <DevicesTab devices={c.devices} onOpen={openAsset} />
+            assets ? <DevicesTab devices={c.devices} onOpen={openAsset} /> : null
           ) : tab === 2 ? (
             <WorkOrdersTab clientId={clientId} onOpen={openOrder} />
           ) : tab === 3 ? (

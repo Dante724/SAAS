@@ -30,7 +30,7 @@ from backend.models import (
     Organisation,
     WorkOrderType,
 )
-from backend.services import industry
+from backend.services import asset_tracking, industry, locked_codes
 
 MODES = ("walk_in", "key_drop", "auto")
 # Readings taken at every visit; the first one the template has is asked for.
@@ -170,7 +170,8 @@ async def resolve_form(db: AsyncSession, point: CheckinPoint) -> dict:
             CustomField.entity_type == "order", CustomField.ask_at_checkin == True)  # noqa: E712
             .order_by(CustomField.sort_order))).scalars().all()
         for f in rows:
-            if f.field_type != "header":
+            # an unlock code goes with the item, on this page as on the staff's form
+            if f.field_type != "header" and (asset_tracking.on(org) or not locked_codes.is_item_code_field(f.field_label, f.field_type)):
                 order_fields.setdefault(f.type_id, []).append(_field_out(f))
     device_fields = [_field_out(f) for f in (await db.execute(select(CustomField).where(
         CustomField.org_id == point.org_id, CustomField.type_id.is_(None),
@@ -186,8 +187,10 @@ async def resolve_form(db: AsyncSession, point: CheckinPoint) -> dict:
                "identifier": {"primary": g["identifier"]["primary"],
                               "allowed": [k for k in g["identifier"]["allowed"] if k in IDENTIFIER_KINDS]}}
               for g in tpl["groups"]]
+    if not asset_tracking.on(org):      # the shop keeps no items: the page doesn't ask about one
+        groups, fields, reading, device_fields = [], [], None, []
     return {
-        "asset_label": tpl["asset_label"],
+        "asset_label": tpl["asset_label"] if asset_tracking.on(org) else None,
         "groups": groups,
         "fields": fields,
         "reading": reading,
@@ -389,11 +392,18 @@ async def convert(db: AsyncSession, c: Checkin, *, actor=None) -> dict:
             data[c.reading_kind] = c.reading_value
         if c.key_tag:
             data["key_tag"] = c.key_tag
-        from backend.services import locked_codes
         if order.device_id:      # a passcode the customer typed goes on the item, locked
             c.answers = locked_codes.without_codes(c.answers, await locked_codes.code_fields(db, c.org_id, order.type_id))
             data = locked_codes.lock_new(await db.get(Device, order.device_id), data,
                                          await locked_codes.code_fields(db, c.org_id, order.type_id), job=order.order_number)
+        elif not asset_tracking.on(org):     # typed before the switch: nowhere locked to keep it
+            typed = await locked_codes.item_codes_typed(db, c.org_id, order.type_id, data)
+            if typed:
+                data = {k: v for k, v in data.items() if k not in typed}
+                c.answers = {k: v for k, v in (c.answers or {}).items() if k not in typed}
+                from backend.routers.feed import log_system_event
+                await log_system_event(db, c.org_id, "order", order.id,
+                                       "The unlock code from the check-in wasn't kept: Asset tracking is off. Ask the customer if you need it.")
         order.custom_data = data
         if c.photo_ids:
             order.intake_photos = list(order.intake_photos or []) + list(c.photo_ids)

@@ -39,6 +39,7 @@ import DateField from "../../components/DateField";
 import AssetStateTabs, { AssetCounts, useAssetState } from "../../components/AssetStateTabs";
 import { useDebounced, useServerPage } from "../../hooks/useServerPage";
 import { useMe, hasFeature } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { alertDialog, confirmDialog, promptDialog } from "../../lib/dialog";
 import { type BlockedItem, keptMessage, splitBlocked, writeOffPrompt } from "./archiveBlocked";
 import { printHtmlInFrame } from "../../lib/safeHtml";
@@ -137,6 +138,7 @@ function stockPill(p: Product): { cls: string; dot: string; label: string } | nu
 
 export default function InventoryHub() {
   const term = useTerminology();
+  const keepsAssets = useAssets();
   const { can, me } = useMe();
   const [tab, setTab] = useState<Tab>("stock");
   const [products, setProducts] = useState<Product[] | null>(null);
@@ -147,7 +149,7 @@ export default function InventoryHub() {
   const [aState, setAState] = useAssetState();                      // 19: active / written off, remembered
   const [aOwner, setAOwner] = useState<"" | "company" | "client">("");
   const ap = useServerPage<Asset, { counts?: AssetCounts }>("/assets", { search: daq || undefined, state: aState, owner_type: aOwner || undefined },
-    { pageSize: 50, enabled: tab === "devices" });
+    { pageSize: 50, enabled: tab === "devices" && keepsAssets });
   const assets = ap.rows;
   const [services, setServices] = useState<Service[] | null>(null);
   const [bundles, setBundles] = useState<Bundle[] | null>(null);
@@ -248,7 +250,8 @@ export default function InventoryHub() {
   const [cfg, setCfg] = useState<{ enable_bins?: boolean; enable_reservations?: boolean }>({});
   useEffect(() => { api.get<any>("/staff/inventory-settings").then(setCfg).catch(() => setCfg({})); }, []);
   const visibleTabs = TABS.filter((t) =>
-    (t.id !== "devices" || can("can_view_asset_info")) &&
+    (t.id !== "devices" || (can("can_view_asset_info") && keepsAssets)) &&
+    (t.id !== "conversions" || keepsAssets) &&
     (t.id !== "reservations" || cfg.enable_reservations) &&
     (t.id !== "bins" || cfg.enable_bins) &&
     // Pro plan: purchase orders, and stock transfers between locations

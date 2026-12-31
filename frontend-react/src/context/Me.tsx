@@ -27,6 +27,7 @@ export type Me = {
   // rp01: the reports and price levels this person's role is limited to (null = all of them)
   report_keys?: string[] | null; price_type_ids?: string[] | null;
   support?: { email?: string; url?: string };
+  asset_tracking?: boolean;   // Settings › Industry: this shop keeps the items it works on
   card_readers?: boolean;   // card readers switched on for this server (off by default)
   billing?: Billing | null;
   // Owner decision 7: the term ended (sub_end passed) and the shop is in its week of grace

@@ -23,11 +23,15 @@ from backend.models import CustomField, Device, FormLayout, Order
 _CODE = re.compile(
     r"(^|_)(passcode|pass_code|password|pattern_lock|lock_pattern|screen_lock|unlock_code|unlock_pattern)(_\d+)?$"
     r"|^((device|phone|tablet|screen|unlock|lock|login)_)?pin(_code|_number)?(_\d+)?$")
+# A name that says the code opens something else: a place, a network, an account at the bank.
+_ELSEWHERE = re.compile(r"(^|_)(doors?|gates?|alarms?|garage|building|house|entry|entrance|lockbox|key_?box|locker|safe"
+                        r"|wi_?fi|network|router|bank|banking)(_|$)")
 _TYPED = {"text", "textarea", "number"}
 log = logging.getLogger("tekly.locked_codes")
 MAX_BYTES = 127     # the most text whose encrypted form (255 characters) fits devices.passcode_enc
 REFUSED = ("Passcodes have their own locked field on the item, so they can't be kept in an ordinary one. "
            "Staff see it when they create the job and on the open job.")
+NO_ITEM = "Asset tracking is off now, so a job can't keep an unlock code. Reload the page and try again without it."
 
 
 def _slug(text: str) -> str:
@@ -41,6 +45,12 @@ def is_code_key(key) -> bool:
 def is_code_field(label: Optional[str], field_type: Optional[str]) -> bool:
     """A typed field that asks for an unlock code. A yes/no or a picked option isn't one."""
     return field_type in _TYPED and is_code_key(label or "")
+
+
+def is_item_code_field(label: Optional[str], field_type: Optional[str]) -> bool:
+    """One that unlocks the customer's item ("Device passcode", "PIN"), not something else a job may
+    need ("Gate unlock code", "Wifi password"). It goes with the item when a shop keeps none."""
+    return is_code_field(label, field_type) and not _ELSEWHERE.search(_slug(label or ""))
 
 
 def fits(code: str) -> bool:
@@ -77,6 +87,13 @@ def _fields_q(org_id: str):
 
 async def code_fields(db, org_id: str, type_id: Optional[str]) -> Codes:
     return _codes_among((await db.execute(_fields_q(org_id))).all(), type_id)
+
+
+async def item_codes_typed(db, org_id: str, type_id: Optional[str], custom: Optional[dict]) -> dict:
+    """What `custom` holds in fields for the item's own unlock code."""
+    fields = await code_fields(db, org_id, type_id)
+    return {k: v for k, v in (custom or {}).items()
+            if k in fields and is_item_code_field(fields[k], "text") and str(v if v is not None else "").strip()}
 
 
 def without_codes(custom: Optional[dict], fields: Codes) -> dict:
@@ -264,6 +281,9 @@ def lock_new(device: Optional[Device], custom: Optional[dict], fields: dict, giv
 
 async def item_is_shown(db, org_id: str, type_id: Optional[str]) -> bool:
     """Whether this job type's form has the item on it, and so the locked field."""
+    from backend.services.asset_tracking import tracks_items
+    if not await tracks_items(db, org_id):
+        return False
     rows = {r.type_id: r for r in (await db.execute(select(FormLayout).where(
         FormLayout.org_id == org_id, FormLayout.entity == "order",
         or_(FormLayout.type_id.is_(None), FormLayout.type_id == type_id)))).scalars()}

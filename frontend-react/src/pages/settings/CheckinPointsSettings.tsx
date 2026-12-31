@@ -6,6 +6,7 @@ import { api, openAuthedDoc } from "../../api/client";
 import { confirmDialog } from "../../lib/dialog";
 import { printHtmlInFrame } from "../../lib/safeHtml";
 import { useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import Switch from "../../components/Switch";
 import SaveFooter from "../../components/SaveFooter";
 
@@ -44,6 +45,7 @@ function Row({ label, help, htmlFor, children }: { label: string; help?: string;
 }
 
 function PointRow({ p, types, canEdit, onSaved, onFlash }: { p: Point; types: JobType[]; canEdit: boolean; onSaved: (p: Point) => void; onFlash: (m: string) => void }) {
+  const assets = useAssets();
   const [f, setF] = useState<Point>(p);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
@@ -149,8 +151,8 @@ function PointRow({ p, types, canEdit, onSaved, onFlash }: { p: Point; types: Jo
               <Switch label="Counter tablet" disabled={!canEdit} on={f.kiosk} onChange={(v) => set({ kiosk: v })} /></Row>}
             {f.mode !== "key_drop" && <Row label="Show estimated wait">
               <Switch label="Show estimated wait" disabled={!canEdit} on={f.show_wait} onChange={(v) => set({ show_wait: v })} /></Row>}
-            {f.mode !== "walk_in" && <Row label="Dashboard photo for key drops" help="The customer photographs the dashboard when leaving keys.">
-              <Switch label="Key drop needs a dashboard photo" disabled={!canEdit} on={f.require_photo} onChange={(v) => set({ require_photo: v })} /></Row>}
+            {f.mode !== "walk_in" && <Row label={assets ? "Dashboard photo for key drops" : "Photo for key drops"} help={assets ? "The customer photographs the dashboard when leaving keys." : "The customer adds a photo when leaving keys."}>
+              <Switch label={assets ? "Key drop needs a dashboard photo" : "Key drop needs a photo"} disabled={!canEdit} on={f.require_photo} onChange={(v) => set({ require_photo: v })} /></Row>}
             <Row label="Active" help="Off: scanning this QR asks the customer to see the counter.">
               <Switch label="Active" disabled={!canEdit} on={f.active} onChange={(v) => set({ active: v })} /></Row>
           </div>

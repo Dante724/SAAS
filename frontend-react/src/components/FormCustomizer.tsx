@@ -5,6 +5,7 @@ import { api } from "../api/client";
 import { confirmDialog, promptDialog } from "../lib/dialog";
 import { loadFailed, saveFailed } from "../lib/notice";
 import { clickable } from "../lib/clickable";
+import { useAssets } from "../hooks/useAssets";
 
 // "Customize this form": the form's fields as the staff will see them, in order. Drag a card (or use
 // the arrows) to move it, click it to edit, "+ Add a field" to add one exactly where it belongs —
@@ -15,7 +16,7 @@ type Field = { id: string; field_label: string; field_type: string; required: bo
   options?: string[]; directory_key?: string | null; [k: string]: any };
 // required: "" optional · "intake" when the record is created · "close" before a work order closes.
 type Require = "" | "intake" | "close";
-type Item = { ref: string; kind: "system" | "custom" | "header"; key: string; label: string; visible: boolean; required: boolean; require: Require;
+type Item = { ref: string; kind: "system" | "custom" | "header"; key: string; label: string; visible: boolean; required: boolean; require: Require; of_item?: boolean;
   requirable?: boolean; field?: Field };
 type Sugg = { label: string; field_type: string; options: string[] };
 
@@ -32,6 +33,7 @@ const SYS_HINT: Record<string, string> = { client: "Search by name or phone", as
   stock_policy: "Expiry · serial numbers · min stock", pricing: "Cost and store price", compatibility: "Brands and models it fits" };
 
 export default function FormCustomizer({ form, typeId, title }: { form: FormKey; typeId?: string | null; title?: string }) {
+  const assets = useAssets();
   const [items, setItems] = useState<Item[] | null>(null);
   // The start of the "a job needs a customer" rule for this shop, while it still has a say (Customer not decided yet).
   const undecided = useRef(false);
@@ -47,7 +49,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
   // QA 12-13 bug 17: a job form belongs to a job type. With none there is nothing to load or add to.
   const noType = form === "order" && !typeId;
   const load = () => api.get<{ items: Item[]; suggestions: Sugg[]; customer_required_from?: string | null }>(`/forms/layout?${q}`)
-    .then((r) => { undecided.current = !!r.customer_required_from; setItems(r.items || []); setSugg(r.suggestions || []); }).catch(() => setItems([]));
+    .then((r) => { undecided.current = !!r.customer_required_from; setItems((r.items || []).filter((i) => !i.of_item)); setSugg(r.suggestions || []); }).catch(() => setItems([]));
   useEffect(() => { setItems(null); setSel(null); setAddAt(null); if (!noType) load(); /* eslint-disable-next-line */ }, [form, typeId]);
   useEffect(() => { api.get<any>("/directories").then((r) => setDirs(r.items || [])).catch(loadFailed("lists")); }, []);
 
@@ -93,7 +95,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
     if (label) await createField(label, "text", [], at);
   }
   async function addSection(at: number) {
-    const label = (await promptDialog("Name the section", { placeholder: "e.g. Device check-in", confirmLabel: "Add section" }))?.trim();
+    const label = (await promptDialog("Name the section", { placeholder: assets ? "e.g. Device check-in" : "e.g. Check-in", confirmLabel: "Add section" }))?.trim();
     if (label) await createField(label, "header", [], at);
   }
   async function remove(it: Item) {

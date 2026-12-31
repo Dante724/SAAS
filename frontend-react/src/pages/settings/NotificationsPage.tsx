@@ -10,6 +10,7 @@ import { cellRules, inView, isCustomerRule, toggleCell } from "../../lib/notifRu
 import { clickable } from "../../lib/clickable";
 import { serverDate } from "../../lib/serverTime";
 import { money } from "../orders/types";
+import { useAssets } from "../../hooks/useAssets";
 
 /* Settings › Notifications › Customers — "what your customer gets": a journey strip (comes in,
    in the shop, ready and done, updates and payment), then one card per moment. Each message
@@ -52,7 +53,10 @@ function defaultBody(row: Row) {
   if (row.event === "closed" && !row.status) return "Your order {Order Number} is complete.";
   return "Your order {Order Number} is now: {Order Status}";
 }
-function suggestedBody(row: Row) {
+function suggestedBody(row: Row, assets: boolean) {
+  return assets ? itemBody(row) : itemBody(row).replace("your {Asset Model}", "your order").replace("your order (job {Order Number})", "your order {Order Number}");
+}
+function itemBody(row: Row) {
   if (row.event === "created") return "Hi {Client First Name}, we've got your {Asset Model} (job {Order Number}). Track it here: {Public Order URL}";
   if (row.event === "payment_received") return "Thanks {Client First Name}! Payment received for job {Order Number}.";
   if (row.event === "comment_added") return "Hi {Client First Name}, there's an update on your {Asset Model}: {Public Order URL}";
@@ -340,6 +344,7 @@ function ReminderQuickAdd({ rules, onChanged, flash }: { rules: Rule[]; onChange
 function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, startOn, onClose, onSaved }: {
   row: Row; rt: string; startOn?: boolean; channels: [string, string, string][]; rules: Rule[]; templates: any[]; shopName: string; flash: (m: string) => void; onClose: () => void; onSaved: () => void;
 }) {
+  const assets = useAssets();
   const ruleFor = (ch: string) => rules.find((r) => r.event === row.event && r.channel === ch && (row.status ? r.trigger_status_key === row.status : !r.trigger_status_key) && r.active)
     || rules.find((r) => r.event === row.event && r.channel === ch && (row.status ? r.trigger_status_key === row.status : !r.trigger_status_key));
   const firstOn = channels.find(([c]) => ruleFor(c)?.active)?.[0] || "sms";
@@ -452,11 +457,11 @@ function MessageEditor({ row, rt, channels, rules, templates, shopName, flash, s
                   className="glass-input w-full rounded-xl px-3 py-2 text-sm resize-y leading-relaxed" />
               </label>
               <div className="flex flex-wrap gap-1.5">
-                {CHIPS.map(([t, l]) => (
+                {CHIPS.filter(([t]) => assets || t !== "{Asset Model}").map(([t, l]) => (
                   <button key={t} type="button" onClick={() => insert(t)} className="hit44 inline-flex items-center gap-1 px-2.5 min-h-8 py-1 rounded-xl border border-slate-200 text-xs text-ink-secondary hover:border-primary/40 hover:text-primary"><M n="add" c="text-xs" />{l}</button>
                 ))}
               </div>
-              {!body.trim() && <button type="button" onClick={() => setBody(suggestedBody(row))} className="text-xs font-semibold text-primary hover:underline">Start from a friendlier message</button>}
+              {!body.trim() && <button type="button" onClick={() => setBody(suggestedBody(row, assets))} className="text-xs font-semibold text-primary hover:underline">Start from a friendlier message</button>}
               {ch === "sms" && <div className="text-xs text-ink-tertiary">{preview.length} characters · {segments} text{segments === 1 ? "" : "s"} per send{segments > 1 ? " (each costs as one message)" : ""}</div>}
 
               <div className="pt-3 border-t border-slate-100 space-y-2.5">

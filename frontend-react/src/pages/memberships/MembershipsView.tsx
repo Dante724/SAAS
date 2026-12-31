@@ -4,6 +4,7 @@ import { M } from "../../components/Shell";
 import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { money } from "../orders/types";
 import { tint, hueText } from "../../lib/tint";
 import { type Member, MemberCard, StatusPill, fmtDate } from "./shared";
@@ -21,6 +22,7 @@ const VIEWS: { k: View; label: string }[] = [
 ];
 
 export default function MembershipsView({ q = "" }: { q?: string }) {
+  const assets = useAssets();
   const [view, setView] = useState<View>("all");
   type Totals = { mrr: number; renewing_value: number; owed: number } | null;
   const [data, setData] = useState<{ items: Member[]; counts: Record<string, number>; totals?: Totals } | null>(null);
@@ -63,7 +65,7 @@ export default function MembershipsView({ q = "" }: { q?: string }) {
         {data && data.items.length === 0 && (
           <div className="p-10 text-center">
             <div className="text-sm font-semibold text-ink-primary">{view === "all" ? "No members yet" : "Nothing here"}</div>
-            <div className="mt-1 text-xs text-ink-tertiary">{view === "all" ? "Sell a plan from a customer's page, one of their assets, or at checkout." : "All caught up."}</div>
+            <div className="mt-1 text-xs text-ink-tertiary">{view === "all" ? `Sell a plan from a customer's page${assets ? ", one of their assets," : ""} or at checkout.` : "All caught up."}</div>
             {view === "all" && <a href="/catalog?tab=plans" className="hit44 mt-4 inline-flex h-9 px-3.5 rounded-xl bg-primary text-white hover:bg-primary-container text-xs font-semibold items-center">Set up plans</a>}
           </div>
         )}

@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { AlertTriangle, ChevronLeft, ExternalLink, Package } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { Card, Empty, Group, Page, Section, SkeletonRows, goButtonClass } from "../components/ui";
 import { JobRow } from "./Today";
 import { useStatuses } from "../lib/useGo";
@@ -68,6 +69,13 @@ type Asset = { id: string; brand?: string; model?: string; asset_label?: string;
   history: { id: string; order_number: string; status: string; total?: number; created_at?: string }[] };
 
 export function AssetScreen() {
+  const back = useBack();
+  return useAssets() ? <AssetOnFile /> : (
+    <Page title="Not in use" back={back}><Empty icon={<AlertTriangle size={22} />} title="This page is switched off" body="Your shop doesn't keep a list of customers' items. Scan or search for the job instead." /></Page>
+  );
+}
+
+function AssetOnFile() {
   const { id = "" } = useParams();
   const back = useBack();
   const { byKey } = useStatuses();
