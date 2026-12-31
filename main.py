@@ -318,6 +318,12 @@ app.include_router(stepup.router)
 from backend.routers import part_arrivals  # noqa: E402 — P3-05: "Your part has arrived" on the job
 
 app.include_router(part_arrivals.router)
+from backend.routers import task_templates  # noqa: E402
+
+app.include_router(task_templates.router)
+from backend.routers import delivery_addresses  # noqa: E402
+
+app.include_router(delivery_addresses.router)
 
 
 @app.get("/health", include_in_schema=False)

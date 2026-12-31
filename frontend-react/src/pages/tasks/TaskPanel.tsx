@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
 import EmptyState, { ErrorState } from "../../components/EmptyState";
@@ -11,6 +11,8 @@ import Drawer from "../../components/Drawer";
 import { Badge } from "../../components/Card";
 import { useShopClock, fmtShop, toShopWall, fromShopWall } from "../../lib/shopTime";
 import { type Task, STATUS_LABEL, normStatus, statusLabel, normPriority, isAuto, AUTO_LABEL, AUTO_HINT } from "./taskModel";
+
+const TaskRichEditor = lazy(() => import("./TaskRichEditor"));
 
 // The task panel (a right-hand drawer), shared by My day and the List view. It loads the task by
 // id, so `/tasks?task=<id>` can open it straight from a link or a bell notification.
@@ -41,7 +43,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
   const tz = shopTz || "UTC";
   const [sel, setSel] = useState<Task | null>(seed && seed.id === taskId ? seed : null);
 
-  const [draft, setDraft] = useState({ title: seed?.title || "", description: seed?.description || "" });
+  const [draft, setDraft] = useState({ title: seed?.title || "", description: seed?.description || "", description_html: seed?.description_html || "" });
   const [confirmDel, setConfirmDel] = useState(false);
   const [feed, setFeed] = useState<Feed[]>([]);
   const [comment, setComment] = useState("");
@@ -54,7 +56,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
     return () => { if (back && document.contains(back)) back.focus(); };
   }, []);
 
-  function show(d: Task) { setSel(d); setDraft({ title: d.title || "", description: d.description || "" }); }
+  function show(d: Task) { setSel(d); setDraft({ title: d.title || "", description: d.description || "", description_html: d.description_html || "" }); }
   function load(id = taskId, first = false) {
     api.get<Task>(`/tasks/${id}`).then(show).catch((e) => {
       if (!first) return;
@@ -97,6 +99,14 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
     if (v === ((sel[field] as string | null | undefined) || "")) return;
     patch(sel.id, { [field]: v }, field === "title" ? "Title saved" : "Description saved");
   }
+  const descRef = useRef(sel?.description_html || "");
+  useEffect(() => { descRef.current = sel?.description_html || ""; }, [sel?.description_html]);
+  const saveRichDesc = useCallback((html: string, plain: string) => {
+    if (!sel) return;
+    if (html === descRef.current) return;
+    descRef.current = html;
+    patch(sel.id, { description_html: html, description: plain }, "Description saved");
+  }, [sel?.id]);
   async function restore(id: string) {
     try { await api.post(`/tasks/${id}/restore`, {}); flash("Task restored"); onChanged(); }
     catch { flash("This task can't be brought back"); }
@@ -167,9 +177,10 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
               ))}
               {clockOk && <button onClick={() => startTimer(sel.id)} className="ml-auto px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold flex items-center gap-1 hover:bg-emerald-100"><M n="play_arrow" c="text-sm" />Start timer</button>}
             </div>
-            <div><label htmlFor="task-desc" className="block font-semibold text-ink-tertiary mb-1">Description</label>
-              <textarea id="task-desc" rows={3} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} onBlur={() => saveText("description")}
-                placeholder="Add details…" className="glass-input w-full py-2 px-3 text-xs text-ink-primary rounded-lg leading-relaxed resize-y" /></div>
+            <div><label className="block font-semibold text-ink-tertiary mb-1">Description</label>
+              <Suspense fallback={<div className="glass-input w-full py-2 px-3 text-xs rounded-lg h-20 animate-pulse" />}>
+                <TaskRichEditor html={draft.description_html} onSave={saveRichDesc} />
+              </Suspense></div>
             <div className="grid grid-cols-2 gap-3">
               <div><label className="block font-semibold text-ink-tertiary mb-1">Due</label>
                 <DateField mode="datetime" value={(toShopWall(sel.due_at, tz) || "").slice(0, 16)} onChange={(v) => patch(sel.id, { due_at: v ? fromShopWall(v, tz) : "" }, v ? "Due date saved" : "Due date cleared")} /></div>

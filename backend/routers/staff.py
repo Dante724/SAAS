@@ -939,6 +939,7 @@ async def get_company(
         "public_employee_name": getattr(org, "public_employee_name", None) or "full",
         "warranty_count_from": org.warranty_count_from,
         "asset_one_open_ticket": org.asset_one_open_ticket,
+        "enable_asset_tracking": getattr(org, "enable_asset_tracking", True),
         "multi_asset_jobs": _ma.enabled(org),
         "multi_asset_available": _ma.available(org),
         "rounding_enabled": org.rounding_enabled,
@@ -989,6 +990,7 @@ class CompanyIn(BaseModel):
     public_employee_name: Optional[str] = None          # full | first | first_initial | custom
     warranty_count_from: Optional[str] = None
     asset_one_open_ticket: Optional[bool] = None
+    enable_asset_tracking: Optional[bool] = None
     multi_asset_jobs: Optional[bool] = None            # several items per job (eligible industries only)
     rounding_enabled: Optional[bool] = None
     currency_display_style: Optional[str] = None

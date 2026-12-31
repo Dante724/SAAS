@@ -248,3 +248,56 @@ tr.urg-soon    { box-shadow: inset 3px 0 0 0 #f59e0b; }
 @media (min-width: 768px) {
   .flat-sheet > .grid > * + * { border-left: 1px solid rgb(232 236 241) !important; padding-left: 1.25rem !important; }
 }
+
+/* Task rich text editor (tiptap) */
+.task-rich-editor p { margin: 0.3em 0; }
+.task-rich-editor p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--ink-tertiary, #94a3b8);
+  pointer-events: none;
+  float: left;
+  height: 0;
+  font-style: normal;
+}
+.task-rich-editor strong { font-weight: 600; }
+.task-rich-editor em { font-style: italic; }
+.task-rich-editor ul, .task-rich-editor ol { padding-left: 1.25em; margin: 0.35em 0; }
+.task-rich-editor ul { list-style-type: disc; }
+.task-rich-editor ol { list-style-type: decimal; }
+.task-rich-editor li { margin: 0.15em 0; }
+.task-rich-editor li::marker { color: var(--ink-tertiary, #94a3b8); }
+.task-rich-editor ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+}
+.task-rich-editor ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 0.1rem 0;
+}
+.task-rich-editor ul[data-type="taskList"] li > label {
+  flex-shrink: 0;
+  margin-top: 0.2rem;
+}
+.task-rich-editor ul[data-type="taskList"] li > label input[type="checkbox"] {
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 0.25rem;
+  accent-color: var(--primary, #0059ba);
+  cursor: pointer;
+}
+.task-rich-editor ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
+.task-rich-editor ul[data-type="taskList"] li[data-checked="true"] > div p {
+  text-decoration: line-through;
+  color: var(--ink-tertiary, #94a3b8);
+}
+.task-rich-editor blockquote {
+  border-left: 2px solid var(--primary, #0059ba);
+  padding-left: 0.75em;
+  margin: 0.35em 0;
+  color: var(--ink-secondary, #64748b);
+  font-style: italic;
+}
+.task-rich-editor h2 { font-size: 0.9375rem; font-weight: 600; margin: 0.6em 0 0.25em; letter-spacing: -0.01em; }
+.task-rich-editor h3 { font-size: 0.8125rem; font-weight: 600; margin: 0.5em 0 0.2em; letter-spacing: -0.005em; color: var(--ink-secondary, #64748b); }

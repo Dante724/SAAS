@@ -5,14 +5,23 @@
 
 import { shopLocale } from "../../lib/shopTime";
 
+export type RecurrenceRule = {
+  frequency: "daily" | "weekly" | "monthly" | "yearly";
+  interval: number;
+  weekdays?: number[];
+  end_after?: number | null;
+  end_date?: string | null;
+};
+
 export type Task = {
-  id: string; title?: string; description?: string | null; status?: string | null;
+  id: string; title?: string; description?: string | null; description_html?: string | null; status?: string | null;
   priority?: number | string | null;
   assigned_to_id?: string | null; assignee_name?: string | null; assignee_ids?: string[]; assignee_names?: string[];
   created_by_id?: string | null; created_by?: string | null; source?: string | null;
   due_at?: string | null; completed_at?: string | null; overdue?: boolean;
   order_id?: string | null; order_number?: string | null; client_id?: string | null; client_name?: string | null;
   parent_task_id?: string | null; subtasks?: Task[];
+  recurrence_rule?: string | null; recurrence_parent_id?: string | null; recurrence_count?: number;
   /** due_at on the shop's wall clock (screen only, see withShopTimes); never sent back. */
   due_wall?: string | null;
 };

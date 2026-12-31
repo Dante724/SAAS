@@ -109,7 +109,8 @@ def _ser_client_full(c: Client, supplier=None, order_count=None) -> dict:
         "supplier": ({"id": supplier.id, "contact_name": supplier.contact_name,
                       "lead_days": supplier.lead_days, "currency": supplier.currency,
                       "balance": float(supplier.balance or 0)} if supplier else None),
-        "id": c.id, "name": c.name, "client_type": c.client_type, "phone": c.phone, "email": c.email,
+        "id": c.id, "client_number": getattr(c, "client_number", None),
+        "name": c.name, "client_type": c.client_type, "phone": c.phone, "email": c.email,
         "address": c.address, "source": c.source, "birthday": c.birthday,
         "marketing": {"source": c.source or None, "campaign": c.campaign, "medium": c.medium},   # P3-06
         "created_from": c.created_from,   # call, appointment, a chat or inquiry channel
@@ -289,7 +290,10 @@ async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
     payload.setdefault("consent_phone", org.contact_consent_phone_default)
     payload.setdefault("consent_email", org.contact_consent_email_default)
     addr = {k: payload.pop(k) for k in _addr.PARTS}
-    client = Client(org_id=current.org_id, **payload)
+    next_num = (await db.execute(
+        select(func.coalesce(func.max(Client.client_number), 0) + 1).where(
+            Client.org_id == current.org_id))).scalar()
+    client = Client(org_id=current.org_id, client_number=next_num, **payload)
     _addr.apply(client, {k: v for k, v in addr.items() if k in data.model_fields_set})
     db.add(client)
     await db.flush()

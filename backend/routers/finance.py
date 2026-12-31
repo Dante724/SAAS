@@ -49,6 +49,7 @@ class InvoiceIn(BaseModel):
     client_id: Optional[str] = None
     payer_client_id: Optional[str] = None          # 144dr: bill a different party
     display_mode: Optional[str] = None              # 144dr: detailed|simplified|one_line (None → org default)
+    bundle_display: Optional[str] = None           # grouped|ungrouped
     subtotal: float = 0.0
     # Invoices store discount and tax as amounts. A manual invoice sets them as percentages:
     # discount_pct / tax_pct (tax on the discounted subtotal). Older clients send the
@@ -153,6 +154,7 @@ class ExpenseIn(BaseModel):
     category: Optional[str] = None
     location_id: Optional[str] = None
     expense_date: Optional[str] = None
+    status: Optional[str] = None
     receipt: Optional[InlineFileIn] = None     # P2-10: Tekly Go's Receipt button, photo and expense in one step
 
     @field_validator("amount")
@@ -177,6 +179,7 @@ def _ser_invoice(inv: Invoice) -> dict:
         "order_id": inv.order_id, "client_id": inv.client_id,
         "payer_client_id": getattr(inv, "payer_client_id", None),
         "display_mode": getattr(inv, "display_mode", "detailed"),
+        "bundle_display": getattr(inv, "bundle_display", "grouped"),
         "auto_drafted": getattr(inv, "auto_drafted", False),
         # 144if — e-invoicing status (XML fetched via the einvoice.xml endpoint, not inlined)
         "einvoice_status": getattr(inv, "einvoice_status", "none") or "none",

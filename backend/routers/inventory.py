@@ -39,6 +39,7 @@ class PartIn(BaseModel):
     min_order_qty: Qty = 0
     weight: Optional[float] = None       # kg — used for weight-basis freight allocation (144ar)
     dimensions: Optional[str] = None     # "LxWxH" cm
+    track_inventory: Optional[bool] = None
     active: Optional[bool] = None        # false archives (refused while the product still has stock)
     write_off_remaining: Optional[bool] = None   # with active=false: write the stock off, then archive
 
@@ -113,6 +114,7 @@ def _ser_part(p: Part, stock: list[StockLevel], image=_FULL_PHOTO) -> dict:
         "min_order_qty": getattr(p, "min_order_qty", 0) or 0,
         "qty_available": total_qty, "qty_reserved": total_res,
         "low_stock": total_qty <= p.min_stock,
+        "track_inventory": getattr(p, "track_inventory", True),
         "created_at": p.created_at.isoformat(),
     }
 
