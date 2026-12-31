@@ -46,6 +46,7 @@ from backend.models import (
     Supplier,
 )
 from backend.services import import_cells as C
+from backend.services import stock_rows, stock_tracking
 from backend.services.auth import has_perm
 from backend.services.money import q2
 from backend.services.currency import symbol_for
@@ -306,6 +307,8 @@ class Products(Kind):
         F("bin", "Bin", maxlen=60, synonyms=("bin location", "shelf", "location bin"), help="Bin name in the chosen warehouse (optional)"),
         F("serials", "Serial numbers", "serials", synonyms=("serials", "serial", "imei", "imeis", "serial no", "sn"),
           help="For serialized products: one per unit, separated by commas. Missing ones can be generated"),
+        F("track_inventory", "Track inventory", "bool", synonyms=("track stock", "stock tracked"),
+          help="no = no quantity is kept: sold and used freely (screws, cleaning fluid). Blank = yes for a new product"),
     ]
     match_help = "SKU, then barcode, then name (or the identifier chosen in Settings → Inventory)"
 
@@ -394,6 +397,8 @@ class Products(Kind):
         values = {k: rec[k] for k in ("name", "sku", "barcode", "code", "mpn", "uom", "cost_price", "sell_price",
                                       "repair_price", "min_stock", "warranty_days", "supplier_warranty_days",
                                       "brand", "description", "expiry_tracking") if k in rec}
+        if rec.get("track_inventory") is not None:      # blank leaves it as it is
+            values["track_inventory"] = rec["track_inventory"]
         for k in ("cost_price", "sell_price", "repair_price"):
             if k in values:
                 values[k] = q2(values[k])
@@ -435,6 +440,11 @@ class Products(Kind):
                 other = [p for p in maps[k].get(self._norm(k, rec[k]), []) if p is not row.target]
                 if other:
                     row.warnings.append(f"{k.upper() if k == 'sku' else 'Barcode'} {rec[k]} is also on {other[0].name}")
+        if not values.get("track_inventory", stock_rows.is_tracked(row.target)):
+            if rec.get("opening_qty") or serials:
+                row.errors.append("A product that isn't tracked in stock can't have opening stock")
+            if is_serial or values.get("expiry_tracking"):
+                row.errors.append("Serial numbers and expiry dates need Track inventory")
         self._plan_stock(ctx, row, is_serial, serials)
         if row.target is not None and row.extra.get("stock"):
             row.warnings.append(f"Adds {row.extra['stock']['qty']:g} to the stock already there")
@@ -525,6 +535,10 @@ class Products(Kind):
         else:
             part = row.target
             extra_before = {"avg_cost": _jsonable(part.avg_cost), "cost_price": _jsonable(part.cost_price)} if stock else None
+            if "track_inventory" in values:     # refused while stock, holds or open documents count on it
+                extra_before = {**(extra_before or {}), "track_inventory": stock_rows.is_tracked(part)}
+            await stock_tracking.apply(db, part, values.get("track_inventory"), serialized=values.get("serialized"),
+                                       expiry=values.get("expiry_tracking"))
             _apply_update(ctx, "parts", part, values, extra_before)
         if "category_id" in values:
             from backend.routers.catalog_products import _sync_part_category_name
@@ -1276,7 +1290,6 @@ async def undo(db, current, batch: ImportBatch) -> dict:
 
     # Audit INV-03: lock the stock rows the import filled before checking whether its stock was used,
     # so a sale or job can't take the units between that check and the reversal below.
-    from backend.services import stock_rows
     for s in stock:
         await stock_rows.rows(db, s["part_id"], s["location_id"], lock=True)
     used = 0
@@ -1323,6 +1336,12 @@ async def undo(db, current, batch: ImportBatch) -> dict:
         for k, v in before.items():
             if k in after and not _same(_jsonable(getattr(obj, k)), after[k]):
                 kept += 1         # changed again after the import: the newer value wins
+                continue
+            if t == "parts" and k == "track_inventory":
+                try:
+                    await stock_tracking.apply(db, obj, v)
+                except HTTPException:      # in use since: it stays as it is
+                    kept += 1
                 continue
             col = models[t].__table__.c.get(k)
             if isinstance(v, str) and col is not None and isinstance(col.type, Date):

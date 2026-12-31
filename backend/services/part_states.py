@@ -6,7 +6,7 @@ held for it, purchase orders placed for it, draft orders, and what is free on th
 the same product share those, first line first, as when a purchase order is raised from the job.
 
 A line with everything: `{missing: 0, arrived}`; `arrived` when units that came on an order for the job
-answer for the whole line. Any other: `{missing, from, short}`, where `from` lists each place units come
+answer for the whole line. A line that takes nothing from stock: `{missing: 0, untracked}`. Any other: `{missing, from, short}`, where `from` lists each place units come
 from (`state`: arrived, held, ordered, draft or shelf; `qty`) and `short` is what nothing answers for.
 """
 from fastapi import HTTPException
@@ -43,9 +43,17 @@ async def for_order(db, order, *, see_orders: bool) -> dict:
     from backend.models import POLine, PurchaseOrder
     from backend.routers.orders import _held_for_job
     from backend.services import stock_rows
+    from backend.services.stock_consume import taken_qty, untracked_qty
     lines = [ln for ln in order.lines if ln.kind == "product" and ln.ref_id]
     if order.is_estimate or not lines:
         return {}
+    # a product with no quantity (Track inventory off, now or when it was added) is never waited for
+    counted = await stock_rows.tracked_ids(db, {ln.ref_id for ln in lines}, lock=False)
+    loose = {ln.id: {"missing": 0, "untracked": True} for ln in lines
+             if ln.ref_id not in counted or (untracked_qty(ln) and taken_qty(ln) + float(ln.pending_stock or 0) <= EPS)}
+    lines = [ln for ln in lines if ln.id not in loose]
+    if not lines:
+        return loose
     parts = {ln.ref_id for ln in lines}
     # the same link as services/po_links: a line kept for another job is not this job's
     pos = (await db.execute(
@@ -80,7 +88,7 @@ async def for_order(db, order, *, see_orders: bool) -> dict:
                 coming[state].append([state, float(p.qty_ordered or 0) - float(p.qty_received or 0), p])
         sources[part] = [["arrived", came, None], ["held", kept - from_kept, None], *coming["ordered"],
                          *coming["draft"], ["shelf", free - (came - from_kept), None]]
-    out = {}
+    out = loose
     for ln in lines:
         need = float(ln.pending_stock or 0)
         if need <= EPS:

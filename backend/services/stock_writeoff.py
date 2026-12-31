@@ -75,6 +75,7 @@ async def write_off(db, *, part: Part, location_id: str, qty: float, created_by_
     qty = float(qty)
     if qty <= _EPS:
         raise HTTPException(422, "Provide a positive quantity to write off")
+    await stock_rows.require_tracked(db, part, doing="there is nothing to write off")
     if whole_check:
         stock_rows.check_whole(part, qty)
     if respect_reservations:

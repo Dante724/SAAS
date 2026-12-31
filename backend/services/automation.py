@@ -20,6 +20,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from backend.models import AutomationFire, AutomationRule
 from backend.services.dates import local_now, now_utc, shop_tzname
+from backend.services.stock_rows import is_tracked
 
 log = logging.getLogger("tekly.automation")
 
@@ -257,7 +258,7 @@ async def sweep_time_based(db: AsyncSession, org_id: str, *, backlog: bool = Fal
             .group_by(Part.id))).all()
         recovered = []
         for part, qty in rows:
-            if (part.min_stock or 0) > 0 and (qty or 0) <= part.min_stock:
+            if is_tracked(part) and (part.min_stock or 0) > 0 and (qty or 0) <= part.min_stock:
                 res = await run(db, org_id, "low_stock", part=part, once_key=f"part:{part.id}:low")
                 fired += res["fired"]
             else:

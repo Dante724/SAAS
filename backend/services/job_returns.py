@@ -7,12 +7,15 @@ caps what it returns at `still_held` so a part the customer already returned isn
 
 - used by the job = its "use" movements minus its own "return" movements (ref_type "order"); jobs
   from before movements were logged fall back to their lines (qty − pending_stock);
+- units put on the job while the product wasn't tracked in stock (`untracked_on_job`) can come back
+  too, but never go on a shelf; the counted ones are taken back first;
 - returned = every goods-return line for the job and product, restocked or not (a part scrapped on
   return isn't on the customer's job either).
 """
 from sqlalchemy import func, select
 
 from backend.models import ClientReturn, ClientReturnLine, OrderLine, StockMovement
+from backend.services import stock_consume
 
 
 async def returned_qty(db, order_id: str, part_id: str) -> float:
@@ -28,9 +31,16 @@ async def used_by_job(db, order_id: str, part_id: str) -> float:
         StockMovement.movement_type.in_(("use", "return"))))).one()
     if rows[0]:
         return max(0.0, -float(rows[1] or 0))
-    return float((await db.execute(select(func.coalesce(func.sum(
-        func.coalesce(OrderLine.qty, 0) - func.coalesce(OrderLine.pending_stock, 0)), 0)).where(
-        OrderLine.order_id == order_id, OrderLine.kind == "product", OrderLine.ref_id == part_id))).scalar() or 0)
+    return max(0.0, sum(stock_consume.taken_qty(ln) for ln in await _lines(db, order_id, part_id)))
+
+
+async def _lines(db, order_id: str, part_id: str) -> list:
+    return list((await db.execute(select(OrderLine).where(
+        OrderLine.order_id == order_id, OrderLine.kind == "product", OrderLine.ref_id == part_id))).scalars().all())
+
+
+async def untracked_on_job(db, order_id: str, part_id: str) -> float:
+    return sum(stock_consume.untracked_qty(ln) for ln in await _lines(db, order_id, part_id))
 
 
 async def still_held(db, order_id: str, part_id: str) -> float:

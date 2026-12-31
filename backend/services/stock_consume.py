@@ -111,6 +111,27 @@ def note_draw(line, batch_id: str, location_id: str, qty: float) -> None:
     line.stock_draws = draws          # a new dict: the JSON column sees the change
 
 
+# Units put on a job while the product's Track inventory was off never left the shelf. The line
+# keeps how many beside its layers, {"untracked": n}, so nothing hands them back later, even when
+# tracking was switched on in between.
+
+def untracked_qty(line) -> float:
+    return float((getattr(line, "stock_draws", None) or {}).get("untracked") or 0)
+
+
+def note_untracked(line, delta: float) -> None:
+    n = round(max(untracked_qty(line) + delta, 0.0), 6)
+    draws = {k: v for k, v in (line.stock_draws or {}).items() if k != "untracked"}
+    if n > _EPS:
+        draws["untracked"] = n
+    line.stock_draws = draws or None
+
+
+def taken_qty(line) -> float:
+    """Units of the line that left the shelf: not what it still waits for, nor what was never counted."""
+    return float(line.qty or 0) - float(line.pending_stock or 0) - untracked_qty(line)
+
+
 async def _journal_lines(db, order_id, part_id, line=None) -> list:
     """The job's lines for this part with a journal: the named line first, then the most recently
     added. Read fresh, so a journal written by another request in this transaction is current."""

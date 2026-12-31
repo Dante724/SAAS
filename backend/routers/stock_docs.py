@@ -408,6 +408,7 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
             Part.id == ln.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
         if not part:
             raise HTTPException(404, "Product not found")
+        await stock_rows.require_tracked(db, part, doing="there is nothing to return")
         stock_rows.check_whole(part, ln.qty)
         unit = None
         if ln.serialized_item_id or part.serialized:
@@ -622,6 +623,7 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
             Part.id == ln.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
         if not part:
             raise HTTPException(404, "Product not found")
+        await stock_rows.require_tracked(db, part, doing="there is nothing to write off")
         stock_rows.check_whole(part, ln.qty)
         unit = None
         if ln.serialized_item_id or part.serialized:

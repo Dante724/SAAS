@@ -64,6 +64,7 @@ from backend.models import (
 )
 from backend.services.invoicing import VOID_STATUSES
 from backend.services.money import q2
+from backend.services.stock_rows import TRACKED
 
 MONEY_IN = ("payment", "prepayment")
 # Some refund paths post the money going back as an `expense` against the document it repays.
@@ -760,7 +761,7 @@ def low_stock_query(org_id: str):
     qty = func.coalesce(on_hand.c.qty, 0)
     return (select(Part.id, Part.name, Part.min_stock, qty.label("qty"))
             .outerjoin(on_hand, on_hand.c.part_id == Part.id)
-            .where(Part.org_id == org_id, Part.active == True,  # noqa: E712
+            .where(Part.org_id == org_id, Part.active == True, TRACKED,  # noqa: E712
                    func.coalesce(Part.min_stock, 0) > 0, qty <= Part.min_stock))
 
 

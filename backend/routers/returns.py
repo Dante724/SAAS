@@ -60,6 +60,7 @@ async def create_return(
 
 
 async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
+    from backend.services import stock_rows
     if not data.lines:
         raise HTTPException(400, "A return needs at least one line")
     if data.order_id and data.sale_id:
@@ -96,8 +97,9 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
             raise HTTPException(404, "Product not found")
         if li.qty <= 0:
             raise HTTPException(422, "Return a positive quantity")
+        counted = li.qty        # of these, the units that go back on a shelf
         if order is not None:
-            await _check_job_holds(db, order, part, li.qty)
+            counted = await _check_job_holds(db, order, part, li.qty)
         elif sale is not None:
             _check_sale_left(sale, sale_lines, part, li.qty)
         elif li.restock:
@@ -113,19 +115,19 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
             if li.restock:
                 # back where the job took it from, onto the cost layers the job drew (not at cost 0)
                 from backend.routers.orders import _reverse_fulfillment
-                await _reverse_fulfillment(db, order, part.id, li.qty, ref_type="client_return", ref_id=ret.id,
-                                           units=units, capped=False, to_bin=li.bin_id)
+                back = await _reverse_fulfillment(db, order, part.id, min(li.qty, counted), ref_type="client_return",
+                                                  ref_id=ret.id, units=units, capped=False, to_bin=li.bin_id)
                 from backend.services import serial_log
                 for u in units:
                     serial_log.record(db, u, "returned", ref_type="client_return", ref_id=ret.id,
                                       label=data.reason or "Customer return", actor_id=current.id)
-                restocked += 1
+                restocked += 1 if back > 0 else 0
             continue
         if sale is not None:
             await _return_against_sale(db, current, ret, sale, sale_lines, part, li, units, data.reason)
-            restocked += 1 if li.restock else 0
+            restocked += 1 if li.restock and await stock_rows.tracked(db, part.id) else 0
             continue
-        if li.restock and li.qty > 0:
+        if li.restock and li.qty > 0 and await stock_rows.tracked(db, part.id):
             await _restock_free_standing(db, current, ret, part, loc_id, li.qty, units, data.reason, li.bin_id)
             restocked += 1
     from backend.routers.feed import log_system_event
@@ -194,7 +196,7 @@ async def _return_against_sale(db, current, ret, sale, lines, part, li, units: l
     """Spread the qty over the sale's lines for this product (each unit on the line that sold it,
     the rest oldest line first): count it as returned there and, when restocked, put it back on
     the shelf with a `return` movement and onto the cost layers that line drew."""
-    from backend.routers.sales import _restore_layers, _unsell_serials, shelve_returned
+    from backend.routers.sales import _restore_layers, _unsell_serials, shelf_took, shelve_returned
     from backend.services.money import q4
     mine = [ln for ln in lines if ln.kind == "product" and ln.ref_id == part.id]
     by_line: dict = {}
@@ -218,7 +220,7 @@ async def _return_against_sale(db, current, ret, sale, lines, part, li, units: l
         back = by_line.get(ln.id, [])
         draws = dict(ln.stock_draws or {})
         draws["returned"] = q4(_back_already(ln) + q)
-        if li.restock:
+        if li.restock and await shelf_took(db, ln):
             back_ids = {u.id for u in back}
             draws["serials"] = [u for u in (draws.get("serials") or []) if u not in back_ids]
             for u in back:          # back at the sale's shop, like a till return
@@ -272,17 +274,20 @@ async def _restock_free_standing(db, current, ret, part, loc_id: str, qty: float
                           label=reason or "Customer return", actor_id=current.id)
 
 
-async def _check_job_holds(db, order, part, qty: float) -> None:
+async def _check_job_holds(db, order, part, qty: float) -> float:
     """W3-C: a return against a job takes back only a part the job used, up to what it used less
-    what already came back (read under the job's lock)."""
-    from backend.services.job_returns import returned_qty, still_held, used_by_job
-    used = await used_by_job(db, order.id, part.id)
-    if used <= 1e-9 and not await returned_qty(db, order.id, part.id):
+    what already came back (read under the job's lock). Returns how many of the job's units came
+    off a shelf and are still out."""
+    from backend.services.job_returns import returned_qty, still_held, untracked_on_job, used_by_job
+    used = await used_by_job(db, order.id, part.id) + await untracked_on_job(db, order.id, part.id)
+    back = await returned_qty(db, order.id, part.id)
+    if used <= 1e-9 and not back:
         raise HTTPException(409, f"“{part.name}” wasn't used on job {order.order_number}, so it can't come back on it")
-    left = await still_held(db, order.id, part.id)
+    left = max(0.0, used - back)
     if qty > left + 1e-9:
         raise HTTPException(409, f"Only {left:g} of “{part.name}” from job {order.order_number} can still come back "
                                  f"(it used {used:g}; the rest is already returned)")
+    return await still_held(db, order.id, part.id)
 
 
 async def _returned_units(db, current, part, li, order=None, *, sold_ids=None) -> list:

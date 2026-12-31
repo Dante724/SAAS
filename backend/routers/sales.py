@@ -24,7 +24,7 @@ from backend.models import (
 )
 from backend.services import bin_picks
 from backend.services.auth import assert_perm, get_current_employee, require_perm
-from backend.services import product_codes, stock_rows
+from backend.services import product_codes, stock_rows, valuation
 from backend.services.currency import group_amount
 from backend.services.numbering import next_number
 from backend.services.money import MAX_MONEY, add_to_column, d2, dec, q2, q4
@@ -485,7 +485,7 @@ async def lookup_code(
     return {"code": code, "items": [{
         "id": p.id, "name": p.name, "sku": p.sku, "barcode": p.barcode, "code": p.code,
         "mpn": getattr(p, "mpn", None), "sell_price": p.sell_price or 0,
-        "qty_available": stock.get(p.id, 0.0), "bins": held.get(p.id, []),
+        "qty_available": stock.get(p.id, 0.0), "track_inventory": stock_rows.is_tracked(p), "bins": held.get(p.id, []),
         # the small list thumbnail, not the full photo: a till lookup stays light
         "image_data": thumbs.get(p.id), "has_image": p.id in thumbs, "matched_on": matched.get(p.id),
         # QA F2: a serialized product needs its unit's serial at the till; a scanned IMEI already says which
@@ -609,7 +609,7 @@ async def delete_sale(
     if any(_returned(ln) > 0 for ln in lines):   # B5: the return already put stock and money back
         raise HTTPException(409, "Items from this sale were returned, so it can't be deleted.")
     for ln in lines:
-        if ln.kind != "product" or not ln.ref_id:
+        if ln.kind != "product" or not ln.ref_id or not await shelf_took(db, ln):
             continue
         draws = ln.stock_draws or {}
         # ii144c: back into the bins it came from (a deleted bin's goes to the default bin)
@@ -757,6 +757,10 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
             if not part:
                 raise HTTPException(404, f"Product not found: {li.description}")
             stock_rows.check_whole(part, li.qty)
+        if li.kind == "product" and li.ref_id and not await stock_rows.tracked(db, part.id):
+            draws = {"untracked": True}        # no quantity: nothing to check, draw or hand back later
+            cost = q4(valuation.unit_cost(part) * li.qty)
+        elif li.kind == "product" and li.ref_id:
             have, _held = await stock_rows.totals(db, li.ref_id, loc_id)
             if have < li.qty:
                 raise HTTPException(409, f"Only {have:g} of '{part.name}' in this warehouse")
@@ -952,6 +956,12 @@ async def _assert_sale_location(db, current, sale: Sale) -> None:
     from backend.services import scoping
     if not scoping.may_use_location(await scoping.role_for(db, current), sale.location_id):
         raise HTTPException(403, "Your role is not allowed to act on this location")
+
+
+async def shelf_took(db, ln) -> bool:
+    """Do this sale line's goods go back on a shelf? Not when they were sold with Track inventory
+    off (they never left one), nor while it is off now (there is no quantity to add to)."""
+    return not (ln.stock_draws or {}).get("untracked") and await stock_rows.tracked(db, ln.ref_id)
 
 
 async def shelve_returned(db, org_id: str, sale, ln, draws: dict, qty: float, units: list, *,
@@ -1243,7 +1253,9 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
         draws["returned"] = q4(_returned(ln) + r.qty)
         draws["returns"] = [*(draws.get("returns") or [])[-9:], {"qty": r.qty, "at": now.isoformat()}]
         draws["serials"] = [u for u in (draws.get("serials") or []) if u not in back_ids]
-        if ln.kind == "product" and ln.ref_id:
+        if ln.kind == "product" and ln.ref_id and not await shelf_took(db, ln):
+            db.add(ClientReturnLine(return_id=ret.id, part_id=ln.ref_id, qty=r.qty, restock=False))
+        elif ln.kind == "product" and ln.ref_id:
             # QA F2 / fix D: the units go back in stock with a passport line, and into the cost layers
             # they were sold from, so the layers keep holding exactly what is on hand.
             landed = await shelve_returned(db, current.org_id, sale, ln, draws, r.qty, units,
@@ -1699,7 +1711,9 @@ async def start_stocktake(
                 # full count isn't empty on orgs whose stock was never warehouse-keyed.
                 rows = (await db.execute(select(StockLevel).where(
                     StockLevel.location_id == w.location_id))).scalars().all()
-        rows = [r for r in rows if r.part_id]
+        # products with no quantity (Track inventory off) aren't counted
+        counted = await stock_rows.tracked_ids(db, {r.part_id for r in rows if r.part_id})
+        rows = [r for r in rows if r.part_id in counted]
         if data.category_id and rows:
             in_cat = set((await db.execute(select(Part.id).where(
                 Part.id.in_({r.part_id for r in rows}), Part.category_id == data.category_id))).scalars().all())
@@ -2267,6 +2281,7 @@ async def _count_line(db, st: Stocktake, part: Part, bin_id: Optional[str], *, i
         StocktakeLine.bin_id == line_bin if line_bin else StocktakeLine.bin_id.is_(None)))).scalars().first()
     if line:
         return line
+    await stock_rows.require_tracked(db, part, doing="there is nothing to count")
     if line_bin and line_bin != st.bin_id:
         await stock_rows.check_bin(db, st.org_id, st.location_id, line_bin)
     if bin_id and not st.by_bin and not st.bin_id and await _can_go_by_bin(db, st):
@@ -2565,6 +2580,9 @@ async def import_counts(
             continue
         if not bin_id and unit and st.by_bin and unit.location_id == st.location_id:
             bin_id = unit.bin_id
+        if not await stock_rows.tracked(db, part.id):
+            errors.append({"row": i + 1, "error": f"“{part.name}” isn't tracked in stock, so there is nothing to count"})
+            continue
         line = await _count_line(db, st, part, bin_id, is_unknown=created)
         if unit:
             if line.id not in seen_lines and line.counted_qty is None:

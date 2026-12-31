@@ -75,6 +75,7 @@ async def apply_receipt_line(
       one) — a caller that answers with its id must not go looking for "the newest layer".
     """
     from backend.services import stock_rows
+    await stock_rows.require_tracked(db, part, doing="no stock can be added")
     if bin_id:
         await stock_rows.check_bin(db, org_id, location_id, bin_id)
     elif not loose:

@@ -174,7 +174,7 @@ def _low_stock(oid: str, conds: list):
     qty = func.coalesce(on_hand.c.qty, 0)
     return (select(Part.id, Part.name, Part.min_stock, qty.label("qty"))
             .outerjoin(on_hand, on_hand.c.part_id == Part.id)
-            .where(Part.org_id == oid, Part.active == True,  # noqa: E712
+            .where(Part.org_id == oid, Part.active == True, stock_rows.TRACKED,  # noqa: E712
                    func.coalesce(Part.min_stock, 0) > 0, qty <= Part.min_stock))
 
 
@@ -962,7 +962,7 @@ async def _rep_product_turnover(db, org, df, dt, **kw):
     data = [[n, sku, q2(v)] for n, sku, v in agg.values()] if movement in ("with", "all") else []
     if movement in ("without", "all"):
         idle = (await db.execute(select(Part.name, Part.sku).where(
-            Part.org_id == org, Part.active == True,  # noqa: E712
+            Part.org_id == org, Part.active == True, stock_rows.TRACKED,  # noqa: E712
             Part.id.notin_(list(agg) or [""])).order_by(Part.name))).all()
         data += [[n, sku or "—", 0] for n, sku in idle]
     return cols, data
@@ -981,7 +981,8 @@ async def _rep_inventory_writeoffs(db, org, df, dt, **kw):
 
 
 async def _rep_stock_levels(db, org, df, dt, **kw):
-    parts = (await db.execute(select(Part).where(Part.org_id == org, Part.active == True)  # noqa: E712
+    parts = (await db.execute(select(Part).where(
+        Part.org_id == org, Part.active == True, stock_rows.TRACKED)  # noqa: E712
         .options(_NO_PHOTO))).scalars().all()
     levels = await _levels(db, org, kw)
     costs = await _value_costs(db, org, [p.id for p in parts], kw)
@@ -1332,7 +1333,7 @@ async def _rep_purchase_list(db, org, df, dt, **kw):
     twice while the first delivery is still in transit."""
 
     parts = (await db.execute(select(Part).where(
-        Part.org_id == org, Part.active == True)  # noqa: E712
+        Part.org_id == org, Part.active == True, stock_rows.TRACKED)  # noqa: E712
         .options(_NO_PHOTO))).scalars().all()
     levels = await _levels(db, org, kw)
 
@@ -1474,7 +1475,7 @@ async def _rep_dead_stock(db, org, df, dt, **kw):
     """Money sitting still. On-hand parts with no sale/use in 90+ days (or never sold) —
     the tied-up cash you could free by clearing them. The inverse of the reorder list."""
     parts = (await db.execute(select(Part).where(
-        Part.org_id == org, Part.active == True)  # noqa: E712
+        Part.org_id == org, Part.active == True, stock_rows.TRACKED)  # noqa: E712
         .options(_NO_PHOTO))).scalars().all()
     levels = await _levels(db, org, kw)
     last = {}
@@ -1520,7 +1521,7 @@ async def _rep_reorder_forecast(db, org, df, dt, **kw):
     lead = {s.id: (s.lead_days or 0) for s in (await db.execute(
         select(Supplier).where(Supplier.org_id == org))).scalars().all()}
     parts = (await db.execute(select(Part).where(
-        Part.org_id == org, Part.active == True)  # noqa: E712
+        Part.org_id == org, Part.active == True, stock_rows.TRACKED)  # noqa: E712
         .options(_NO_PHOTO))).scalars().all()
     levels = await _levels(db, org, kw)
     cols = ["Product", "SKU", "Free", "Daily use", "Days left", "Stockout ~", "Lead days",

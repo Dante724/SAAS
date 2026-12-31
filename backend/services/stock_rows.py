@@ -14,6 +14,9 @@ one — so every read and write goes through here instead:
 - `place_units` — serial units follow the stock into those bins;
 - `reserve` — reservations are a location-level idea and live on the unbinned row.
 
+A product with Track inventory off has no quantity: `add` and `reserve` refuse it, `is_tracked` /
+`tracked` / `require_tracked` are how the rest of the app asks.
+
 Uniqueness is enforced by the database (uq_stock_levels_part_bin, uq_stock_levels_part_loc_unbinned).
 Callers commit.
 """
@@ -21,9 +24,45 @@ from typing import Optional
 
 from sqlalchemy import func, select, update
 
-from backend.models import StockLevel
+from backend.models import Part, StockLevel
 
 _EPS = 1e-9
+
+# The query condition for lists and reports: products that have a quantity.
+TRACKED = Part.track_inventory.is_not(False)
+
+
+def is_tracked(part) -> bool:
+    """Does this product have a quantity in stock? (Track inventory on the product card)"""
+    return getattr(part, "track_inventory", True) is not False
+
+
+async def tracked(db, part_id: Optional[str]) -> bool:
+    """`is_tracked`, read fresh and held until the request commits: switching tracking off locks the
+    part first, so it waits for whatever is being written on the strength of this answer (the same
+    share lock a stock movement takes on its part)."""
+    v = (await db.execute(select(Part.track_inventory).where(Part.id == part_id)
+                          .with_for_update(read=True, key_share=True))).scalar_one_or_none()
+    return v is not False
+
+
+async def tracked_ids(db, part_ids, *, lock: bool = True) -> set:
+    """Which of these products have a quantity: `tracked` for a whole list. `lock=False` only to show it."""
+    ids = sorted({p for p in part_ids if p})
+    out: set = set()
+    for i in range(0, len(ids), 500):
+        q = select(Part.id).where(Part.id.in_(ids[i:i + 500]), TRACKED).order_by(Part.id)
+        out |= set((await db.execute(q.with_for_update(read=True, key_share=True) if lock else q)).scalars().all())
+    return out
+
+
+async def require_tracked(db, *parts, doing: str = "") -> None:
+    """409 when a product has no quantity to count, move or write off."""
+    from fastapi import HTTPException
+    for part in parts:
+        if part is not None and not await tracked(db, part.id):
+            raise HTTPException(409, f"“{part.name}” isn't tracked in stock, so {doing or 'it has no quantity to change'}. "
+                                     f"Turn on Track inventory on the product first.")
 
 
 class NotEnoughStock(Exception):
@@ -156,6 +195,8 @@ async def warehouse_for(db, location_id: str, bin_id: Optional[str] = None) -> O
 async def add(db, part_id: str, location_id: str, qty: float, *, bin_id: Optional[str] = None,
               warehouse_id: Optional[str] = None) -> StockLevel:
     """Add `qty` (may be negative for a correction the caller has checked) to the exact row."""
+    if qty > 0:
+        await _check_tracked(db, part_id)
     warehouse_id = await _check_reach(db, location_id, warehouse_id, bin_id=bin_id)
     from backend.services import part_arrivals   # P3-05: a waiting job's part may just have come in
     await part_arrivals.note_add(db, part_id, location_id, qty)
@@ -234,6 +275,7 @@ async def reserve(db, part_id: str, location_id: str, delta: float, *,
     document behind it when the caller gives one."""
     from backend.models import StockMovement
     if delta > 0:     # a release is always allowed: it only frees what someone else held
+        await _check_tracked(db, part_id)
         # Wave 4: a limited person's hold sits on a row they can reach (their warehouse's unbinned
         # row), not on whichever unbinned row is largest — that was often another warehouse's, so
         # the hold was refused although the units it is checked against are theirs.
@@ -371,6 +413,12 @@ def place_units(units, landed) -> None:
         if to in room:
             room[to] -= 1
         u.bin_id = to
+
+
+async def _check_tracked(db, part_id: str) -> None:
+    """The last line of defence: no path may give an untracked product stock or a hold."""
+    if not await tracked(db, part_id):
+        await require_tracked(db, (await db.execute(select(Part).where(Part.id == part_id))).scalar_one())
 
 
 async def _check_reach(db, location_id: Optional[str], warehouse_id: Optional[str] = None, *,

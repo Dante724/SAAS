@@ -528,8 +528,10 @@ async def approve_recommendation(db: AsyncSession, rec: Recommendation,
     if rec.kind == "product" and rec.ref_id:
         order = (await db.execute(select(Order).where(Order.id == rec.order_id))).scalar_one()
         if not order.is_estimate:
-            if current is not None:
-                await _maybe_deduct(db, order, ol, ol.qty, perms or {}, current)
+            from backend.services.stock_rows import tracked
+            if current is not None or not await tracked(db, ol.ref_id):
+                await _maybe_deduct(db, order, ol, ol.qty, perms or {},
+                                    current or SimpleNamespace(id=None, role_id="customer"))
             else:
                 from backend.services.reservations import plan_consumption
                 plan = await plan_consumption(db, part_id=ol.ref_id, location_id=order.location_id,
