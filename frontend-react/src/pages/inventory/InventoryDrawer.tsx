@@ -308,7 +308,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
         const body: Record<string, any> = { name: (p.name || "").trim(), code: p.code, sku: p.sku, mpn: (p.mpn || "").trim() || null, barcode: p.barcode, barcode_type: p.barcode_type || "code128", brand: p.brand, description: p.description,
           category_id: p.category_id || null, uom: p.uom || "pcs", sell_price: Number(p.sell_price) || 0,
           repair_price: num(p.repair_price) || null,
-          min_stock: p.min_stock ?? 0, serialized: !!p.serialized, expiry_tracking: !!p.expiry_tracking, warranty_days: p.warranty_days ?? 0,
+          min_stock: p.min_stock ?? 0, serialized: !!p.serialized, expiry_tracking: !!p.expiry_tracking, track_inventory: p.track_inventory !== false, warranty_days: p.warranty_days ?? 0,
           compatibility_json: p.compatibility_json || {}, custom_data: p.custom_data || {} };
         if (seeCost) body.cost_price = Number(p.cost_price) || 0;     // a cost-blind role never sends one
         if (photoDirty) body.image_data = p.image_data || null;
@@ -474,6 +474,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               stock_policy: { el: <>
                 <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-3">
                   <div className="text-xs font-semibold text-ink-primary ">Stock tracking & policies</div>
+                  <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Track inventory</span>{readOnly ? onOff(p.track_inventory !== false) : <Switch size="sm" label="Track inventory" on={p.track_inventory !== false} onChange={(v) => set("track_inventory", v)} />}</div>
                   <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Expiration tracking</span>{readOnly ? onOff(p.expiry_tracking) : <Switch size="sm" label="Expiration tracking" on={!!p.expiry_tracking} onChange={(v) => set("expiry_tracking", v)} />}</div>
                   {/* Turning serials on needs "Track serial numbers"; without it the switch is left out (like Orderry) */}
                   {(p.serialized || can("can_track_serials")) && <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Serial-number tracking{!readOnly && <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-100 text-ink-secondary">can't be turned off</span>}</span>{readOnly ? onOff(p.serialized) : <Switch size="sm" label="Serial-number tracking" on={!!p.serialized} onChange={(v) => set("serialized", v)} />}</div>}

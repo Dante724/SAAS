@@ -259,6 +259,18 @@ export function lateLabel(due: string | null | undefined, today: string): string
   return d.toLocaleDateString(shopLocale() ?? [], { weekday: "short", day: "numeric", month: "short", ...(k.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }) });
 }
 
+const FREQ_LABEL: Record<string, string> = { daily: "day", weekly: "week", monthly: "month", yearly: "year" };
+export function recurrenceLabel(rule?: string | null): string | null {
+  if (!rule) return null;
+  try {
+    const r: RecurrenceRule = typeof rule === "string" ? JSON.parse(rule) : rule;
+    const freq = FREQ_LABEL[r.frequency] || r.frequency;
+    const every = r.interval > 1 ? `Every ${r.interval} ${freq}s` : `Every ${freq}`;
+    const days = r.weekdays?.length ? ` on ${r.weekdays.map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d] || "?").join(", ")}` : "";
+    return `${every}${days}`;
+  } catch { return null; }
+}
+
 export type QuickWhen = "today" | "tomorrow" | "pick";
 /** A quick add's due date: a date-only string, which the server reads as the end of that shop day. */
 export function quickDue(when: QuickWhen, picked: string, today: string): string | null {

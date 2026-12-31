@@ -10,7 +10,7 @@ import { buttonClass } from "../../components/Button";
 import Drawer from "../../components/Drawer";
 import { Badge } from "../../components/Card";
 import { useShopClock, fmtShop, toShopWall, fromShopWall } from "../../lib/shopTime";
-import { type Task, STATUS_LABEL, normStatus, statusLabel, normPriority, isAuto, AUTO_LABEL, AUTO_HINT } from "./taskModel";
+import { type Task, type RecurrenceRule, STATUS_LABEL, normStatus, statusLabel, normPriority, isAuto, AUTO_LABEL, AUTO_HINT, recurrenceLabel } from "./taskModel";
 
 const TaskRichEditor = lazy(() => import("./TaskRichEditor"));
 
@@ -18,7 +18,7 @@ const TaskRichEditor = lazy(() => import("./TaskRichEditor"));
 // id, so `/tasks?task=<id>` can open it straight from a link or a bell notification.
 
 export type Emp = { id: string; name: string; position?: string | null; active?: boolean };
-type Feed = { id: string; body?: string; kind?: string; author_name?: string; created_at?: string };
+type Feed = { id: string; body?: string; kind?: string; author_id?: string; author_name?: string; created_at?: string; edited_at?: string; is_private?: boolean; visibility?: string };
 
 // Due dates are shop wall-clock times; feed/completion stamps are instants.
 // Due and completion times are UTC instants from the server; the panel shows and edits them on
@@ -118,10 +118,26 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
       flash("Task deleted", softDelete(r) ? () => restore(t.id) : undefined);
     } catch { flash("Couldn't delete the task. Try again."); }
   }
+  const [commentPrivate, setCommentPrivate] = useState(false);
   async function postComment(id: string) {
     const b = comment.trim(); if (!b) return;
-    try { await api.post(`/tasks/${id}/comments`, { body: b }); setComment(""); api.get<{ items: Feed[] }>(`/tasks/${id}/feed`).then((r) => setFeed(r.items || [])).catch(() => setFeed([])); }
+    try { await api.post(`/tasks/${id}/comments`, { body: b, is_private: commentPrivate }); setComment(""); setCommentPrivate(false); api.get<{ items: Feed[] }>(`/tasks/${id}/feed`).then((r) => setFeed(r.items || [])).catch(() => setFeed([])); }
     catch { flash("Couldn't post the comment. Try again."); }
+  }
+  const [editingComment, setEditingComment] = useState<string | null>(null);
+  const [editBody, setEditBody] = useState("");
+  async function saveCommentEdit(taskId: string, commentId: string) {
+    const b = editBody.trim(); if (!b) return;
+    try { await api.patch(`/tasks/${taskId}/comments/${commentId}`, { body: b }); setEditingComment(null); load(taskId); }
+    catch { flash("Couldn't edit the comment. Try again."); }
+  }
+  async function deleteComment(taskId: string, commentId: string) {
+    try { await api.del(`/tasks/${taskId}/comments/${commentId}`); load(taskId); flash("Comment deleted"); }
+    catch { flash("Couldn't delete the comment. Try again."); }
+  }
+  async function toggleCommentVisibility(taskId: string, commentId: string, isPrivate: boolean) {
+    try { await api.patch(`/tasks/${taskId}/comments/${commentId}/visibility`, { visibility: isPrivate ? "private" : "client" }); load(taskId); }
+    catch { flash("Couldn't change visibility. Try again."); }
   }
   async function startTimer(id: string) {
     try { await api.post(`/timeclock/start?switch=true`, { task_id: id, category: "task" }); flash("Timer started on this task"); }
@@ -190,6 +206,8 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
                   <option value={0}>Normal</option><option value={1}>High</option><option value={2}>Urgent</option>
                 </TeklySelect></div>
             </div>
+            {/* Recurrence */}
+            <RecurrenceRow rule={sel.recurrence_rule} onChange={(r) => patch(sel.id, { recurrence_rule: r }, r ? "Recurrence set" : "Recurrence removed")} />
             <div>
               <label className="block font-semibold text-ink-tertiary mb-1">Assigned to</label>
               <div className="flex flex-wrap gap-1.5 mb-2">
@@ -230,16 +248,44 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
             {/* activity + comments */}
             <div className="pt-2 border-t border-slate-100">
               <div className="text-xs font-semibold text-ink-tertiary mb-2">Activity &amp; comments</div>
-              <div className="flex items-center gap-2 mb-3">
-                <input value={comment} onChange={(e) => setComment(e.target.value)} onKeyDown={(e) => e.key === "Enter" && postComment(sel.id)} className={inp} aria-label="Comment" placeholder="Add a comment…" />
-                <button onClick={() => postComment(sel.id)} className={buttonClass("primary", "md")}>Post</button>
+              <div className="mb-3">
+                <div className="flex items-center gap-2">
+                  <input value={comment} onChange={(e) => setComment(e.target.value)} onKeyDown={(e) => e.key === "Enter" && postComment(sel.id)} className={inp} aria-label="Comment" placeholder="Add a comment..." />
+                  <button onClick={() => postComment(sel.id)} className={buttonClass("primary", "md")}>Post</button>
+                </div>
+                <label className="flex items-center gap-1.5 mt-1.5 cursor-pointer">
+                  <input type="checkbox" checked={commentPrivate} onChange={() => setCommentPrivate(!commentPrivate)} className="w-3 h-3 rounded text-primary border-slate-300" />
+                  <span className="text-xs text-ink-tertiary"><M n="visibility_off" c="text-xs align-middle" /> Internal only</span>
+                </label>
               </div>
               <div className="space-y-2.5">
                 {feed.length === 0 && <EmptyState size="inline" title="No activity yet." />}
                 {feed.map((f) => (
-                  <div key={f.id} className="flex gap-2.5">
+                  <div key={f.id} className={`flex gap-2.5 group ${f.is_private ? "bg-amber-50/50 rounded-lg px-1.5 py-1 -mx-1.5" : ""}`}>
                     <div className={`w-6 h-6 rounded-full flex-shrink-0 flex items-center justify-center text-white text-xs font-semibold ${f.kind === "comment" ? "bg-primary" : "bg-slate-400"}`}>{f.kind === "comment" ? (f.author_name || "?").slice(0, 1).toUpperCase() : <M n="bolt" c="text-xs" />}</div>
-                    <div className="flex-1 min-w-0"><div className="text-xs text-ink-primary">{f.body}</div><div className="text-xs text-ink-tertiary">{f.author_name || "System"}{f.kind !== "comment" ? " · system" : ""} · {atShop(f.created_at, tz)}</div></div>
+                    <div className="flex-1 min-w-0">
+                      {editingComment === f.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <input value={editBody} onChange={(e) => setEditBody(e.target.value)} onKeyDown={(e) => e.key === "Enter" && saveCommentEdit(sel.id, f.id)} className={inp} autoFocus />
+                          <button onClick={() => saveCommentEdit(sel.id, f.id)} className="text-primary hover:text-primary/80"><M n="check" c="text-sm" /></button>
+                          <button onClick={() => setEditingComment(null)} className="text-ink-tertiary hover:text-ink-secondary"><M n="close" c="text-sm" /></button>
+                        </div>
+                      ) : (
+                        <div className="text-xs text-ink-primary">{f.body}</div>
+                      )}
+                      <div className="text-xs text-ink-tertiary flex items-center gap-1 flex-wrap">
+                        {f.author_name || "System"}{f.kind !== "comment" ? " \u00b7 system" : ""} \u00b7 {atShop(f.created_at, tz)}
+                        {f.edited_at && <span className="italic">(edited)</span>}
+                        {f.is_private && <span className="text-amber-600 font-medium"><M n="visibility_off" c="text-xs align-middle" /> Internal</span>}
+                        {f.kind === "comment" && f.author_id === me?.id && editingComment !== f.id && (
+                          <span className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 ml-1">
+                            <button onClick={() => { setEditingComment(f.id); setEditBody(f.body || ""); }} title="Edit" className="text-ink-tertiary hover:text-primary"><M n="edit" c="text-xs" /></button>
+                            <button onClick={() => deleteComment(sel.id, f.id)} title="Delete" className="text-ink-tertiary hover:text-rose-600"><M n="delete" c="text-xs" /></button>
+                            <button onClick={() => toggleCommentVisibility(sel.id, f.id, !f.is_private)} title={f.is_private ? "Make visible" : "Make internal"} className="text-ink-tertiary hover:text-amber-600"><M n={f.is_private ? "visibility" : "visibility_off"} c="text-xs" /></button>
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -248,5 +294,74 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
         )}
         </div>
     </Drawer>
+  );
+}
+
+const FREQ_OPTIONS: { value: RecurrenceRule["frequency"]; label: string }[] = [
+  { value: "daily", label: "Daily" }, { value: "weekly", label: "Weekly" },
+  { value: "monthly", label: "Monthly" }, { value: "yearly", label: "Yearly" },
+];
+
+function RecurrenceRow({ rule, onChange }: { rule?: string | null; onChange: (r: string | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const parsed: RecurrenceRule | null = (() => {
+    if (!rule) return null;
+    try { return typeof rule === "string" ? JSON.parse(rule) : rule; } catch { return null; }
+  })();
+  const label = recurrenceLabel(rule);
+
+  if (!open && !parsed) {
+    return (
+      <button type="button" onClick={() => setOpen(true)}
+        className="flex items-center gap-1.5 text-xs text-ink-tertiary hover:text-primary transition-colors py-0.5">
+        <M n="repeat" c="text-sm" />Set recurrence
+      </button>
+    );
+  }
+
+  if (!open && parsed) {
+    return (
+      <div className="flex items-center gap-2 py-0.5">
+        <span className="flex items-center gap-1.5 text-xs text-primary font-medium"><M n="repeat" c="text-sm" />{label}</span>
+        <button type="button" onClick={() => setOpen(true)} className="text-xs text-ink-tertiary hover:text-primary"><M n="edit" c="text-xs" /></button>
+        <button type="button" onClick={() => onChange(null)} className="text-xs text-ink-tertiary hover:text-rose-600"><M n="close" c="text-xs" /></button>
+      </div>
+    );
+  }
+
+  const r: RecurrenceRule = parsed || { frequency: "weekly", interval: 1 };
+  const save = (next: RecurrenceRule) => onChange(JSON.stringify(next));
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3 space-y-2.5">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold text-ink-secondary flex items-center gap-1"><M n="repeat" c="text-sm" />Recurrence</span>
+        <button type="button" onClick={() => { setOpen(false); if (!parsed) onChange(null); }} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button>
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-ink-secondary">Every</span>
+        <input type="number" min={1} max={99} value={r.interval} onChange={(e) => save({ ...r, interval: Math.max(1, Number(e.target.value) || 1) })}
+          className="glass-input w-14 text-center text-xs py-1 px-1.5 rounded-md" />
+        <TeklySelect value={r.frequency} onChange={(e) => save({ ...r, frequency: e.target.value as RecurrenceRule["frequency"], weekdays: e.target.value !== "weekly" ? undefined : r.weekdays })}
+          className="glass-input text-xs py-1 px-2 rounded-md w-24">
+          {FREQ_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label.toLowerCase()}{r.interval > 1 ? "s" : ""}</option>)}
+        </TeklySelect>
+      </div>
+      {r.frequency === "weekly" && (
+        <div className="flex gap-1">
+          {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => {
+            const on = (r.weekdays || []).includes(i);
+            return (
+              <button key={i} type="button" onClick={() => { const next = on ? (r.weekdays || []).filter((x) => x !== i) : [...(r.weekdays || []), i].sort(); save({ ...r, weekdays: next.length ? next : undefined }); }}
+                className={`w-7 h-7 rounded-full text-xs font-semibold transition-colors ${on ? "bg-primary text-white" : "bg-white border border-slate-200 text-ink-secondary hover:border-primary/40"}`}>{d}</button>
+            );
+          })}
+        </div>
+      )}
+      <div className="flex gap-2 pt-0.5">
+        <button type="button" onClick={() => { save(r); setOpen(false); }} className={buttonClass("primary", "sm")}>Save</button>
+        {parsed && <button type="button" onClick={() => { onChange(null); setOpen(false); }} className={buttonClass("danger", "sm")}>Remove</button>}
+      </div>
+    </div>
   );
 }

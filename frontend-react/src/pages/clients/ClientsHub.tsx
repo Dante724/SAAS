@@ -89,6 +89,7 @@ export default function ClientsHub() {
 
   const clientColDefs: ColumnDef<any>[] = [
     { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} />, width: 40, resizable: false, draggable: false, render: (c: any) => <span onClick={(e: React.MouseEvent) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={sel.has(c.id)} onChange={() => toggle(c.id)} /></span> },
+    { key: "client_number", label: "#", sortField: "client_number", num: true, width: 60, render: (c: any) => <span className="tabular-nums text-ink-tertiary">{c.client_number ?? ""}</span> },
     { key: "name", label: "Client", sortField: "name", width: 200, render: (c: any) => <span className="flex items-center gap-2.5 min-w-0"><Avatar name={/\p{L}/u.test(c.name || "") ? c.name : null} size={26} /><span className="font-semibold text-ink-primary truncate">{c.name || "\u2014"}</span></span> },
     { key: "phone", label: "Phone", width: 130, render: (c: any) => <span className="tabular-nums whitespace-nowrap">{c.phone || "\u2014"}</span> },
     { key: "email", label: "Email", width: 180, render: (c: any) => <span className="text-ink-tertiary">{c.email || "\u2014"}</span> },

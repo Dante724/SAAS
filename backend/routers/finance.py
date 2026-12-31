@@ -433,6 +433,11 @@ async def update_invoice(
         if mode not in DISPLAY_MODES:
             raise HTTPException(422, "display_mode must be detailed, simplified or one_line")
         inv.display_mode = mode
+    bd = data.get("bundle_display")
+    if bd is not None:
+        if bd not in ("grouped", "ungrouped"):
+            raise HTTPException(422, "bundle_display must be grouped or ungrouped")
+        inv.bundle_display = bd
     # 144dw — set/clear the payer (must be a client in this org). "" or null clears it.
     if "payer_client_id" in data:
         pid = data.get("payer_client_id") or None
@@ -528,6 +533,7 @@ async def create_invoice(
         client_id=data.client_id, free_lines=[l.model_dump() for l in (data.lines or [])],
         subtotal=data.subtotal or None, discount_pct=discount_pct, tax_pct=tax_pct,
         display_mode=mode if mode in DISPLAY_MODES else "detailed",
+        bundle_display=data.bundle_display or "grouped",
         issued_at=_pdate(data.issued_at), due_at=_pdate(data.due_at),
         payer_client_id=data.payer_client_id, comment=(data.comment or "")[:1000])
     await db.commit()
