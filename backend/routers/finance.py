@@ -8,7 +8,7 @@ from typing import Optional
 from datetime import date, datetime, timedelta
 from backend.db.database import get_db
 from backend.models import Invoice, Payment, CashShift, CashDrawerMovement, Expense, Order, Employee, Location
-from backend.services.auth import assert_perm, get_current_employee, require_perm, record_scope
+from backend.services.auth import assert_perm, get_current_employee, require_perm, record_scope, has_perm
 from backend.services import scoping
 from backend.core import paging as _paging
 from backend.services.currency import group_amount
@@ -191,12 +191,39 @@ def _ser_invoice(inv: Invoice) -> dict:
                       "paid_at": p.paid_at.isoformat()} for p in inv.payments],
     }
 
-async def _invoice_detail(db, inv) -> dict:
+PR_PERM = "can_manage_payment_reminders"
+
+
+async def _reminder_summary(db, inv) -> dict:
+    """The invoice's payment-reminder state for the drawer panel: the per-invoice holds the desk can
+    set (opted out, paused, promise-to-pay), how many reminders have gone out, and the next one
+    scheduled. Shown only to a role that can manage payment reminders (hidden app-wide otherwise)."""
+    from backend.models import NotificationLog
+    nxt = (await db.execute(select(NotificationLog).where(
+        NotificationLog.invoice_id == inv.id, NotificationLog.trigger_event == "invoice_due",
+        NotificationLog.status == "scheduled").order_by(NotificationLog.send_at.asc()).limit(1))).scalar_one_or_none()
+    last = (await db.execute(select(NotificationLog).where(
+        NotificationLog.invoice_id == inv.id, NotificationLog.trigger_event == "invoice_due",
+        NotificationLog.status == "sent").order_by(NotificationLog.send_at.desc()).limit(1))).scalar_one_or_none()
+    return {
+        "opted_out": bool(getattr(inv, "reminders_opted_out", False)),
+        "paused_until": inv.reminders_paused_until.isoformat() if getattr(inv, "reminders_paused_until", None) else None,
+        "promise_date": inv.payment_promise_date.isoformat() if getattr(inv, "payment_promise_date", None) else None,
+        "count_sent": int(getattr(inv, "reminder_count_sent", 0) or 0),
+        "last_sent_at": last.send_at.isoformat() if last and last.send_at else None,
+        "next_at": nxt.send_at.isoformat() if nxt and nxt.send_at else None,
+        "next_subject": (nxt.subject if nxt else None),
+    }
+
+
+async def _invoice_detail(db, inv, *, reminders: bool = False) -> dict:
     """Build 144dt/144du — invoice header + resolved display lines + the work
     orders it bills."""
     from backend.models import Client
     from backend.services.invoicing import display_lines, invoice_orders
     out = _ser_invoice(inv)
+    if reminders:
+        out["reminders"] = await _reminder_summary(db, inv)
     out["lines"] = await display_lines(db, inv)
     out["orders"] = [{"id": o.id, "order_number": o.order_number,
                       "complaint": getattr(o, "complaint", None),
@@ -292,7 +319,53 @@ async def get_invoice(
     Order-display mode (detailed / simplified / one_line). Lines are computed
     on the fly so switching the mode never rewrites stored data."""
     inv = await scoping.require_invoice(db, current, invoice_id, options=[selectinload(Invoice.payments)])
-    return await _invoice_detail(db, inv)
+    show_reminders = await has_perm(db, current, PR_PERM)
+    return await _invoice_detail(db, inv, reminders=show_reminders)
+
+
+class _RemindersPatch(BaseModel):
+    opted_out: Optional[bool] = None
+    paused_until: Optional[date] = None     # a date pauses until; null clears the pause
+    clear_pause: Optional[bool] = None
+    promise_date: Optional[date] = None     # "customer said they'll pay by"; suppresses until then
+    clear_promise: Optional[bool] = None
+
+
+@router.patch("/invoices/{invoice_id}/reminders")
+async def set_invoice_reminders(
+    invoice_id: str, data: _RemindersPatch,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm(PR_PERM)),
+):
+    """The invoice-drawer reminder controls: stop reminders for this invoice, pause them until a
+    date, or record a promise-to-pay date that suppresses them until it passes. Stopping or pausing
+    also cancels any reminder already scheduled, so none fires after the desk has acted."""
+    from backend.services import audit
+    from backend.services.invoice_reminders import cancel_invoice_reminders
+    inv = await scoping.require_invoice(db, current, invoice_id, options=[selectinload(Invoice.payments)])
+    changed: dict = {}
+    if data.opted_out is not None:
+        inv.reminders_opted_out = data.opted_out
+        changed["opted_out"] = data.opted_out
+    if data.clear_pause:
+        inv.reminders_paused_until = None; changed["paused_until"] = None
+    elif data.paused_until is not None:
+        inv.reminders_paused_until = data.paused_until
+        changed["paused_until"] = data.paused_until.isoformat()
+    if data.clear_promise:
+        inv.payment_promise_date = None; changed["promise_date"] = None
+    elif data.promise_date is not None:
+        inv.payment_promise_date = data.promise_date
+        changed["promise_date"] = data.promise_date.isoformat()
+    # Stopping or pausing cancels reminders already queued for this invoice.
+    if inv.reminders_opted_out or inv.reminders_paused_until or inv.payment_promise_date:
+        await cancel_invoice_reminders(db, inv, reason="Held at the desk")
+    await audit.record(db, org_id=current.org_id, actor_id=current.id,
+                       action="invoice_reminders.held", entity_type="invoice",
+                       entity_id=inv.id, diff=changed)
+    await db.commit()
+    inv = await scoping.require_invoice(db, current, invoice_id, options=[selectinload(Invoice.payments)])
+    return await _invoice_detail(db, inv, reminders=True)
 
 # ── 144if — e-invoicing (in-house UBL 2.1) ──────────────────────────────────
 _EINV_STATUSES = {"cleared", "rejected", "cancelled", "issued"}

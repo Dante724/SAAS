@@ -103,6 +103,10 @@ CATALOG = {
         ("can_view_credit_notes", "View credit notes"),
         ("can_create_credit_notes", "Create and edit draft credit notes"),
         ("can_issue_credit_notes", "Issue and cancel credit notes"),
+        # Invoice payment reminders (dunning). Off everywhere but the owner until granted
+        # (OPT_IN below): the reminders themselves send on their own, this gates who may set
+        # them up and pause/stop them on an invoice.
+        ("can_manage_payment_reminders", "Set up payment reminders"),
     ],
     "Finance": [
         ("can_create_incomes", "Record income"),
@@ -336,7 +340,8 @@ _NOT_FOR_STAFF = {
     "can_view_invoices_tab": False,
 }
 TEMPLATES = {
-    "Full access": {"can_use_sense_suggestions": True, "can_approve_agent_sends": True},   # nothing denied
+    "Full access": {"can_use_sense_suggestions": True, "can_approve_agent_sends": True,
+                    "can_manage_payment_reminders": True},   # nothing denied
     "Manager": {"can_delete_transactions": False, "can_manage_roles": False,
                 "can_use_sense_suggestions": True},
     "Partner": {"can_manage_settings": False, "can_manage_roles": False,
@@ -359,7 +364,7 @@ ROLE_READERS = ("can_manage_roles", "can_manage_employees", "can_view_payroll")
 
 # Codes that were always opt-in (only an explicit True grants them), even for legacy roles.
 OPT_IN = {"can_override_reservation", "can_change_kit_price", "can_use_sense_suggestions", "can_approve_agent_sends",
-          "can_export_gift_card_codes"}
+          "can_export_gift_card_codes", "can_manage_payment_reminders"}
 
 
 def role_allows(role, perm_key: str) -> bool:

@@ -656,6 +656,20 @@ async def _hold_or_skip(db: AsyncSession, org_id: str, log, now: datetime) -> bo
     if log.trigger_event == "reminder" and log.order_id and not await _reminder_still_due(db, org_id, log, {}):
         log.status, log.error, log.claimed_at = "skipped", RESCHEDULED, None
         return True
+    # An invoice reminder is only true while the invoice is still unpaid. Re-read live state at send
+    # time so a payment taken between queue and send cancels it — whatever path settled the invoice
+    # (cash, finance or a credit note), not only cancel-on-pay's eager hook. This is the safety net
+    # for risk R1: cash is the dominant path for these shops.
+    if log.trigger_event == "invoice_due" and log.invoice_id:
+        from backend.models import Invoice as _Invoice
+        from backend.services.invoicing import VOID_STATUSES as _VOID, balance_due as _balance_due
+        inv = (await db.execute(select(_Invoice).where(
+            _Invoice.id == log.invoice_id, _Invoice.org_id == org_id))).scalar_one_or_none()
+        if (inv is None or _balance_due(inv) <= 0 or (inv.status or "") in _VOID
+                or inv.reminders_opted_out):
+            log.status, log.claimed_at = "skipped", None
+            log.error = "Invoice no longer on file" if inv is None else "Invoice settled or no longer due"
+            return True
     # Send-time status guard: a message queued because the job entered a status is only
     # still true while the job is in it.
     if log.expect_status and log.order_id:

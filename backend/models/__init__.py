@@ -1778,6 +1778,14 @@ class Invoice(OrgScoped, Base):
     einvoice_format: Mapped[Optional[str]] = mapped_column(String(20))   # e.g. ubl2.1
     einvoice_issued_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     einvoice_xml: Mapped[Optional[str]] = mapped_column(Text)
+    # Payment reminders (dunning). Per-invoice reminder state the engine reads to decide whether to
+    # keep chasing. opted-out / paused / promised suppress sends; last_* and count are history the
+    # invoice drawer shows. All nullable / defaulted so existing invoices upgrade with no backfill.
+    payment_promise_date: Mapped[Optional[date]] = mapped_column(Date)
+    reminders_paused_until: Mapped[Optional[date]] = mapped_column(Date)
+    reminders_opted_out: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    last_reminder_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    reminder_count_sent: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     order: Mapped[Optional["Order"]] = relationship(back_populates="invoices", foreign_keys=[order_id])
     client: Mapped[Optional["Client"]] = relationship(back_populates="invoices", foreign_keys=[client_id])
@@ -2244,6 +2252,20 @@ class NotificationRule(OrgScoped, Base):
     reminder_offset_min: Mapped[int] = mapped_column(Integer, default=0)  # for event=reminder: N min before scheduled_for
     location_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("locations.id"))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Invoice payment reminders (dunning). A rule with anchor="invoice_due" (module="invoice",
+    # event="invoice_due") fires a fixed signed number of days from an invoice's due date, for as
+    # long as it stays unpaid — a separate path from appointment reminders (reminder_offset_min),
+    # which anchor off an order's scheduled_for. offset_days is signed: 0 = on due, +3 = three days
+    # past due. Defaults leave every existing order/appointment rule anchor="event" and unchanged.
+    anchor: Mapped[str] = mapped_column(String(20), default="event", server_default="event")  # event|invoice_due
+    offset_days: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    repeat_mode: Mapped[str] = mapped_column(String(10), default="once", server_default="once")  # once|repeating
+    repeat_interval_days: Mapped[Optional[int]] = mapped_column(Integer)
+    max_sends: Mapped[Optional[int]] = mapped_column(Integer)   # once is additionally capped at 1
+    send_time_of_day: Mapped[str] = mapped_column(String(5), default="09:00", server_default="09:00")  # shop-local wall clock
+    min_balance_threshold: Mapped[float] = mapped_column(Money(12, 2), default=0.0, server_default="0")
+    suppress_on_partial: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    preset: Mapped[Optional[str]] = mapped_column(String(20))   # e.g. "b2b_net30" tags a rule group
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
@@ -2934,6 +2956,9 @@ class NotificationLog(OrgScoped, Base):
     trigger_event: Mapped[Optional[str]] = mapped_column(String(60))
     template_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("notification_templates.id"), index=True)
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
+    # Payment reminders: the invoice a dunning send is about (null for order/appointment sends), so the
+    # invoice's communication history filters by it. No order_id on a direct (non-order) invoice.
+    invoice_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("invoices.id"), index=True)
     client_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("clients.id"), index=True)
     employee_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
     recipient: Mapped[Optional[str]] = mapped_column(String(200))  # phone or email actually targeted
@@ -2959,6 +2984,30 @@ class NotificationLog(OrgScoped, Base):
     last_error: Mapped[Optional[str]] = mapped_column(String(255))
     claimed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+
+
+class InvoiceReminderSend(OrgScoped, Base):
+    """Dedupe ledger for invoice payment reminders. One row claims a (invoice, rule, period) before
+    the NotificationLog is written, in the same transaction, so two concurrent sweeps can't both
+    queue the same reminder: the loser hits the unique constraint and rolls back its savepoint.
+
+    period_key is the scheduled calendar date (YYYY-MM-DD): a `once` rule writes one row ever
+    (also capped by max_sends=1); a `repeating` rule writes a new row each interval day. rule_id is
+    SET NULL on delete (mirrors NotificationLog.rule_id) so a deleted rule keeps the send history."""
+    __tablename__ = "invoice_reminder_sends"
+    __table_args__ = (
+        UniqueConstraint("invoice_id", "rule_id", "period_key", name="uq_invoice_reminder_send"),
+        Index("ix_invoice_reminder_sends_invoice", "invoice_id"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    invoice_id: Mapped[str] = mapped_column(String, ForeignKey("invoices.id"))
+    rule_id: Mapped[Optional[str]] = mapped_column(
+        String, ForeignKey("notification_rules.id", ondelete="SET NULL"))
+    period_key: Mapped[str] = mapped_column(String(10))   # scheduled calendar date YYYY-MM-DD
+    notification_log_id: Mapped[Optional[str]] = mapped_column(
+        String, ForeignKey("notification_logs.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
 # PR D: why a time entry is flagged. manual / self_edit / api are "Requests" (the person's own

@@ -114,6 +114,8 @@ async def sweep_notifications() -> None:
                 try:
                     queued += await nr.queue_reminders(db, org_id=oid)
                     queued += await nr.queue_appointment_reminders(db, org_id=oid)
+                    from backend.services import invoice_reminders as ir
+                    queued += await ir.queue_invoice_reminders(db, org_id=oid)
                     if deliver:
                         res = await nr.run_due(db, org_id=oid)
                         sent += res.get("sent", 0)

@@ -22,6 +22,13 @@ export type InvoiceDetail = {
   payer?: { id: string; name?: string; email?: string } | null;
   lines?: InvoiceLine[]; orders?: { id: string; order_number?: string }[];
   payments?: Payment[]; credit_notes?: CreditNoteRef[];
+  reminders?: InvoiceReminders;
+};
+
+// Present only for a role that can manage payment reminders (hidden app-wide otherwise).
+export type InvoiceReminders = {
+  opted_out: boolean; paused_until: string | null; promise_date: string | null;
+  count_sent: number; last_sent_at: string | null; next_at: string | null; next_subject: string | null;
 };
 
 export const DISPLAY_MODES: { key: string; label: string; hint: string }[] = [

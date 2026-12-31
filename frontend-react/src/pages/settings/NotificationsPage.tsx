@@ -10,6 +10,8 @@ import { cellRules, inView, isCustomerRule, toggleCell } from "../../lib/notifRu
 import { clickable } from "../../lib/clickable";
 import { serverDate } from "../../lib/serverTime";
 import { money } from "../orders/types";
+import { useMe } from "../../context/Me";
+import PaymentReminders from "./PaymentReminders";
 
 /* Settings › Notifications › Customers — "what your customer gets": a journey strip (comes in,
    in the shop, ready and done, updates and payment), then one card per moment. Each message
@@ -81,7 +83,9 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
   rules: Rule[]; templates: any[]; statusesFor: (rt: string) => Promise<any[]>; shopName: string;
   reload: () => void; flash: (m: string) => void; renderOther: (view: "internal" | "automations") => ReactNode;
 }) {
-  const [view, setView] = useState<"customers" | "internal" | "automations">("customers");
+  const { can } = useMe();
+  const canReminders = can("can_manage_payment_reminders");
+  const [view, setView] = useState<"customers" | "internal" | "automations" | "payments">("customers");
   const [rt, setRt] = useState<"work_order" | "estimate">("work_order");
   const [statuses, setStatuses] = useState<any[] | null>(null);
   const [providers, setProviders] = useState<Record<string, string>>({});
@@ -208,10 +212,11 @@ export default function CustomerMessages({ rules, templates, statusesFor, shopNa
           <h2 className="text-base font-semibold text-ink-primary">Notifications</h2>
           <p className="text-xs text-ink-tertiary">The texts and emails your customers and team get automatically.</p>
         </div>
-        <div className="ml-auto"><Seg value={view} set={setView} opts={[["customers", "Customers"], ["internal", "Your team"], ["automations", "Automations"]]} /></div>
+        <div className="ml-auto"><Seg value={view} set={setView} opts={[["customers", "Customers"], ["internal", "Your team"], ["automations", "Automations"], ...(canReminders ? [["payments", "Payment reminders"] as [string, string]] : [])]} /></div>
       </div>
 
-      {view !== "customers" ? renderOther(view) : (<>
+      {view === "payments" ? <PaymentReminders flash={flash} />
+        : view !== "customers" ? renderOther(view) : (<>
         {testMode.length > 0 && (
           <div className="flex items-center gap-3 rounded-2xl bg-amber-50 border border-amber-200/80 px-4 py-3">
             <span className="flex-shrink-0 inline-flex"><M n="warning" c="text-[16px] text-amber-700" /></span>

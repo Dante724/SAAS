@@ -136,6 +136,9 @@ async def issue(db: AsyncSession, cn: CreditNote, actor_id: str | None) -> None:
         from backend.services.order_money import revoke_links_above_balance
         await db.flush()
         await revoke_links_above_balance(db, inv)     # a link for the old amount would overcharge
+        # Cancel-on-pay (dunning): a credit note that clears the balance settles the invoice too.
+        from backend.services.invoice_reminders import on_invoice_settled
+        await on_invoice_settled(db, inv)
     what = f"invoice {inv.invoice_number}" if inv is not None else "customer credit"
     if to_ledger > 0:
         await post_contact_ledger(db, cn.org_id, cn.client_id, "credit_note", float(-to_ledger),
