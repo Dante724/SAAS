@@ -1689,24 +1689,38 @@ _ROW_RE = re.compile(r"<tr\b[^>]*>(?:(?!<tr\b).)*?</tr>", re.S | re.I)
 _CELL_RE = re.compile(r"(<t([dh])\b[^>]*>)((?:(?!</?t[dh]\b).)*)(</t\2>)", re.S | re.I)
 
 
-def _drop_item_cells(body: str) -> str:
-    """Empty the table cells that only name the item, and the label beside them ("Device"); a row with
-    nothing else goes."""
-    def words(html: str) -> str:
-        return _TAG_RE.sub("", html).replace("&nbsp;", " ").strip()
+# What a label for the item is made of. Any other text beside it may be the shop's own.
+_ITEM_WORDS = frozenset("""asset assets device devices item equipment vehicle machine tool phone type category brand make
+    manufacturer model modification color colour year serial sn s n imei vin hin plate condition state status description
+    details cost warehouse no number id and name""".split())
+_PLAIN_TAG_RE = re.compile(r"</?(?:b|strong|em|i|u|span|font|small|p|div)\b[^>]*>|&nbsp;", re.I)
 
+
+def _item_label(html: str) -> bool:
+    """Nothing but a short plain label for the item ("Device", "Serial number:"), or blank."""
+    text = _PLAIN_TAG_RE.sub(" ", html)
+    if "<" in text or "{" in text or "&" in text:       # a line break, an image, a link, another field
+        return False
+    words = re.findall(r"\w+", text.lower())
+    return len(words) <= 4 and set(words) <= _ITEM_WORDS and not re.search(r"[^\w\s:/.,#()·•|–—-]", text)
+
+
+def _drop_item_cells(body: str) -> str:
+    """Empty the table cells that only name the item, and the label beside them ("Device"); a row of
+    nothing else goes. A cell with anything more in it is left as it is."""
     def row(m):
         cells = list(_CELL_RE.finditer(m.group(0)))
         empty = set()
         for n, c in enumerate(cells):
             found = _VAR_RE.findall(c.group(3))
-            if found and all(v.startswith("{Asset ") for v in found) and len(words(_VAR_RE.sub("", c.group(3))).split()) <= 3:
+            if found and all(v.startswith("{Asset ") for v in found) \
+                    and _item_label(re.sub(r"<br\s*/?>", " ", _VAR_RE.sub(" ", c.group(3)))):
                 empty.add(n)
-                if n and "{" not in cells[n - 1].group(3):
+                if n and re.search(r"\w", _TAG_RE.sub("", cells[n - 1].group(3)).replace("&nbsp;", "")) and _item_label(cells[n - 1].group(3)):
                     empty.add(n - 1)
         if not empty:
             return m.group(0)
-        if not any(words(c.group(3)) for n, c in enumerate(cells) if n not in empty):
+        if len(empty) == len(re.findall(r"<t[dh]\b", m.group(0), re.I)):
             return ""
         out, at = [], 0
         for n in sorted(empty):

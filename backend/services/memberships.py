@@ -527,7 +527,22 @@ def _cover(line: OrderLine, m: Membership, item: MembershipPlanItem) -> None:
     line.membership_id = m.id
 
 
+# In the line's own journal: the plan that covered it as the customer's while the shop kept no items.
+CLIENT_PLAN = "client_plan"
+
+
+async def cover(db: AsyncSession, order: Order, line: OrderLine, m: Membership, item: MembershipPlanItem) -> None:
+    """Cover a line, and note on it when the shop keeps no items just then: that cover never was about
+    an item, so keeping items again, or what happens to one, doesn't end it."""
+    from backend.services.asset_tracking import tracks_items
+    _cover(line, m, item)
+    if not await tracks_items(db, order.org_id):
+        line.stock_draws = {**(line.stock_draws or {}), CLIENT_PLAN: m.id}
+
+
 def uncover(line: OrderLine) -> None:
+    if CLIENT_PLAN in (line.stock_draws or {}):
+        line.stock_draws = {k: v for k, v in line.stock_draws.items() if k != CLIENT_PLAN}
     line.discount = 0.0
     line.discount_type = "pct"
     line.discount_paid_by = "client"
@@ -564,7 +579,7 @@ async def apply_to_order(db: AsyncSession, order: Order) -> int:
         ms = await memberships_for_line(db, order, line)
         hit = await coverage_for_line(db, ms, line) if ms else None
         if hit:
-            _cover(line, *hit)
+            await cover(db, order, line, *hit)
             await db.flush()
             n += 1
     return n
@@ -577,10 +592,6 @@ async def check_order_lines(db: AsyncSession, order: Order) -> list[OrderLine]:
         OrderLine.order_id == order.id, OrderLine.membership_id.isnot(None),
         OrderLine.kind != "membership"))).scalars().all()
     await lock_memberships(db, [l.membership_id for l in lines])
-    # A job without an item was covered while the shop kept none; keeping items again doesn't undo that.
-    from backend.models import OrderItem
-    no_item = bool(lines) and not order.device_id and (await db.execute(select(OrderItem.id).where(
-        OrderItem.order_id == order.id, OrderItem.asset_id.isnot(None)).limit(1))).first() is None
     dropped = []
     for line in lines:
         if (await db.execute(select(MembershipUsage.id).where(
@@ -590,7 +601,8 @@ async def check_order_lines(db: AsyncSession, order: Order) -> list[OrderLine]:
             Membership.id == line.membership_id, Membership.org_id == order.org_id))).scalar_one_or_none()
         ok = False
         asset = await line_asset(db, order, line)
-        if m and m.status == "active" and (no_item or (asset and asset in (await asset_ids(db, m)))
+        if m and m.status == "active" and ((line.stock_draws or {}).get(CLIENT_PLAN) == m.id
+                                           or (asset and asset in (await asset_ids(db, m)))
                                            or m.id in {x.id for x in await live_on_client(db, order.org_id, order.client_id)}) \
                 and m.client_id == order.client_id and not order.is_estimate:
             for it in await plan_items(db, m.plan_id):

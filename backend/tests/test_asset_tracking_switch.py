@@ -431,19 +431,97 @@ async def test_cover_given_while_off_survives_switching_on(client, tenant, db, p
     assert used == (0 if paused else 1)
 
 
-async def test_cover_goes_with_the_item_it_was_for(client, tenant):
-    """Items kept: a plan covers its own item, and taking that item off the job ends the cover."""
-    await client.put("/api/staff/company", json={"industry_template": "tools", "multi_asset_jobs": True}, headers=tenant)
+async def _dev(client, h, c, serial):
+    return (await _new(client, "/api/assets", h, owner_type="client", client_id=c, brand="DeWalt", serial=serial))["id"]
+
+
+async def _uses(db, oid):
+    from backend.models import MembershipUsage
+    return (await db.execute(select(func.count()).select_from(MembershipUsage).where(MembershipUsage.order_id == oid))).scalar()
+
+
+async def _marks(db, oid):
+    from backend.models import OrderLine
+    rows = (await db.execute(select(OrderLine).where(OrderLine.order_id == oid).execution_options(populate_existing=True))).scalars()
+    return [(ln.stock_draws or {}).get("client_plan") for ln in rows]
+
+
+async def _tools(client, h):
+    await client.put("/api/staff/company", json={"industry_template": "tools", "multi_asset_jobs": True}, headers=h)
+
+
+@pytest.mark.parametrize("case", ["job has another item", "item added after", "item added and removed after"])
+async def test_cover_given_while_off_is_not_about_an_item(client, tenant, db, case):
+    await _tools(client, tenant)
     svc, sale, c = await _plan(client, tenant)
-    dev = (await _new(client, "/api/assets", tenant, owner_type="client", client_id=c, brand="DeWalt", serial="D-1"))["id"]
-    await _new(client, "/api/memberships", tenant, device_id=dev, **sale)
+    done = await _closing_status(client, tenant)
+    one, two = await _dev(client, tenant, c, "D-1"), await _dev(client, tenant, c, "D-2")
+    m = await _new(client, "/api/memberships", tenant, device_id=one, **sale)
+    oid = (await _new(client, "/api/orders", tenant, client_id=c, complaint="x",
+                      **({"device_id": two} if case == "job has another item" else {})))["id"]
+    await _switch(client, tenant, False)
+    await _line(client, tenant, oid, svc)
+    assert await _total(client, tenant, oid) == 0 and await _marks(db, oid) == [m["id"]]
+    await _switch(client, tenant, True)
+    if case != "job has another item":
+        items = (await _new(client, f"/api/orders/{oid}/items", tenant, asset_id=two))["items"]
+        if case.endswith("removed after"):
+            assert (await client.delete(f"/api/orders/{oid}/items/{items[0]['id']}", headers=tenant)).status_code == 200
+    await _close(client, tenant, oid, done)
+    assert await _total(client, tenant, oid) == 0 and await _uses(db, oid) == 1
+
+
+async def test_closed_reopened_and_closed_across_the_switch_counts_once(client, tenant, db):
+    svc, sale, c = await _plan(client, tenant)
+    done = await _closing_status(client, tenant)
+    await _switch(client, tenant, False)
+    await _new(client, "/api/memberships", tenant, **sale)
     oid = (await _new(client, "/api/orders", tenant, client_id=c, complaint="x"))["id"]
-    items = (await _new(client, f"/api/orders/{oid}/items", tenant, asset_id=dev))["items"]
-    await _line(client, tenant, oid, svc, order_item_id=items[0]["id"])
-    assert await _total(client, tenant, oid) == 0
-    r = await client.delete(f"/api/orders/{oid}/items/{items[0]['id']}", headers=tenant)
+    start = (await client.get(f"/api/orders/{oid}", headers=tenant)).json()["status"]
+    await _line(client, tenant, oid, svc)
+    for on in (True, False, True):
+        await _close(client, tenant, oid, done)
+        assert await _total(client, tenant, oid) == 0 and await _uses(db, oid) == 1
+        await _switch(client, tenant, on)
+        await _close(client, tenant, oid, start)       # open again
+    await _close(client, tenant, oid, done)
+    assert await _total(client, tenant, oid) == 0 and await _uses(db, oid) == 1
+    # the one included visit is used up
+    await _switch(client, tenant, False)
+    assert await _total(client, tenant, await _visit(client, tenant, c, svc)) == 80
+
+
+async def test_the_note_on_a_covered_line_goes_no_further(client, tenant, db):
+    svc, sale, c = await _plan(client, tenant)
+    done = await _closing_status(client, tenant)
+    other = (await _new(client, "/api/clients", tenant, name="Not", phone="+15550112"))["id"]
+    await _switch(client, tenant, False)
+    m = await _new(client, "/api/memberships", tenant, **sale)
+    # an estimate is never covered, nor is the job it becomes
+    est = (await _new(client, "/api/orders", tenant, client_id=c, complaint="x", is_estimate=True))["id"]
+    await _line(client, tenant, est, svc)
+    assert (await client.post(f"/api/orders/{est}/convert", headers=tenant)).status_code == 200
+    assert await _marks(db, est) == [None] and await _total(client, tenant, est) == 80
+    oid = await _visit(client, tenant, c, svc)
+    assert await _marks(db, oid) == [m["id"]]
+    copy = (await _new(client, f"/api/orders/{oid}/duplicate", tenant))["id"]
+    assert await _marks(db, copy) == [None]
+    # off, then on: the plan runs out of the customer's hands with the job
+    await _switch(client, tenant, True)
+    r = await client.post(f"/api/orders/{oid}/customer", json={"client_id": other}, headers=tenant)
     assert r.status_code == 200, r.text
-    assert await _total(client, tenant, oid) == 80
+    assert await _marks(db, oid) == [None] and await _total(client, tenant, oid) == 80
+    assert (await client.post(f"/api/orders/{oid}/customer", json={"client_id": c}, headers=tenant)).status_code == 200
+    await _close(client, tenant, oid, done)
+    assert await _total(client, tenant, oid) == 80 and await _uses(db, oid) == 0
+
+
+async def test_the_note_keeps_a_part_s_stock_journal(client, tenant):
+    from backend.models import OrderLine
+    from backend.services.memberships import CLIENT_PLAN, uncover
+    line = OrderLine(stock_draws={"layers": [{"batch_id": "b", "location_id": "l", "qty": 1}], CLIENT_PLAN: "m"})
+    uncover(line)
+    assert line.stock_draws == {"layers": [{"batch_id": "b", "location_id": "l", "qty": 1}]}
 
 
 async def _code_field(db, org, tid, label, key, **over):
@@ -581,3 +659,20 @@ async def test_a_job_sheet_says_nothing_about_an_item_it_has_not(client, tenant)
     estimate = await sheet(without, DEFAULT_ESTIMATE_HTML)
     assert "Device" not in estimate and "Valid until" in estimate
     assert "Device" in await sheet(with_item, DEFAULT_ESTIMATE_HTML)
+
+
+@pytest.mark.parametrize("cell,kept", [
+    ("Device", False), ("<strong>Serial number:</strong>", False), ("<p>Asset / model</p>", False),
+    ("ACME Repairs", True), ("<b>ACME</b><br>12 Main Street", True), ("<img src='https://x.test/l.png'>", True),
+    ("<img src='https://x.test/l.png'> Device", True), ("<a href='https://x.test'>Device</a>", True), ("Device<br>Model", True),
+    ("Items left over 90 days are recycled. Sign here: ____", True), ("Call us:", True), ("{Order Number}", True)])
+async def test_only_the_items_own_label_leaves_the_sheet(cell, kept):
+    from backend.routers.documents import _drop_item_cells
+    row = f"<tr><td>{cell}</td><td>{{Asset Model}}</td><td>Total</td></tr>"
+    out = _drop_item_cells(f"<table>{row}</table>")
+    assert (f"<td>{cell}</td>" in out) is kept and "<td>Total</td>" in out and "{Asset" not in out
+    alone = _drop_item_cells(f"<table><tr><td>{cell}</td><td>{{Asset Model}}</td></tr></table>")
+    assert (cell in alone) is kept and ("<tr>" in alone) is kept
+    # nor does the item's own cell go when the shop put more in it
+    more = "<tr><td>Device</td><td>{Asset Model} Ask us about cases <img src='https://x.test/c.png'></td></tr>"
+    assert _drop_item_cells(more) == more

@@ -6637,7 +6637,7 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
         from backend.services import memberships as _mb
         _hit = await _mb.coverage_for_line(db, await _mb.memberships_for_line(db, order, line), line)
         if _hit:
-            _mb._cover(line, *_hit)
+            await _mb.cover(db, order, line, *_hit)
             line.total = _calc_line(line)
             await db.flush()
     _prev_total = float(order.total or 0)
