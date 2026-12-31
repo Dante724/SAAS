@@ -80,7 +80,7 @@ describe("the full contact form", () => {
     cleanup(); const plain = show({ asks: true }); await plain.u.keyboard("{Escape}"); await waitFor(() => expect(plain.onClose).toHaveBeenCalled());
   });
   it("Escape in an open calendar or + Add option closes only that", async () => {
-    const { u, onClose } = show(); render(<DateField value="" onChange={() => {}} ariaName="Birthday" />);
+    const { u, onClose } = show(); render(<DateField value="" onChange={() => {}} label="Birthday" />);
     await u.click(screen.getByRole("button", { name: /^Birthday/ })); await u.keyboard("{Escape}"); expect(onClose).not.toHaveBeenCalled();
     const asked = promptDialog("Name", { title: "New option" }); await screen.findByText("New option");
     await u.keyboard("{Escape}"); expect(await asked).toBeNull(); expect(onClose).not.toHaveBeenCalled();
