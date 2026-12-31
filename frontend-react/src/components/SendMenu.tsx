@@ -49,7 +49,7 @@ export default function SendMenu({ label, busy, onSend, primary = true, small, s
         <div aria-hidden="true" className="fixed inset-0 z-[70]" onClick={() => setPos(null)} />
         <div role="menu" style={{ top: pos.top, bottom: pos.bottom, left: pos.left, width: 168 }} className="fixed z-[71] bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1">
           {ways.map((w) => (
-            <button key={w} role="menuitem" type="button" onClick={() => { setPos(null); onSend(w); }}
+            <button key={w} role="menuitem" type="button" onClick={() => { setPos(null); caret.current?.focus(); onSend(w); }}
               className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-ink-primary hover:bg-slate-50">
               <M n={w === "sms" ? "sms" : w === "email" ? "mail" : "send"} c="text-sm text-ink-tertiary" />{NAMES[w]}
             </button>

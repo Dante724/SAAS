@@ -148,6 +148,35 @@ describe("CreditNoteDrawer", () => {
     expect(linesFromInvoice(inv({ ...cases[3], lines: cases[3].items }))[1]).toMatchObject({ description: "Fitting × 3", qty: 1, unit_price: 40 });
   });
 
+  it("rounds an exact half like the server, and never offers more than the invoice allows", () => {
+    expect(lineAmounts({ description: "x", qty: 1, unit_price: 1001.62, tax_rate: 18 }).total).toBe(1181.91);
+    expect(lineAmounts({ description: "x", qty: 1, unit_price: 0.25, tax_rate: 18 })).toEqual({ net: 0.25, tax: 0.05, total: 0.3 });   // 4.5 cents
+    let seed = 7; const rnd = (n: number) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+    // The server's sums, in whole numbers only: prices in cents, quantities and rates in thousandths.
+    const server = (ls: { qty: number | string; unit_price: number | string; tax_rate: number | string }[]) => ls.reduce((s, l) => {
+      const half = (v: bigint, d: bigint) => (v * 2n + d) / (d * 2n);
+      const net = half(BigInt(Math.round(Number(l.qty) * 1000)) * BigInt(Math.round(Number(l.unit_price) * 100)), 1000n);
+      return s + net + half(net * BigInt(Math.round(Number(l.tax_rate) * 1000)), 100000n);
+    }, 0n);
+    for (let i = 0; i < 3000; i++) {
+      const top = i % 10 ? 50000 : 90000000;   // now and then a very large invoice
+      const lines = Array.from({ length: 1 + rnd(5) }, () => {
+        const qty = [1, 1, 2, 3, 1.5, 0.3335][rnd(6)], unit = 1 + rnd(top), rate = [0, 5, 7.25, 10, 18, 20, 28][rnd(7)];
+        const net = Math.round(qty * unit);
+        return { net, description: "Item", qty, unit_price: unit / 100, total: (net + Math.round((net * rate) / 100)) / 100 };
+      });
+      const sub = lines.reduce((s, l) => s + l.net, 0);
+      const full = lines.reduce((s, l) => s + Math.round(l.total * 100), 0);
+      const share = [1, 1, 0.9, 0.67][rnd(4)];
+      const total = Math.round(full * share), credited = rnd(4) ? 0 : rnd(total + 1);
+      const got = linesFromInvoice(inv({ lines, subtotal: sub / 100, discount: (sub - Math.round(sub * share)) / 100, total: total / 100, credited: credited / 100 }));
+      expect(Number(server(got))).toBe(total - credited);
+      expect(got.every((l) => Number(l.unit_price) >= 0 && Number(l.qty) > 0)).toBe(true);
+    }
+    const long = linesFromInvoice(inv({ subtotal: 100, tax: 0, total: 100, lines: [{ description: "x".repeat(499), qty: 3, unit_price: 33.33, total: 100 }] }))[0];
+    expect(long.description).toHaveLength(500);
+  });
+
   it("saves the draft and issues it", async () => {
     const u = userEvent.setup(); const onChanged = vi.fn();
     const note = { id: "cn1", status: "draft", invoice_id: "i1", invoice_number: "INV-00007", client_id: "c1", client_name: "Ravi",
