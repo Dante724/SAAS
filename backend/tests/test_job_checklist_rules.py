@@ -113,6 +113,48 @@ async def test_an_answer_can_be_cleared_and_files_alone_keep_it(client, tenant):
     assert (await client.get(f"/api/orders/{oid}", headers=tenant)).json()["checklists_pending"] is True
 
 
+@pytest.mark.asyncio
+async def test_an_answer_says_who_gave_it_and_a_later_photo_does_not_change_that(client, tenant):
+    oid = await _order(client, tenant)
+    cid, items = await _attach(client, tenant, oid, await _tpl(client, tenant, [ITEMS[0], ITEMS[4]]))
+    screen, photo = items["Screen works"], items["Photo of the back"]
+    assert screen["done_by_name"] is None and screen["done_at"] is None
+    tech = await _role(client, tenant, can_edit_checklist=True)
+    first = await _fill(client, tech, oid, cid, screen, {"value": "pass"})
+    assert first.status_code == 200, first.text
+    first = first.json()["item"]
+    assert first["done_by_name"] == "Tm" and first["done_at"]
+
+    me = (await client.get("/api/auth/me", headers=tenant)).json()["name"]
+    media = await client.post("/api/media", headers=tenant, json={
+        "data": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "name": "a.png", "mime": "image/png"})
+    assert media.status_code in (200, 201), media.text
+    files = {"file_ids": [media.json()["id"]]}
+    later = (await _fill(client, tenant, oid, cid, screen, files)).json()["item"]
+    assert later["file_ids"] and (later["done_by_name"], later["done_at"]) == ("Tm", first["done_at"])
+    again = (await _fill(client, tenant, oid, cid, screen, {"value": "fail"})).json()["item"]
+    assert again["done_by_name"] == me      # a new answer is whoever gave it
+    assert (await _fill(client, tenant, oid, cid, photo, files)).json()["item"]["done_by_name"] == me   # here the photo is the answer
+    shown = (await client.get(f"/api/orders/{oid}/checklists/{cid}", headers=tenant)).json()["items"]
+    assert [i["done_by_name"] for i in shown] == [me, me]
+    gone = (await _fill(client, tenant, oid, cid, screen, {"value": None})).json()["item"]
+    assert gone["done_by_name"] is None and gone["done_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_older_simple_list_says_who_ticked(client, tenant):
+    oid = await _order(client, tenant)
+    r = await client.post(f"/api/orders/{oid}/checklist", json={"label": "Charger returned"}, headers=tenant)
+    assert r.status_code in (200, 201), r.text
+    item = (await client.get(f"/api/orders/{oid}/checklist", headers=tenant)).json()["items"][0]
+    assert item["done_by_name"] is None
+    me = (await client.get("/api/auth/me", headers=tenant)).json()["name"]
+    r = await client.patch(f"/api/orders/{oid}/checklist/{item['id']}", json={"done": True}, headers=tenant)
+    assert r.json()["item"]["done_by_name"] == me
+    assert (await client.get(f"/api/orders/{oid}/checklist", headers=tenant)).json()["items"][0]["done_by_name"] == me
+
+
 LISTS = {"can_create_checklist": True, "can_edit_checklist": True, "can_delete_checklist": True}
 
 

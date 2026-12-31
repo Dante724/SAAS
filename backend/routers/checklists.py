@@ -382,12 +382,22 @@ async def _cl_items(db: AsyncSession, cid: str) -> list[OrderChecklistItem]:
         OrderChecklistItem.checklist_id == cid).order_by(OrderChecklistItem.sort_order))).scalars().all()
 
 
-def _ser_cl_item(c: OrderChecklistItem) -> dict:
+async def _who(db: AsyncSession, org_id: str, items: list[OrderChecklistItem]) -> dict[str, str]:
+    """The names of the staff who answered these checks, by id."""
+    ids = {c.done_by_id for c in items if c.done_by_id}
+    if not ids:
+        return {}
+    return {i: n for i, n in (await db.execute(select(Employee.id, Employee.name).where(
+        Employee.org_id == org_id, Employee.id.in_(ids)))).all()}
+
+
+def _ser_cl_item(c: OrderChecklistItem, who: dict[str, str]) -> dict:
     return {"id": c.id, "label": c.label, "step_title": c.step_title, "section_title": c.section_title,
             "field_kind": c.field_kind, "options": _loads(c.options, []), "required": c.required,
             "client_visible": c.client_visible, "affects_result": c.affects_result,
             "value": _loads(c.value, None), "file_ids": _loads(c.file_ids, []),
             "done": c.done, "done_at": c.done_at.isoformat() if c.done_at else None,
+            "done_by_name": who.get(c.done_by_id),
             "upsell_ref_id": c.upsell_ref_id, "upsell_kind": c.upsell_kind,
             "upsell_price": c.upsell_price, "upsell_threshold": c.upsell_threshold,
             "upsell_comparator": c.upsell_comparator}
@@ -588,8 +598,9 @@ async def get_order_checklist(
     await _order_or_404(db, current.org_id, order_id)
     cl = await _cl_or_404(db, current.org_id, order_id, cid)
     items = await _cl_items(db, cid)
+    who = await _who(db, current.org_id, items)
     return {"id": cl.id, "title": cl.title, "summary": _summary(cl, items),
-            "items": [_ser_cl_item(c) for c in items]}
+            "items": [_ser_cl_item(c, who) for c in items]}
 
 
 class FillIn(BaseModel):
@@ -631,6 +642,7 @@ async def fill_item(
         raise HTTPException(422, f"check_result must be one of {sorted(CHECK_STATES)}")
     if c.field_kind == "catalog_pick" and value not in (None, ""):
         value = await _catalog_answer(db, current.org_id, value)
+    was_done, before = c.done, (c.value, c.file_ids if c.field_kind == "file" else None)
     if "value" in data.model_fields_set:
         c.value = None if value is None else json.dumps(value)
     if data.file_ids is not None:
@@ -640,15 +652,18 @@ async def fill_item(
     has_value = _loads(c.value, None) not in (None, "", [])
     has_file = bool(_loads(c.file_ids, []))
     c.done = has_value or (c.field_kind == "file" and has_file)
-    c.done_by_id = current.id if c.done else None
-    c.done_at = now_utc() if c.done else None
+    # Who and when belong to the answer: a photo added to it later doesn't change who gave it.
+    if not c.done:
+        c.done_by_id = c.done_at = None
+    elif not was_done or before != (c.value, c.file_ids if c.field_kind == "file" else None):
+        c.done_by_id, c.done_at = current.id, now_utc()
     await db.flush()
     # 144go — smart upsell: a Fail / threshold breach auto-drafts a recommendation.
     await _sync_checklist_upsell(db, order_id, current.org_id, c, current)
     items = await _cl_items(db, cid)
     _recompute(cl, items)
     await db.commit()
-    return {"item": _ser_cl_item(c), "summary": _summary(cl, items)}
+    return {"item": _ser_cl_item(c, await _who(db, current.org_id, [c])), "summary": _summary(cl, items)}
 
 
 # Build 144dp — differentiator: a failed check becomes a customer Recommendation
@@ -729,9 +744,10 @@ async def _items(db: AsyncSession, order_id: str) -> list[OrderChecklistItem]:
         OrderChecklistItem.checklist_id.is_(None)).order_by(OrderChecklistItem.sort_order))).scalars().all()
 
 
-def _ser_item(c: OrderChecklistItem) -> dict:
+def _ser_item(c: OrderChecklistItem, who: dict[str, str]) -> dict:
     return {"id": c.id, "label": c.label, "required": c.required, "sort_order": c.sort_order,
-            "done": c.done, "done_at": c.done_at.isoformat() if c.done_at else None}
+            "done": c.done, "done_at": c.done_at.isoformat() if c.done_at else None,
+            "done_by_name": who.get(c.done_by_id)}
 
 
 def _flat_summary(items: list[OrderChecklistItem]) -> dict:
@@ -749,7 +765,8 @@ async def get_checklist(
 ):
     await _order_or_404(db, current.org_id, order_id)
     items = await _items(db, order_id)
-    return {"items": [_ser_item(c) for c in items], "summary": _flat_summary(items)}
+    who = await _who(db, current.org_id, items)
+    return {"items": [_ser_item(c, who) for c in items], "summary": _flat_summary(items)}
 
 
 class AddItemIn(BaseModel):
@@ -794,7 +811,8 @@ async def _add_checklist(order_id: str, data: AddItemIn, db: AsyncSession, curre
         raise HTTPException(422, "Provide either label or template_id")
     await db.commit()
     items = await _items(db, order_id)
-    return {"items": [_ser_item(c) for c in items], "summary": _flat_summary(items)}
+    who = await _who(db, current.org_id, items)
+    return {"items": [_ser_item(c, who) for c in items], "summary": _flat_summary(items)}
 
 
 class ToggleIn(BaseModel):
@@ -820,7 +838,7 @@ async def toggle_item(
     c.done_at = now_utc() if data.done else None
     await db.commit()
     items = await _items(db, order_id)
-    return {"item": _ser_item(c), "summary": _flat_summary(items)}
+    return {"item": _ser_item(c, await _who(db, current.org_id, [c])), "summary": _flat_summary(items)}
 
 
 @router.delete("/orders/{order_id}/checklist/{item_id}")
