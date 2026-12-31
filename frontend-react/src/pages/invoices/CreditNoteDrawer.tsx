@@ -28,7 +28,7 @@ const cents = (v: unknown) => Math.round((Number(v) || 0) * 100);
 const halfUp = (v: number) => Math.floor(v + 0.5 + 1e-6);
 const taxCents = (net: number, rate: number) => halfUp((net * Math.round(rate * 1000)) / 100000);
 export function lineAmounts(l: Line) {
-  const net = halfUp((Number(l.qty) || 0) * cents(l.unit_price));
+  const net = halfUp((Number(l.qty) || 0) * (Number(l.unit_price) || 0) * 100);
   const tax = taxCents(net, Number(l.tax_rate) || 0);
   return { net: net / 100, tax: tax / 100, total: (net + tax) / 100 };
 }

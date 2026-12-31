@@ -151,6 +151,9 @@ describe("CreditNoteDrawer", () => {
   it("rounds an exact half like the server, and never offers more than the invoice allows", () => {
     expect(lineAmounts({ description: "x", qty: 1, unit_price: 1001.62, tax_rate: 18 }).total).toBe(1181.91);
     expect(lineAmounts({ description: "x", qty: 1, unit_price: 0.25, tax_rate: 18 })).toEqual({ net: 0.25, tax: 0.05, total: 0.3 });   // 4.5 cents
+    expect(lineAmounts({ description: "x", qty: 100, unit_price: "0.125", tax_rate: 0 }).total).toBe(12.5);   // a typed price keeps its decimals, as on the server
+    expect(lineAmounts({ description: "x", qty: 3, unit_price: "1.005", tax_rate: 0 }).total).toBe(3.02);
+    for (const [q, p] of [[1, 90000000.01], [3, 29999999.99], [7, 12345678.91]]) expect(lineAmounts({ description: "x", qty: q, unit_price: p, tax_rate: 0 }).total).toBe(Math.round(q * Math.round(p * 100)) / 100);
     let seed = 7; const rnd = (n: number) => { seed = (seed * 48271) % 2147483647; return seed % n; };
     // The server's sums, in whole numbers only: prices in cents, quantities and rates in thousandths.
     const server = (ls: { qty: number | string; unit_price: number | string; tax_rate: number | string }[]) => ls.reduce((s, l) => {
