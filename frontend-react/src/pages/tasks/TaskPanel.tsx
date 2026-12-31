@@ -256,7 +256,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
                 </div>
                 <label className="flex items-center gap-1.5 mt-1.5 cursor-pointer">
                   <input type="checkbox" checked={commentPrivate} onChange={() => setCommentPrivate(!commentPrivate)} className="w-3 h-3 rounded text-primary border-slate-300" />
-                  <span className="text-xs text-ink-tertiary"><M n="visibility_off" c="text-xs align-middle" /> Internal only</span>
+                  <span className="inline-flex items-center gap-1 text-xs text-ink-tertiary"><M n="visibility_off" c="text-xs" /> Internal only</span>
                 </label>
               </div>
               <div className="space-y-2.5">
@@ -277,7 +277,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
                       <div className="text-xs text-ink-tertiary flex items-center gap-1 flex-wrap">
                         {f.author_name || "System"}{f.kind !== "comment" ? " · system" : ""} · {atShop(f.created_at, tz)}
                         {f.edited_at && <span className="italic">(edited)</span>}
-                        {f.is_private && <span className="text-amber-600 font-medium"><M n="visibility_off" c="text-xs align-middle" /> Internal</span>}
+                        {f.is_private && <span className="inline-flex items-center gap-1 text-amber-600 font-medium"><M n="visibility_off" c="text-xs" /> Internal</span>}
                         {f.kind === "comment" && f.author_id === me?.id && editingComment !== f.id && (
                           <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 max-lg:opacity-100 flex items-center gap-0.5 ml-1">
                             <button onClick={() => { setEditingComment(f.id); setEditBody(f.body || ""); }} title="Edit" aria-label="Edit comment" className="text-ink-tertiary hover:text-primary"><M n="edit" c="text-xs" /></button>
