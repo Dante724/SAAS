@@ -1897,6 +1897,11 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
         raise HTTPException(422, "Choose a customer first, or add a new one.")
     if _missing:
         raise HTTPException(422, f"Fill in {', '.join(_missing)} first.")
+    for n, x in enumerate(more, 1):     # what the form asks of an item (its unlock code), it asks of each
+        lacks = await missing_at_intake(db, current.org_id, data.type_id, data.model_copy(update=x.model_dump(include=set(ItemFields.model_fields))))
+        if lacks:
+            with _about_item(n):
+                raise HTTPException(422, f"Fill in {', '.join(lacks)} first.")
     if item_text:
         data.complaint = "\n".join(x for x in (data.complaint, item_text) if x)
 

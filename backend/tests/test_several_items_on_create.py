@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import func, select
 
 from backend.models import AssetNumber, Client, Device, Order, OrderItem
+from backend.tests.test_locked_codes import _field
 from backend.tests.test_multi_asset_jobs import _on, _shop
 from backend.tests.test_printed_codes_scan import _read, _scan, _svg
 
@@ -182,3 +183,15 @@ async def test_other_shops_and_roles(client, db):
     iid = (await client.get(f"/api/orders/{oid}/items", headers=h)).json()["items"][0]["id"]
     assert (await client.post(f"/api/orders/{oid}/items/labels", json={}, headers=theirs)).status_code == 404
     assert (await client.post(f"/api/orders/{oid}/items/{iid}/number", headers=theirs)).status_code == 404
+
+
+async def test_a_code_the_form_asks_for_is_asked_of_each_item(client, db):
+    h, cid = await _phones(client)
+    tid = (await client.get("/api/forms/types", headers=h)).json()["items"][0]["id"]
+    await _field(db, tid, "passcode_9", "Passcode", required=True)
+    a, b = [await _given(client, h, m) for m in "AB"]
+    body = {"client_id": cid, "type_id": tid, "complaint": "x", **a, "device_passcode": "1"}
+    r = await _create(client, h, {**body, "more_items": [b]})
+    assert r.status_code == 422 and r.json()["detail"]["item"] == 1, r.text
+    r = await _create(client, h, {**body, "more_items": [{**b, "device_passcode": "2"}]})
+    assert r.status_code == 201, r.text
