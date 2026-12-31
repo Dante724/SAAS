@@ -165,6 +165,12 @@ class ExpenseIn(BaseModel):
             raise ValueError("An expense must be more than zero")
         return v
 
+def _bundle_display(value) -> str:
+    if value not in (None, "", "grouped", "ungrouped"):
+        raise HTTPException(422, "bundle_display must be grouped or ungrouped")
+    return value or "grouped"
+
+
 def _ser_invoice(inv: Invoice) -> dict:
     return {
         "id": inv.id, "invoice_number": inv.invoice_number,
@@ -435,9 +441,7 @@ async def update_invoice(
         inv.display_mode = mode
     bd = data.get("bundle_display")
     if bd is not None:
-        if bd not in ("grouped", "ungrouped"):
-            raise HTTPException(422, "bundle_display must be grouped or ungrouped")
-        inv.bundle_display = bd
+        inv.bundle_display = _bundle_display(bd)
     # 144dw — set/clear the payer (must be a client in this org). "" or null clears it.
     if "payer_client_id" in data:
         pid = data.get("payer_client_id") or None
@@ -533,7 +537,7 @@ async def create_invoice(
         client_id=data.client_id, free_lines=[l.model_dump() for l in (data.lines or [])],
         subtotal=data.subtotal or None, discount_pct=discount_pct, tax_pct=tax_pct,
         display_mode=mode if mode in DISPLAY_MODES else "detailed",
-        bundle_display=data.bundle_display or "grouped",
+        bundle_display=_bundle_display(data.bundle_display),
         issued_at=_pdate(data.issued_at), due_at=_pdate(data.due_at),
         payer_client_id=data.payer_client_id, comment=(data.comment or "")[:1000])
     await db.commit()
@@ -1330,13 +1334,16 @@ async def add_expense(
 
 
 async def _add_expense(data: ExpenseIn, db: AsyncSession, current: Employee):
+    from backend.models import EXPENSE_STATUSES
+    if data.status and data.status not in EXPENSE_STATUSES:
+        raise HTTPException(422, f"status must be one of {list(EXPENSE_STATUSES)}")
     expense = Expense(
         org_id=current.org_id,
         location_id=data.location_id,
         category=data.category,
         recorded_by_id=current.id,
         description=data.description,
-        amount=data.amount,
+        amount=data.amount, status=data.status or "draft",
         expense_date=date.fromisoformat(data.expense_date) if data.expense_date else await shop_today(db, current.org_id),
     )
     if data.location_id:
@@ -1358,6 +1365,7 @@ async def _add_expense(data: ExpenseIn, db: AsyncSession, current: Employee):
 
 def _ser_expense(e: Expense, files: int, who: Optional[str] = None) -> dict:
     return {"id": e.id, "description": e.description, "category": e.category, "amount": e.amount,
+            "status": e.status,
             "expense_date": e.expense_date.isoformat() if e.expense_date else None,
             "location_id": e.location_id, "recorded_by": who, "attachment_count": files}
 

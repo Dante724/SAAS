@@ -15,42 +15,31 @@ depends_on = None
 
 
 def _has_column(table, column):
-    from alembic import context
-    conn = context.get_bind()
-    result = conn.execute(sa.text(f"PRAGMA table_info({table})"))
-    return column in [r[1] for r in result]
+    return column in {c["name"] for c in sa.inspect(op.get_bind()).get_columns(table)}
 
 
 def _has_table(table):
-    from alembic import context
-    conn = context.get_bind()
-    result = conn.execute(sa.text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name=:t"), {"t": table})
-    return result.fetchone() is not None
+    return sa.inspect(op.get_bind()).has_table(table)
 
 
 def upgrade() -> None:
     # G2: task recurrence
     if not _has_column('tasks', 'recurrence_rule'):
-        with op.batch_alter_table('tasks', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('recurrence_rule', sa.Text(), nullable=True))
-            batch_op.add_column(sa.Column('recurrence_parent_id', sa.String(), nullable=True))
-            batch_op.add_column(sa.Column('recurrence_count', sa.Integer(), nullable=False, server_default='0'))
+        op.add_column('tasks', sa.Column('recurrence_rule', sa.Text(), nullable=True))
+        op.add_column('tasks', sa.Column('recurrence_parent_id', sa.String(), nullable=True))
+        op.add_column('tasks', sa.Column('recurrence_count', sa.Integer(), nullable=False, server_default='0'))
 
     # G7: client sequential numbering
     if not _has_column('clients', 'client_number'):
-        with op.batch_alter_table('clients', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('client_number', sa.Integer(), nullable=True))
+        op.add_column('clients', sa.Column('client_number', sa.Integer(), nullable=True))
 
     # G6: products without inventory tracking
     if not _has_column('parts', 'track_inventory'):
-        with op.batch_alter_table('parts', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('track_inventory', sa.Boolean(), nullable=False, server_default='1'))
+        op.add_column('parts', sa.Column('track_inventory', sa.Boolean(), nullable=False, server_default='1'))
 
     # G8: booking service categories
     if not _has_column('appointments', 'service_category_id'):
-        with op.batch_alter_table('appointments', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('service_category_id', sa.String(), nullable=True))
+        op.execute('ALTER TABLE appointments ADD COLUMN service_category_id VARCHAR REFERENCES categories (id)')
 
     # G9: delivery addresses
     if not _has_table('delivery_addresses'):
@@ -73,40 +62,32 @@ def upgrade() -> None:
 
     # G12: invoice bundle display toggle
     if not _has_column('invoices', 'bundle_display'):
-        with op.batch_alter_table('invoices', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('bundle_display', sa.String(12), nullable=False, server_default='grouped'))
+        op.add_column('invoices', sa.Column('bundle_display', sa.String(12), nullable=False, server_default='grouped'))
 
     # G13: org-level asset tracking toggle
     if not _has_column('organisations', 'enable_asset_tracking'):
-        with op.batch_alter_table('organisations', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('enable_asset_tracking', sa.Boolean(), nullable=False, server_default='1'))
+        op.add_column('organisations', sa.Column('enable_asset_tracking', sa.Boolean(), nullable=False, server_default='1'))
 
     # G11 enhancement: private comment flag
     if not _has_column('event_feed_items', 'is_private'):
-        with op.batch_alter_table('event_feed_items', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('is_private', sa.Boolean(), nullable=False, server_default='0'))
+        op.add_column('event_feed_items', sa.Column('is_private', sa.Boolean(), nullable=False, server_default='0'))
 
     # Expense status machine
     if not _has_column('expenses', 'status'):
-        with op.batch_alter_table('expenses', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('status', sa.String(20), nullable=False, server_default='draft'))
+        op.add_column('expenses', sa.Column('status', sa.String(20), nullable=False, server_default='draft'))
 
 
 def downgrade() -> None:
     if _has_column('expenses', 'status'):
-        with op.batch_alter_table('expenses', schema=None) as batch_op:
-            batch_op.drop_column('status')
+        op.drop_column('expenses', 'status')
     if _has_column('event_feed_items', 'is_private'):
-        with op.batch_alter_table('event_feed_items', schema=None) as batch_op:
-            batch_op.drop_column('is_private')
+        op.drop_column('event_feed_items', 'is_private')
 
     if _has_column('organisations', 'enable_asset_tracking'):
-        with op.batch_alter_table('organisations', schema=None) as batch_op:
-            batch_op.drop_column('enable_asset_tracking')
+        op.drop_column('organisations', 'enable_asset_tracking')
 
     if _has_column('invoices', 'bundle_display'):
-        with op.batch_alter_table('invoices', schema=None) as batch_op:
-            batch_op.drop_column('bundle_display')
+        op.drop_column('invoices', 'bundle_display')
 
     if _has_table('delivery_addresses'):
         op.drop_index('ix_delivery_addresses_client', 'delivery_addresses')
@@ -117,12 +98,10 @@ def downgrade() -> None:
             batch_op.drop_column('service_category_id')
 
     if _has_column('parts', 'track_inventory'):
-        with op.batch_alter_table('parts', schema=None) as batch_op:
-            batch_op.drop_column('track_inventory')
+        op.drop_column('parts', 'track_inventory')
 
     if _has_column('clients', 'client_number'):
-        with op.batch_alter_table('clients', schema=None) as batch_op:
-            batch_op.drop_column('client_number')
+        op.drop_column('clients', 'client_number')
 
     if _has_column('tasks', 'recurrence_rule'):
         with op.batch_alter_table('tasks', schema=None) as batch_op:

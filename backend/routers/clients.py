@@ -331,6 +331,8 @@ async def add_client(data: ClientIn, db: AsyncSession, current: Employee) -> Cli
     payload.setdefault("consent_phone", org.contact_consent_phone_default)
     payload.setdefault("consent_email", org.contact_consent_email_default)
     addr = {k: payload.pop(k) for k in _addr.PARTS}
+    # One new contact of a shop at a time, so two can't get the same number.
+    await db.execute(select(Organisation.id).where(Organisation.id == current.org_id).with_for_update(key_share=True))
     next_num = (await db.execute(
         select(func.coalesce(func.max(Client.client_number), 0) + 1).where(
             Client.org_id == current.org_id))).scalar()

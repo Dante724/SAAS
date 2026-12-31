@@ -26,6 +26,7 @@ let calls: { method: string; url: string; body: any }[] = [];
 let paged = false;
 
 beforeEach(() => {
+  document.elementFromPoint = () => null;   // jsdom has no layout; the description editor asks for it
   calls = []; paged = false; manager = true;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method || "GET";
@@ -101,9 +102,11 @@ describe("TasksHub", () => {
     expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);   // only the panel's own close
     await u.clear(title); await u.type(title, "Order the new screen"); await u.tab();
     expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ title: "Order the new screen" });
-    const desc = screen.getByLabelText("Description");
-    await u.clear(desc); await u.type(desc, "Ask for OEM"); await u.tab();
-    expect(calls.filter((c) => c.method === "PATCH").pop()!.body).toEqual({ description: "Ask for OEM" });
+    // The words typed before there was an editor are in it, and looking changes nothing.
+    const desc = await screen.findByLabelText("Description");
+    expect(desc).toHaveTextContent("Old note");
+    await u.click(desc); await u.tab();
+    expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(1);
     await u.selectOptions(screen.getByLabelText("Priority"), "1");
     expect(calls.filter((c) => c.method === "PATCH").pop()!.body).toEqual({ priority: 1 });
   });

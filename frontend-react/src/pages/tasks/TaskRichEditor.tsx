@@ -13,7 +13,8 @@ type Props = {
 };
 
 export default function TaskRichEditor({ html, onSave }: Props) {
-  const saved = useRef(html);
+  const loaded = useRef(html);            // what the task holds
+  const saved = useRef<string | null>(null);   // the same as this editor writes it, so opening and leaving saves nothing
   const [focused, setFocused] = useState(false);
   const editor = useEditor({
     extensions: [
@@ -25,42 +26,47 @@ export default function TaskRichEditor({ html, onSave }: Props) {
     ],
     content: html || "",
     editorProps: {
-      attributes: { class: "task-rich-editor prose prose-xs focus:outline-none min-h-[4.5rem] max-h-[20rem] overflow-y-auto px-3 py-2.5 text-[13px] text-ink-primary leading-[1.65]" },
+      attributes: { role: "textbox", "aria-multiline": "true", "aria-label": "Description", class: "task-rich-editor prose prose-xs focus:outline-none min-h-[4.5rem] max-h-[20rem] overflow-y-auto px-3 py-2.5 text-sm text-ink-primary leading-[1.65]" },
     },
+    onCreate: ({ editor: e }) => { saved.current = e.getHTML(); },
     onFocus: () => setFocused(true),
     onBlur: () => setFocused(false),
   });
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    if (html !== saved.current) {
-      saved.current = html;
-      const pos = editor.state.selection.anchor;
-      editor.commands.setContent(html || "");
-      try { editor.commands.focus(Math.min(pos, editor.state.doc.content.size)); } catch { /* noop */ }
-    }
-  }, [html, editor]);
+    // Never under someone's hands: what they are typing stays, and is saved when they leave the box.
+    if (html === loaded.current || editor.isFocused || (saved.current !== null && editor.getHTML() !== saved.current)) return;
+    loaded.current = html;
+    editor.commands.setContent(html || "", { emitUpdate: false });
+    saved.current = editor.getHTML();
+  }, [html, editor, focused]);
 
   const flush = useCallback(() => {
     if (!editor || editor.isDestroyed) return;
     const h = editor.getHTML();
     const isEmpty = h === "<p></p>" || h === "";
-    const next = isEmpty ? "" : h;
-    if (next === saved.current) return;
-    saved.current = next;
-    onSave(next, editor.getText());
+    if (saved.current === null || h === saved.current) return;
+    saved.current = h;
+    onSave(isEmpty ? "" : h, isEmpty ? "" : editor.getText({ blockSeparator: "\n" }));
   }, [editor, onSave]);
 
   useEffect(() => { if (!focused && editor && !editor.isDestroyed) flush(); }, [focused, flush, editor]);
+
+  // Closing the task while still in the box saves what was typed.
+  const last = useRef(flush);
+  last.current = flush;
+  useEffect(() => () => last.current(), []);
 
   if (!editor) return null;
 
   const tb = (icon: string, cmd: () => boolean, active: string, label: string, shortcut?: string) => (
     <button type="button" aria-label={label} title={shortcut ? `${label} (${shortcut})` : label}
-      onMouseDown={(e) => { e.preventDefault(); cmd(); }}
+      aria-pressed={editor.isActive(active)} onMouseDown={(e) => { e.preventDefault(); cmd(); }}
+      onClick={(e) => { if (e.detail === 0) cmd(); }}
       className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors duration-100
         ${editor.isActive(active) ? "bg-primary/10 text-primary" : "text-ink-tertiary hover:text-ink-secondary hover:bg-slate-100"}`}>
-      <M n={icon} c="text-[15px]" />
+      <M n={icon} c="text-base" />
     </button>
   );
 

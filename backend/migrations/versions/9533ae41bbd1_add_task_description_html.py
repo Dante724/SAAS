@@ -14,25 +14,17 @@ depends_on = None
 
 
 def _has_column(table, column):
-    from alembic import context
-    conn = context.get_bind()
-    result = conn.execute(sa.text(f"PRAGMA table_info({table})"))
-    return column in [r[1] for r in result]
+    return column in {c["name"] for c in sa.inspect(op.get_bind()).get_columns(table)}
 
 
 def _has_table(table):
-    from alembic import context
-    conn = context.get_bind()
-    result = conn.execute(sa.text(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name=:t"), {"t": table})
-    return result.fetchone() is not None
+    return sa.inspect(op.get_bind()).has_table(table)
 
 
 def upgrade() -> None:
     # G1: rich text on tasks
     if not _has_column('tasks', 'description_html'):
-        with op.batch_alter_table('tasks', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('description_html', sa.Text(), nullable=True))
+        op.add_column('tasks', sa.Column('description_html', sa.Text(), nullable=True))
 
     # G3: task templates
     if not _has_table('task_templates'):
@@ -54,37 +46,27 @@ def upgrade() -> None:
         )
 
     # G2: task recurrence engine
-    for col_name, col_type in [
-        ('recurrence_rule', sa.Text()),
-        ('recurrence_parent_id', sa.String()),
-        ('recurrence_count', sa.Integer()),
-    ]:
-        if not _has_column('tasks', col_name):
-            with op.batch_alter_table('tasks', schema=None) as batch_op:
-                batch_op.add_column(sa.Column(col_name, col_type, nullable=True))
+    if not _has_column('tasks', 'recurrence_rule'):
+        op.add_column('tasks', sa.Column('recurrence_rule', sa.Text(), nullable=True))
+    if not _has_column('tasks', 'recurrence_parent_id'):
+        # written out: SQLite takes the link only as part of adding the column
+        op.execute('ALTER TABLE tasks ADD COLUMN recurrence_parent_id VARCHAR REFERENCES tasks (id)')
+    if not _has_column('tasks', 'recurrence_count'):
+        op.add_column('tasks', sa.Column('recurrence_count', sa.Integer(), nullable=False, server_default='0'))
 
     # G11: event feed edit/delete/private enhancements
     if not _has_column('event_feed_items', 'edited_at'):
-        with op.batch_alter_table('event_feed_items', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('edited_at', sa.DateTime(), nullable=True))
+        op.add_column('event_feed_items', sa.Column('edited_at', sa.DateTime(), nullable=True))
     if not _has_column('event_feed_items', 'deleted_at'):
-        with op.batch_alter_table('event_feed_items', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('deleted_at', sa.DateTime(), nullable=True))
+        op.add_column('event_feed_items', sa.Column('deleted_at', sa.DateTime(), nullable=True))
 
     # G6: products without inventory tracking toggle
     if not _has_column('parts', 'track_inventory'):
-        with op.batch_alter_table('parts', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('track_inventory', sa.Boolean(), nullable=False, server_default='1'))
+        op.add_column('parts', sa.Column('track_inventory', sa.Boolean(), nullable=False, server_default='1'))
 
     # G7: sequential contact numbering
     if not _has_column('clients', 'client_number'):
-        with op.batch_alter_table('clients', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('client_number', sa.Integer(), nullable=True))
-
-    # G8: service categories in online booking
-    if not _has_column('services', 'service_category_id'):
-        with op.batch_alter_table('services', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('service_category_id', sa.String(), nullable=True))
+        op.add_column('clients', sa.Column('client_number', sa.Integer(), nullable=True))
 
     # G9: multi delivery addresses
     if not _has_table('delivery_addresses'):
@@ -105,42 +87,25 @@ def upgrade() -> None:
         )
         op.create_index('ix_delivery_addresses_client', 'delivery_addresses', ['org_id', 'client_id'])
 
-    # G12: document-level bundle toggle
-    if not _has_column('orders', 'bundle_display'):
-        with op.batch_alter_table('orders', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('bundle_display', sa.String(12), nullable=False, server_default='grouped'))
-
     # G13: assets tracking on/off company setting
     if not _has_column('organisations', 'enable_asset_tracking'):
-        with op.batch_alter_table('organisations', schema=None) as batch_op:
-            batch_op.add_column(sa.Column('enable_asset_tracking', sa.Boolean(), nullable=False, server_default='1'))
+        op.add_column('organisations', sa.Column('enable_asset_tracking', sa.Boolean(), nullable=False, server_default='1'))
 
 
 def downgrade() -> None:
     if _has_column('organisations', 'enable_asset_tracking'):
-        with op.batch_alter_table('organisations', schema=None) as batch_op:
-            batch_op.drop_column('enable_asset_tracking')
-    if _has_column('orders', 'bundle_display'):
-        with op.batch_alter_table('orders', schema=None) as batch_op:
-            batch_op.drop_column('bundle_display')
+        op.drop_column('organisations', 'enable_asset_tracking')
     if _has_table('delivery_addresses'):
         op.drop_table('delivery_addresses')
-    if _has_column('services', 'service_category_id'):
-        with op.batch_alter_table('services', schema=None) as batch_op:
-            batch_op.drop_column('service_category_id')
     if _has_column('clients', 'client_number'):
-        with op.batch_alter_table('clients', schema=None) as batch_op:
-            batch_op.drop_column('client_number')
+        op.drop_column('clients', 'client_number')
     if _has_column('parts', 'track_inventory'):
-        with op.batch_alter_table('parts', schema=None) as batch_op:
-            batch_op.drop_column('track_inventory')
+        op.drop_column('parts', 'track_inventory')
 
     if _has_column('event_feed_items', 'deleted_at'):
-        with op.batch_alter_table('event_feed_items', schema=None) as batch_op:
-            batch_op.drop_column('deleted_at')
+        op.drop_column('event_feed_items', 'deleted_at')
     if _has_column('event_feed_items', 'edited_at'):
-        with op.batch_alter_table('event_feed_items', schema=None) as batch_op:
-            batch_op.drop_column('edited_at')
+        op.drop_column('event_feed_items', 'edited_at')
 
     if _has_table('task_templates'):
         op.drop_table('task_templates')

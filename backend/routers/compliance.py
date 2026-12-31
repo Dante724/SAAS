@@ -4,7 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -279,6 +279,9 @@ async def _erase_related(db, org_id: str, client_id: str) -> None:
                      .values(comment=None))
     await db.execute(update(Order).where(Order.org_id == org_id, Order.client_id == client_id)
                      .values(signature=None))
+    from backend.models import DeliveryAddress
+    await db.execute(delete(DeliveryAddress).where(
+        DeliveryAddress.org_id == org_id, DeliveryAddress.client_id == client_id))
     await _erase_media(db, org_id, client_id)
 
 
