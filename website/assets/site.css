@@ -824,8 +824,9 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .hero-body { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 2.5rem; padding: 6rem 2.5rem 0; }
 .hero h1.hero-kicker { display: flex; line-height: 1.45; font-size: var(--t-small); }
 .hero .hero-kicker { color: rgba(255,255,255,.85); margin-bottom: 1.75rem; }
-.hero-words { display: block; font-size: clamp(3.25rem, 8.6vw, 9rem); line-height: .86; letter-spacing: -.055em; font-weight: 650; text-transform: uppercase; color: #fff; }
-.hero-words .w { padding-right: .02em; }
+.hero-words { display: block; font-size: clamp(3.25rem, 8.6vw, 9rem); line-height: .96; letter-spacing: -.022em; font-weight: 650; text-transform: uppercase; color: #fff; }
+/* Room at the sides so the word mask never trims a Y, X or T */
+.hero-words .w { padding-inline: .08em; margin-inline: -.08em; }
 .hero-foot { display: flex; align-items: flex-end; gap: 3rem; margin-top: 2.25rem; flex-wrap: wrap; }
 .hero-tag { font-size: var(--t-head); line-height: 1.3; letter-spacing: -.015em; font-weight: 500; }
 .hero-tag .ln:last-child { color: rgba(255,255,255,.7); }
@@ -914,7 +915,7 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .js [data-rise].is-in { opacity: 1; transform: none; }
 
 /* ── Pricing: big figures, one navy card ── */
-.price .a { font-size: var(--t-title); letter-spacing: -.065em; }
+.price .a { font-size: var(--t-title); letter-spacing: -.035em; }
 .plan.is-featured { background: var(--navy); color: #fff; box-shadow: var(--shadow-lg), 0 0 0 1px var(--navy); border: 0; }
 .plan.is-featured :is(.tagl, .unit, .extra, .seats, li) { color: var(--on-navy); }
 .plan.is-featured .seats { border-color: rgba(255,255,255,.15); }
