@@ -1,11 +1,11 @@
 // Settings › Industry › Asset tracking. Off: no screen asks for a customer's item or offers one, and a
 // job that already has one still shows it. On: as always.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 
-const shop = vi.hoisted(() => ({ on: false, may: true, refresh: 0 }));
+const shop = vi.hoisted(() => ({ on: false, server: null as boolean | null, may: true, refresh: 0 }));
 vi.mock("../context/Me", async (orig) => {
   const real: any = await orig();
   return { ...real, hasFeature: () => true, useMe: () => ({
@@ -49,7 +49,7 @@ beforeEach(() => {
     if (url.includes("/forms/types/t1/fields")) return reply({ items: [extra.field] });
     if (url.includes("/forms/types")) return reply({ items: [{ id: "t1", name: "Repair", is_default: true }] });
     // the server leaves the item itself out of the form while the switch is off
-    if (url.includes("/forms/layout")) return reply({ items: [sys("client"), ...(shop.on ? [sys("asset")] : [code, extra]), sys("complaint"), sys("priority")] });
+    if (url.includes("/forms/layout")) return reply({ items: [sys("client"), ...(shop.server ?? shop.on ? [sys("asset")] : [code, extra]), sys("complaint"), sys("priority")] });
     if (url.includes("/activity?")) return reply({ items: [], counts: { messages: 0, notes: 0, status: 0, payments: 0, files: 0 }, unread: 0, next_cursor: null, waiting: null,
       can: { note: true, message: true, see_messages: true }, customer: null });
     if (url.includes("/clients/c1/")) return reply({ id: "c1", name: "Ana", items: [], jobs: 0, warranties: [], past_jobs: [], can: {}, threads: [] });
@@ -186,5 +186,20 @@ describe("asset tracking on", () => {
     contact.unmount();
     show(<RequirePermission path="/assets"><p>the list</p></RequirePermission>);
     expect(screen.getByText("the list")).toBeInTheDocument();
+  });
+});
+
+describe("a screen opened before the switch was flipped", () => {
+  afterEach(() => { shop.server = null; });
+  it.each([["the job form", <CreateOrderDrawer onClose={() => {}} onCreated={() => {}} />], ["the phone app", <NewJob />]])("%s reads the shop again, and only then", async (_name, ui) => {
+    shop.on = true; shop.server = false; shop.refresh = 0;
+    show(ui);
+    await waitFor(() => expect(shop.refresh).toBe(1));
+    cleanup();
+    shop.server = true; shop.refresh = 0; asked = [];
+    show(ui);
+    await waitFor(() => expect(asked.some((u) => u.includes("/forms/layout"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(shop.refresh).toBe(0);
   });
 });

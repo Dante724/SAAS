@@ -21,7 +21,7 @@ import { useCurrencies } from "../../hooks/useCurrencies";
 import { useTerminology } from "../../lib/useTerminology";
 import { identifierFields } from "../../lib/assetIdentifiers";
 import { useMe, hasFeature } from "../../context/Me";
-import { useAssets } from "../../hooks/useAssets";
+import { useAssets, useAssetsCheck } from "../../hooks/useAssets";
 import ItemNumberBox, { itemNumber, type ItemMatch } from "../../components/ItemNumberBox";
 import { autoPrintSticker } from "../../lib/itemSticker";
 import NameSuggestInput from "../../components/NameSuggestInput";
@@ -74,7 +74,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const term = useTerminology();
   const navigate = useNavigate();
   const { can, me } = useMe();
-  const assets = useAssets();
+  const assets = useAssets(), checkAssets = useAssetsCheck();
   const canCustomize = can("can_manage_settings");
   const canCheck = can("can_create_checklist");
   const infoHidden = !can("can_view_client_info");
@@ -92,7 +92,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   useEffect(() => {
     if (!typeId) { setForm(null); return; }
     let live = true;
-    api.get<FormLayout>(`/forms/layout?form=order&type_id=${typeId}`).then((r) => { if (live) setForm(r.items ? { ...r, items: r.items.filter((i) => !i.of_item) } : null); }).catch(() => { if (live) setForm(null); });
+    api.get<FormLayout>(`/forms/layout?form=order&type_id=${typeId}`).then((r) => { if (!live) return; checkAssets(r.items || []); setForm(r.items ? { ...r, items: r.items.filter((i) => !i.of_item) } : null); }).catch(() => { if (live) setForm(null); });
     return () => { live = false; };
   }, [typeId]);
 

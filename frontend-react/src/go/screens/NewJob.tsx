@@ -11,7 +11,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, UserPlus, X } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
-import { useAssets } from "../../hooks/useAssets";
+import { useAssets, useAssetsCheck } from "../../hooks/useAssets";
 import { Card, GoButton, IconButton, Page, PrimaryButton, goArea, goField } from "../components/ui";
 import Chip from "../components/Chip";
 import IntakeFields, { intakeFieldsFrom } from "../components/IntakeFields";
@@ -45,7 +45,7 @@ export default function NewJob() {
   const toast = useToast();
   const wide = useWide();
   const { me, can } = useMe();
-  const assets = useAssets();
+  const assets = useAssets(), checkAssets = useAssetsCheck();
   const fmt = (n?: number | null) => money(me?.currency, n);
   const staff = useStaff();
   const mayEstimate = can("can_create_estimates");
@@ -112,6 +112,7 @@ export default function NewJob() {
     if (!typeId) { setFields([]); return; }
     api.get<{ items: any[] }>(`/forms/layout?form=order&type_id=${encodeURIComponent(typeId)}`)
       .then((r) => {
+        checkAssets(r.items || []);
         setFields(intakeFieldsFrom(r.items || []).filter((f) => assets || !f.locked));   // an unlock code is the item's
         const it = (r.items || []).find((i) => i.kind === "system" && i.key === "asset");
         setAsksItem(!it || !!it.visible);
