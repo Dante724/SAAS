@@ -67,16 +67,16 @@ async def test_running_paused_resumed_and_clocked_out(client, db):
     e = await _start(client, H, oid, a)
     await _set(db, e, started_at=_ago(25))
     [p] = await _people(client, H, oid, a)
-    assert (p["running"], p["paused"], p["entry_id"], p["jobs"]) == (True, False, e, 1)
+    assert (p["running"], p["paused"], p["entry_ids"], p["jobs"]) == (True, False, [e], 1)
     near(p["total_seconds"], 25)
     assert await _people(client, H, oid, b) == []
     await _stop(client, H, e, pause=True)
     [p] = await _people(client, H, oid, a)
-    assert (p["running"], p["paused"], p["entry_id"]) == (False, True, None)
+    assert (p["running"], p["paused"], p["entry_ids"]) == (False, True, [])
     near(p["total_seconds"], 25)
     again = await _start(client, H, oid, a)
     [p] = await _people(client, H, oid, a)
-    assert (p["running"], p["paused"], p["entry_id"]) == (True, False, again)
+    assert (p["running"], p["paused"], p["entry_ids"]) == (True, False, [again])
     near(p["total_seconds"], 25)                  # carries on from where it was
     await _stop(client, H, again)
     [p] = await _people(client, H, oid, a)
@@ -185,3 +185,70 @@ async def test_reading_the_clock_adds_no_line_to_the_bill(client, db):
     await _labor(client, H, oid)
     n = (await db.execute(select(func.count()).select_from(OrderLine).where(OrderLine.order_id == oid))).scalar()
     assert n == 2
+
+
+async def test_two_timers_on_one_row_are_both_named(client, db):
+    """Several at once: removing a line leaves its timer on the whole job, beside another one there."""
+    H, _, loc = await C.shop(client)
+    assert (await client.put("/api/staff/company", json={"clock_job_switch": "several"}, headers=H)).status_code == 200
+    oid, (a, _b) = await _job(client, H, loc)
+    both = [await _start(client, H, oid, a), await _start(client, H, oid)]
+    for e in both:
+        await _set(db, e, started_at=_ago(30))
+    assert (await client.delete(f"/api/orders/{oid}/lines/{a}", headers=H)).status_code == 200
+    [p] = await _people(client, H, oid, None)
+    assert sorted(p["entry_ids"]) == sorted(both) and p["jobs"] == 2 and p["running"]
+    near(p["total_seconds"], 30)
+    for e in p["entry_ids"]:
+        await _stop(client, H, e, pause=True)
+    [p] = await _people(client, H, oid, None)
+    assert (p["running"], p["paused"], p["entry_ids"]) == (False, True, [])
+
+
+async def test_a_clock_past_the_limit_reads_what_it_becomes_when_stopped(client, db):
+    H, _, loc = await C.shop(client)
+    oid, (a, b) = await _job(client, H, loc)
+    e = await _start(client, H, oid, a)
+    [p] = await _people(client, H, oid, a)
+    assert 12 * 3600 - 60 < p["left_seconds"] <= 12 * 3600
+    await _set(db, e, started_at=_ago(15 * 60))
+    [live] = await _people(client, H, oid, a)
+    assert (live["total_seconds"], live["left_seconds"]) == (12 * 3600, 0)
+    active = (await client.get(f"{T}/active", headers=H)).json()["active"]
+    assert (active["duration_sec"], active["left_sec"]) == (12 * 3600, 0)
+    await _stop(client, H, e)
+    [done] = await _people(client, H, oid, a)
+    assert done["total_seconds"] == live["total_seconds"]
+    # a finished entry keeps the time it has, over the limit too (a manager's own correction)
+    me = (await client.get("/api/auth/me", headers=H)).json()["id"]
+    await _set(db, e, duration_sec=13 * 3600, ended_at=_ago(120))
+    [p] = await _people(client, H, oid, a)
+    assert p["employee_id"] == me and p["total_seconds"] == 13 * 3600
+
+
+async def test_the_limit_changes_only_running_entries():
+    """Pay and bills are made from finished entries: their seconds are what was stored, whatever they are."""
+    from backend.services.labour import entry_seconds, seconds_left
+    now = now_utc()
+    for hours in (1, 12, 15, 30):
+        start = now - timedelta(hours=hours)
+        assert entry_seconds(TimeEntry(started_at=start, ended_at=now, duration_sec=hours * 3600 + 7), now) == hours * 3600 + 7
+        assert entry_seconds(TimeEntry(started_at=start), now) == min(hours, 12) * 3600
+        assert seconds_left(TimeEntry(started_at=start), now) == max(0, 12 - hours) * 3600
+
+
+async def test_stopping_a_forgotten_clock_bills_the_same_time(client, db):
+    H, _, loc = await C.shop(client)
+    r = await client.put("/api/staff/company", json={"clock_labour_billing": True, "default_labour_rate": 100}, headers=H)
+    assert r.status_code == 200, r.text
+    oid, (a, _b) = await _job(client, H, loc)
+    e = await _start(client, H, oid, a)
+    await _set(db, e, started_at=_ago(15 * 60), billable_rate=100)
+    await _people(client, H, oid, a)                       # reading the live time stores nothing
+    db.expire_all()
+    row = (await db.execute(select(TimeEntry).where(TimeEntry.id == e))).scalar_one()
+    assert row.ended_at is None and not row.duration_sec
+    await _stop(client, H, e)
+    lines = (await client.get(f"/api/orders/{oid}", headers=H)).json()["lines"]
+    [billed] = [ln for ln in lines if ln["ref_id"] == e]
+    assert billed["total"] == 1200                         # 12 h, flagged for review, as before

@@ -11,6 +11,7 @@ export type ClockEntry = {
   id: string; category?: string; order_id?: string | null; order_number?: string | null;
   order_line_id?: string | null; task_id?: string | null; task_title?: string | null;
   started_at: string; duration_sec: number;
+  /** How long a running one still counts before it is stopped at 12 h. */ left_sec?: number | null;
   day_sec?: number;   // this person's time on the job today, earlier stretches included
 };
 export type JobClock = {
@@ -25,7 +26,7 @@ export const isJob = (e: ClockEntry) => !!(e.order_id || e.task_id);
 
 /** An entry's seconds on screen, `since` seconds after it was loaded. Jobs running together share each second. */
 export const liveSec = (e: ClockEntry, clock: Pick<JobClock, "running">, since: number) =>
-  (e.day_sec ?? e.duration_sec) + since / Math.max(1, clock.running.filter(isJob).length);
+  (e.day_sec ?? e.duration_sec) + Math.min(since, e.left_sec ?? Infinity) / Math.max(1, clock.running.filter(isJob).length);
 
 const CHANGED = "tekly:job-clock";
 /** Tell every clock on the page that a timer started or stopped. */

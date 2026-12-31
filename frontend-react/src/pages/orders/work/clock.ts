@@ -6,7 +6,8 @@ import { hoursText } from "./line";
 /** One person's time on one line of the job (a null line is the whole job), all days together. */
 export type OnLine = {
   employee_id: string; name: string; order_line_id: string | null; total_seconds: number;
-  running: boolean; paused: boolean; entry_id: string | null;
+  running: boolean; paused: boolean; /** Every timer of theirs running here. */ entry_ids: string[];
+  /** How long those still count before the 12 h limit. */ left_seconds?: number | null;
   /** How many jobs they are running at once: those share each second. */ jobs: number;
 };
 export type Labor = {
@@ -54,7 +55,7 @@ export function useSince(on: boolean, at: number) {
 
 /** Their seconds together, `since` seconds after they were loaded (the same share as lib/jobClock liveSec). */
 export const secondsOf = (people: OnLine[], since: number) =>
-  people.reduce((n, p) => n + p.total_seconds + (p.running ? since / Math.max(1, p.jobs) : 0), 0);
+  people.reduce((n, p) => n + p.total_seconds + (p.running ? Math.min(since, p.left_seconds ?? Infinity) * Math.max(1, p.entry_ids.length) / Math.max(1, p.jobs) : 0), 0);
 
 const two = (n: number) => String(n).padStart(2, "0");
 /** A running clock: "25:12", "1:12:40". */

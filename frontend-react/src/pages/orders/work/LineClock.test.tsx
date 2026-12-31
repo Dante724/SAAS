@@ -14,9 +14,9 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 const later = (sec: number) => act(() => { vi.advanceTimersByTime(sec * 1000); });
 
-const person = (over: Partial<OnLine>): OnLine => ({ employee_id: "me", name: "Priya Patel", order_line_id: "l1", total_seconds: 1512, running: false, paused: false, entry_id: null, jobs: 1, ...over });
-const mineOn = (over: Partial<OnLine> = {}) => person({ running: true, entry_id: "e1", ...over });
-const rahul = (over: Partial<OnLine> = {}) => person({ employee_id: "r", name: "Rahul Verma", total_seconds: 843, running: true, entry_id: "e2", ...over });
+const person = (over: Partial<OnLine>): OnLine => ({ employee_id: "me", name: "Priya Patel", order_line_id: "l1", total_seconds: 1512, running: false, paused: false, entry_ids: [], jobs: 1, ...over });
+const mineOn = (over: Partial<OnLine> = {}) => person({ running: true, entry_ids: ["e1"], ...over });
+const rahul = (over: Partial<OnLine> = {}) => person({ employee_id: "r", name: "Rahul Verma", total_seconds: 843, running: true, entry_ids: ["e2"], ...over });
 const acts = () => ({ onStart: vi.fn(async () => {}), onPause: vi.fn(async () => {}), onStop: vi.fn(async () => {}) });
 const show = (people: OnLine[], props: any = {}) => {
   const a = acts();
@@ -44,14 +44,30 @@ describe("the clock on a line", () => {
     expect(screen.getByRole("progressbar", { name: "Time used on Keyboard" })).toHaveAttribute("aria-valuetext", "26 min of 1 h");
     fireEvent.click(screen.getByRole("button", { name: "Pause Keyboard" }));
     fireEvent.click(screen.getByRole("button", { name: "Clock out of Keyboard" }));
-    expect(a.onPause).toHaveBeenCalledWith("e1");
-    expect(a.onStop).toHaveBeenCalledWith("e1");
+    expect(a.onPause).toHaveBeenCalledWith(["e1"]);
+    expect(a.onStop).toHaveBeenCalledWith(["e1"]);
   });
 
   it("jobs running at once share each second", () => {
     show([mineOn({ jobs: 2 })]);
     later(60);
     expect(screen.getByText("25:42")).toBeInTheDocument();
+  });
+
+  it("two of a person's timers on one line: both count, and both are paused or stopped", () => {
+    const a = show([mineOn({ entry_ids: ["e1", "e2"], jobs: 2 })]);
+    later(60);
+    expect(screen.getByText("26:12")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Pause Keyboard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clock out of Keyboard" }));
+    expect(a.onPause).toHaveBeenCalledWith(["e1", "e2"]);
+    expect(a.onStop).toHaveBeenCalledWith(["e1", "e2"]);
+  });
+
+  it("stops counting at the 12 h a timer is stopped at", () => {
+    show([mineOn({ total_seconds: 12 * 3600 - 30, left_seconds: 30 })], { booked: 0 });
+    later(120);
+    expect(screen.getByText("12:00:00")).toBeInTheDocument();
   });
 
   it("paused: Resume, and the time stands still", () => {

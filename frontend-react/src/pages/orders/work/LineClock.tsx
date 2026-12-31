@@ -10,7 +10,7 @@ const icon = (n: string, c = "text-ink-tertiary") => <M n={n} c={`text-base ${c}
 export default function LineClock({ name, people, at, booked, me, canClock, busy, onStart, onPause, onStop }: {
   name: string; /** Everyone with time on this line. */ people: OnLine[]; /** When `people` was loaded. */ at: number;
   booked: number; me?: string; canClock: boolean; busy?: boolean;
-  onStart: () => Promise<void>; onPause: (entryId: string) => Promise<void>; onStop: (entryId: string) => Promise<void>;
+  onStart: () => Promise<void>; onPause: (entryIds: string[]) => Promise<void>; onStop: (entryIds: string[]) => Promise<void>;
 }) {
   const on = people.filter((p) => p.running);
   const mine = people.find((p) => p.employee_id === me);
@@ -33,8 +33,8 @@ export default function LineClock({ name, people, at, booked, me, canClock, busy
       {canClock && (
         <div className="flex gap-2 max-sm:order-last max-sm:w-full">
           {state === "on" ? <>
-            <ControlButton className={button} disabled={busy} icon={icon("pause")} aria-label={`Pause ${name}`} onClick={press(() => onPause(mine!.entry_id!))}>Pause</ControlButton>
-            <ControlButton className={button} disabled={busy} icon={icon("stop")} aria-label={`Clock out of ${name}`} onClick={press(() => onStop(mine!.entry_id!))}>Clock out</ControlButton>
+            <ControlButton className={button} disabled={busy} icon={icon("pause")} aria-label={`Pause ${name}`} onClick={press(() => onPause(mine!.entry_ids))}>Pause</ControlButton>
+            <ControlButton className={button} disabled={busy} icon={icon("stop")} aria-label={`Clock out of ${name}`} onClick={press(() => onStop(mine!.entry_ids))}>Clock out</ControlButton>
           </> : state === "paused"
             ? <ControlButton variant="main" className={button} disabled={busy} icon={icon("play_arrow", "")} aria-label={`Resume ${name}`} onClick={press(onStart)}>Resume</ControlButton>
             : <ControlButton className={button} disabled={busy} icon={icon("play_arrow")} aria-label={`Clock in to ${name}`} onClick={press(onStart)}>Clock in</ControlButton>}

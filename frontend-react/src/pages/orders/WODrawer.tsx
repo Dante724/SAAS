@@ -423,7 +423,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   }
   const lineName = (l?: Line) => l?.description || "this line";
   const startTimer = (l?: Line) => clock(() => startJob({ order_id: order.id, order_line_id: l?.id || null }, l ? lineName(l) : woNum), "Couldn't start the timer");
-  const pauseTimer = (l: Line, entryId: string) => clock(async () => { await pauseJob(entryId); return `Paused ${lineName(l)}`; }, "Couldn't pause the timer");
+  const pauseTimer = (l: Line, entryIds: string[]) => clock(async () => { for (const id of entryIds) await pauseJob(id); return `Paused ${lineName(l)}`; }, "Couldn't pause the timer");
   const stopTimer = (entryIds: string[], done: string) => clock(async () => {
     try { for (const id of entryIds) await api.post(`/timeclock/entries/${id}/stop`, {}); } finally { clockChanged(); }
     return done;
@@ -436,7 +436,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const timed = (l: Line) => isLabour(l) && !(l.ref_id && tracked.has(l.ref_id));
   const lineClock = (l: Line) => timed(l) && labor ? (
     <LineClock name={lineName(l)} people={people.filter((p) => p.order_line_id === l.id)} at={laborAt} booked={Number(l.booked_hours || 0)} me={me?.id}
-      canClock={canClock} busy={clocking} onStart={() => startTimer(l)} onPause={(id) => pauseTimer(l, id)} onStop={(id) => stopTimer([id], `Clocked out of ${lineName(l)}`)} />
+      canClock={canClock} busy={clocking} onStart={() => startTimer(l)} onPause={(ids) => pauseTimer(l, ids)} onStop={(ids) => stopTimer(ids, `Clocked out of ${lineName(l)}`)} />
   ) : null;
   async function printWO() {
     const css = `body{font-family:Inter,system-ui,sans-serif;margin:0;color:#14213f}.s{padding:22px;page-break-after:always}.s:last-child{page-break-after:auto}h1{font-size:16px;margin:0 0 4px}.k{font-size:10px;font-weight:800;text-transform:uppercase;color:#9aa7c4;letter-spacing:.05em;margin-top:12px}.v{font-size:14px;font-weight:600}.n{font-size:22px;font-weight:800;font-family:monospace}hr{border:none;border-top:1px dashed #c9d3ea;margin:12px 0}.b{margin-top:12px}.b svg{max-width:100%;height:auto}`;
@@ -751,7 +751,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               {urgent && <span className={`${TAG} bg-rose-100 text-rose-800`}>{(d.priority ?? 0) >= 2 ? "Urgent" : "High priority"}</span>}
               {!!(d as any).estimate_approved_at && <span className={`${TAG} bg-emerald-50 text-emerald-700`}><M n="check" c="text-sm" />Customer approved</span>}
               {!viewOnly && incomingPo.length > 0 && (
-                <button type="button" onClick={() => setPartsOpen(true)} title={incomingPo.map((p) => `${p.po_number}: ${p.parts.map((x) => `${x.part} ×${x.outstanding}`).join(", ")}`).join("\n")}
+                <button type="button" onClick={() => setPartsOpen(true)} title={incomingPo.map((p) => `${p.po_number || "On order"}: ${p.parts.map((x) => `${x.part} ×${x.outstanding}`).join(", ")}`).join("\n")}
                   className={`hit44 ${TAG} bg-amber-50 text-amber-800 hover:bg-amber-100`}>Waiting on parts</button>
               )}
               {viewOnly ? <ReadOnlyTags orderId={order.id} /> : <TagChips look="tag" entityType="order" entityId={order.id} />}

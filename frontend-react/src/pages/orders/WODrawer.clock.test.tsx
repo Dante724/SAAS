@@ -17,7 +17,7 @@ import WODrawer from "./WODrawer";
 
 const reply = (body: unknown) => ({ ok: true, status: 200, statusText: "", headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 const work = (id: string, description: string, extra: any = {}) => ({ id, kind: "service", line_type: "labour", description, qty: 1, unit_price: 40, total: 40, booked_hours: 1, ...extra });
-const row = (over: any) => ({ employee_id: "e1", name: "Ben Hall", order_line_id: "l1", total_seconds: 1512, running: false, paused: false, entry_id: null, jobs: 1, ...over });
+const row = (over: any) => ({ employee_id: "e1", name: "Ben Hall", order_line_id: "l1", total_seconds: 1512, running: false, paused: false, entry_ids: [], jobs: 1, ...over });
 let people: any[], lines: any[], estimate: boolean, calls: { m: string; url: string; body?: any }[];
 
 async function open(tab = true) {
@@ -49,7 +49,7 @@ describe("the clocks of an open job", () => {
     await open();
     const b = await screen.findByRole("button", { name: "Clock in to Bench work" });
     const before = reads();
-    people = [row({ running: true, entry_id: "t1" })];
+    people = [row({ running: true, entry_ids: ["t1"] })];
     await userEvent.click(b);
     expect(await screen.findByRole("button", { name: "Pause Bench work" })).toBeInTheDocument();
     expect(posts()[0].body).toMatchObject({ order_id: "o1", order_line_id: "l1", category: "job" });
@@ -57,7 +57,7 @@ describe("the clocks of an open job", () => {
   });
 
   it("pauses and clocks out through the clock's own requests", async () => {
-    people = [row({ running: true, entry_id: "t1" })];
+    people = [row({ running: true, entry_ids: ["t1"] })];
     await open();
     await userEvent.click(await screen.findByRole("button", { name: "Pause Bench work" }));
     await waitFor(() => expect(posts().some((c) => c.url.endsWith("/timeclock/entries/t1/stop?pause=true"))).toBe(true));
@@ -86,7 +86,7 @@ describe("the clocks of an open job", () => {
   it.each([["the shop turned job timers off", () => { who.me.clock_wo_enabled = false; }], ["a view-only role", () => { who.denied.add("can_edit_tickets"); }]])(
     "%s: time to read, nothing to press", async (_, set) => {
       set();
-      people = [row({ running: true, employee_id: "e2", name: "Ola Berg", entry_id: "t2" })];
+      people = [row({ running: true, employee_id: "e2", name: "Ola Berg", entry_ids: ["t2"] })];
       await open();
       expect(await screen.findByText("Ola")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /^(Clock in|Clock out|Pause|Resume|Timer|Stop your timer)/ })).toBeNull();
@@ -105,7 +105,7 @@ describe("the clocks of an open job", () => {
     const before = reads();
     await new Promise((r) => setTimeout(r, 1200));
     expect(reads()).toBe(before);
-    people = [row({ running: true, employee_id: "e2", name: "Ola Berg", entry_id: "t2" })];
+    people = [row({ running: true, employee_id: "e2", name: "Ola Berg", entry_ids: ["t2"] })];
     act(() => { window.dispatchEvent(new Event("focus")); });
     expect(await screen.findByText("Ola")).toBeInTheDocument();
   });

@@ -29,7 +29,7 @@ export default function JobTimer({ orderId, people, at, me, lines, busy, onStart
   const start = (line?: Line) => { setAsking(false); acted(); void onStart(line); };
 
   if (on.length) return <div ref={box}>
-    <ControlButton className="max-sm:h-11" disabled={busy} onClick={() => { acted(); void onStop(on.map((p) => p.entry_id!)); }} title="Stop your timer"
+    <ControlButton className="max-sm:h-11" disabled={busy} onClick={() => { acted(); void onStop(on.flatMap((p) => p.entry_ids)); }} title="Stop your timer"
       aria-label={`Stop your timer, ${minutesText(sec)}`} icon={<span className="h-[7px] w-[7px] rounded-full bg-emerald-600" />}>
       <span className="tabular-nums text-emerald-700">{clockText(sec)}</span><M n="stop" c="text-base text-ink-tertiary" />
     </ControlButton>
