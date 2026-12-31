@@ -226,4 +226,21 @@ describe("several items on a new job", () => {
     expect(bodies[0]).toMatchObject({ asset_serial: null, asset_model: null, device_id: null, complaint: null });
     expect(bodies[0]).not.toHaveProperty("more_items"); expect(bodies[0]).not.toHaveProperty("asset_generate");
   });
+
+  it("says so before saving when the job type leaves the typed items out", async () => {
+    types = [{ id: "t1", name: "Repair" }, { id: "t2", name: "Visit" }];
+    const u = start(), note = () => screen.queryByText(/won't be saved/);
+    await generate(u, "A"); await another(u); await generate(u, "B");
+    expect(note()).toBeNull();
+    await u.selectOptions(screen.getByLabelText("Work order type"), "Visit");
+    expect(await screen.findByText(/^2 .+s won't be saved with this work order type\.$/)).toBeInTheDocument();
+    await u.selectOptions(screen.getByLabelText("Work order type"), "Repair");      // back: they are all still there
+    await waitFor(() => expect(note()).toBeNull());
+    await u.click(await screen.findByRole("button", { name: /^Remove item 2/ }));
+    await u.selectOptions(screen.getByLabelText("Work order type"), "Visit");
+    expect(await screen.findByText(/^1 .+[^s] won't be saved with this work order type\.$/)).toBeInTheDocument();
+    await save(u);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(note()).toBeNull();
+  });
 });

@@ -491,8 +491,10 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
             <option value={0}>00</option><option value={15}>15</option><option value={30}>30</option><option value={45}>45</option></TeklySelect></span>min
         </div></Cell>],
   };
+  const unsaved = isShown("asset") ? 0 : rows.filter((r) => !isBlank(r)).length;      // typed in, then a type without the item part was chosen
   const typeField = <Cell key="type" name="type" className={HALF} label={`${estimate ? "Estimate" : "Work order"} type`} htmlFor="job-type">
-    {select("job-type", type, setType, (woTypes.length ? woTypes.map((t) => t.name) : TYPES).map((t) => <option key={t} value={t}>{t}</option>))}</Cell>;
+    {select("job-type", type, setType, (woTypes.length ? woTypes.map((t) => t.name) : TYPES).map((t) => <option key={t} value={t}>{t}</option>))}
+    {unsaved > 0 && <p role="status" className="mt-2 text-label text-amber-800">{unsaved} {(unsaved === 1 ? term.asset : term.assets).toLowerCase()} won't be saved with this {noun} type.</p>}</Cell>;
 
   const closeIds = (layout || []).filter((i) => i.require === "close" && i.kind === "custom").map((i) => i.ref.slice(3));
   /** The shop's own fields that sit here in its form (`ids`), or all of them when it has no saved order. */
