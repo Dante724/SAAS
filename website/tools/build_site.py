@@ -247,7 +247,7 @@ def head(p):
   <meta name="twitter:title" content="{e(og_title)}">
   <meta name="twitter:description" content="{e(og_desc)}">
   <meta name="twitter:image" content="{DOMAIN}/assets/og.jpg">
-  <link rel="icon" type="image/svg+xml" href="/assets/tekly-mark.svg">
+  <link rel="icon" type="image/svg+xml" href="/assets/teckli-mark.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png">
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">

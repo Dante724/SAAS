@@ -133,9 +133,9 @@ main { display: block; }
 
 
 /* ── Wordmark ── */
-.wordmark { display: inline-flex; align-items: center; gap: .5rem; font-weight: 700; letter-spacing: -.055em; font-size: 1.75rem; line-height: 1; }
-.wordmark svg { width: 1.15em; height: 1.15em; fill: currentColor; flex: none; }
-.wordmark .nut { fill: url(#sapphireGrad); }
+.wordmark { display: inline-flex; align-items: center; color: #001027; }
+.wordmark svg { width: auto; height: 2.25rem; aspect-ratio: 1328 / 367; flex: none; }
+.foot .wordmark.on-navy { color: #fff; --lg-bar: #fff; --lg-stem: #7aa7ff; --lg-up: #7aa7ff; --lg-dn: #5b8df5; }
 
 /* ── Works-with strip under the hero ── */
 .intro-grid { display: grid; grid-template-columns: 1fr 2.4fr; gap: 3rem; }
@@ -623,7 +623,9 @@ html.is-locked .ta { visibility: hidden; }
 .site-hdr { position: sticky; top: 0; z-index: 100; height: var(--hdr-h); background: rgba(255,255,255,.96); border-bottom: 1px solid transparent; transition: border-color .2s, box-shadow .2s; }
 .site-hdr.scrolled { border-bottom-color: var(--line); box-shadow: 0 1px 2px rgba(11,19,36,.04); }
 .hdr-in { height: 100%; max-width: calc(var(--col) + 3rem); margin: 0 auto; padding: 0 1.5rem; display: flex; align-items: center; gap: 2rem; }
-.hdr-in .wordmark { font-size: 1.5rem; color: var(--ink); flex: none; }
+.hdr-in .wordmark { flex: none; }
+@media (max-width: 374px) { .hdr-in .wordmark svg { height: clamp(1.5rem, 8.2vw, 1.9rem); } }
+@media (max-width: 339px) { .hdr-in .wordmark svg { height: 1.4rem; } }
 .hdr-nav { display: flex; align-items: center; gap: .25rem; height: 100%; }
 .nav-item { position: relative; height: 100%; display: flex; align-items: center; }
 .nav-link { display: inline-flex; align-items: center; gap: .375rem; height: 2.5rem; padding: 0 .875rem; border: 0; border-radius: .625rem; background: none; font-size: var(--t-body); font-weight: 500; color: var(--ink-2); cursor: pointer; transition: background-color .15s, color .15s; }
