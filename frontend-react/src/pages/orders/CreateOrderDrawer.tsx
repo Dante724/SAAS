@@ -520,11 +520,15 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     const open = (t: Part["title"]) => { const last = parts[parts.length - 1]; if (last?.title === t) return last; const p: Part = { title: t, keys: [], ids: [], cells: [] }; parts.push(p); return p; };
     const order: LayoutItem[] = layout || ["client", "asset", "complaint", "priority", "manager", "assignee", "scheduled_for"].map((key) => ({ ref: `sys:${key}`, kind: "system", key, label: key, visible: true, required: false }));
     let run: string[] = [];
+    // Without items, the shop's own fields that sat with the item (before any job field) go last in the job.
+    const later: string[] = [];
+    const own = (ids: string[]) => [ownFields("fields", ids), <div key={`checks-${ids[0]}`} className={`${FULL} flex flex-wrap items-center gap-x-6 empty:hidden`}>{ownFields("checks", ids)}</div>];
     const flush = () => {
       if (!run.length) return;
       const last = parts[parts.length - 1];
+      if (!assets && last?.title !== "job") { later.push(...run); run = []; return; }
       if (last?.title === "asset") last.ids.push(...run);
-      else open(last?.title === "client" ? "job" : last?.title || "job").cells.push(ownFields("fields", run), <div key={`checks-${run[0]}`} className={`${FULL} flex flex-wrap items-center gap-x-6 empty:hidden`}>{ownFields("checks", run)}</div>);
+      else open(last?.title === "client" ? "job" : last?.title || "job").cells.push(...own(run));
       run = [];
     };
     for (const it of order) {
@@ -540,6 +544,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     const home = jobs.find((p) => p.cells.includes("type-here")) || jobs[0] || open("job");
     const at = home.cells.indexOf("type-here");
     if (at >= 0) home.cells[at] = typeField; else home.cells.unshift(typeField);
+    if (later.length) home.cells.push(...own(later));
     const blocks = parts.map((p, i) => (
       p.title === "client" ? <Block key="client" title="Customer" mark={needsClient ? <Star /> : mark("client")} sub={needsClient || rule("client")?.require === "close" ? undefined : "Optional"}>{customerBlock}</Block>
         : p.title === "asset" ? <Block key="asset" title={term.asset}>{itemBlock(layout ? p.ids : undefined)}</Block>

@@ -34,6 +34,8 @@ const reply = (body: unknown) => ({ ok: true, status: 200, statusText: "", heade
 const sys = (key: string) => ({ ref: `sys:${key}`, kind: "system", key, label: key, visible: true, required: false, require: "" });
 const code = { ref: "cf:f1", kind: "custom", key: "device_passcode", label: "Device passcode", visible: true, required: false, require: "", of_item: true,
   field: { id: "f1", field_key: "device_passcode", field_label: "Device passcode", field_type: "text" } };
+const extra = { ref: "cf:f2", kind: "custom", key: "accessories", label: "Accessories received", visible: true, required: false, require: "",
+  field: { id: "f2", field_key: "accessories", field_label: "Accessories received", field_type: "text" } };
 const mac = { id: "d1", brand: "Apple", model: "MacBook", serial: "SN1" };
 let job: any, asked: string[], sent: { url: string; body: any }[];
 
@@ -44,9 +46,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     asked.push(url);
     if (init?.method && init.method !== "GET") { sent.push({ url, body: JSON.parse(String(init.body || "{}")) }); return reply({ id: "o9", order_number: "WO-9" }); }
+    if (url.includes("/forms/types/t1/fields")) return reply({ items: [extra.field] });
     if (url.includes("/forms/types")) return reply({ items: [{ id: "t1", name: "Repair", is_default: true }] });
     // the server leaves the item itself out of the form while the switch is off
-    if (url.includes("/forms/layout")) return reply({ items: [sys("client"), ...(shop.on ? [sys("asset")] : [code]), sys("complaint")] });
+    if (url.includes("/forms/layout")) return reply({ items: [sys("client"), ...(shop.on ? [sys("asset")] : [code, extra]), sys("complaint"), sys("priority")] });
     if (url.includes("/activity?")) return reply({ items: [], counts: { messages: 0, notes: 0, status: 0, payments: 0, files: 0 }, unread: 0, next_cursor: null, waiting: null,
       can: { note: true, message: true, see_messages: true }, customer: null });
     if (url.includes("/clients/c1/")) return reply({ id: "c1", name: "Ana", items: [], jobs: 0, warranties: [], past_jobs: [], can: {}, threads: [] });
@@ -75,6 +78,9 @@ describe("asset tracking off", () => {
     expect(screen.queryByRole("heading", { name: /Asset/ })).toBeNull();
     nothingLeft();
     expect(asked.some((u) => u.includes("/assets"))).toBe(false);
+    // the shop's own fields that sat with the item come after what was reported
+    const own = await screen.findByLabelText(/Accessories received/);
+    for (const main of ["What the customer reported", "Priority"]) expect(screen.getByLabelText(main).compareDocumentPosition(own) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("an open job without an item says nothing about one; a job with one still shows it", async () => {
