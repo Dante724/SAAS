@@ -171,6 +171,31 @@ describe("CreditNoteDrawer", () => {
 });
 
 describe("InvoiceDrawer", () => {
+  it("offers the kit choice only when a kit prints as one line, and to roles that may change it", async () => {
+    routes["GET /api/finance/invoices/i1"] = () => inv({ has_folded_kits: true });
+    routes["PATCH /api/finance/invoices/i1"] = (b) => inv({ has_folded_kits: true, bundle_display: b.bundle_display });
+    const { unmount } = render(<InvoiceDrawer id="i1" onClose={() => {}} onChanged={() => {}} />);
+    const kits = await screen.findByRole("radiogroup", { name: "Kits on the invoice" });
+    expect(within(kits).getByRole("radio", { name: "As on the job" })).toBeChecked();
+    await userEvent.setup().click(within(kits).getByRole("radio", { name: "Item by item" }));
+    await vi.waitFor(() => expect(within(screen.getByRole("radiogroup", { name: "Kits on the invoice" })).getByRole("radio", { name: "Item by item" })).toBeChecked());
+    expect(posted("/finance/invoices/i1")[0].body).toEqual({ bundle_display: "ungrouped" });
+    unmount();
+    perms.deny.add("can_change_kit_print");
+    const second = render(<InvoiceDrawer id="i1" onClose={() => {}} onChanged={() => {}} />);
+    await screen.findByRole("radiogroup", { name: "Display on the invoice" });
+    expect(screen.queryByRole("radiogroup", { name: "Kits on the invoice" })).toBeNull();
+    second.unmount();
+    perms.deny.delete("can_change_kit_print");
+    for (const over of [{ has_folded_kits: false }, { has_folded_kits: true, display_mode: "simplified" }]) {
+      routes["GET /api/finance/invoices/i1"] = () => inv(over);
+      const r = render(<InvoiceDrawer id="i1" onClose={() => {}} onChanged={() => {}} />);
+      await screen.findByRole("radiogroup", { name: "Display on the invoice" });
+      expect(screen.queryByRole("radiogroup", { name: "Kits on the invoice" })).toBeNull();
+      r.unmount();
+    }
+  });
+
   it("shows the balance due block and switches the display mode", async () => {
     const u = userEvent.setup();
     routes["GET /api/finance/invoices/i1"] = () => inv({ credited: 10, balance_due: 50, credit_notes: [{ id: "cn1", number: "CN-00001", status: "issued", total: 10 }] });

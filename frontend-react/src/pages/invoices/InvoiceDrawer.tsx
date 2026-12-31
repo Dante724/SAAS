@@ -6,7 +6,7 @@ import { humanize } from "../../lib/humanize";
 import { useMe } from "../../context/Me";
 import RecordPaymentDrawer from "./RecordPaymentDrawer";
 import CreditNoteDrawer from "./CreditNoteDrawer";
-import { DISPLAY_MODES, Drawer, ErrorNote, StatusPill, btnGhost, btnPrimary, cash, daysLate, fmtDate, isVoid, lateText, round2, sendInvoice, type InvoiceDetail } from "./billing";
+import { DISPLAY_MODES, Drawer, ErrorNote, KIT_DISPLAYS, StatusPill, btnGhost, btnPrimary, cash, daysLate, fmtDate, isVoid, lateText, round2, sendInvoice, type InvoiceDetail } from "./billing";
 import SendMenu, { type SendWay } from "../../components/SendMenu";
 
 /* The invoice view, read like a statement: the lines (in the chosen display mode), the total,
@@ -15,6 +15,18 @@ import SendMenu, { type SendWay } from "../../components/SendMenu";
    Actions: Record payment / Create credit note / Print. */
 
 const KIND_LABEL: Record<string, string> = { payment: "Payment", prepayment: "Prepayment", refund: "Refund" };
+
+function Choice({ label, options, value, disabled, onPick }: { label: string; options: { key: string; label: string; hint: string }[]; value: string; disabled: boolean; onPick: (key: string) => void }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex gap-0.5 rounded-lg bg-slate-100 p-0.5">
+      {options.map((o) => (
+        <button key={o.key} role="radio" aria-checked={value === o.key} title={o.hint} disabled={disabled}
+          onClick={() => { if (o.key !== value) onPick(o.key); }}
+          className={`hit44 px-2.5 py-1 rounded-md text-xs font-semibold disabled:cursor-not-allowed ${value === o.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-tertiary hover:text-ink-primary"}`}>{o.label}</button>
+      ))}
+    </div>
+  );
+}
 
 export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const { can } = useMe();
@@ -38,10 +50,9 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const changed = () => { load(); onChanged(); };
 
-  async function setMode(mode: string) {
-    if (!inv || mode === inv.display_mode) return;
+  async function setDisplay(change: { display_mode?: string; bundle_display?: string }) {
     setModeBusy(true);
-    try { setInv(await api.patch<InvoiceDetail>(`/finance/invoices/${id}`, { display_mode: mode })); onChanged(); }
+    try { setInv(await api.patch<InvoiceDetail>(`/finance/invoices/${id}`, change)); onChanged(); }
     catch (e: any) { await alertDialog(e.message || "Could not change the display"); }
     finally { setModeBusy(false); }
   }
@@ -54,6 +65,9 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
   const room = round2((inv.total || 0) - (inv.credited || 0));
   // The display switch is left out for a role that may not edit this invoice (like Orderry); greyed only once it's cancelled.
   const mayEditMode = can("can_edit_invoices") && ((inv.status || "draft") === "draft" || can("can_edit_issued_invoices"));
+  const mode = inv.display_mode || "detailed";
+  const kits = inv.bundle_display || "grouped";
+  const kitChoice = !!inv.has_folded_kits && mode === "detailed";
   const billTo = inv.payer?.name || inv.customer?.name;
   const late = daysLate(inv);
   const seeNotes = can("can_view_credit_notes");
@@ -85,14 +99,16 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-ink-primary">Statement</h3>
-          {mayEditMode && <div role="radiogroup" aria-label="Display on the invoice" className="inline-flex gap-0.5 rounded-lg bg-slate-100 p-0.5">
-            {DISPLAY_MODES.map((m) => (
-              <button key={m.key} role="radio" aria-checked={(inv.display_mode || "detailed") === m.key} title={m.hint}
-                disabled={voided || modeBusy} onClick={() => setMode(m.key)}
-                className={`hit44 px-2.5 py-1 rounded-md text-xs font-semibold disabled:cursor-not-allowed ${(inv.display_mode || "detailed") === m.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-tertiary hover:text-ink-primary"}`}>{m.label}</button>
-            ))}
-          </div>}
+          {mayEditMode && <Choice label="Display on the invoice" options={DISPLAY_MODES} value={mode} disabled={voided || modeBusy}
+            onPick={(v) => setDisplay({ display_mode: v })} />}
         </div>
+        {kitChoice && mayEditMode && can("can_change_kit_print") && (
+          <div className="-mt-1 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-ink-secondary">Kits</span>
+            <Choice label="Kits on the invoice" options={KIT_DISPLAYS} value={kits} disabled={voided || modeBusy}
+              onPick={(v) => setDisplay({ bundle_display: v })} />
+          </div>
+        )}
 
         <section aria-label="Balance due" className="-mt-1 rounded-2xl border border-slate-200 overflow-hidden">
           <ul aria-label="Lines" className="divide-y divide-slate-100">
@@ -141,7 +157,7 @@ export default function InvoiceDrawer({ id, onClose, onChanged }: { id: string; 
             </li>
           </ol>
         </section>
-        <p className="-mt-2 text-xs text-ink-tertiary">{DISPLAY_MODES.find((m) => m.key === (inv.display_mode || "detailed"))?.hint}. Only the printed lines change, not the amounts.</p>
+        <p className="-mt-2 text-xs text-ink-tertiary">{DISPLAY_MODES.find((m) => m.key === mode)?.hint}.{kitChoice && kits === "grouped" ? ` ${KIT_DISPLAYS[0].hint}.` : ""} Only the printed lines change, not the amounts.</p>
 
         {inv.comment ? (
           <div>

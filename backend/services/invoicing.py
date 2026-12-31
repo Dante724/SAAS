@@ -104,6 +104,22 @@ async def free_lines(db: AsyncSession, inv: "Invoice") -> list[dict]:
              "total": float(l.total or (l.qty or 0) * (l.unit_price or 0))} for l in rows]
 
 
+async def has_folded_kits(db: AsyncSession, inv: "Invoice") -> bool:
+    """Whether this invoice bills a kit that prints as one line (so its kit choice changes something)."""
+    from backend.models import InvoiceLine, OrderLine
+    from backend.services.kit_print import ITEMIZED
+    oids = [o.id for o in await invoice_orders(db, inv)]
+    if not oids:
+        return False
+    q = select(OrderLine.id).where(OrderLine.order_id.in_(oids), OrderLine.bundle_group_id.is_not(None),
+                                   OrderLine.bundle_print_mode.is_not(None), OrderLine.bundle_print_mode != ITEMIZED)
+    billed = select(InvoiceLine.order_line_id).where(InvoiceLine.invoice_id == inv.id,
+                                                     InvoiceLine.order_line_id.is_not(None))
+    if (await db.execute(billed.limit(1))).first():
+        q = q.where(OrderLine.id.in_(billed))
+    return (await db.execute(q.limit(1))).first() is not None
+
+
 async def display_lines(db: AsyncSession, inv: "Invoice", *, itemised: bool = False) -> list[dict]:
     """Build 144dr/144dt/144du/144ed — resolve an invoice's lines according to its
     display_mode (the Orderry "Order display" feature), fanning out across EVERY
@@ -113,7 +129,8 @@ async def display_lines(db: AsyncSession, inv: "Invoice", *, itemised: bool = Fa
     the mode never rewrites stored data.
 
     Detailed rows go through kit_print.customer_lines: a kit set to print as one line is folded
-    (only over the lines this invoice bills); itemised=True is the "Print itemised copy" path."""
+    (only over the lines this invoice bills), unless the invoice's own bundle_display is "ungrouped".
+    itemised=True is the "Print itemised copy" path."""
     from backend.models import InvoiceLine, OrderLine
     mode = "detailed" if itemised else (getattr(inv, "display_mode", "detailed") or "detailed")
     orders = await invoice_orders(db, inv)
@@ -168,7 +185,8 @@ async def display_lines(db: AsyncSession, inv: "Invoice", *, itemised: bool = Fa
             return (order_pos.get(l.order_id, 0), 0 if n else 1, n[1] if n else 0, n[0] if n else "")
         lines = sorted(lines, key=_k)
         from backend.services import kit_print
-        for l in kit_print.customer_lines(lines, itemised=itemised):
+        every_item = itemised or getattr(inv, "bundle_display", None) == "ungrouped"
+        for l in kit_print.customer_lines(lines, itemised=every_item):
             row = kit_print.row(l)
             row["order_id"] = getattr(l, "order_id", None)   # the PDF nets tax per source order
             if names:

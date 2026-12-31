@@ -14,7 +14,7 @@ export type Payment = { id?: string; method: string; kind?: string; amount: numb
 export type CreditNoteRef = { id: string; number?: string | null; status: string; total: number; issued_at?: string | null };
 export type InvoiceLine = { description?: string; qty?: number; unit_price?: number; total?: number; item?: string | null };
 export type InvoiceDetail = {
-  id: string; invoice_number?: string; status?: string; display_mode?: string;
+  id: string; invoice_number?: string; status?: string; display_mode?: string; bundle_display?: string; has_folded_kits?: boolean;
   subtotal?: number; discount?: number; tax?: number; total?: number;
   amount_paid?: number; credited?: number; balance_due?: number;
   issued_at?: string | null; due_at?: string | null; comment?: string;
@@ -28,6 +28,12 @@ export const DISPLAY_MODES: { key: string; label: string; hint: string }[] = [
   { key: "detailed", label: "Detailed", hint: "Every service and product as its own line" },
   { key: "simplified", label: "Simplified", hint: "One line per work order" },
   { key: "one_line", label: "One line", hint: "A single line for the whole invoice" },
+];
+
+// For kits that print as one line; amounts never change.
+export const KIT_DISPLAYS: { key: string; label: string; hint: string }[] = [
+  { key: "grouped", label: "As on the job", hint: "Kits print the way they're set on the job" },
+  { key: "ungrouped", label: "Item by item", hint: "Every service and product in a kit as its own line" },
 ];
 
 /** I6 — email or text an invoice to the customer. Returns the sentence to show: the server's
