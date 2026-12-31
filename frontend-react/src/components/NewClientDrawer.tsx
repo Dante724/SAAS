@@ -1,78 +1,155 @@
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import DirectorySelect from "./DirectorySelect";
 import TeklySelect from "./TeklySelect";
-import { useState } from "react";
 import Drawer from "./Drawer";
-import Button from "./Button";
-import { api } from "../api/client";
+import ControlButton from "./ControlButton";
 import CustomFields from "./CustomFields";
 import AddressFields, { addressPayload, hasParts } from "./AddressFields";
+import { M } from "./Shell";
+import { api, idempotencyKey } from "../api/client";
+import { contactsServer, refusalOf, type Customer, type NewCustomer, type PhoneOwner } from "./customerBox/server";
+import { digits, EMAIL_OK } from "./customerBox/parts";
 import { useCurrencies } from "../hooks/useCurrencies";
 import { useFormLayout, LayoutFields, reqStar, missingRequired, has } from "../lib/formLayout";
 
-export type NewClient = { id: string; name?: string; phone?: string; email?: string };
+export type NewClient = { id: string; name?: string; phone?: string | null; email?: string | null };
 
-const lbl = "block font-semibold text-ink-secondary mb-1";
-const field = "glass-input h-9 w-full px-3 rounded-xl text-ink-primary text-xs";
+const LABEL = "mb-1.5 block text-label font-medium text-ink-secondary";
+const INPUT = "glass-input block w-full text-ink-primary";
+const GAP = "gap-x-4 gap-y-3.5";
 
+// The whole contact form in a panel: from Contacts, from a sale, and over a job behind the three quick
+// fields. Name, phone and email come first; the rest keeps the shop's order (Settings, Forms, Customize).
 /* noun: "customer" when adding the person a job or sale is for; "contact" from the Contacts list. */
-export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmail, onClose, onCreated, noun = "customer" }: { prefillName?: string; prefillPhone?: string; prefillEmail?: string; onClose: () => void; onCreated: (c: NewClient) => void; noun?: "customer" | "contact" }) {
+export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmail, onClose, onCreated, onUse, already, byPhone = contactsServer.byPhone, noun = "customer" }: {
+  prefillName?: string; prefillPhone?: string; prefillEmail?: string;
+  /** Closed without adding: what was typed in the first three goes back to who opened it. */
+  onClose: (typed: NewCustomer) => void;
+  onCreated: (c: NewClient) => void;
+  /** The number belongs to someone on file, and this place can take them instead. */
+  onUse?: (c: Customer) => void;
+  /** Someone this place added a moment ago: the same details must not add them twice. */
+  already?: Customer | null;
+  byPhone?: (phone: string) => Promise<PhoneOwner>;
+  noun?: "customer" | "contact";
+}) {
   const [f, setF] = useState<any>({ name: prefillName || "", phone: prefillPhone || "", email: prefillEmail || "", client_type: "person", loyalty_tier: "standard" });
   const [busy, setBusy] = useState(false);
+  const lock = useRef(false);      // state lags a fast second press; this doesn't
+  const sent = useRef<{ sig: string; key: string } | null>(null);     // the same details again are the same contact
   const [err, setErr] = useState<string | null>(null);
-  const set = (k: string, v: any) => setF((s: any) => ({ ...s, [k]: v }));
+  const [bad, setBad] = useState<{ name?: string; phone?: string; email?: string }>({});
+  const [owner, setOwner] = useState<{ id?: string; name?: string; refused?: string } | null>(null);
+  const boxes = { name: useRef<HTMLInputElement>(null), phone: useRef<HTMLInputElement>(null), email: useRef<HTMLInputElement>(null) };
+  const id = useId();
+  const set = (k: string, v: any) => { setF((s: any) => ({ ...s, [k]: v })); setErr(null); };
   const { opts: curOpts, multi: multiCurrency } = useCurrencies();
   const layout = useFormLayout("client");
   const star = (k: string) => reqStar(layout, k);
+  const typed = (): NewCustomer => ({ name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim() });
+
+  // Whose number this is, asked while it is typed, so the person on file is offered before a second contact is made.
+  const number = digits(f.phone);
+  useEffect(() => {
+    setOwner(null);
+    if (number.length < 6) return;
+    let live = true;
+    const t = setTimeout(() => byPhone(f.phone.trim())
+      .then((r) => { if (live && r.in_use) setOwner(r.match ? { id: r.match.id, name: r.match.name } : {}); })
+      .catch(() => { /* silent: the add itself still refuses a number the shop doesn't allow twice */ }), 350);
+    return () => { live = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [number]);
 
   async function save() {
-    if (!f.name?.trim()) { setErr("Name is required"); return; }
+    if (lock.current) return;
+    const v = typed(), wrong: typeof bad = {};
+    if (!v.name) wrong.name = f.client_type === "company" ? "Enter the company's name." : `Enter the ${noun}'s name.`;
+    if (v.phone && digits(v.phone).length < 4) wrong.phone = "That number looks too short. Check it.";
+    if (v.email && !EMAIL_OK.test(v.email)) wrong.email = "That email doesn't look right. Check it.";
+    setBad(wrong);
+    const first = (["name", "phone", "email"] as const).find((k) => wrong[k]);
+    if (first) { boxes[first].current?.focus(); return; }
     const m = missingRequired(layout, { phone: has(f.phone), email: has(f.email), address: has(f.address) || hasParts(f), source: has(f.source),
       discount_card: has(f.discount_card), notes: has(f.notes) }, f.custom_data);
     if (m) { setErr(m); return; }
-    setBusy(true); setErr(null);
+    if (already && already.name === v.name && digits(already.phone || "") === number) {
+      setOwner({ id: already.id, name: already.name, refused: `${already.name} is in Contacts already, added a moment ago.` }); boxes.phone.current?.focus(); return;
+    }
+    const body = {
+      name: v.name, client_type: f.client_type, phone: v.phone || null, email: v.email || null,
+      ...(hasParts(f) ? addressPayload(f) : {}), source: f.source || null, loyalty_tier: f.loyalty_tier,
+      discount_card: f.discount_card || null, notes: f.notes || null, custom_data: f.custom_data || {},
+      currency_code: f.currency_code || null,
+    };
+    const sig = JSON.stringify(body);
+    if (sent.current?.sig !== sig) sent.current = { sig, key: idempotencyKey() };
+    lock.current = true; setBusy(true); setErr(null);
     try {
-      const c = await api.post<NewClient>("/clients", {
-        name: f.name.trim(), client_type: f.client_type, phone: f.phone || null, email: f.email || null,
-        ...(hasParts(f) ? addressPayload(f) : {}), source: f.source || null, loyalty_tier: f.loyalty_tier,
-        discount_card: f.discount_card || null, notes: f.notes || null, custom_data: f.custom_data || {},
-        currency_code: f.currency_code || null,
-      });
-      onCreated(c);
-    } catch (e: any) { setErr(e.message || `Couldn't add the ${noun}`); } finally { setBusy(false); }
+      const c = await api.postOnce<NewClient>("/clients", body, sent.current.key);
+      // The reply names only the contact; the rest is what was just typed.
+      onCreated({ id: c.id, name: c.name || v.name, phone: c.phone ?? (v.phone || null), email: c.email ?? (v.email || null) });
+    } catch (e) {
+      const r = refusalOf(e);
+      if (r.status === 409 && r.existingId) { setOwner({ id: r.existingId, name: r.existingName, refused: r.message }); boxes.phone.current?.focus(); }
+      else setErr(r.message || `Couldn't add the ${noun}. Try again.`);
+    } finally { lock.current = false; setBusy(false); }
   }
 
-  return (
-    <Drawer title={`New ${noun}`} sub="Contacts › New" label={`New ${noun}`} onClose={onClose} size="sm" z={70}
-      footer={<>
-        <Button variant="primary" onClick={save} disabled={busy}>{busy ? "Creating…" : `Add ${noun}`}</Button>
-        <Button onClick={onClose}>Cancel</Button>
-      </>}>
-      <div className="space-y-4 text-xs">
-          <div className="flex items-center gap-1.5 bg-slate-100/90 p-0.5 rounded-lg border border-slate-200/60 w-fit">
-            {["person", "company"].map((t) => (
-              <button key={t} onClick={() => set("client_type", t)} className={`hit44 px-3 py-1.5 rounded-md font-semibold capitalize ${f.client_type === t ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary"}`}>{t}</button>
-            ))}
-          </div>
-          <div><label className={lbl}>Name <span className="text-rose-500">*</span></label><input autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} className={field} placeholder={f.client_type === "company" ? "Company name" : "Full name"} /></div>
-          {/* Built-in and custom fields in the order set in Settings → Forms → Customize. */}
-          <LayoutFields layout={layout} blocks={{
-            phone: { half: true, el: <div><label className={lbl}>Phone{star("phone")}</label><input value={f.phone || ""} onChange={(e) => set("phone", e.target.value)} className={`${field} tabular-nums`} placeholder="(555) 555-0123" /></div> },
-            email: { half: true, el: <div><label className={lbl}>Email{star("email")}</label><input value={f.email || ""} onChange={(e) => set("email", e.target.value)} className={field} placeholder="name@email.com" /></div> },
-            address: { el: <AddressFields value={f} onChange={(a) => setF((s: any) => ({ ...s, ...a }))} idPrefix="nc-addr" required={!!star("address")} /> },
-            source: { half: true, el: <div><label className={lbl}>Lead source{star("source")}</label><DirectorySelect dirKey="lead_source" value={f.source || ""} onChange={(v) => set("source", v)} className={field} /></div> },
-            loyalty_tier: { half: true, el: <div><label className={lbl}>Loyalty tier</label>
-              <TeklySelect value={f.loyalty_tier} onChange={(e) => set("loyalty_tier", e.target.value)} className={`${field} appearance-none`}><option value="standard">Standard</option><option value="silver">Silver</option><option value="gold">Gold</option><option value="vip">VIP</option></TeklySelect></div> },
-            discount_card: { half: true, el: <div><label className={lbl}>Discount card / Member ID{star("discount_card")}</label><input value={f.discount_card || ""} onChange={(e) => set("discount_card", e.target.value)} className={`${field} tabular-nums`} /></div> },
-            notes: { el: <div><label className={lbl}>Notes{star("notes")}</label><textarea value={f.notes || ""} onChange={(e) => set("notes", e.target.value)} className={`${field} !h-16 resize-none py-2`} placeholder="Optional internal notes…" /></div> },
-          }} custom={(ids) => <CustomFields entity="client" only={ids} bare={!!ids} value={f.custom_data || {}} onChange={(cd) => set("custom_data", cd)} creating />} />
-          {multiCurrency && (
-            <div className="w-1/2 pr-1.5"><label className={lbl}>Billing currency</label>
-              <TeklySelect value={f.currency_code || ""} onChange={(e) => set("currency_code", e.target.value)} className={`${field} appearance-none`}>
-                <option value="">Base currency</option>{curOpts.map(([c, l]) => <option key={c} value={c}>{l}</option>)}
-              </TeklySelect></div>
-          )}
-          {err && <div className="text-status-overdue-ink font-semibold">{err}</div>}
-      </div>
-    </Drawer>
+  const shows = (k: "phone" | "email") => !layout || !!f[k] || layout.some((i) => i.kind === "system" && i.key === k && i.visible);
+  const enter = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void save(); } };
+  const basic = (k: "name" | "phone" | "email", label: string, mark: ReactNode, rest: Record<string, unknown>) => (
+    <div className={`min-w-0 ${k === "email" ? "max-sm:col-span-2" : ""}`}>
+      <label htmlFor={`${id}-${k}`} className={LABEL}>{label}{mark}</label>
+      <input ref={boxes[k]} id={`${id}-${k}`} value={f[k]} autoComplete="off" aria-invalid={bad[k] ? true : undefined} aria-describedby={bad[k] ? `${id}-${k}-err` : undefined}
+        onChange={(e) => { set(k, e.target.value); if (bad[k]) setBad({ ...bad, [k]: undefined }); }} onKeyDown={enter} className={INPUT} {...rest} />
+      {bad[k] && <p id={`${id}-${k}-err`} role="alert" className="mt-1.5 text-label text-rose-700">{bad[k]}</p>}
+    </div>
   );
+  const cell = (k: string, label: string, el: ReactNode, forId?: string) => <div className="min-w-0"><label htmlFor={forId || `${id}-${k}`} className={LABEL}>{label}{star(k)}</label>{el}</div>;
+
+  // In the page itself, not inside the panel that opened it: a moving or scrolling parent can't clip it.
+  return createPortal(
+    <Drawer title={`New ${noun}`} label={`New ${noun}`} onClose={() => onClose(typed())} size="form" z={60}
+      footer={<>
+        {err && <p role="alert" className="flex w-full items-start gap-2 text-sm text-rose-700"><M n="error" c="mt-0.5 text-base" />{err}</p>}
+        <ControlButton variant="main" className="max-sm:h-11 max-sm:px-4" busy={busy} onClick={save}>{busy ? "Adding…" : `Add ${noun}`}</ControlButton>
+        <ControlButton className="max-sm:h-11" disabled={busy} onClick={() => onClose(typed())}>Cancel</ControlButton>
+      </>}>
+      <div className="form-sheet">
+        <div className={`grid grid-cols-2 ${GAP} sm:grid-cols-3`}>
+          {basic("name", f.client_type === "company" ? "Company name" : "Name", <span className="text-rose-600" aria-hidden> *</span>, { autoFocus: true, autoCapitalize: "words", "aria-required": true })}
+          {shows("phone") && basic("phone", "Phone", star("phone"), { type: "tel", inputMode: "tel" })}
+          {shows("email") && basic("email", "Email", star("email"), { type: "email", inputMode: "email" })}
+        </div>
+        {owner && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-label">
+            <span role="status" className={owner.refused ? "text-rose-700" : "text-ink-secondary"}>{owner.refused || (owner.id ? `${owner.name} already has this number.` : "This number is already in use.")}</span>
+            {owner.id && onUse && <ControlButton className="max-sm:h-11" disabled={busy} onClick={() => onUse({ id: owner.id!, name: owner.name || "This customer", phone: f.phone.trim() })}>Use this customer</ControlButton>}
+          </div>
+        )}
+        <fieldset className="mb-5 mt-3.5 flex items-center gap-5 border-b border-hairline pb-5">
+          <legend className="sr-only">Person or company</legend>
+          {[["person", "Person"], ["company", "Company"]].map(([k, l]) => (
+            <label key={k} className="flex min-h-[34px] cursor-pointer items-center gap-2 text-sm text-ink-primary max-sm:min-h-[44px]">
+              <input type="radio" name={`${id}-type`} checked={f.client_type === k} onChange={() => set("client_type", k)} />{l}</label>
+          ))}
+        </fieldset>
+        <LayoutFields layout={layout} gap={GAP} blocks={{
+          address: { el: <AddressFields value={f} onChange={(a) => { setF((s: any) => ({ ...s, ...a })); setErr(null); }} idPrefix={`${id}-addr`} required={!!star("address")} sheet /> },
+          source: { half: true, el: cell("source", "Lead source", <DirectorySelect id={`${id}-source`} dirKey="lead_source" value={f.source || ""} onChange={(v) => set("source", v)} placeholder="None chosen" className={`${INPUT} ${f.source ? "" : "is-empty"}`} />) },
+          loyalty_tier: { half: true, el: cell("loyalty_tier", "Loyalty tier",
+            <TeklySelect id={`${id}-loyalty_tier`} value={f.loyalty_tier} onChange={(e) => set("loyalty_tier", e.target.value)} className={INPUT}><option value="standard">Standard</option><option value="silver">Silver</option><option value="gold">Gold</option><option value="vip">VIP</option></TeklySelect>) },
+          discount_card: { half: true, el: cell("discount_card", "Discount card / Member ID", <input id={`${id}-discount_card`} autoComplete="off" value={f.discount_card || ""} onChange={(e) => set("discount_card", e.target.value)} className={`${INPUT} tabular-nums`} />) },
+          notes: { el: cell("notes", "Notes", <textarea id={`${id}-notes`} rows={2} value={f.notes || ""} onChange={(e) => set("notes", e.target.value)} className={INPUT} placeholder="Only your team sees this" />) },
+        }} custom={(ids) => <div className={`grid grid-cols-2 ${GAP} empty:hidden sm:grid-cols-6`}><CustomFields entity="client" only={ids} cells="all" value={f.custom_data || {}} onChange={(cd) => set("custom_data", cd)} creating /></div>} />
+        {multiCurrency && (
+          <div className={`mt-3.5 grid grid-cols-2 ${GAP}`}><div className="col-span-2 sm:col-span-1">{cell("currency", "Billing currency",
+            <TeklySelect id={`${id}-currency`} value={f.currency_code || ""} onChange={(e) => set("currency_code", e.target.value)} className={INPUT}>
+              <option value="">Base currency</option>{curOpts.map(([c, l]) => <option key={c} value={c}>{l}</option>)}
+            </TeklySelect>)}</div></div>
+        )}
+      </div>
+    </Drawer>, document.body);
 }

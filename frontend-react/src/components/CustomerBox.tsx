@@ -2,15 +2,15 @@ import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, ty
 import { ExternalLink, Plus } from "lucide-react";
 import { idempotencyKey } from "../api/client";
 import NewClientDrawer from "./NewClientDrawer";
-import { Btn, Finder, TextField, cardLook, typedKind, type SearchState } from "./customerBox/parts";
-import { refusalOf, type Block, type ChangeCheck, type ContactsServer, type Customer, type Hit, type JobLink, type NewCustomer, type OpenTarget } from "./customerBox/server";
+import { Btn, EMAIL_OK, Finder, TextField, cardLook, digits, typedKind, type SearchState } from "./customerBox/parts";
+import { refusalOf, type Block, type ChangeCheck, type ContactsServer, type Customer, type Hit, type JobLink, type Needs, type NewCustomer, type OpenTarget } from "./customerBox/server";
 
 export type { Customer } from "./customerBox/server";
 
 // The one place a job's customer is chosen: search, add someone new in place, change, confirm.
 // rest    the customer as saved, or the search box when the job has none
 // find    choosing someone else; the saved customer stays until the change is confirmed
-// add     a new contact, typed in the card
+// add     a new contact, typed in the card; "More details" opens the whole contact form over it
 // confirm the chosen person, what changes with them, and who owns the item
 // blocked why the customer can't change yet, and where to fix it
 type Mode = "rest" | "find" | "add" | "confirm" | "blocked";
@@ -58,7 +58,6 @@ export type CustomerBoxHandle = {
 };
 
 const EMPTY = { name: "", phone: "", email: "" };
-const digits = (s: string) => s.replace(/\D/g, "");
 const STALE = "Someone else saved this job while you had it open. It has been reloaded with their changes.";
 
 export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ customer, canEdit, canCreate, infoHidden, server, job, onChanged, onStale, onOpenContact, onOpen, money, onWide, touch, frame = "card", focusSignal, className = "", onDraft, savedWith = "job" }, handle) {
@@ -79,7 +78,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
   const [bad, setBad] = useState<Partial<typeof EMPTY>>({});
   const [owner, setOwner] = useState<{ id?: string; name?: string; hidden?: boolean; refused?: string } | null>(null);
   const [fullForm, setFullForm] = useState(false);
-  const [offerFull, setOfferFull] = useState(false);
+  const [needs, setNeeds] = useState<Needs | null>(null);     // what this shop's contact form asks for
   // The contact this form already created, and the key it was sent with: pressing Add again
   // with the same details must never make a second contact.
   const made = useRef<{ sig: string; c: Customer } | null>(null);
@@ -94,6 +93,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
   const nameRef = useRef<HTMLInputElement>(null);
   const phoneRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const headRef = useRef<HTMLHeadingElement>(null);
   const changeRef = useRef<HTMLButtonElement>(null);
   const radios = useId();
@@ -127,6 +127,14 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phoneDigits]);
 
+  useEffect(() => {
+    if (mode !== "add" || needs) return;
+    let live = true;
+    server.needs?.().then((n) => { if (live) setNeeds(n); }).catch(() => { /* silent: the server refuses with the same words */ });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
   // Focus follows the step: the box to type in, or the heading of what just appeared.
   const mounted = useRef(false);
   const choseHere = useRef(false);
@@ -143,7 +151,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
 
   function go(next: Mode) { setError(null); setNotice(null); setMode(next); }
   function reset() {
-    setQ(""); setForm(EMPTY); setBad({}); setOwner(null); setOfferFull(false); setPicked(null); setCheck(null); setBlock(null); setMoveItems(false);
+    setQ(""); setForm(EMPTY); setBad({}); setOwner(null); setPicked(null); setCheck(null); setBlock(null); setMoveItems(false);
     made.current = null; addKey.current = null;
     go("rest");
   }
@@ -173,7 +181,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
   function startAdd() {
     const typed = q.trim(), kind = typedKind(typed);
     setForm({ ...EMPTY, [kind]: typed });
-    setBad({}); setOwner(null); setOfferFull(false);
+    setBad({}); setOwner(null);
     go("add");
   }
 
@@ -222,15 +230,17 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
     if (!v.name) errs.name = "Enter the customer's name.";
     if (!v.phone) errs.phone = "Enter a phone number.";
     else if (digits(v.phone).length < 4) errs.phone = "That number looks too short. Check it.";
-    if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) errs.email = "That email doesn't look right. Check it.";
+    if (!v.email && needs?.email) errs.email = "Enter an email.";
+    if (v.email && !EMAIL_OK.test(v.email)) errs.email = "That email doesn't look right. Check it.";
     setBad(errs);
     if (errs.name || errs.phone || errs.email) { (errs.name ? nameRef : errs.phone ? phoneRef : emailRef).current?.focus(); return null; }
+    if (needs?.more.length) { setError(`Fill in ${needs.more.join(", ")} under More details.`); moreRef.current?.focus(); return null; }
     return v;
   }
   function refusedNew(err: unknown) {
     const r = refusalOf(err);
     if (r.status === 409 && r.existingId) setOwner({ id: r.existingId, name: r.existingName, refused: r.message });
-    else { setError(r.message || "Couldn't add the customer. Try again."); setOfferFull(r.status === 422); }
+    else setError(r.message || "Couldn't add the customer. Try again.");
   }
   async function submitAdd(e: FormEvent) {
     e.preventDefault();
@@ -241,7 +251,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
     let c = made.current?.sig === sig ? made.current.c : null;
     if (!c) {
       if (addKey.current?.sig !== sig) addKey.current = { sig, key: idempotencyKey() };
-      lock.current = true; setBusy("create"); setError(null); setOfferFull(false);
+      lock.current = true; setBusy("create"); setError(null);
       try { c = await server.create(v, addKey.current.key); made.current = { sig, c }; }
       catch (err) { refusedNew(err); return; }
       finally { lock.current = false; setBusy(""); }
@@ -257,7 +267,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
   }, [customer?.id]);
 
   useImperativeHandle(handle, () => ({
-    readDraft: () => { setError(null); setOfferFull(false); return readNew(); },
+    readDraft: () => { setError(null); return readNew(); },
     refused: refusedNew,
     searchText: () => term,
     focus: () => (mode === "add" ? (form.name.trim() ? phoneRef : nameRef) : findRef).current?.focus(),
@@ -292,10 +302,11 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
         {same && <Btn touch={touch} disabled={!!busy} onClick={() => choose(same, "add")}>Use this customer</Btn>}
       </div>
     );
-    return { whose,
+    const asks = !error && !!needs?.more.length && <p className="text-label text-ink-secondary">This shop also asks for {needs.more.join(", ")}. {needs.more.length > 1 ? "They are" : "It is"} under More details.</p>;
+    return { whose, asks,
       name: <TextField ref={nameRef} label="Name" required touch={touch} value={form.name} error={bad.name} autoCapitalize="words" onChange={type("name")} />,
       phone: (below: ReactNode) => <TextField ref={phoneRef} label="Phone" required touch={touch} type="tel" inputMode="tel" value={form.phone} error={bad.phone} onChange={type("phone")} below={below} />,
-      email: <TextField ref={emailRef} label="Email" touch={touch} type="email" inputMode="email" placeholder="Optional" value={form.email} error={bad.email} onChange={type("email")} />,
+      email: <TextField ref={emailRef} label="Email" required={needs?.email} touch={touch} type="email" inputMode="email" placeholder={needs?.email ? undefined : "Optional"} value={form.email} error={bad.email} onChange={type("email")} />,
     };
   }
 
@@ -306,11 +317,12 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
       return <>
         <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 sm:grid-cols-3">{f.name}{f.phone(null)}<div className="max-sm:col-span-2">{f.email}</div></div>
         {f.whose}
+        {f.asks && <div className="mt-2">{f.asks}</div>}
         {error && <p role="alert" className="mt-2 text-label text-rose-700">{error}</p>}
-        <div className="mt-3 flex items-center justify-between gap-3 text-label">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 text-label">
           <span className="text-ink-tertiary">Saved to Contacts with this {savedWith}.</span>
           <span className="flex shrink-0 items-center gap-4">
-            {offerFull && <button type="button" onClick={() => setFullForm(true)} className="hit44 rounded font-medium text-primary hover:underline">More details</button>}
+            <button ref={moreRef} type="button" disabled={!!busy} onClick={() => setFullForm(true)} className="hit44 rounded font-medium text-primary hover:underline">More details</button>
             <button type="button" disabled={!!busy} onClick={back} className="hit44 rounded font-medium text-primary hover:underline">Search instead</button>
           </span>
         </div>
@@ -388,11 +400,11 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
       {label}
       <h4 ref={headRef} tabIndex={-1} className={`mt-1.5 ${title}`}>Add a customer</h4>
       <form onSubmit={submitAdd} noValidate className="mt-3 flex flex-col gap-3">
-        {f.name}{f.phone(f.whose)}{f.email}
+        {f.name}{f.phone(f.whose)}{f.email}{f.asks}
         {error && <p role="alert" className="text-label text-rose-700">{error}</p>}
         <div className="mt-1 flex flex-wrap items-center gap-2.5">
           <Btn main type="submit" touch={touch} busy={busy === "create" || busy === "check" || busy === "attach"}>Add customer</Btn>
-          {offerFull && <Btn touch={touch} disabled={!!busy} onClick={() => setFullForm(true)}>More details</Btn>}
+          <Btn ref={moreRef} touch={touch} disabled={!!busy} onClick={() => setFullForm(true)}>More details</Btn>
           <Btn touch={touch} disabled={!!busy} onClick={back}>Back</Btn>
         </div>
         <p className="text-label text-ink-tertiary">{!job ? "Saved to Contacts." : customer ? "Saved to Contacts. You confirm the change next." : "Saved to Contacts and added to this job."}</p>
@@ -449,8 +461,14 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
     <section aria-label="Customer" onKeyDown={onKeyDown} className={`min-w-0 ${frame === "none" || frame === "form" ? "" : wide ? `${cardLook} p-5 max-sm:p-4` : frame === "card" ? `${cardLook} p-4` : ""} ${className}`}>
       {body}
       {fullForm && (
-        <NewClientDrawer prefillName={form.name.trim()} prefillPhone={form.phone.trim()} prefillEmail={form.email.trim()}
-          onClose={() => setFullForm(false)} onCreated={(c) => { setFullForm(false); void choose({ id: c.id, name: c.name || form.name.trim(), phone: c.phone ?? form.phone.trim(), email: c.email ?? (form.email.trim() || null) }, "add"); }} />
+        <NewClientDrawer prefillName={form.name.trim()} prefillPhone={form.phone.trim()} prefillEmail={form.email.trim()} byPhone={server.byPhone} already={made.current?.c}
+          onClose={(typed) => { setFullForm(false); setForm(typed); setBad({}); setError(null); }}
+          onUse={(c) => { setFullForm(false); void choose(c, "add"); }}
+          onCreated={(n) => {
+            const c = { id: n.id, name: n.name || form.name.trim(), phone: n.phone, email: n.email };
+            made.current = { sig: JSON.stringify({ name: c.name, phone: c.phone || "", email: c.email || "" }), c };     // the quick fields must not add them again
+            setFullForm(false); void choose(c, "add");
+          }} />
       )}
     </section>
   );

@@ -6,7 +6,10 @@ import { ApiError } from "../api/client";
 import CustomerBox from "./CustomerBox";
 import type { ChangeCheck, ContactsServer, Customer, JobLink } from "./customerBox/server";
 
-vi.mock("./NewClientDrawer", () => ({ default: ({ prefillName, prefillPhone }: any) => <div data-testid="full-form">{prefillName}|{prefillPhone}</div> }));
+vi.mock("./NewClientDrawer", () => ({ default: ({ prefillName, prefillPhone, onClose, onCreated, already }: any) => <div>
+  <div data-testid="full-form">{prefillName}|{prefillPhone}|{already?.id || ""}</div>
+  <button onClick={() => onClose({ name: "Rohan M", phone: "555", email: "r@x.in" })}>Cancel panel</button>
+  <button onClick={() => onCreated({ id: "big1", name: prefillName, phone: prefillPhone, email: null })}>Save panel</button></div> }));
 
 const ANANYA: Customer = { id: "c1", name: "Ananya Iyer", phone: "+91-9777888999", email: null };
 const ROHAN = { id: "c2", name: "Rohan Mehta", phone: "+91-9812345670", order_count: 0 };
@@ -155,7 +158,7 @@ describe("adding someone new in the card", () => {
     expect(screen.getByLabelText(/^Email/)).toHaveAttribute("placeholder", "Optional");
     expect(screen.getByText("Saved to Contacts and added to this job.")).toBeInTheDocument();
     const buttons = within(card()).getAllByRole("button").map((b) => b.textContent);
-    expect(buttons).toEqual(["Add customer", "Back"]);
+    expect(buttons).toEqual(["Add customer", "More details", "Back"]);
     await u.type(screen.getByLabelText(/^Phone/), "+91-9812345670");
     await u.click(screen.getByRole("button", { name: "Add customer" }));
     await waitFor(() => expect(job.attach).toHaveBeenCalledWith("new1", false));
@@ -280,6 +283,52 @@ describe("adding someone new in the card", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Fill in Address");
     await u.click(screen.getByRole("button", { name: "More details" }));
     expect(screen.getByTestId("full-form")).toHaveTextContent("Rohan Mehta|9812345670");
+  });
+
+  it("More details carries what was typed there and back", async () => {
+    const u = userEvent.setup(); show(null); await openAdd(u);
+    await u.type(screen.getByLabelText(/^Phone/), "9812345670");
+    await u.click(screen.getByRole("button", { name: "More details" }));
+    expect(screen.getByTestId("full-form")).toHaveTextContent("Rohan Mehta|9812345670|");
+    await u.click(screen.getByRole("button", { name: "Cancel panel" }));
+    expect(screen.queryByTestId("full-form")).toBeNull();
+    expect(screen.getByLabelText(/^Name/)).toHaveValue("Rohan M");
+    expect(screen.getByLabelText(/^Phone/)).toHaveValue("555");
+    expect(screen.getByLabelText(/^Email/)).toHaveValue("r@x.in");
+  });
+
+  it("someone the full form saved is never added again from the quick fields", async () => {
+    noCustomer(); job.attach.mockRejectedValueOnce(new ApiError(500, JSON.stringify({ detail: "Down." })));
+    const u = userEvent.setup(); show(null); await openAdd(u);
+    await u.type(screen.getByLabelText(/^Phone/), "9812345670");
+    await u.click(screen.getByRole("button", { name: "More details" }));
+    await u.click(screen.getByRole("button", { name: "Save panel" }));
+    await screen.findByText("Down.");
+    await u.click(screen.getByRole("button", { name: "Back" }));
+    await u.click(await screen.findByRole("option", { name: /Add a customer/ }));
+    await u.type(screen.getByLabelText(/^Phone/), "9812345670");
+    await u.click(screen.getByRole("button", { name: "More details" }));
+    expect(screen.getByTestId("full-form")).toHaveTextContent("Rohan Mehta|9812345670|big1");
+    await u.click(screen.getByRole("button", { name: "Cancel panel" }));
+    await u.clear(screen.getByLabelText(/^Name/)); await u.type(screen.getByLabelText(/^Name/), "Rohan Mehta");
+    await u.clear(screen.getByLabelText(/^Phone/)); await u.type(screen.getByLabelText(/^Phone/), "9812345670");
+    await u.clear(screen.getByLabelText(/^Email/));
+    await u.click(screen.getByRole("button", { name: "Add customer" }));
+    await waitFor(() => expect(job.attach).toHaveBeenLastCalledWith("big1", false));
+    expect(server.create).not.toHaveBeenCalled();
+  });
+
+  it("says what else the shop requires before saving, and leads to More details", async () => {
+    const u = userEvent.setup(); show(null, { server: { ...server, needs: async () => ({ email: true, more: ["Address", "Lead source"] }) } }); await openAdd(u);
+    expect(await screen.findByText("This shop also asks for Address, Lead source. They are under More details.")).toBeInTheDocument();
+    await u.type(screen.getByLabelText(/^Phone/), "9812345670");
+    await u.click(screen.getByRole("button", { name: "Add customer" }));
+    expect(screen.getByText("Enter an email.")).toBeInTheDocument();
+    await u.type(screen.getByLabelText(/^Email/), "ro@x.in");
+    await u.click(screen.getByRole("button", { name: "Add customer" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Fill in Address, Lead source under More details.");
+    expect(screen.getByRole("button", { name: "More details" })).toHaveFocus();
+    expect(server.create).not.toHaveBeenCalled();
   });
 
   it("Back and Escape return to the search", async () => {

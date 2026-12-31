@@ -1,13 +1,15 @@
-// "Add item" on an open job: the same number box, Generate and names as the new job form. An item
-// without a number can still go on by name only (a charger, a case).
+// "Add item" on an open job: the same number box, Generate, names and full form as the new job form.
+// An item without a number can still go on by name only (a charger, a case).
 import { useState } from "react";
 import ItemNumberBox, { type ItemMatch } from "../../components/ItemNumberBox";
 import NameSuggestInput from "../../components/NameSuggestInput";
 import ControlButton from "../../components/ControlButton";
 import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
-import { identifierFields } from "../../lib/assetIdentifiers";
+import { reqStar, useFormLayout } from "../../lib/formLayout";
 import { useTerminology } from "../../lib/useTerminology";
+import ItemPanel from "./create/ItemPanel";
+import { blankItem, extras, inGroup, itemBody, numberFields, numberProblem, shopNeeds, type ItemDraft } from "./create/items";
 
 const LABEL = "mb-1.5 block text-label font-medium text-ink-secondary";
 const INPUT = "glass-input block w-full text-ink-primary";
@@ -19,30 +21,34 @@ export default function AddItem({ client, onAdd, onClose }: {
 }) {
   const term = useTerminology();
   const groups = term.groups.length ? term.groups.map((g) => g.label) : ["Device", "Vehicle", "Equipment"];
-  const [groupPick, setGroup] = useState("");
-  const group = groups.includes(groupPick) ? groupPick : groups[0];
-  const rule = term.groups.find((g) => g.label === group)?.identifier || term.identifier;
-  const box = identifierFields(rule?.allowed, rule?.primary)[0];
+  const layout = useFormLayout("device");
+  const [d, setD] = useState<ItemDraft>(blankItem);
+  const set = (p: Partial<ItemDraft>) => setD((was) => ({ ...was, ...p }));
+  const group = groups.includes(d.group) ? d.group : groups[0];
+  const box = numberFields(term, group)[0];
+  const { item } = d;
   const [nameOnly, setNameOnly] = useState(false);
   const [name, setName] = useState("");
-  const [number, setNumber] = useState(""); const [given, setGiven] = useState("");
-  const [item, setItem] = useState<ItemMatch | null>(null);
-  const [newOwner, setNewOwner] = useState(false);
-  const [brand, setBrand] = useState(""); const [model, setModel] = useState("");
-  const [wrong, setWrong] = useState("");
-  const [passcode, setPasscode] = useState("");
+  const [full, setFull] = useState(false);      // the whole item form is open
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const clear = () => { setItem(null); setNewOwner(false); setBrand(""); setModel(""); setNumber(""); setGiven(""); };
+  const clear = () => setD((was) => ({ ...blankItem(), id: was.id, group: was.group, wrong: was.wrong, passcode: was.passcode }));
+  const pick = (m: ItemMatch, p?: ItemDraft) => { clear(); set({ item: m, brand: m.brand || "", model: m.model || "", ...(p ? { newOwner: p.newOwner, passcode: p.passcode } : {}) }); };
+  const extra = extras(d, box.kind);
 
+  function problem(): string | null {
+    if (nameOnly) return name.trim() ? null : "Type what it is";
+    const need = shopNeeds(layout, d);
+    return numberProblem(d, box) || (need && (need.key === "brand" || need.key === "model" ? need.text : `${need.text} under More details`));
+  }
   async function add() {
     if (busy) return;
-    if (nameOnly ? !name.trim() : !(item || given || number.trim())) { setErr(nameOnly ? "Type what it is" : `Enter the ${box.kind === "serial" ? box.label.toLowerCase() : box.label}, or tap Generate if it has none`); return; }
+    const wrong = problem(); if (wrong) { setErr(wrong); return; }
     setBusy(true); setErr(null);
+    const { device_id: _on, ...fresh } = itemBody(d, group, true);
     const details = nameOnly ? { label: name.trim() }
-      : item ? { asset_id: item.id, ...(newOwner ? { asset_new_owner: true } : {}) }
-        : { asset_type: group, asset_brand: brand || null, asset_model: model || null, ...(given ? { asset_generate: true, asset_serial: given } : { [`asset_${box.kind}`]: number.trim() }) };
-    const bad = await onAdd({ ...details, complaint: wrong.trim() || null, ...(!nameOnly && passcode.trim() ? { device_passcode: passcode.trim() } : {}) });
+      : item ? { asset_id: item.id, ...(d.newOwner ? { asset_new_owner: true } : {}), ...(d.passcode.trim() ? { device_passcode: d.passcode.trim() } : {}) } : fresh;
+    const bad = await onAdd({ ...details, complaint: d.wrong.trim() || null });
     setBusy(false);
     if (bad) setErr(bad); else onClose();
   }
@@ -53,27 +59,34 @@ export default function AddItem({ client, onAdd, onClose }: {
         {nameOnly ? <div className="col-span-full"><label htmlFor="add-name" className={LABEL}>What it is</label>
           <input id="add-name" autoFocus value={name} maxLength={200} onChange={(e) => setName(e.target.value)} className={INPUT} placeholder="Charger" /></div>
           : <>
-            <div className="col-span-full"><ItemNumberBox label={box.label} kind={box.kind} placeholder={box.placeholder} value={number} onChange={setNumber} client={client}
-              picked={item} onPick={(m) => { clear(); setItem(m); setBrand(m.brand || ""); setModel(m.model || ""); }} onClear={clear} given={given} onGiven={setGiven} type={group} newOwner={newOwner} onNewOwner={setNewOwner} /></div>
+            <div className="col-span-full"><ItemNumberBox label={box.label} kind={box.kind} placeholder={box.placeholder} value={d[box.kind]} onChange={(v) => set({ [box.kind]: v })} client={client}
+              picked={item} onPick={(m) => pick(m)} onClear={clear} given={d.serial.trim() ? "" : d.taken} onGiven={(n) => set({ taken: n })} type={group} newOwner={d.newOwner} onNewOwner={(on) => set({ newOwner: on })}
+              more={{ label: `Open the full ${term.asset.toLowerCase()} form`, open: () => setFull(true) }} /></div>
             <div className="col-span-full sm:col-span-2"><label htmlFor="add-group" className={LABEL}>Group</label>
               {item ? <input id="add-group" readOnly value={item.asset_type || group} className={INPUT} />
-                : <TeklySelect id="add-group" value={group} onChange={(e) => setGroup(e.target.value)} className={INPUT}>{groups.map((g) => <option key={g}>{g}</option>)}</TeklySelect>}</div>
-            <div className="min-w-0 sm:col-span-2"><label htmlFor="add-brand" className={LABEL}>Brand</label>
-              {item ? <input id="add-brand" readOnly value={brand} className={INPUT} /> : <NameSuggestInput id="add-brand" field="brand" group={group} template={term.key} value={brand} onChange={setBrand} className={INPUT} placeholder="Samsung" />}</div>
-            <div className="min-w-0 sm:col-span-2"><label htmlFor="add-model" className={LABEL}>Model</label>
-              {item ? <input id="add-model" readOnly value={model} className={INPUT} /> : <NameSuggestInput id="add-model" field="model" brand={brand} group={group} template={term.key} value={model} onChange={setModel} className={INPUT} placeholder="Galaxy S24 Ultra" />}</div>
+                : <TeklySelect id="add-group" value={group} onChange={(e) => set(inGroup(d, term, group, e.target.value))} className={INPUT}>{groups.map((g) => <option key={g}>{g}</option>)}</TeklySelect>}</div>
+            <div className="min-w-0 sm:col-span-2"><label htmlFor="add-brand" className={LABEL}>Brand{!item && reqStar(layout, "brand")}</label>
+              {item ? <input id="add-brand" readOnly value={d.brand} className={INPUT} /> : <NameSuggestInput id="add-brand" field="brand" group={group} template={term.key} value={d.brand} onChange={(v) => set({ brand: v })} className={INPUT} placeholder="Samsung" />}</div>
+            <div className="min-w-0 sm:col-span-2"><label htmlFor="add-model" className={LABEL}>Model{!item && reqStar(layout, "model")}</label>
+              {item ? <input id="add-model" readOnly value={d.model} className={INPUT} /> : <NameSuggestInput id="add-model" field="model" brand={d.brand} group={group} template={term.key} value={d.model} onChange={(v) => set({ model: v })} className={INPUT} placeholder="Galaxy S24 Ultra" />}</div>
           </>}
         <div className={`col-span-full ${nameOnly ? "" : "sm:col-span-4"}`}><label htmlFor="add-wrong" className={LABEL}>What's wrong with it</label>
-          <input id="add-wrong" value={wrong} maxLength={4000} onChange={(e) => setWrong(e.target.value)} className={INPUT} placeholder="Screen cracked" /></div>
+          <input id="add-wrong" value={d.wrong} maxLength={4000} onChange={(e) => set({ wrong: e.target.value })} className={INPUT} placeholder="Screen cracked" /></div>
         {!nameOnly && <div className="col-span-full sm:col-span-2"><label htmlFor="add-passcode" className={LABEL}>Passcode</label>
-          <input id="add-passcode" type="password" autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)} title="Kept locked on the item. Only staff who are allowed can see it." className={INPUT} placeholder="Optional" /></div>}
+          <input id="add-passcode" type="password" autoComplete="off" value={d.passcode} onChange={(e) => set({ passcode: e.target.value })} title="Kept locked on the item. Only staff who are allowed can see it." className={INPUT} placeholder="Optional" /></div>}
       </div>
-      <button type="button" onClick={() => { setNameOnly((v) => !v); setErr(null); }} className="hit44 mt-3 rounded text-sm font-medium text-primary hover:underline">{nameOnly ? "It has a number" : "Add it by name only"}</button>
+      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+        {!nameOnly && !item && <button type="button" onClick={() => setFull(true)} className="hit44 rounded text-sm font-medium text-primary hover:underline">More details</button>}
+        {!nameOnly && !item && extra && <span className="-ml-2 min-w-0 truncate text-label text-ink-tertiary">{extra}</span>}
+        <button type="button" onClick={() => { setNameOnly((v) => !v); setErr(null); }} className="hit44 rounded text-sm font-medium text-primary hover:underline">{nameOnly ? "It has a number" : "Add it by name only"}</button>
+      </div>
       {err && <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-rose-700"><M n="error" c="mt-0.5 text-base" />{err}</p>}
       <div className="mt-4 flex items-center gap-2.5">
         <ControlButton variant="main" className="max-sm:h-11" busy={busy} onClick={add}>Add item</ControlButton>
         <ControlButton className="max-sm:h-11" onClick={onClose}>Cancel</ControlButton>
       </div>
+      {full && <ItemPanel start={d} group={group} groups={groups} layout={layout} client={client} onClose={() => setFull(false)}
+        onSave={(next) => { setFull(false); setErr(null); if (next.item) pick(next.item, next); else setD(next); }} />}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 // The items on an open job: "Print labels" and "Add item" (a new one with a number, as on the new job
 // form), and a bench sticker for each item that carries the item's own code beside the job's.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 
@@ -23,6 +23,7 @@ beforeEach(() => {
     if (url.endsWith("/orders/o1/items") && init?.method === "POST") { posts.push([url, JSON.parse(String(init.body))]); return refuse ? reply({ detail: { message: "That number is taken." } }, 409) : reply({ items: [item(1), item(2), item(3)] }, 201); }
     if (url.endsWith("/orders/o1/items")) return reply({ enabled: true, items: [item(1), item(2)] });
     if (url.includes("/order-barcode/")) return reply({ code: "9", svg: "<svg data-job='1'></svg>" });
+    if (url.includes("/forms/layout")) return reply({ detail: "no" }, 403);     // the form then shows every built-in field
     if (url.includes("/generate-serial")) return reply({ serial: "PHO-3" });
     if (url.endsWith("/orders/o1")) return reply(order);
     return reply({ items: [] });
@@ -59,6 +60,22 @@ describe("items on an open job", () => {
     refuse = false; await u.click(screen.getByRole("button", { name: "Add item" }));
     expect(await screen.findByText("Phone 3")).toBeInTheDocument();
     expect(posts[1][1]).toMatchObject({ asset_generate: true, asset_serial: "PHO-3", asset_model: "3310", complaint: "Keys" });
+  });
+  it("the + opens the whole item form, and its details go with the item", async () => {
+    const u = await show();
+    await u.click(screen.getByRole("button", { name: "Add item" }));
+    await u.type(screen.getByLabelText("Model"), "3310");
+    await u.click(screen.getByRole("button", { name: "Open the full asset form" }));
+    const p = within(screen.getByRole("dialog", { name: "Asset details" }));
+    expect(p.getByText("For Dana")).toBeInTheDocument(); expect(p.getByLabelText("Model")).toHaveValue("3310");
+    await u.click(p.getByRole("button", { name: "Generate" })); await waitFor(() => expect(p.getByLabelText(/^Serial number/)).toHaveValue("PHO-3"));
+    await u.type(p.getByLabelText("Color"), "Blue"); await u.selectOptions(p.getByLabelText("Condition"), "Good");
+    await u.click(p.getByRole("button", { name: "Add asset" }));
+    expect(posts).toHaveLength(0);                                // the panel sends nothing itself
+    expect(document.getElementById("item-number")).toHaveValue("PHO-3"); expect(screen.getByText("Good, Blue")).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "Add item" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0][1]).toMatchObject({ asset_serial: "PHO-3", asset_generate: true, asset_model: "3310", asset_color: "Blue", asset_condition: "Good" });
   });
   it("adds one by name only", async () => {
     const u = await show();

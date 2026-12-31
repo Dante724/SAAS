@@ -1,0 +1,111 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import ControlButton from "../../../components/ControlButton";
+import CustomFields from "../../../components/CustomFields";
+import Drawer from "../../../components/Drawer";
+import ItemNumberBox, { type ItemMatch } from "../../../components/ItemNumberBox";
+import NameSuggestInput from "../../../components/NameSuggestInput";
+import ScanButton from "../../../components/ScanButton";
+import TeklySelect from "../../../components/TeklySelect";
+import { M } from "../../../components/Shell";
+import { LayoutFields, reqStar, type LayoutItem } from "../../../lib/formLayout";
+import { useTerminology } from "../../../lib/useTerminology";
+import { inGroup, numberFields, numberProblem, shopNeeds, type ItemDraft } from "./items";
+
+const LABEL = "mb-1.5 block text-label font-medium text-ink-secondary";
+const INPUT = "glass-input block w-full text-ink-primary";
+export const CONDITIONS = ["New", "Good", "Fair", "Poor", "For parts"];
+
+/** The unlock code, masked until asked for. Kept locked on the item once saved. */
+export function PasscodeInput({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="relative">
+      <M n="lock" c="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base text-ink-tertiary" />
+      <input id={id} type={show ? "text" : "password"} autoComplete="off" value={value} onChange={(e) => onChange(e.target.value)}
+        aria-describedby={`${id}-note`} title="Kept locked on the item. Only staff who are allowed can see it." className={`${INPUT} !pl-9 ${value ? "!pr-10" : ""}`} placeholder="So the technician can test it" />
+      <span id={`${id}-note`} className="sr-only">Kept locked on the item. Only staff who are allowed can see it.</span>
+      {value && <button type="button" onClick={() => setShow((v) => !v)} aria-label={show ? "Hide passcode" : "Show passcode"} title={show ? "Hide" : "Show"}
+        className="hit44 absolute right-1 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded text-ink-tertiary hover:text-ink-primary"><M n={show ? "visibility_off" : "visibility"} c="text-base" /></button>}
+    </div>
+  );
+}
+
+/** Every field of the shop's item form, over the job. It works on its own copy of the item: the form
+ *  behind gets it with Add or Save, and Cancel leaves the form as it was. Nothing is sent from here. */
+export default function ItemPanel({ start, group: startGroup, groups, layout, client, passcodeMark, check, onSave, onClose }: {
+  start: ItemDraft; group: string; groups: string[];
+  layout: LayoutItem[] | null;                             // the shop's item form
+  client: { id: string; name?: string } | null;            // who it is for, when known
+  passcodeMark?: ReactNode;
+  /** Anything the form itself still wants, such as a number used by another item on it. */
+  check?: (d: ItemDraft) => string | null;
+  onSave: (d: ItemDraft) => void;
+  onClose: () => void;
+}) {
+  const term = useTerminology();
+  const noun = term.asset.toLowerCase(), id = useId();
+  const [d, setD] = useState<ItemDraft>({ ...start, group: startGroup });
+  const set = (p: Partial<ItemDraft>) => { setD((was) => ({ ...was, ...p })); setErr(null); };
+  const [err, setErr] = useState<string | null>(null);
+  const head = useRef<HTMLSpanElement>(null), body = useRef<HTMLDivElement>(null);
+  useEffect(() => { head.current?.focus({ preventScroll: true }); }, []);
+  const [main, ...others] = numberFields(term, d.group);
+
+  function save() {
+    const none = numberProblem(d, main), need = none ? { text: none, key: "identifiers" } : shopNeeds(layout, d);
+    const bad = need?.text || check?.(d);
+    if (bad) {
+      setErr(bad);
+      const key = need?.key || "identifiers";
+      body.current?.querySelector(`[data-part="${key}"], [data-field="${key}"]`)?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
+      return;
+    }
+    onSave({ ...d, group: d.group === startGroup ? start.group : d.group, detailed: true });
+  }
+
+  const cell = (key: string, label: string, el: ReactNode, mark: ReactNode = reqStar(layout, key)) =>
+    <div data-part={key} className="min-w-0"><label htmlFor={`${id}-${key}`} className={LABEL}>{label}{mark}</label>{el}</div>;
+  const numbers = (
+    <div className="grid grid-cols-2 gap-x-4 gap-y-3.5">
+      <div data-part="identifiers" className="col-span-2">
+        <ItemNumberBox id={`${id}-number`} label={main.label} kind={main.kind} placeholder={main.placeholder} value={d[main.kind]} onChange={(v) => set({ [main.kind]: v })}
+          client={client} picked={d.item} onPick={(m: ItemMatch) => set({ item: m, newOwner: false })} onClear={() => set({ item: null, newOwner: false })}
+          given={d.serial.trim() ? "" : d.taken} onGiven={(n) => set({ taken: n })} type={d.group} newOwner={d.newOwner} onNewOwner={(on) => set({ newOwner: on })} />
+      </div>
+      {!d.item && others.map((f) => (
+        <div key={f.kind} className="col-span-2 min-w-0 sm:col-span-1"><label htmlFor={`${id}-${f.kind}`} className={LABEL}>{f.label}</label>
+          <div className="flex items-center gap-2.5 max-sm:gap-2">
+            <input id={`${id}-${f.kind}`} autoComplete="off" value={d[f.kind]} onChange={(e) => set({ [f.kind]: e.target.value })} className={INPUT} placeholder={f.placeholder} />
+            <ScanButton className="!w-[42px] !px-0 !text-ink-primary max-sm:!w-11" title={`Scan ${f.label}`} onScan={(code) => set({ [f.kind]: code })} />
+          </div></div>
+      ))}
+    </div>
+  );
+  // A job's item always has a number, so its box shows even in a shop whose item form hides it.
+  const hidesNumber = !!layout && !layout.some((i) => i.kind === "system" && i.key === "identifiers" && i.visible);
+
+  return createPortal(
+    <Drawer label={`${term.asset} details`} onClose={onClose} size="form" z={60}
+      title={<span ref={head} tabIndex={-1} className="outline-none">{start.detailed ? `${term.asset} details` : `New ${noun}`}</span>}
+      sub={client ? `For ${client.name || "this customer"}` : undefined}
+      footer={<>
+        {err && <p role="alert" className="flex w-full items-start gap-2 text-sm text-rose-700"><M n="error" c="mt-0.5 text-base" />{err}</p>}
+        <ControlButton variant="main" className="max-sm:h-11 max-sm:px-4" onClick={save}>{d.item ? `Use this ${noun}` : start.detailed ? "Save" : `Add ${noun}`}</ControlButton>
+        <ControlButton className="max-sm:h-11" onClick={onClose}>Cancel</ControlButton>
+      </>}>
+      <div ref={body} className="form-sheet space-y-3.5">
+        {(d.item || hidesNumber) && numbers}
+        {!d.item && <LayoutFields layout={layout} gap="gap-x-4 gap-y-3.5" blocks={{
+          ...(hidesNumber ? {} : { identifiers: { el: numbers } }),
+          asset_type: { half: true, el: cell("asset_type", "Group", <TeklySelect id={`${id}-asset_type`} value={d.group} onChange={(e) => set(inGroup(d, term, d.group, e.target.value))} className={INPUT}>{groups.map((g) => <option key={g}>{g}</option>)}</TeklySelect>) },
+          condition: { half: true, el: cell("condition", "Condition", <TeklySelect id={`${id}-condition`} value={d.condition} onChange={(e) => set({ condition: e.target.value })} className={`${INPUT} ${d.condition ? "" : "is-empty"}`}><option value="">Not set</option>{CONDITIONS.map((c) => <option key={c}>{c}</option>)}</TeklySelect>) },
+          brand: { half: true, el: cell("brand", "Brand", <NameSuggestInput id={`${id}-brand`} field="brand" group={d.group} template={term.key} value={d.brand} onChange={(v) => set({ brand: v })} className={INPUT} placeholder="Samsung" />) },
+          model: { half: true, el: cell("model", "Model", <NameSuggestInput id={`${id}-model`} field="model" brand={d.brand} group={d.group} template={term.key} value={d.model} onChange={(v) => set({ model: v })} className={INPUT} placeholder="Galaxy S24 Ultra" />) },
+          color: { half: true, el: cell("color", "Color", <input id={`${id}-color`} autoComplete="off" value={d.color} onChange={(e) => set({ color: e.target.value })} className={INPUT} placeholder="Titanium Black" />) },
+        }} custom={(ids) => <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 empty:hidden sm:grid-cols-6"><CustomFields entity="device" only={ids} cells="all" value={d.custom} onChange={(v) => set({ custom: v })} creating /></div>} />}
+        <div className="grid grid-cols-2 gap-x-4"><div className="col-span-2 sm:col-span-1">
+          {cell("passcode", `${term.asset === "Asset" ? "Device" : term.asset} passcode`, <PasscodeInput id={`${id}-passcode`} value={d.passcode} onChange={(v) => set({ passcode: v })} />, passcodeMark)}</div></div>
+      </div>
+    </Drawer>, document.body);
+}

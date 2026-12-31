@@ -196,19 +196,23 @@ export const goArea = (extra = "") => `glass-input w-full rounded-xl px-4 py-3 t
 export function Sheet({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; /** tablet: a wider dialog (signing, pickers) */ wide?: boolean }) {
   const [shown, setShown] = useState(open);
   const [entered, setEntered] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (open) { setShown(true); requestAnimationFrame(() => requestAnimationFrame(() => setEntered(true))); }
     else { setEntered(false); const t = setTimeout(() => setShown(false), 260); return () => clearTimeout(t); }
   }, [open]);
   useEffect(() => {
     if (!open) return;
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const k = (e: KeyboardEvent) => { 
+      const all = document.querySelectorAll('[aria-modal="true"]');     // a panel opened over this sheet closes first
+      if (e.key === "Escape" && (!all.length || all[all.length - 1] === root.current)) onClose();
+    };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [open, onClose]);
   if (!shown) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center" role="dialog" aria-modal="true" aria-label={title}>
+    <div ref={root} className="fixed inset-0 z-50 flex items-end md:items-center justify-center" role="dialog" aria-modal="true" aria-label={title}>
       <button aria-label="Close" onClick={onClose}
         className={`absolute inset-0 bg-[rgb(var(--scrim)/.45)] transition-opacity duration-200 ${entered ? "opacity-100" : "opacity-0"}`} />
       <div

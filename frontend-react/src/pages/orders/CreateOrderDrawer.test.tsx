@@ -37,7 +37,8 @@ beforeEach(() => {
     if (post && url === "/api/clients") { added.push(post); return contactFails || reply({ id: "new1", name: post.name }, 201); }
     if (url === "/api/assets/generate-serial") return reply({ serial: "DEV-000001" });
     if (url === "/api/forms/types") return reply({ items: [{ id: "t1", name: "Repair", default_asset_type: "Vehicle", sched_default_duration: 90 }, { id: "t2", name: "Check-up" }] });
-    if (url.startsWith("/api/forms/layout")) return reply(layout);
+    if (url.startsWith("/api/forms/layout?form=order")) return reply(layout);
+    if (url.startsWith("/api/forms/layout")) return reply({ items: [] });
     if (url.startsWith("/api/forms/types/")) return reply({ items: layout.items.filter((i: any) => i.field).map((i: any) => i.field) });
     if (url.startsWith("/api/clients/by-phone")) return reply({ match: owner, in_use: !!owner });
     if (url === "/api/clients/c1/job-history") return historyFails ? reply({ detail: "Down." }, 500) : reply(HISTORY);

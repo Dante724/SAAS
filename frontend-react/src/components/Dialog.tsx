@@ -29,7 +29,9 @@ export default function Dialog({ title, sub, label, onClose, children, footer, s
       if (e.key !== "Escape") return;
       const open = document.querySelectorAll('[aria-modal="true"]');
       if (open.length && open[open.length - 1] !== root.current) return;
-      if (!closeDisabled) onClose();
+      if (closeDisabled) return;
+      e.stopImmediatePropagation();   // what is underneath is top-most by the time its own listener runs
+      onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

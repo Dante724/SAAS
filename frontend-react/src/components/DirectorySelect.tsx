@@ -27,8 +27,8 @@ export function useDirectory(key: string) {
   return { items, add, reload: load };
 }
 
-export default function DirectorySelect({ dirKey, value, onChange, className = "", placeholder = "— Select —", manageLink = true }: {
-  dirKey: string; value: string; onChange: (v: string) => void; className?: string; placeholder?: string; manageLink?: boolean;
+export default function DirectorySelect({ dirKey, value, onChange, className = "", placeholder = "— Select —", manageLink = true, id }: {
+  dirKey: string; value: string; onChange: (v: string) => void; className?: string; placeholder?: string; manageLink?: boolean; id?: string;
 }) {
   const { items, add } = useDirectory(dirKey);
   const values = (items || []).map((i) => i.value);
@@ -39,7 +39,7 @@ export default function DirectorySelect({ dirKey, value, onChange, className = "
     onChange(v);
   }
   return (
-    <TeklySelect value={value || ""} onChange={(e) => pick(e.target.value)} className={className} disabled={items === null}>
+    <TeklySelect id={id} value={value || ""} onChange={(e) => pick(e.target.value)} className={className} disabled={items === null}>
       <option value="">{items === null ? "Loading…" : placeholder}</option>
       {legacy && <option value={legacy}>{/^[a-z0-9_]+$/.test(legacy) ? humanize(legacy) : legacy}</option>}
       {values.map((v) => <option key={v} value={v}>{v}</option>)}

@@ -52,6 +52,9 @@ export const TextField = forwardRef<HTMLInputElement, TextProps>(function TextFi
   );
 });
 
+export const digits = (s: string) => s.replace(/\D/g, "");
+export const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export type AddKind = "name" | "phone" | "email";
 /** What the typed text is, so a new customer starts with it in the right field. */
 export function typedKind(q: string): AddKind {

@@ -1,0 +1,76 @@
+// The whole contact form: the shop's fields and rules, whose number it is, and never two contacts from one press.
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+vi.mock("./Shell", () => ({ M: () => null }));
+import NewClientDrawer from "./NewClientDrawer";
+import Drawer from "./Drawer";
+
+const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
+const sys = (key: string, label: string, required = false, visible = true) => ({ ref: `sys:${key}`, kind: "system", key, label, visible, required });
+let layout: any[], sent: { body: any; key: string | null }[], answer: () => Promise<Response>, owner: any;
+beforeEach(() => {
+  layout = [sys("notes", "Notes"), sys("source", "Lead source"), sys("phone", "Phone", true), sys("email", "Email"), sys("address", "Address")]; sent = []; owner = null;
+  answer = async () => reply({ id: "n1", name: "Rohan" }, 201);
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { sent.push({ body: JSON.parse(String(init.body)), key: new Headers(init.headers).get("Idempotency-Key") }); return answer(); }
+    if (url.startsWith("/api/forms/layout")) return reply({ items: layout });
+    if (url.startsWith("/api/clients/by-phone")) return reply({ match: owner, in_use: !!owner });
+    return reply({ items: [] });
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
+const show = (props: any = {}) => {
+  const on = { onClose: vi.fn(), onCreated: vi.fn() };
+  render(<NewClientDrawer prefillName="Rohan" {...on} {...props} />);
+  return { ...on, u: userEvent.setup() };
+};
+const name = () => screen.getByLabelText(/^Name/), phone = () => screen.getByLabelText(/^Phone/);
+
+describe("the full contact form", () => {
+  it("starts in Name, with phone and email next whatever the shop's order, and Enter adds", async () => {
+    const { u, onCreated } = show();
+    await screen.findByLabelText("Notes");
+    expect(name()).toHaveFocus();
+    const boxes = screen.getAllByRole("textbox").map((b) => (b as HTMLInputElement).labels?.[0]?.textContent);
+    expect(boxes.slice(0, 4)).toEqual(["Name *", "Phone *", "Email", "Notes"]);
+    await u.type(phone(), "5550199{Enter}");
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ id: "n1", name: "Rohan", phone: "5550199", email: null }));
+    expect(sent[0].body).toMatchObject({ name: "Rohan", phone: "5550199", client_type: "person" });
+  });
+  it("says what the shop requires and sends nothing", async () => {
+    layout[1].required = true; const { u } = show(); await screen.findByLabelText("Notes");
+    await u.click(screen.getByRole("button", { name: "Add customer" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Fill in Lead source, Phone"); expect(sent).toHaveLength(0);
+  });
+  it("a double press sends one, and trying again sends the same key", async () => {
+    let done!: (r: Response) => void; answer = () => new Promise((r) => { done = r; });
+    const { u, onCreated } = show({ prefillPhone: "5550199" });
+    await u.dblClick(screen.getByRole("button", { name: "Add customer" }));
+    expect(sent).toHaveLength(1); done(reply({ detail: "Down." }, 500));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Down.");
+    answer = async () => reply({ id: "n1" }, 201);
+    await u.click(screen.getByRole("button", { name: "Add customer" }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(sent[0].key).toBeTruthy(); expect(sent[1].key).toBe(sent[0].key);
+  });
+  it("shows whose number it is, and offers them where they can be used", async () => {
+    owner = { id: "c3", name: "Rohan Das" }; const onUse = vi.fn(); const { u } = show({ onUse });
+    await u.type(phone(), "5550199");
+    expect(await screen.findByText("Rohan Das already has this number.")).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "Use this customer" }));
+    expect(onUse).toHaveBeenCalledWith(expect.objectContaining({ id: "c3" })); expect(sent).toHaveLength(0);
+  });
+  it("won't add again someone added a moment ago", async () => {
+    const { u } = show({ prefillPhone: "555-0199", already: { id: "n1", name: "Rohan", phone: "5550199" } });
+    await u.click(screen.getByRole("button", { name: "Add customer" }));
+    expect(await screen.findByText(/is in Contacts already/)).toBeInTheDocument(); expect(sent).toHaveLength(0);
+  });
+  it("Escape closes only this panel, whichever opened last, and hands back what was typed", async () => {
+    const under = vi.fn(), over = vi.fn();
+    const both = () => <Drawer label="Job" onClose={() => under()}><NewClientDrawer prefillName="Ro" onClose={(t) => over(t)} onCreated={() => {}} /></Drawer>;
+    const { rerender } = render(both()); rerender(both());
+    await userEvent.setup().keyboard("han{Escape}");
+    expect(over).toHaveBeenCalledWith({ name: "Rohan", phone: "", email: "" }); expect(under).not.toHaveBeenCalled();
+  });
+});
