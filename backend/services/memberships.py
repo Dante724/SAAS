@@ -321,6 +321,7 @@ async def sell(db: AsyncSession, *, org_id: str, actor: Employee, plan_id: str, 
             Order.id == order_id, Order.org_id == org_id))).scalar_one_or_none()
         if not order:
             raise HTTPException(404, "Work order not found")
+        await _lock_job(db, order)      # the plan covers its lines: before anything is written here
     if manager_id:
         ok = (await db.execute(select(Employee.id).where(
             Employee.id == manager_id, Employee.org_id == org_id))).scalar_one_or_none()
@@ -569,11 +570,21 @@ async def memberships_for_line(db: AsyncSession, order: Order, line: OrderLine) 
     return on_item + [m for m in await live_on_client(db, order.org_id, order.client_id) if m.id not in seen]
 
 
+async def _lock_job(db: AsyncSession, order: Order) -> None:
+    """The job's lock, taken first and the job re-read, as every change to its lines does."""
+    from backend.services.invoice_money import lock_order
+    await lock_order(db, order.id)
+    await db.refresh(order)
+
+
 async def apply_to_order(db: AsyncSession, order: Order) -> int:
-    """Cover every eligible line on an order. Returns how many lines changed."""
+    """Cover every eligible line on an order. Returns how many lines changed. The caller holds the
+    job's lock (_lock_job); the lines are read again under it, so a line somebody else just changed
+    keeps their change and its stock record."""
     if order.is_estimate or order.closed_at:
         return 0
-    lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == order.id))).scalars().all()
+    lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == order.id)
+                              .execution_options(populate_existing=True))).scalars().all()
     n = 0
     for line in lines:
         ms = await memberships_for_line(db, order, line)

@@ -469,7 +469,8 @@ async def apply_on_order(order_id: str, db: AsyncSession = Depends(get_db),
         Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
-    from backend.routers.orders import _guard_editable
+    from backend.routers.orders import _guard_editable, _lock_for_lines
+    await _lock_for_lines(db, order)
     await _guard_editable(db, order, current)
     n = await svc.apply_to_order(db, order)
     if n:

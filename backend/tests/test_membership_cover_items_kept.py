@@ -63,3 +63,44 @@ async def test_lines_cost_what_they_always_did(client, tenant, db, case):
     assert tuple(got) == CASES[case]
     await db.refresh(line)
     assert not line.stock_draws
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["apply", "sell"])
+async def test_a_plan_applied_while_someone_edits_the_line_keeps_its_stock_record(client, tenant, db, monkeypatch, way):
+    """The edit lands just before the plan gets the job's lock: the plan must see it, not write over it."""
+    from backend.models import OrderLine
+    from backend.services import invoice_money
+    from backend.tests import kit_helpers as k
+    from backend.tests.test_asset_tracking_switch import _new, _switch
+    h = tenant
+    location = await k.loc(client, h)
+    part = await k.part(client, h, location, "Screen", 100, 10, qty=5)
+    plan = await _new(client, "/api/memberships/plans", h, name="Care", price_yearly=300,
+                      items=[{"kind": "discount", "pct": 10, "applies_to": "both"}])
+    cid = (await _new(client, "/api/clients", h, name="M", phone="+15550111"))["id"]
+    await _switch(client, h, False)
+    oid = (await _new(client, "/api/orders", h, client_id=cid, complaint="x", location_id=location))["id"]
+    await _new(client, f"/api/orders/{oid}/lines", h, line_type="part", kind="product", ref_id=part,
+               description="Screen", qty=1, unit_price=100)
+    lid = next(ln["id"] for ln in await k.lines(client, h, oid) if ln["kind"] == "product")
+    sold = {"plan_id": plan["id"], "client_id": cid, "billing": "yearly"}
+    if way == "apply":
+        await _new(client, "/api/memberships", h, **sold)
+    real, edits = invoice_money.lock_order, []
+
+    async def someone_first(session, order_id):
+        if not edits:
+            edits.append(1)
+            edits.append((await client.patch(f"/api/orders/{oid}/lines/{lid}", json={"qty": 3}, headers=h)).status_code)
+        return await real(session, order_id)
+    monkeypatch.setattr(invoice_money, "lock_order", someone_first)
+    if way == "apply":
+        r = await client.post(f"/api/memberships/order/{oid}/apply", headers=h)
+        assert r.status_code == 200, r.text
+    else:
+        await _new(client, "/api/memberships", h, **sold, order_id=oid)
+    assert edits == [1, 200]
+    line = (await db.execute(select(OrderLine).where(OrderLine.id == lid).execution_options(populate_existing=True))).scalar_one()
+    assert (line.qty, line.discount, line.total) == (3, 10, 270)
+    assert sum(d["qty"] for d in line.stock_draws["layers"]) == 3 and line.stock_draws["client_plan"]
