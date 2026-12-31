@@ -14,6 +14,7 @@ import Drawer from "../../components/Drawer";
 import Dialog from "../../components/Dialog";
 import { Badge } from "../../components/Card";
 import { TableCount, useClientSort } from "../../components/Table";
+import { useAssets } from "../../hooks/useAssets";
 
 const COL_ACCENT: Record<string, string> = { new: "bg-blue-500", in_progress: "bg-amber-500", won: "bg-emerald-500", lost: "bg-slate-400" };
 const STATUS_LABEL: Record<string, string> = { new: "New", in_progress: "In progress", won: "Won", lost: "Lost" };
@@ -53,6 +54,7 @@ export function TypesManager({ types, onClose, onChanged }: { types: LeadType[];
 }
 
 export default function InquiriesHub() {
+  const assets = useAssets();
   const navigate = useNavigate();
   const [cols, setCols] = useState<Column[] | null>(null);
   const [types, setTypes] = useState<LeadType[]>([]);
@@ -111,7 +113,7 @@ export default function InquiriesHub() {
   const leadColDefs: ColumnDef<Lead>[] = [
     { key: "name", label: "Inquiry", sortField: "name", width: 180, render: (l) => <><span className="font-semibold text-ink-primary">{l.name || "Inquiry"}</span>{l.lead_type && <span className="block text-xs font-semibold text-ink-tertiary">{l.lead_type}</span>}</> },
     { key: "channel", label: "Channel", width: 110, render: (l) => <span className="inline-flex items-center gap-1.5"><M n={SRC_ICON[l.source || "other"] || "help"} c="text-xs text-primary" />{channelLabel(l.source)}</span> },
-    { key: "device", label: "Device", width: 150, render: (l) => deviceLine(l) || "—" },
+    ...(!assets ? [] : [{ key: "device", label: "Device", width: 150, render: (l: Lead) => deviceLine(l) || "—" }]),
     { key: "message", label: "Message", width: 240, render: (l) => <span className="text-ink-tertiary truncate block">{l.inquiry || "—"}</span> },
     { key: "status", label: "Status", width: 110, render: (l) => <Badge tone={l.status === "won" ? "success" : l.status === "lost" ? "neutral" : l.status === "in_progress" ? "warning" : "info"} size="sm">{STATUS_LABEL[l.status || "new"] || "New"}</Badge> },
     { key: "sla", label: "Respond by", width: 120, render: (l) => <span className="flex items-center gap-1"><Chips l={l} />{!sla(l) && !callsLabel(l) && "—"}</span> },

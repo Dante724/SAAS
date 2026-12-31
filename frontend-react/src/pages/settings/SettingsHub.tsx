@@ -13,9 +13,10 @@ import Drawer from "../../components/Drawer";
 import DateField from "../../components/DateField";
 import { api } from "../../api/client";
 import type { FormKey } from "../../components/FormCustomizer";
-import { resetTerminology } from "../../lib/useTerminology";
+import { resetTerminology, useTerminology } from "../../lib/useTerminology";
 import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
 import { useMe, hasFeature, extraSeatPrompt, type Me } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, sectionLock, canRunSetup, openSections, TEAM_PERMS, type SectionId } from "./settingsRegistry";
 import { FEATURES } from "../../lib/features";
 import { SetupChecklist } from "./SetupChecklist";
@@ -178,7 +179,8 @@ export default function SettingsHub() {
   const { me, can } = useMe();
   // Only the sections this role can open are listed (owner 2026-12-17: leave them out rather than
   // show them locked). Opened anyway by a link, a locked one shows the reason instead of a page.
-  const NAV = openSections(sectionsFor(me), can);
+  const assets = useAssets();
+  const NAV = openSections(sectionsFor(me), can).map((n) => (n.id === "industry" && !assets ? { ...n, label: "Industry" } : n));
   const lockOf = (id: string) => sectionLock(id, can);
   const proOk = (f: Parameters<typeof hasFeature>[1]) => hasFeature(me, f);
   // ?section=… deep-links a section (e.g. "Manage options" in a directory dropdown). Old links to
@@ -319,13 +321,13 @@ export default function SettingsHub() {
       { k: "requires_signature", label: "Customer must sign before the job can be closed", type: "checkbox" },
       { k: "requires_checklist", label: "All required checklist items must be done before the job can be closed", type: "checkbox" } ] },
     warehouses: { create: "/settings/warehouses", upd: (id) => `/settings/warehouses/${id}`, del: (id) => `/settings/warehouses/${id}`, reload: () => reloadSec("warehouses"), fields: [
-      { k: "name", label: "Name", type: "text", req: true }, { k: "kind", label: "Kind", type: "select", opts: ["product", "asset"], def: "product" },
+      { k: "name", label: "Name", type: "text", req: true }, { k: "kind", label: "Kind", type: "select", opts: assets ? ["product", "asset"] : ["product"], def: "product" },
       { k: "scope", label: "Scope", type: "select", opts: ["location", "company"], def: "location" }, { k: "active", label: "Active", type: "checkbox", def: true } ] },
     statuses: { create: "/statuses", upd: (id) => `/statuses/${id}`, del: (id) => `/statuses/${id}`, reload: () => reloadSec("statuses"), fields: [
       { k: "name", label: "Name", type: "text", req: true }, { k: "status_group", label: "Group", type: "select", opts: ["new", "in_progress", "pending", "ready", "closed", "dropped"], def: "in_progress" },
       { k: "color", label: "Colour", type: "color", def: "#888888" }, { k: "is_default", label: "Default status", type: "checkbox" },
       { k: "triggers_invoice", label: "Triggers invoice", type: "checkbox" }, { k: "triggers_payment", label: "Prompts payment", type: "checkbox" }, { k: "locks_edits", label: "Locks edits (freeze after this status)", type: "checkbox" },
-      { k: "time_limit_min", label: "Time limit", help: "Leave blank for no limit.", type: "number", unit: "min" }, { k: "moves_asset_to", label: "Move the item to", help: "A warehouse or item status, when a job enters this status.", type: "text" },
+      { k: "time_limit_min", label: "Time limit", help: "Leave blank for no limit.", type: "number", unit: "min" }, ...(assets ? [{ k: "moves_asset_to", label: "Move the item to", help: "A warehouse or item status, when a job enters this status.", type: "text" } as Field] : []),
       { k: "require_comment", label: "Require a comment before entering", type: "checkbox" }, { k: "require_checklist", label: "Require all checklist items done", type: "checkbox" }, { k: "require_payment", label: "Require full payment before entering", type: "checkbox" } ] },
     pricing: { create: "/pricing/types", upd: (id) => `/pricing/types/${id}`, del: (id) => `/pricing/types/${id}`, reload: () => reloadSec("pricing"), fields: [
       { k: "name", label: "Name", type: "text", req: true }, { k: "markup_pct", label: "Markup", type: "number", unit: "%", def: 0 },
@@ -390,7 +392,7 @@ export default function SettingsHub() {
           </div>
           <button onClick={() => { setSec("overview"); setQ(""); }} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-2 ${sec === "overview" && !q ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"}`}><M n="grid_view" c="text-base" />Overview</button>
           {q.trim() ? (() => {
-            const hits = searchSections(q).filter((n) => NAV.includes(n));
+            const hits = searchSections(q).flatMap((n) => NAV.filter((x) => x.id === n.id));
             if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match “{q}”.</div>;
             return hits.map((n) => (
               <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100"><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-xs text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span></button>
@@ -551,8 +553,8 @@ export default function SettingsHub() {
               {co && <WhatYouRepair {...company} industries={INDUSTRIES} />}
               <AssetTrackingSwitch />
               {/* Both follow the trade, so a new one loads them again. */}
-              <MultiAssetSwitch key={`items-${tradeRev}`} />
-              <AssetCatalog key={`catalog-${tradeRev}`} />
+              {assets && <MultiAssetSwitch key={`items-${tradeRev}`} />}
+              {assets && <AssetCatalog key={`catalog-${tradeRev}`} />}
             </div>
           )}
 
@@ -2413,33 +2415,35 @@ function AssetCatalog() {
   );
 }
 
-// Several items per job — only offered to tools, small engine / equipment, phone and computer
-// shops (the server enforces the same list: services/multi_asset.ELIGIBLE). Other industries never see it.
-function AssetTrackingSwitch() {
-  const [st, setSt] = useState<{ on: boolean } | null>(null);
+// Asset tracking (organisations.enable_asset_tracking). The whole app reads it from Me (useAssets), so
+// after a change Me is loaded again and every screen follows without a reload.
+export function AssetTrackingSwitch() {
+  const { can, refresh } = useMe();
+  const on = useAssets(), term = useTerminology();
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { api.get<any>("/staff/company").then((c) => setSt({ on: c.enable_asset_tracking !== false })).catch(() => setSt(null)); }, []);
-  if (!st) return null;
+  if (!can("can_manage_settings")) return null;
   async function flip() {
-    if (!st) return;
     setBusy(true); setErr(null);
-    try { await api.put("/staff/company", { enable_asset_tracking: !st.on }); setSt({ on: !st.on }); }
+    try { await api.put("/staff/company", { enable_asset_tracking: !on }); await refresh(); }
     catch (e: any) { setErr(e?.message || "Couldn't change this"); } finally { setBusy(false); }
   }
+  const one = term.asset.toLowerCase(), many = term.assets.toLowerCase();
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card px-5 py-4">
       <div className="flex items-start gap-3">
         <div className="min-w-0">
           <div className="text-sm font-semibold text-ink-primary">Asset tracking</div>
-          <div className="text-xs text-ink-tertiary leading-relaxed">Track customer devices and equipment. When off, the Assets tab and all asset fields are hidden throughout the app.</div>
-          {err && <div className="mt-1 text-xs text-rose-600">{err}</div>}
+          <div className="text-xs text-ink-tertiary leading-relaxed">Keep a list of your customers' {many} and put them on jobs. When this is off, nobody is asked for {/^[aeiou]/.test(one) ? "an" : "a"} {one} and the {many} are hidden across the app. Nothing is deleted, and jobs that already have one keep it.</div>
+          {err && <div role="alert" className="mt-1 text-xs text-rose-600">{err}</div>}
         </div>
-        <span className="ml-auto"><Switch on={st.on} onChange={() => flip()} label="Asset tracking" disabled={busy} /></span>
+        <span className="ml-auto"><Switch on={on} onChange={() => flip()} label="Asset tracking" disabled={busy} /></span>
       </div>
     </div>
   );
 }
 
+// Several items per job — only offered to tools, small engine / equipment, phone and computer
+// shops (the server enforces the same list: services/multi_asset.ELIGIBLE). Other industries never see it.
 function MultiAssetSwitch() {
   const [st, setSt] = useState<{ available: boolean; on: boolean } | null>(null);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
@@ -2644,7 +2648,8 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
 }) {
   // ?form= still deep-links: "type:<id>" opens that job type, "client"/"device"/"product"/"lead" a tab.
   const want = new URLSearchParams(window.location.search).get("form") || "";
-  const [group, setGroup] = useState<FormGroup>(() => (want && !want.startsWith("type:") ? (want as FormGroup) : "order"));
+  const assets = useAssets();
+  const [group, setGroup] = useState<FormGroup>(() => (want && !want.startsWith("type:") && (assets || want !== "device") ? (want as FormGroup) : "order"));
   const defaultType = types.find((t) => t.is_default) || types[0];
   const [typeId, setTypeId] = useState<string>(() => (want.startsWith("type:") ? want.slice(5) : ""));
   const type = types.find((t) => String(t.id) === typeId) || defaultType;
@@ -2658,7 +2663,7 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
   return (
     <div className="space-y-4">
       <Tabs label="Forms" value={group} onChange={(id) => { setGroup(id); setOpen(""); }}
-        tabs={FORM_GROUPS.map((x) => ({ id: x.id, label: x.label, icon: <M n={x.icon} c="text-sm" /> }))} />
+        tabs={FORM_GROUPS.filter((x) => assets || x.id !== "device").map((x) => ({ id: x.id, label: x.label, icon: <M n={x.icon} c="text-sm" /> }))} />
 
       {/* The box: same place on every tab, grows with content. */}
       <div className="relative rounded-2xl border border-slate-200/90 bg-white shadow-clay-sm px-4 py-3.5 min-h-[104px]">

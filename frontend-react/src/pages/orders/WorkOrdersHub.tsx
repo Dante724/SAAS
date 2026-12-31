@@ -24,6 +24,7 @@ import CreateOrderDrawer from "./CreateOrderDrawer";
 import Pager from "../../components/Pager";
 import { autoPrintIfClosed } from "../../lib/autoPrint";
 import { Gate, useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import FloatingMenu from "../../components/FloatingMenu";
 import { loadFailed, showNotice } from "../../lib/notice";
 import { Badge } from "../../components/Card";
@@ -81,6 +82,7 @@ export default function WorkOrdersHub() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   // Archive and restore need both delete permissions (same rule as the server's bulk archive).
   const { can } = useMe();
+  const assets = useAssets();
   const canArchive = can("can_delete_orders") && can("can_delete_tickets");
   const [q, setQ] = useState("");
   const [dq, setDq] = useState("");   // debounced search text sent to the server
@@ -284,7 +286,7 @@ export default function WorkOrdersHub() {
       </span>
     ) },
     { key: "client", label: "Customer", sortField: "client", width: 188, render: (o) => <span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className={`block text-sm truncate ${o.client?.name ? "font-semibold text-ink-primary" : "text-ink-secondary"}`}>{o.client?.name || NO_CUSTOMER}</span>{o.client?.phone && <span className="text-xs font-normal text-ink-tertiary block truncate">{o.client.phone}</span>}</span></span> },
-    { key: "device", label: "Device / Asset", sortField: "device", width: 134, render: (o) => <span className="text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</span> },
+    ...(!assets ? [] : [{ key: "device", label: "Device / Asset", sortField: "device", width: 134, render: (o: Order) => <span className="text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</span> }]),
     { key: "status", label: "Status", sortField: "status", width: 140, render: (o) => {
       const st = stOf(o), look = pill(o.status, st);
       return (

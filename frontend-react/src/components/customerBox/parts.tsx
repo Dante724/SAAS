@@ -1,6 +1,7 @@
 import { forwardRef, useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { Loader2, Plus, Search } from "lucide-react";
 import type { Hit } from "./server";
+import { useAssets } from "../../hooks/useAssets";
 
 // Sizes come from the approved drawings: 34px controls with 6px corners (44px on a phone or in
 // Tekly Go), 8px card corners, and one hairline ring in place of a border.
@@ -89,6 +90,7 @@ const deviceNames = (h: Hit) => (h.devices || []).map((d) => d.model || d.brand)
 export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
   { q, onQ, hits, state, open, onOpen, active, onActive, onPick, onAdd, busy, touch, floating }, ref) {
   const id = useId();
+  const assets = useAssets();
   const typed = q.trim();
   // The add row waits for the first answer: if it showed at once, a match would land under the pointer a moment later.
   const adds = !!onAdd && !!typed && !(state === "loading" && !hits.length);
@@ -135,7 +137,7 @@ export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
                   {floating ? <>
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-medium text-ink-primary"><Marked text={h.name} q={typed} /></span>
-                      <span className="mt-0.5 block truncate text-label text-ink-secondary">{deviceNames(h)}</span>
+                      {assets && <span className="mt-0.5 block truncate text-label text-ink-secondary">{deviceNames(h)}</span>}
                     </span>
                     <span className="shrink-0 text-right text-label">
                       <span className="block tabular-nums text-ink-secondary"><Marked text={h.phone || ""} q={typed} /></span>

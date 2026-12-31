@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { M } from "../../../components/Shell";
 import ControlButton from "../../../components/ControlButton";
 import { api } from "../../../api/client";
+import { useAssets } from "../../../hooks/useAssets";
 import { itemName, itemNumber, type ItemMatch } from "../../../components/ItemNumberBox";
 import type { Draft } from "../../../components/CustomerBox";
 import { dayDate, fmtDay, serverDate } from "../../../lib/serverTime";
@@ -18,6 +19,7 @@ export type History = {
 export type Known = { state: "none" | "loading" | "ready" | "error"; history: History | null; items: ItemMatch[]; retry: () => void };
 
 export function useCustomerHistory(clientId: string | null): Known {
+  const assets = useAssets();
   const [got, setGot] = useState<{ id: string; history: History | null; items: ItemMatch[]; failed?: boolean } | null>(null);
   const [again, setAgain] = useState(0);
   useEffect(() => {
@@ -27,7 +29,7 @@ export function useCustomerHistory(clientId: string | null): Known {
     Promise.all([
       api.get<History>(`/clients/${clientId}/job-history`),
       // Their devices are a help, not a must: without them the rest of the panel still shows.
-      api.get<{ items: ItemMatch[] }>(`/assets/lookup?client_id=${encodeURIComponent(clientId)}`).then((r) => r.items || []).catch(() => [] as ItemMatch[]),
+      !assets ? [] : api.get<{ items: ItemMatch[] }>(`/assets/lookup?client_id=${encodeURIComponent(clientId)}`).then((r) => r.items || []).catch(() => [] as ItemMatch[]),
     ]).then(([history, items]) => {
       if (!live) return;
       if (!Array.isArray(history?.past_jobs)) throw new Error("no history");      // an answer we can't read shows "Couldn't load", never a broken form
@@ -35,7 +37,7 @@ export function useCustomerHistory(clientId: string | null): Known {
     })
       .catch(() => { if (live) setGot({ id: clientId, history: null, items: [], failed: true }); });
     return () => { live = false; };
-  }, [clientId, again]);
+  }, [clientId, again, assets]);
   const mine = got && got.id === clientId ? got : null;
   return {
     state: !clientId ? "none" : !mine ? "loading" : mine.failed ? "error" : "ready",
@@ -59,6 +61,7 @@ const Head = ({ children }: { children: ReactNode }) => <h4 className="border-b 
 type BodyProps = { known: Known; draft: Draft | null; deviceId: string | null; onUse?: (m: ItemMatch) => void };
 
 function Body({ known, draft, deviceId, onUse }: BodyProps) {
+  const assets = useAssets();
   const text = "pt-5 text-sm leading-[22px] text-ink-secondary";
   if (known.state === "loading") return (
     <div role="status" aria-label="Loading customer history" className="flex flex-col gap-3 pt-5">
@@ -73,9 +76,9 @@ function Body({ known, draft, deviceId, onUse }: BodyProps) {
   if (!h) {
     const first = draft?.name.trim().split(/\s+/)[0];
     const typed = (draft?.phone || "").replace(/\D/g, "").length >= 6;
-    return <p className={text}>{!draft ? "Choose a customer and you'll see their devices, past jobs, warranty and anything to watch out for."
+    return <p className={text}>{!draft ? `Choose a customer and you'll see their ${assets ? "devices, " : ""}past jobs, warranty and anything to watch out for.`
       : draft.taken ? "Someone in Contacts already has this phone number. Use that customer to see their history."
-      : `${typed ? "No one else has this phone number. " : ""}${first ? `${first}'s` : "Their"} devices and jobs will be listed here next time.`}</p>;
+      : `${typed ? "No one else has this phone number. " : ""}${first ? `${first}'s` : "Their"} ${assets ? "devices and jobs" : "jobs"} will be listed here next time.`}</p>;
   }
   const w = mainWarranty(h, deviceId);
   return <>

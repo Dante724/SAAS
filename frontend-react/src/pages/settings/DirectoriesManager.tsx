@@ -5,6 +5,7 @@ import { M } from "../../components/Shell";
 import { api, openAuthedDoc } from "../../api/client";
 import { alertDialog, confirmDialog, promptDialog, selectDialog } from "../../lib/dialog";
 import { loadFailed, saveFailed } from "../../lib/notice";
+import { useAssets } from "../../hooks/useAssets";
 
 // Settings → Directories: the pick-lists behind dropdowns (lead sources, cancellation reasons,
 // and any list a custom field is bound to). Lists as cards on the left; the open list shows how
@@ -19,6 +20,7 @@ const USES_NOUN: Record<string, [string, string]> = { lead_source: ["contact", "
 const slug = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40);
 
 export default function DirectoriesManager() {
+  const assets = useAssets();
   const [dirs, setDirs] = useState<Dir[] | null>(null);
   const [elsewhere, setElsewhere] = useState<{ name: string; where: string }[]>([]);
   const [selId, setSelId] = useState<string | null>(null);
@@ -34,7 +36,7 @@ export default function DirectoriesManager() {
   const sel = (dirs || []).find((d) => d.id === selId) || null;
 
   async function newList() {
-    const name = (await promptDialog("Name the new list", { placeholder: "e.g. Device condition", confirmLabel: "Create" }))?.trim();
+    const name = (await promptDialog("Name the new list", { placeholder: assets ? "e.g. Device condition" : "e.g. Room type", confirmLabel: "Create" }))?.trim();
     if (!name) return;
     try {
       const r = await api.post<Dir>("/directories", { name, key: slug(name) || `list_${Date.now()}` });

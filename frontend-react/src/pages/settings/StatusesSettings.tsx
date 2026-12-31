@@ -8,6 +8,7 @@ import { api } from "../../api/client";
 import { confirmDialog, selectDialog } from "../../lib/dialog";
 import { CHANNEL_LABEL, cellRules, channelPhrase, firesOnStatus, firingLabel, statusEvent, toggleCell, withOverrides, type NotifRule } from "../../lib/notifRules";
 import { clickable } from "../../lib/clickable";
+import { useAssets } from "../../hooks/useAssets";
 
 /* Settings › Statuses — the list (grouped by stage, live job counts, icon badges) and the edit panel
    (plain-English summary, example text, everyday switches up front, the rest under Advanced).
@@ -282,6 +283,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
   status: any | null; recordType?: string; statuses: any[]; onClose: () => void; onSaved: (m?: string) => void;
   onOpenNotifications?: () => void;
 }) {
+  const assets = useAssets();
   const isNew = !status?.id;
   const rt = status?.record_type || recordType;
   const [f, setF] = useState<any>(status || {
@@ -292,7 +294,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
   });
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const [warehouses, setWarehouses] = useState<any[]>([]);
-  const advCount = [f.is_default, f.locks_edits, f.moves_asset_to, f.require_comment, f.require_payment, f.require_checklist].filter(Boolean).length;
+  const advCount = [f.is_default, f.locks_edits, assets && f.moves_asset_to, f.require_comment, f.require_payment, f.require_checklist].filter(Boolean).length;
   const [adv, setAdv] = useState(false);
   const [customLimit, setCustomLimit] = useState(() => !!f.time_limit_min && !LIMITS.some(([v]) => v === Number(f.time_limit_min)));
   useEffect(() => { api.get<any>("/settings/warehouses").then((r) => setWarehouses(r.items || r || [])).catch(() => setWarehouses([])); }, []);
@@ -345,7 +347,7 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
   if (f.triggers_invoice) acts.push("creates an invoice");
   if (f.triggers_payment) acts.push("asks for payment");
   if (f.locks_edits) acts.push("locks the job");
-  if (f.moves_asset_to) acts.push(`moves the item to ${f.moves_asset_to}`);
+  if (f.moves_asset_to && assets) acts.push(`moves the item to ${f.moves_asset_to}`);
   if (f.converts_to_order) acts.push("turns the estimate into a work order");
   const reqs: string[] = [];
   if (f.require_comment) reqs.push("a comment");
@@ -517,14 +519,14 @@ export function StatusEditor({ status, recordType = "work_order", statuses, onCl
                 <div>
                   {switchRow("is_default", "Start every new job here")}
                   {switchRow("locks_edits", "Lock the job", "No edits once a job is here")}
-                  <div className="flex items-center gap-3 py-2.5 border-t border-slate-100">
+                  {assets && <div className="flex items-center gap-3 py-2.5 border-t border-slate-100">
                     <span className="text-sm text-ink-primary">Move the item to</span>
                     <TeklySelect value={f.moves_asset_to || ""} onChange={(e) => set("moves_asset_to", e.target.value)} className="ml-auto glass-input h-9 px-2 text-xs rounded-xl w-40">
                       <option value="">Don't move</option>
                       {warehouses.filter((w) => w.kind !== "product").map((w) => <option key={w.id} value={w.name}>{w.name}</option>)}
                       {f.moves_asset_to && !warehouses.some((w) => w.name === f.moves_asset_to) && <option value={f.moves_asset_to}>{f.moves_asset_to}</option>}
                     </TeklySelect>
-                  </div>
+                  </div>}
                 </div>
                 <div>
                   <div className={lbl}>Needs before a job can move here</div>

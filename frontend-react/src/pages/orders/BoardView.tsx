@@ -7,6 +7,7 @@ import { fmtDay } from "../../lib/serverTime";
 import { clickable } from "../../lib/clickable";
 import { Order, deviceName, money } from "./types";
 import { Avatar, statusPill, statusTone } from "./look";
+import { useAssets } from "../../hooks/useAssets";
 
 type Status = { id: string; name?: string; key?: string; status_group?: string; color?: string; wip_limit?: number | null };
 type BoardViewProps = {
@@ -47,6 +48,7 @@ export default function BoardView({ statuses, rows, countFor, norm, tags, onOpen
   const [hiddenTechs, setHiddenTechs] = useStored<string[]>(HIDDEN_TECHS_KEY, []);
   const [showImage, setShowImage] = useStored(SHOW_IMAGE_KEY, false);
   const [gearOpen, setGearOpen] = useState(false);
+  const assets = useAssets();
   const [statusMenu, setStatusMenu] = useState<string | null>(null);   // the job whose status menu is open
 
   const techOf = (o: Order) => o.assigned_to?.name || NOBODY;
@@ -66,7 +68,7 @@ export default function BoardView({ statuses, rows, countFor, norm, tags, onOpen
           {statusPill(o.status, statusOf(o), true)}
         </button>
       </div>
-      {showImage && o.device_image_url && <AuthedImage src={o.device_image_url} alt="" className="w-full h-20 object-cover rounded-lg mb-1.5" />}
+      {showImage && assets && o.device_image_url && <AuthedImage src={o.device_image_url} alt="" className="w-full h-20 object-cover rounded-lg mb-1.5" />}
       <div className="flex items-center gap-2"><Avatar name={o.client?.name} size={22} /><span className="text-xs font-semibold text-ink-primary truncate">{o.client?.name || NO_CUSTOMER}</span></div>
       <div className="text-xs text-ink-secondary truncate">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</div>
       <div className="mt-1.5 flex items-center gap-1 flex-wrap empty:hidden">
@@ -105,8 +107,8 @@ export default function BoardView({ statuses, rows, countFor, norm, tags, onOpen
               </label>
             ))}
           </>}
-          <div className="border-t border-slate-100 my-1" />
-          <label className={optCls}><input type="checkbox" checked={showImage} onChange={(e) => setShowImage(e.target.checked)} />Show device photos</label>
+          {assets && <div className="border-t border-slate-100 my-1" />}
+          {assets && <label className={optCls}><input type="checkbox" checked={showImage} onChange={(e) => setShowImage(e.target.checked)} />Show device photos</label>}
         </FloatingMenu>
       )}
       <div className="flex gap-3 overflow-x-auto pb-2">

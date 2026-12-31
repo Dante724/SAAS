@@ -50,6 +50,7 @@ import { contactsServer } from "../../components/customerBox/server";
 import { jobCustomer } from "./jobCustomer";
 import AssetDrawer from "./AssetDrawer";
 import { useMe, hasFeature } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import StatusControl, { type FullStatus } from "../../components/StatusControl";
 import { escapeHtml, printHtmlInFrame } from "../../lib/safeHtml";
 import JobCardFields from "../../components/JobCardFields";
@@ -261,7 +262,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     }
   }
   async function continueLinked() {
-    const why = await promptDialog(`Start a new job that carries on from ${d.order_number}? It keeps the customer, device and job details, and the two jobs are linked.`,
+    const why = await promptDialog(`Start a new job that carries on from ${d.order_number}? It keeps the customer${d.device?.id || assets ? ", device" : ""} and job details, and the two jobs are linked.`,
       { title: "Continue as a linked job", placeholder: "What needs doing this time (optional)", defaultValue: "" });
     if (why === null) return;
     try {
@@ -540,7 +541,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       free > 0.004 && `Credit ${money(free)}`].filter(Boolean) as string[];
     return <span data-testid="client-balance" className="font-medium text-emerald-700 text-right">{parts.join(" · ")}</span>;
   })();
-  const canOpenAsset = can("can_view_asset_info");
+  const assets = useAssets();
+  const canOpenAsset = can("can_view_asset_info") && assets;
+  const itemCard = hasDevice || assets;    // a shop that keeps no items still sees the one a job already has
   const canArchive = can("can_delete_orders") || can("can_delete_tickets");
   const showTiming = !!timing && !timing.is_terminal && (timing.stalled || timing.typical_min != null || !!timing.predicted_ready_at);
   // What to know before starting (back soon after an earlier job, notes on the customer and the item) is
@@ -597,7 +600,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // The button goes once Activity is open, so the keyboard carries on from the tab.
   const openKnow = () => { setTab("activity"); requestAnimationFrame(() => document.getElementById("tab-activity")?.focus()); };
   const ALL_TABS: { id: Tab; label: string; sub?: string; warn?: string; mark?: { text: string; say: string } }[] = [
-    { id: "general", label: "Details", sub: !c.id ? "No customer yet" : wide ? "Customer, asset, notes" : "Customer, asset" },
+    { id: "general", label: "Details", sub: !c.id ? "No customer yet" : `Customer${itemCard ? ", asset" : ""}${wide || !itemCard ? ", notes" : ""}` },
     { id: "services", label: "Work & parts", sub: lineCount ? `${plural(lineCount, "item")}${onOrder ? `, ${onOrder} on order` : ""}` : "Nothing yet" },
     { id: "checklists", label: "Checklists", sub: checks === null ? undefined : checkTotal ? `${checkDone} of ${checkTotal} done` : checks.length ? plural(checks.length, "checklist") : "None yet", warn: d.checklists_pending ? "a required check isn't done" : undefined },
     { id: "invoices", label: "Billing", warn: owedNow ? "still to pay" : undefined, sub: owedNow && Number(d.job_due) > 0.004 ? `${money(d.job_due || 0)} due`
@@ -780,7 +783,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                       <M n="redo" c="text-base text-ink-tertiary" />
                       <span className="flex-1 min-w-0">
                         <span className="block text-sm text-ink-primary">Continue as a linked job</span>
-                        <span className="block text-xs text-ink-tertiary">A new job for the same customer and device</span>
+                        <span className="block text-xs text-ink-tertiary">A new job for the same customer{itemCard ? " and device" : ""}</span>
                       </span>
                     </button>
                   )}
@@ -854,14 +857,14 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
         {phone && lead}
         <div ref={bodyRef} className={`form-sheet min-h-full ${SHEET} ${shown === "activity" ? "" : "pb-6 pt-6"}`}>
           {shown === "general" && (<>
-            <div className={`grid items-start gap-6 max-sm:gap-4 ${customerWide ? "" : "sm:grid-cols-2"}`}>
+            <div className={`grid items-start gap-6 max-sm:gap-4 ${customerWide || !itemCard ? "" : "sm:grid-cols-2"}`}>
               <CustomerBox frame="card" customer={c.id ? { id: String(c.id), name: c.name || "Customer", phone: c.phone, email: c.email } : null}
                 canEdit={!viewOnly} canCreate={can("can_create_clients")} infoHidden={infoHidden} server={contactsServer} job={customerJob}
                 onChanged={async (_c, how) => { await reload(); onChanged?.(); flash(how.added ? "Customer added" : "Customer changed"); }}
                 onStale={async () => { await reload(); }} onOpenContact={canOpenClient ? () => setSub("client") : undefined}
                 onOpen={{ billing: can("can_view_invoices_tab") ? () => setTab("invoices") : undefined, work: () => setTab("services") }}
                 money={moneyLine} onWide={setCustomerWide} focusSignal={customerFocus} />
-              {!customerWide && (
+              {!customerWide && itemCard && (
                 <section aria-label="Asset" className="min-w-0 rounded-lg bg-white p-4 shadow-control">
                   <div className="flex items-start justify-between gap-3">
                     <h3 className="text-label text-ink-tertiary">Asset</h3>
@@ -1291,6 +1294,7 @@ type IntakePhoto = { id: string; url: string; marked_id?: string; marked_url?: s
 function IntakePhotos({ orderId, photos, onChanged, onFlash, readOnly = false }: {
   orderId: string; photos?: IntakePhoto[]; onChanged: () => void; onFlash: (m: string) => void; readOnly?: boolean;
 }) {
+  const assets = useAssets();
   const [busy, setBusy] = useState(false);
   const [annotate, setAnnotate] = useState<IntakePhoto | null>(null);
   const [showOrig, setShowOrig] = useState<Record<string, boolean>>({});   // 144dg — per-photo original⇄marked toggle
@@ -1332,7 +1336,7 @@ function IntakePhotos({ orderId, photos, onChanged, onFlash, readOnly = false }:
           <input type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { add(e.target.files); e.currentTarget.value = ""; }} />
           <M n="add" c="text-base text-ink-tertiary" />{busy ? "Uploading…" : "Add photos"}
         </label>}
-      note={list.length ? "How the device looked at check-in." : readOnly ? "No photos." : "No photos yet. Snap how the device arrived to protect against disputes."}>
+      note={list.length ? assets ? "How the device looked at check-in." : "Taken at check-in." : readOnly ? "No photos." : assets ? "No photos yet. Snap how the device arrived to protect against disputes." : "No photos yet."}>
       {list.length > 0 && (
         <div className="flex flex-wrap gap-3 pb-1 pr-2 pt-4">
           {list.map((p) => {

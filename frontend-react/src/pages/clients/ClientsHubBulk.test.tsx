@@ -20,7 +20,7 @@ vi.mock("../../components/Shell", () => ({
 const dialogs = vi.hoisted(() => ({ confirm: vi.fn(async () => true), alert: vi.fn(async () => {}) }));
 vi.mock("../../lib/dialog", async (orig) => ({ ...(await orig<any>()), confirmDialog: dialogs.confirm, alertDialog: dialogs.alert }));
 
-import ClientsHub, { bulkDeleteTitle, bulkDeleteReport, BULK_DELETE_BODY } from "./ClientsHub";
+import ClientsHub, { bulkDeleteTitle, bulkDeleteReport, bulkDeleteBody } from "./ClientsHub";
 
 type Call = { method: string; url: string; body?: any };
 let calls: Call[] = [];
@@ -114,7 +114,7 @@ describe("Contacts › bulk delete wording", () => {
     await userEvent.click(within(bar).getByRole("button", { name: /Delete/ }));
     const [body, opts] = dialogs.confirm.mock.calls[0] as unknown as [string, { title: string }];
     expect(opts.title).toBe("Delete 3 contacts?");
-    expect(body).toBe(BULK_DELETE_BODY);
+    expect(body).toBe(bulkDeleteBody());
     // P2-14: a delete is no longer final, and the box says how to get it back
     expect(body).toMatch(/^You can restore them from Recently deleted for 30 days\./);
     expect(body).not.toMatch(/can.t be undone/i);
