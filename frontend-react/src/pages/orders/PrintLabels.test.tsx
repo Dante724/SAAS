@@ -41,6 +41,11 @@ describe("Print labels", () => {
     expect(printed[0]).not.toContain("qr 1");
     expect(close).toHaveBeenCalled();
   });
+  it("three labels side by side only where three real-size labels fit", async () => {
+    show();
+    const list = (await screen.findAllByRole("listitem"))[0].parentElement!;
+    expect(list.className).toMatch(/sm:grid-cols-2 md:grid-cols-3/);      // a label is 189px wide; three need 751px
+  });
   it("an item that is only a name can be given a number there", async () => {
     const { u, numbered } = show();
     await u.click(await screen.findByRole("button", { name: "Generate" }));

@@ -71,7 +71,7 @@ export default function PrintLabels({ orderId, canNumber, onClose, onNumbered }:
       </div>
       {failed && <p role="alert" className="text-sm text-rose-700">{failed}</p>}
       {!data && !failed && <p role="status" className="py-8 text-center text-sm text-ink-tertiary">Loading the labels…</p>}
-      {data && <ul className="grid gap-3 pb-1 sm:grid-cols-3">
+      {data && <ul className="grid gap-3 pb-1 sm:grid-cols-2 md:grid-cols-3">
         {data.items.map((it, i) => (
           <li key={it.id} className="min-w-0 rounded-lg p-3 shadow-control">
             <label className={`flex min-h-[22px] items-center gap-2.5 text-sm font-medium max-sm:min-h-[44px] ${it[kind] ? "cursor-pointer text-ink-primary" : "text-ink-tertiary"}`}>

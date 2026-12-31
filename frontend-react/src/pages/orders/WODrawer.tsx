@@ -10,7 +10,7 @@ import { minutesText, useLabor } from "./work/clock";
 import JobTimer, { TimeSoFar } from "./work/JobTimer";
 import LineClock from "./work/LineClock";
 import { itemName, type JobItem } from "./jobItems";
-import AddItem from "./AddItem";
+import AddItem, { type AddDraft } from "./AddItem";
 import PrintLabels from "./PrintLabels";
 import { PartArrivedBanner, usePartArrival } from "./PartArrived";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -40,7 +40,7 @@ import { autoPrintIfClosed } from "../../lib/autoPrint";
 import { Order, deviceName, money } from "./types";
 import SuggestedTechs from "./SuggestedTechs";
 import { Avatar, dueText } from "./look";
-import { api, openAuthedDoc } from "../../api/client";
+import { api, idempotencyKey, openAuthedDoc } from "../../api/client";
 import { dataUrlMime, fileForUpload } from "../../lib/media";
 import { confirmDialog, promptDialog } from "../../lib/dialog";
 import AuthedImage from "../../components/AuthedImage";
@@ -161,7 +161,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const pending = useRef(new Map<string, () => Promise<boolean>>());
   const setPending = (key: string, save: (() => Promise<boolean>) | null) => { if (save) pending.current.set(key, save); else pending.current.delete(key); };
   // What is being typed on this job, kept here so a tab change, a fold or a narrower window never loses it.
-  const [drafts] = useState(() => ({ activity: newActivityDraft(), team: newDraft({ text: "" }), know: newKnowDraft(), bench: newDraft<BenchDraft>({}), checks: newCheckDrafts() }));
+  const [drafts] = useState(() => ({ activity: newActivityDraft(), team: newDraft({ text: "" }), know: newKnowDraft(), bench: newDraft<BenchDraft>({}), checks: newCheckDrafts(), item: { typed: null, err: null, body: "", key: "" } as AddDraft }));
   // Bench notes saved while another tab is open: once the job holds the typed words, nothing is unsaved.
   useEffect(() => {
     const typed = drafts.bench.get();
@@ -904,7 +904,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               </p>
             )}
             <LinkedJobs orderId={order.id} />
-            <JobItems orderId={order.id} client={c.id ? { id: c.id, name: c.name } : null} readOnly={viewOnly} onFlash={flash} onChanged={reload} />
+            <JobItems kept={drafts.item} onPending={(f) => setPending("item", f && (async () => { const ok = await f(); if (!ok) setTab("general"); return ok; }))} orderId={order.id} client={c.id ? { id: c.id, name: c.name } : null} readOnly={viewOnly} onFlash={flash} onChanged={reload} />
 
             <SheetSection title="Job">
               <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 sm:gap-x-6">
@@ -1067,7 +1067,7 @@ const OUT_TONE: Record<string, string> = { fixed: "bg-emerald-50 text-emerald-70
 
 // Settings › Industry & assets › "Several items per job". Hidden unless the shop has it on, except a
 // job that already holds several items still lists them (read-only) after it's switched off.
-function JobItems({ orderId, client, onFlash, onChanged, readOnly = false }: { orderId: string; client: { id: string; name?: string } | null; onFlash: (m: string) => void; onChanged?: () => void; readOnly?: boolean }) {
+function JobItems({ kept, onPending, orderId, client, onFlash, onChanged, readOnly = false }: { kept: AddDraft; onPending: (save: (() => Promise<boolean>) | null) => void; orderId: string; client: { id: string; name?: string } | null; onFlash: (m: string) => void; onChanged?: () => void; readOnly?: boolean }) {
   const { can } = useMe();
   const nav = useNavigate();
   const [st, setSt] = useState<{ enabled: boolean; items: JobItem[]; split_from?: JobLink | null; split_off?: JobLink[]; job_unbilled?: number } | null>(null);
@@ -1075,7 +1075,7 @@ function JobItems({ orderId, client, onFlash, onChanged, readOnly = false }: { o
   const [pick, setPick] = useState<Set<string> | null>(null);
   const [jobLines, setJobLines] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(!!kept.typed);
   const [labels, setLabels] = useState(false);
   const load = () => api.get<any>(`/orders/${orderId}/items`).then((r) => setSt({ enabled: !!r.enabled, items: r.items || [], split_from: r.split_from, split_off: r.split_off || [], job_unbilled: r.job_unbilled || 0 })).catch(() => setSt(null));
   useEffect(() => { load(); setPick(null); /* eslint-disable-next-line */ }, [orderId]);
@@ -1087,11 +1087,15 @@ function JobItems({ orderId, client, onFlash, onChanged, readOnly = false }: { o
   }
   /** Returns what went wrong, or null. */
   async function add(body: Record<string, unknown>): Promise<string | null> {
+    // Sent again after a lost answer, the same item goes under the same key, so it is added once.
+    const text = JSON.stringify(body);
+    if (kept.body !== text) { kept.body = text; kept.key = idempotencyKey(); }
     try {
-      const r = await api.post<any>(`/orders/${orderId}/items`, body);
+      const r = await api.postOnce<any>(`/orders/${orderId}/items`, body, kept.key);
+      kept.body = "";
       setSt((s) => (s ? { ...s, items: r.items || s.items } : s)); onFlash("Item added"); onChanged?.();
       return null;
-    } catch (e: any) { return refusalOf(e).message || "Couldn't add that item"; }
+    } catch (e: any) { if (e?.status === 409) void load(); return refusalOf(e).message || "Couldn't add that item"; }
   }
   const seesItems = can("can_view_asset_info") || can("can_create_tickets");
   const done = st.items.filter((i) => i.outcome !== "open").length;
@@ -1145,7 +1149,7 @@ function JobItems({ orderId, client, onFlash, onChanged, readOnly = false }: { o
           <span className="font-semibold">What is the customer taking now?</span> <span className="text-ink-secondary">Tick the items. They get one invoice for just their work, and the job stays open for the rest.</span>
         </div>
       )}
-      {adding && <AddItem client={client} onAdd={add} onClose={() => setAdding(false)} />}
+      {adding && <AddItem client={client} kept={kept} onPending={onPending} onAdd={add} onClose={() => { kept.typed = kept.err = null; onPending(null); setAdding(false); }} />}
       {labels && <PrintLabels orderId={orderId} canNumber={!ro && can("can_create_tickets")} onClose={() => setLabels(false)} onNumbered={load} />}
       <div className="divide-y divide-slate-100">
         {st.items.map((it, n) => (
