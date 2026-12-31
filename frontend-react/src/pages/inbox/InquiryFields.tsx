@@ -6,7 +6,7 @@ import TeklySelect from "../../components/TeklySelect";
 import { CHANNELS, type Lead, type LeadType } from "./inquiries";
 
 const lbl = "block font-semibold text-ink-secondary mb-1";
-const fld = "glass-input w-full rounded-xl px-3 py-2 text-sm";
+const fld = "glass-input h-9 w-full rounded-xl px-3 text-sm";
 
 export default function InquiryFields({ value, onChange, types, creating, showSla }: {
   value: Lead & { sla_minutes?: number }; onChange: (v: Lead & { sla_minutes?: number }) => void;
@@ -47,7 +47,7 @@ export default function InquiryFields({ value, onChange, types, creating, showSl
         <div><label htmlFor="inq-serial" className={lbl}>Serial number or IMEI</label><input id="inq-serial" value={value.serial || ""} onChange={(e) => set("serial", e.target.value)} className={`${fld} font-mono`} /></div>
       </fieldset>
       <div><label htmlFor="inq-text" className={lbl}>What they asked for</label>
-        <textarea id="inq-text" value={value.inquiry || ""} onChange={(e) => set("inquiry", e.target.value)} className={`${fld} h-24 resize-none`} placeholder="What is the customer asking about?" /></div>
+        <textarea id="inq-text" value={value.inquiry || ""} onChange={(e) => set("inquiry", e.target.value)} className={`${fld} !h-24 resize-none py-2`} placeholder="What is the customer asking about?" /></div>
       <CustomFields entity="lead" value={value.custom_data || {}} onChange={(v) => set("custom_data", v)} creating={creating} />
     </div>
   );

@@ -159,23 +159,38 @@ class Reach(frozenset):
     Stock rows with no warehouse tag (older data) are the location's default product warehouse,
     so they are reached through it (`default_locs`). `wh_locs` = locations where at least one
     warehouse is reached. The frozenset itself is every id above (callers only test membership
-    through `reachable` / `reach_clause`)."""
+    through `reachable` / `reach_clause`).
+
+    H-14: a per-employee access row with **no actions** is an explicit deny that beats the role's
+    scope. Those warehouses are in `denied` (and `denied_default_locs` when one is a location's
+    default product warehouse, so a bare location also resolves to a blocked place). `all_access`
+    marks a person whose role reaches every warehouse (scope 'all') but who still has deny rows:
+    everything is reachable except `denied`."""
 
     locations: frozenset
     warehouses: frozenset
     default_locs: frozenset
     wh_locs: frozenset
+    denied: frozenset
+    denied_default_locs: frozenset
+    all_access: bool
 
-    def __new__(cls, locations=(), warehouses=(), default_locs=(), wh_locs=()):
+    def __new__(cls, locations=(), warehouses=(), default_locs=(), wh_locs=(),
+                denied=(), denied_default_locs=(), all_access=False):
         self = super().__new__(cls, set(locations) | set(warehouses))
         self.locations = frozenset(locations)
         self.warehouses = frozenset(warehouses)
         self.default_locs = frozenset(default_locs)
         self.wh_locs = frozenset(wh_locs) | self.default_locs
+        self.denied = frozenset(denied)
+        self.denied_default_locs = frozenset(denied_default_locs)
+        self.all_access = bool(all_access)
         return self
 
     def touches(self, location_id: Optional[str]) -> bool:
         """Can this person reach anything at all at this location?"""
+        if self.all_access:
+            return True
         return location_id in self.locations or location_id in self.wh_locs
 
 
@@ -191,14 +206,47 @@ async def reach(db: AsyncSession, employee: Optional[Employee] = None) -> Option
         return cache[actor_id]
     from backend.services import scoping
     emp = employee or (await db.execute(select(Employee).where(Employee.id == actor_id))).scalar_one_or_none()
-    role = await scoping.role_for(db, emp) if emp is not None else None
-    allowed = scoping.allowed_warehouses(role)
-    if allowed is None or emp is None:
+    if emp is None:
         cache[actor_id] = None
         return None
+    # The shop owner bypasses every warehouse limit (role-based visibility limits do not apply to
+    # owners — Orderry): nothing to compute, and no per-employee access row applies to them. This
+    # also keeps the common path a single query, before role scope or access rows are read.
+    from backend.services.auth import is_shop_owner
+    if await is_shop_owner(db, emp):
+        cache[actor_id] = None
+        return None
+    role = await scoping.role_for(db, emp)
+    allowed = scoping.allowed_warehouses(role)
     from sqlalchemy import or_
 
     from backend.models import Location
+
+    # H-14: explicit per-employee access rows. A row with actions grants reach to that warehouse;
+    # a row with **no actions** is an authoritative deny (like `guard_action`'s layer 2), even when
+    # the role's warehouse scope is 'all'. Gather both before deciding.
+    denied, denied_default_locs = set(), set()
+    granted = []   # (wid, lid, is_default, kind) from rows that grant an action
+    for wid, lid, dflt, kind, acts in (await db.execute(
+            select(Warehouse.id, Warehouse.location_id, Warehouse.is_default, Warehouse.kind, WarehouseAccess.actions)
+            .join(WarehouseAccess, WarehouseAccess.warehouse_id == Warehouse.id)
+            .where(WarehouseAccess.employee_id == emp.id))).all():
+        if isinstance(acts, list) and acts:
+            granted.append((wid, lid, dflt, kind))
+        else:
+            denied.add(wid)
+            if lid and dflt and kind == "product":
+                denied_default_locs.add(lid)
+
+    if allowed is None:
+        # Role reaches every warehouse. With no deny rows that is simply "all" (None); otherwise it
+        # is everything except the denied warehouses.
+        if not denied:
+            cache[actor_id] = None
+            return None
+        cache[actor_id] = Reach(denied=denied, denied_default_locs=denied_default_locs, all_access=True)
+        return cache[actor_id]
+
     listed = set(allowed)
     locations = set((await db.execute(select(Location.id).where(
         Location.org_id == emp.org_id, Location.id.in_(listed or [""])))).scalars().all())
@@ -216,13 +264,10 @@ async def reach(db: AsyncSession, employee: Optional[Employee] = None) -> Option
             Warehouse.org_id == emp.org_id,
             or_(Warehouse.id.in_(listed or [""]), Warehouse.location_id.in_(locations or [""]))))).all():
         _take(wid, lid, dflt, kind)
-    for wid, lid, dflt, kind, acts in (await db.execute(
-            select(Warehouse.id, Warehouse.location_id, Warehouse.is_default, Warehouse.kind, WarehouseAccess.actions)
-            .join(WarehouseAccess, WarehouseAccess.warehouse_id == Warehouse.id)
-            .where(WarehouseAccess.employee_id == emp.id))).all():
-        if isinstance(acts, list) and acts:
-            _take(wid, lid, dflt, kind)
-    cache[actor_id] = Reach(locations, warehouses, default_locs, wh_locs)
+    for wid, lid, dflt, kind in granted:
+        _take(wid, lid, dflt, kind)
+    cache[actor_id] = Reach(locations, warehouses, default_locs, wh_locs,
+                            denied=denied, denied_default_locs=denied_default_locs)
     return cache[actor_id]
 
 
@@ -233,6 +278,13 @@ def reachable(r: Optional[frozenset], location_id: Optional[str], warehouse_id: 
         return True
     if not isinstance(r, Reach):                 # a plain set of ids (older callers / tests)
         return (location_id in r) or (warehouse_id is not None and warehouse_id in r)
+    # H-14: an explicit "no actions" row denies the place, whatever the role scope says.
+    if warehouse_id is not None and warehouse_id in r.denied:
+        return False
+    if warehouse_id is None and location_id in r.denied_default_locs:
+        return False
+    if r.all_access:
+        return True
     if location_id is not None and location_id in r.locations:
         return True
     if warehouse_id is not None:
@@ -248,6 +300,9 @@ def reach_clause(r: Optional[frozenset], model=StockLevel):
     if not isinstance(r, Reach):
         ids = list(r) or [""]
         return or_(model.location_id.in_(ids), model.warehouse_id.in_(ids))
+    if r.all_access:
+        # reaches everything (H-14 deny rows only gate *actions*, not what rows a reader sees)
+        return None
     return or_(model.location_id.in_(list(r.locations) or [""]),
                model.warehouse_id.in_(list(r.warehouses) or [""]),
                and_(model.warehouse_id.is_(None), model.location_id.in_(list(r.default_locs) or [""])))

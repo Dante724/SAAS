@@ -274,6 +274,7 @@ async def _stock_for(db, part_id, warehouse_id=None, wh_location_id=None, reach=
 @router.get("/products")
 async def list_products(search: Optional[str] = None, category_id: Optional[str] = None,
                         warehouse_id: Optional[str] = None, include_variants: bool = False,
+                        bin_id: Optional[str] = None,      # only products with stock in this bin ("none" = in no bin)
                         q_: Optional[str] = Query(None, alias="q"),     # QA E6: `q` is the usual name
                         # PERF-12: an optional page (no limit = the whole catalogue, as before)
                         limit: Optional[int] = Query(None, ge=1, le=1000), skip: int = Query(0, ge=0),
@@ -291,6 +292,11 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
         from backend.models import Warehouse
         wh_location_id = (await db.execute(select(Warehouse.location_id).where(
             Warehouse.id == warehouse_id, Warehouse.org_id == current.org_id))).scalar_one_or_none()
+    if bin_id:
+        here = [StockLevel.location_id == wh_location_id] if wh_location_id else []
+        q = q.where(Part.id.in_(select(StockLevel.part_id).where(
+            StockLevel.bin_id.is_(None) if bin_id == "none" else StockLevel.bin_id == bin_id,
+            StockLevel.qty_available > 0, *here)))
     paged = bool(limit is not None or skip)
     total = None
     if paged and not warehouse_id:
@@ -326,6 +332,8 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
                 ProductBarcode.is_main == False))).all():  # noqa: E712
             extras.setdefault(pid, []).append(code)
     thumbs = await _thumbnails(db, ids)
+    from backend.services import bin_picks
+    in_bins = await bin_picks.bins_of(db, ids) if await bin_picks.enabled(db, current.org_id) else {}
     out = []
     for p in rows:
         # warehouse_id scopes the stock figure to one warehouse; parts with no stock there drop out.
@@ -334,7 +342,8 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
             continue
         out.append({**_ser_product(p, qty, res, variants.get(p.id, 0), image=thumbs.get(p.id),
                                    has_image=p.id in thumbs),
-                    "extra_barcodes": extras.get(p.id, [])})   # ii144a: the list's search finds them
+                    "extra_barcodes": extras.get(p.id, []),   # ii144a: the list's search finds them
+                    "bins": in_bins.get(p.id, [])})           # where it sits, in the order it is drawn
     if total is None:
         # one warehouse's view drops the parts with nothing there, so its page is cut after that
         total = len(out)
@@ -503,7 +512,7 @@ async def _thumbnails(db, ids: list) -> dict:
 
 @router.post("/products", status_code=201)
 async def create_product(data: ProductIn, request: Request, db: AsyncSession = Depends(get_db),
-                         current: Employee = Depends(require_perm("can_manage_inventory"))):
+                         current: Employee = Depends(require_perm("can_create_products"))):
     """QA 12-13 bug 5: the drawer sends one Idempotency-Key per opened form, so a double-click
     (or a retried request) gets the first product back instead of a second one."""
     from backend.services.idempotency import run_once
@@ -553,8 +562,12 @@ async def bulk_products(data: BulkProductsIn, db: AsyncSession = Depends(get_db)
     adjust price, or soft-delete (write-off keeps history)."""
     if not data.ids:
         raise HTTPException(422, "No products selected")
+    # H-06: bulk reprice and re-categorise edit the catalog, so they need the edit right (not just
+    # "manage inventory"); a bulk delete/archive needs the delete right.
     if data.action == "delete":
         await assert_perm(db, current, "can_delete_products")
+    elif data.action in ("price", "category"):
+        await assert_perm(db, current, "can_edit_products")
     if data.action == "category" and data.category_id:
         await get_owned_or_404(db, Category, data.category_id, current.org_id, "category")
     parts = (await db.execute(select(Part).where(
@@ -887,7 +900,7 @@ async def get_product(pid: str, db: AsyncSession = Depends(get_db), current: Emp
 
 @router.put("/products/{pid}")
 async def update_product(pid: str, data: ProductIn, db: AsyncSession = Depends(get_db),
-                         current: Employee = Depends(require_perm("can_manage_inventory"))):
+                         current: Employee = Depends(require_perm("can_edit_products"))):
     p = (await db.execute(select(Part).where(Part.id == pid, Part.org_id == current.org_id))).scalar_one_or_none()
     if not p:
         raise HTTPException(404, "Product not found")
@@ -1199,6 +1212,13 @@ async def write_off(pid: str, data: WriteOffIn, db: AsyncSession = Depends(get_d
             serial_log.record(db, si, "written_off", ref_type="product_write_off",
                               label=(getattr(data, "reason", None) or "Written off"), actor_id=current.id)
             done.append(si)
+        # H-10: don't take units reserved for a job (the till already blocks this).
+        from backend.services import stock_rows as _sr
+        _free = await _sr.free(db, p.id, data.location_id)
+        if len(done) > _free + 1e-9:
+            raise HTTPException(
+                409, f"Can't write off {len(done)} of “{p.name}” — only {max(_free, 0):g} are free; "
+                     f"the rest are reserved for a job. Release the hold first.")
         # one write-off path (services/stock_writeoff): out of the unit's own bin and its own cost
         # layer, logged as an outflow (it was +qty here)
         from backend.services import stock_writeoff
@@ -1225,7 +1245,7 @@ async def write_off(pid: str, data: WriteOffIn, db: AsyncSession = Depends(get_d
     # the movement logged as an outflow (it was +qty here)
     from backend.services import stock_writeoff
     out = await stock_writeoff.write_off(db, part=p, location_id=data.location_id, qty=qty,
-                                         created_by_id=current.id)
+                                         created_by_id=current.id, respect_reservations=True)
     await db.commit()
     return {"ok": True, "qty": qty, "method": "FEFO" if p.expiry_tracking else "FIFO",
             "qty_available": out["qty_available"]}

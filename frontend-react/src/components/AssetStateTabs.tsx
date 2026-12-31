@@ -32,7 +32,7 @@ export default function AssetStateTabs({ value, onChange, counts }: {
         const on = value === o.id;
         return (
           <button key={o.id} role="tab" aria-selected={on} type="button" onClick={() => onChange(o.id)}
-            className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${on ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
+            className={`hit44 px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${on ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
             {o.label}
             {counts && <span className={`tabular-nums text-xs ${on ? "text-primary" : "text-ink-tertiary"}`}>{counts[o.id]}</span>}
           </button>

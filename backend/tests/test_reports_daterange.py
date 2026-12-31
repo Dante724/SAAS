@@ -45,5 +45,5 @@ async def test_activity_log_is_not_in_the_reports_list_but_still_runs(client, te
     """One Activity log, in the menu: the report leaves the Reports list and still runs there."""
     cat = (await client.get("/api/reports/catalog", headers=tenant)).json()
     keys = {r["key"] for t in cat["tabs"] for r in t["reports"]}
-    assert "activity_log" not in keys and "Activity Log" not in {t["name"] for t in cat["tabs"]}
+    assert "activity_log" not in keys and "Activity log" not in {t["name"] for t in cat["tabs"]}
     assert (await client.get("/api/reports/run/activity_log", headers=tenant)).status_code == 200

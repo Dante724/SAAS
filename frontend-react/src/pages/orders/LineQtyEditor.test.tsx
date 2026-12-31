@@ -62,4 +62,26 @@ describe("adding and adjusting lines", () => {
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(calls.find((c) => c.m === "PATCH")?.body).toEqual({ discount: 12.5, discount_type: "pct" }));
   });
+
+  // r3-qa-02: a quantity typed as "1.5" must save as 1.5 (a half-hour of labour), not 15.
+  it("a decimal quantity typed as '1.5' saves as 1.5, not 15", async () => {
+    render(<ServicesTab orderId="o1" lines={[line] as any} total={2} onFlash={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "Change quantity or discount for Thermal Paste" }));
+    const qty = await screen.findByRole("textbox", { name: "Quantity" });
+    await userEvent.clear(qty);
+    await userEvent.type(qty, "1.5");
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(calls.find((c) => c.m === "PATCH")?.body).toMatchObject({ qty: 1.5 }));
+  });
+
+  // r3-qa-02: opening a line that already has 1.5 and pressing Done without a change must not
+  // round it to 2 (nothing changed, so nothing is sent).
+  it("a line already at 1.5 is not rounded to 2 when Done is pressed unchanged", async () => {
+    const half = { ...line, qty: 1.5, total: 3 };
+    render(<ServicesTab orderId="o1" lines={[half] as any} total={3} onFlash={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "Change quantity or discount for Thermal Paste" }));
+    await screen.findByRole("textbox", { name: "Quantity" });
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(calls.some((c) => c.m === "PATCH" && "qty" in (c.body || {}))).toBe(false);
+  });
 });

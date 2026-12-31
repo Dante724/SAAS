@@ -30,7 +30,7 @@ export function ChannelPicker({ value, onChange, id }: { value: SendChannel; onC
     <div role="radiogroup" aria-label="Send by" id={id} className="inline-flex gap-0.5 rounded-lg bg-slate-100 p-0.5 shrink-0">
       {CHANNELS.map(([k, l]) => (
         <button key={k} type="button" role="radio" aria-checked={value === k} onClick={() => onChange(k)}
-          className={`px-2 py-1 rounded-md text-xs font-semibold ${value === k ? "bg-white text-ink-primary shadow-sm" : "text-ink-tertiary hover:text-ink-primary"}`}>{l}</button>
+          className={`hit44 px-2 py-1 rounded-md text-xs font-semibold ${value === k ? "bg-white text-ink-primary shadow-sm" : "text-ink-tertiary hover:text-ink-primary"}`}>{l}</button>
       ))}
     </div>
   );

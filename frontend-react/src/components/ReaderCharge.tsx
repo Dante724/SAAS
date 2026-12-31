@@ -130,7 +130,7 @@ export default function ReaderCharge({ orderId, saleId, amount, accountId, title
                 {readers.map((r) => <option key={r.id} value={r.id}>{r.label} · {PROVIDER[r.provider] || r.provider}</option>)}
               </TeklySelect>
             </div>
-            <button onClick={send} disabled={busy || !readerId || amount <= 0} className="w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">
+            <button onClick={send} disabled={busy || !readerId || amount <= 0} className="hit44 w-full h-11 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center justify-center gap-2 tabular-nums">
               <M n="contactless" c="text-base" />{busy ? "Sending…" : `Send ${money(amount)} to reader`}
             </button>
           </>
@@ -165,16 +165,16 @@ export default function ReaderCharge({ orderId, saleId, amount, accountId, title
           <div className="rounded-xl border border-amber-200/70 bg-amber-50/60 p-3 space-y-2">
             <div className="text-xs font-semibold text-amber-900">Test card <span className="font-normal text-amber-800">· nothing is charged</span></div>
             <div className="flex gap-2">
-              <button onClick={() => act("simulate", { outcome: "approve" })} disabled={busy} className="flex-1 h-9 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">Approve</button>
-              <button onClick={() => act("simulate", { outcome: "decline" })} disabled={busy} className="flex-1 h-9 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">Decline</button>
+              <button onClick={() => act("simulate", { outcome: "approve" })} disabled={busy} className="hit44 flex-1 h-9 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">Approve</button>
+              <button onClick={() => act("simulate", { outcome: "decline" })} disabled={busy} className="hit44 flex-1 h-9 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">Decline</button>
             </div>
           </div>
         )}
 
         <div className="flex gap-2">
-          {waiting && <button onClick={() => act("cancel")} disabled={busy} className="flex-1 h-10 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">Cancel charge</button>}
-          {failed && <button onClick={() => { setCharge(null); setErr(null); }} className="flex-1 h-10 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container">Try again</button>}
-          {!locked && <button onClick={() => onClose(charge)} className={`flex-1 h-10 rounded-lg text-xs font-semibold ${st === "succeeded" ? "bg-primary text-white hover:bg-primary-container" : "border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50"}`}>{st === "succeeded" ? "Done" : "Close"}</button>}
+          {waiting && <button onClick={() => act("cancel")} disabled={busy} className="hit44 flex-1 h-10 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50">Cancel charge</button>}
+          {failed && <button onClick={() => { setCharge(null); setErr(null); }} className="hit44 flex-1 h-10 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container">Try again</button>}
+          {!locked && <button onClick={() => onClose(charge)} className={`hit44 flex-1 h-10 rounded-lg text-xs font-semibold ${st === "succeeded" ? "bg-primary text-white hover:bg-primary-container" : "border border-slate-200 bg-white text-ink-secondary hover:bg-slate-50"}`}>{st === "succeeded" ? "Done" : "Close"}</button>}
         </div>
     </Dialog>, document.body);
 }

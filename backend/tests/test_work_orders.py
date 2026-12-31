@@ -191,6 +191,9 @@ async def test_portal_estimate_approval_converts(client, tenant):
     token = (await client.post(f"/api/clients/{cid}/portal-link", headers=tenant)).json()["portal_token"]
 
     detail = (await client.get(f"/api/public/portal/{token}/order/{est['id']}")).json()
+    assert detail["can_approve"] is False             # still a draft
+    await client.patch(f"/api/orders/{est['id']}/status", json={"status": "est_sent"}, headers=tenant)   # a draft can't be answered
+    detail = (await client.get(f"/api/public/portal/{token}/order/{est['id']}")).json()
     assert detail["can_approve"] is True
 
     resp = await client.post(f"/api/public/portal/{token}/order/{est['id']}/respond",

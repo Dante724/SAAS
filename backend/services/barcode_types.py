@@ -139,12 +139,13 @@ def encode(kind: str, value: str):
 def modules(kind: str, value: str) -> list[list[bool]]:
     """Rows of modules (True = dark), without quiet zones. A linear code is one row."""
     import zxingcpp as z
-    img = z.write_barcode_to_image(encode(kind, value), scale=1, add_quiet_zones=False)
+    # ITF-14 is a 14-digit ITF in a printed frame; the frame's sides would run into the bars here
+    img = z.write_barcode_to_image(encode("itf" if kind == "itf14" else kind, value), scale=1, add_quiet_zones=False)
     mv = memoryview(img)
     h, w = mv.shape[0], mv.shape[1]
     data = bytes(mv)
     rows = [[data[r * w + c] < 128 for c in range(w)] for r in range(h)]
-    return [rows[h // 2]] if TYPES[kind][1] else rows     # middle row: ITF-14 bearer bars fill the edges
+    return [rows[h // 2]] if TYPES[kind][1] else rows
 
 
 def svg(kind: str, value: str, *, height: int = 48, module: int = 2) -> str:

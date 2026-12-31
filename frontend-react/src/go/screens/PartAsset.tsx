@@ -64,7 +64,7 @@ export function Part() {
   );
 }
 
-type Asset = { id: string; brand?: string; model?: string; asset_label?: string; asset_type?: string; serial?: string; imei?: string; vin?: string; owner_name?: string;
+type Asset = { id: string; brand?: string; model?: string; asset_label?: string; asset_type?: string; serial?: string; imei?: string; vin?: string; hin?: string; owner_name?: string;
   history: { id: string; order_number: string; status: string; total?: number; created_at?: string }[] };
 
 export function AssetScreen() {
@@ -81,6 +81,7 @@ export function AssetScreen() {
         <Row k="Serial" v={data.serial} />
         <Row k="IMEI" v={data.imei} />
         <Row k="VIN" v={data.vin} />
+        <Row k="HIN" v={data.hin} />
       </Card>
       <div className="mt-6">
         <Section title="Jobs" count={data.history.length}>

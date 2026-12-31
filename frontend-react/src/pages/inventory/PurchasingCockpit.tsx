@@ -37,7 +37,7 @@ export default function PurchasingCockpit({ onClose, onOpenPO, onReorder }: {
     );
   };
   const poCell = (r: Row) => (<><span className="font-mono font-semibold text-ink-primary">{r.po_number}</span><span className="text-ink-tertiary truncate">{r.supplier}</span></>);
-  const openBtn = (id: string, label = "Open") => <button onClick={() => onOpenPO(id)} className="ml-auto h-8 px-3 rounded-xl border border-slate-200 bg-white text-primary text-xs font-semibold hover:bg-slate-50 whitespace-nowrap">{label}</button>;
+  const openBtn = (id: string, label = "Open") => <button onClick={() => onOpenPO(id)} className="hit44 ml-auto h-8 px-3 rounded-xl border border-slate-200 bg-white text-primary text-xs font-semibold hover:bg-slate-50 whitespace-nowrap">{label}</button>;
 
   return (
     <Drawer title="Purchasing cockpit" sub="What needs you right now" label="Purchasing cockpit" onClose={onClose}>

@@ -16,8 +16,11 @@ from backend.db.database import get_db
 from backend.models import CustomReport, Employee
 from backend.services import custom_reports as cr
 from backend.services.auth import require_perm
+from backend.services.role_limits import report_allowed
 
-router = APIRouter(prefix="/api/custom-reports", tags=["reports"])
+# rp01: a page on Reports with its own key on a role's Reports list
+router = APIRouter(prefix="/api/custom-reports", tags=["reports"],
+                   dependencies=[Depends(report_allowed("custom_reports"))])
 
 
 def _ser(r: CustomReport) -> dict:
@@ -29,6 +32,12 @@ async def _hidden(db: AsyncSession, current: Employee) -> set:
     """Sensitive field classes this viewer can't see (costs, customer contact details)."""
     from backend.services.auth import has_perm
     return {sens for sens, perm in cr.SENSITIVE.items() if not await has_perm(db, current, perm)}
+
+
+async def _scope(db: AsyncSession, current: Employee):
+    """The caller's record scope (own jobs/contacts), so a report shows only their own rows (B-06)."""
+    from backend.services.scoping import scope_for
+    return await scope_for(db, current)
 
 
 @router.get("/sources")
@@ -62,7 +71,7 @@ async def run_adhoc(data: RunIn, db: AsyncSession = Depends(get_db),
                     current: Employee = Depends(require_perm("can_view_reports"))):
     try:
         return await cr.build_and_run(db, current.org_id, data.config, data.date_from, data.date_to, data.location_id,
-                                      hidden=await _hidden(db, current))
+                                      hidden=await _hidden(db, current), scope=await _scope(db, current))
     except ValueError as e:
         raise HTTPException(422, str(e))
 
@@ -115,7 +124,7 @@ async def run_saved(rid: str, date_from: Optional[str] = None, date_to: Optional
     r = await _owned(db, current.org_id, rid)
     try:
         out = await cr.build_and_run(db, current.org_id, r.config, date_from, date_to, location_id,
-                                     hidden=await _hidden(db, current))
+                                     hidden=await _hidden(db, current), scope=await _scope(db, current))
     except ValueError as e:
         raise HTTPException(422, str(e))
     out["title"] = r.name

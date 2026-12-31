@@ -17,17 +17,33 @@ from backend.services.money import q2, q4
 async def _lock_part(db, part: Part) -> None:
     """Row-lock `part` and reload it, so a moving-average update reads the average and on-hand
     another receipt just committed (two concurrent receipts otherwise each weight against the old
-    average and the later write wins). Lock order: the part, then its stock rows."""
+    average and the later write wins). Lock order: the part, then its stock rows.
+    FOR NO KEY UPDATE, not FOR UPDATE: a draw holds the stock rows when it writes its movement, which
+    references the part (FOR KEY SHARE), so a plain FOR UPDATE here deadlocked with it."""
     await db.execute(select(Part).where(Part.id == part.id)
-                     .with_for_update().execution_options(populate_existing=True))
+                     .with_for_update(key_share=True).execution_options(populate_existing=True))
 
 
-async def lock_parts(db, part_ids) -> None:
+async def lock_parts(db, part_ids, *, alone: bool = False) -> None:
     """Row-lock several parts in id order before a multi-line receipt or recost, so two documents
-    holding the same products in a different line order can't deadlock on `_lock_part`."""
+    holding the same products in a different line order can't deadlock on `_lock_part`.
+    `alone` (a merge) also waits for everything being written that points at them, such as a job line
+    not saved yet."""
     ids = sorted({p for p in part_ids if p})
     if ids:
-        await db.execute(select(Part.id).where(Part.id.in_(ids)).order_by(Part.id).with_for_update())
+        await db.execute(select(Part.id).where(Part.id.in_(ids)).order_by(Part.id)
+                         .with_for_update(key_share=not alone))
+
+
+async def known_cost(db, part: Part) -> float:
+    """What a unit on the shelf cost. An average of 0 is real when everything in stock came in free;
+    otherwise it means "never recorded" and the catalog cost stands in."""
+    if part.avg_cost:
+        return float(part.avg_cost)
+    from backend.models import StockItemBatch
+    left, paid = (await db.execute(select(func.count(), func.coalesce(func.max(StockItemBatch.unit_cost), 0)).where(
+        StockItemBatch.part_id == part.id, StockItemBatch.qty_remaining > 0))).one()
+    return 0.0 if left and not paid else float(part.cost_price or 0)
 
 
 async def apply_receipt_line(
@@ -37,6 +53,7 @@ async def apply_receipt_line(
     create_batch: bool = True, set_last_cost: bool = False, expiry_date=None, lot: str | None = None,
     supplier_id: str | None = None, movement_type: str = "receive", warehouse_id: str | None = None,
     cost_known: bool = False, out: dict | None = None,
+    loose: bool = False, batch_id: str | None = None,
 ) -> float:
     """Post `qty` of `part` into `location_id` at `unit_cost`. Returns the unit cost used.
 
@@ -47,17 +64,20 @@ async def apply_receipt_line(
     - `set_last_cost` also refreshes `part.cost_price` (postings do; PO-receive leaves it).
     - `expiry_date` dates the cost layer for FEFO (expiry-tracked products).
     - Serials are expected already checked by `serial_intake.validate_intake`.
-    - ii144c: no bin given → the location warehouse's default bin, when one is set. Each unit records
+    - ii144c: no bin given → the location warehouse's default bin, when one is set. `loose` keeps it
+      in no bin instead. Each unit records
       its supplier and supplier-warranty end date (the product's supplier warranty from today).
     - `movement_type` names the audit row (a manual count-in is an `adjust`, not a `receive`);
       `warehouse_id` tags the movement and the cost layer (default: the stock row's warehouse).
+    - `batch_id` names the cost layer (a posting's line and its layer share one id, so undoing the
+      delivery finds exactly what it brought in).
     - `out`, when given, gets `out["batch"]`: the cost layer this receipt created (None without
       one) — a caller that answers with its id must not go looking for "the newest layer".
     """
     from backend.services import stock_rows
     if bin_id:
         await stock_rows.check_bin(db, org_id, location_id, bin_id)
-    else:
+    elif not loose:
         bin_id = await stock_rows.default_bin(db, org_id, location_id)
 
     # Global moving-average: weight existing on-hand (across ALL locations) against the
@@ -71,7 +91,7 @@ async def apply_receipt_line(
         # Audit INV-01: units that aren't there carry no cost. A negative on-hand (older data, an
         # import undo) weighted in turned avg 10 + 2 @ 20 into 30; nothing on the shelf → the receipt's cost.
         on_hand = max(float(on_hand), 0.0)
-        old_avg = part.avg_cost or part.cost_price or 0
+        old_avg = await known_cost(db, part)
         denom = on_hand + qty
         part.avg_cost = q4(((on_hand * old_avg) + (qty * unit_cost)) / denom) if denom else unit_cost
         if set_last_cost:
@@ -93,7 +113,7 @@ async def apply_receipt_line(
         out["batch"] = None
     if create_batch:
         from backend.models import SerializedItem, StockItemBatch
-        batch = StockItemBatch(org_id=org_id, part_id=part.id, location_id=location_id,
+        batch = StockItemBatch(**({"id": batch_id} if batch_id else {}), org_id=org_id, part_id=part.id, location_id=location_id,
                                warehouse_id=warehouse_id, bin_id=bin_id, po_id=ref_id if ref_type == "po" else None,
                                unit_cost=Decimal(str(unit_cost)), qty_received=Decimal(str(qty)),
                                qty_remaining=Decimal(str(qty)), expiry_date=expiry_date,
@@ -119,6 +139,91 @@ async def apply_receipt_line(
             db.add(unit)
             serial_log.record(db, unit, "received", ref_type=ref_type, ref_id=ref_id, actor_id=created_by_id)
     return unit_cost
+
+
+async def undo_posting(db, doc, *, actor_id: str | None = None) -> list[str]:
+    """Take a delivery typed in by mistake back out: its stock, its cost layers and units, its effect
+    on the products' cost and what the shop owes the supplier for it. Refused (409, nothing changes)
+    once any of it was sold, used or moved to another warehouse, or is held for a job. Returns the
+    products whose selling price the delivery set (the price before it isn't known). The caller has
+    claimed the document (status `deleted`) and commits."""
+    from fastapi import HTTPException
+
+    from backend.models import Posting, PostingLine, SerializedItem, StockItemBatch, Supplier
+    from backend.services import serial_log, stock_rows
+    lines = (await db.execute(select(PostingLine).where(PostingLine.posting_id == doc.id)
+                              .order_by(PostingLine.part_id, PostingLine.id))).scalars().all()
+    await lock_parts(db, [ln.part_id for ln in lines])
+    priced = []
+    for ln in lines:
+        part = (await db.execute(select(Part).where(Part.id == ln.part_id)
+                                 .execution_options(populate_existing=True))).scalar_one()
+        gone = HTTPException(409, f"Can't undo {doc.number}: some of \u201c{part.name}\u201d was already used, sold or "
+                                  "moved. Correct what is left with a write-off or a stock take.")
+        qty = float(ln.qty)
+        layer = (await db.execute(select(StockItemBatch).where(StockItemBatch.id == ln.id))).scalar_one_or_none()
+        if layer is None:
+            raise gone
+        here = await stock_rows.rows(db, part.id, layer.location_id, lock=True)
+        layer = (await db.execute(select(StockItemBatch).where(StockItemBatch.id == ln.id)
+                                  .with_for_update().execution_options(populate_existing=True))).scalar_one()
+        units = (await db.execute(select(SerializedItem).where(SerializedItem.batch_id == layer.id)
+                                  .with_for_update().execution_options(populate_existing=True))).scalars().all()
+        if layer.qty_remaining != layer.qty_received or any(u.status != "in_stock" for u in units):
+            raise gone
+        rows = [r for r in here if not layer.warehouse_id or r.warehouse_id == layer.warehouse_id]
+        on_hand = float((await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0)).where(
+            StockLevel.part_id == part.id))).scalar() or 0)
+        old_avg = await known_cost(db, part)
+        try:
+            taken = await stock_rows.draw(db, part.id, layer.location_id, qty, bin_id=layer.bin_id, only=rows)
+        except stock_rows.NotEnoughStock:
+            raise gone
+        have, held = await stock_rows.totals(db, part.id, layer.location_id)
+        if have + 1e-6 < held:
+            raise HTTPException(409, f"Can't undo {doc.number}: some of \u201c{part.name}\u201d is held for a job. "
+                                     "Release it first.")
+        for bin_id, n in taken:
+            db.add(StockMovement(part_id=part.id, location_id=layer.location_id, bin_id=bin_id,
+                                 warehouse_id=layer.warehouse_id, movement_type="posting_undone", qty=-n,
+                                 unit_cost=layer.unit_cost, ref_type="posting", ref_id=doc.id, created_by_id=actor_id))
+        cost = float(layer.unit_cost or 0)
+        layer.qty_remaining = Decimal("0")
+        for u in units:
+            u.status = "written_off"
+            serial_log.record(db, u, "written_off", ref_type="posting", ref_id=doc.id,
+                              label="Delivery undone", actor_id=actor_id)
+        await db.flush()
+        # The cost goes back to what the rest of the stock cost. The layers say it best: goods sold
+        # since then left at the average this delivery had moved.
+        rest = on_hand - qty
+        left, value = (await db.execute(select(
+            func.coalesce(func.sum(StockItemBatch.qty_remaining), 0),
+            func.coalesce(func.sum(StockItemBatch.qty_remaining * StockItemBatch.unit_cost), 0)).where(
+            StockItemBatch.part_id == part.id, StockItemBatch.qty_remaining > 0))).one()
+        if rest > 1e-6 and abs(float(left) - rest) < 1e-6:
+            before = float(value) / float(left)
+        else:
+            before = max(on_hand * old_avg - qty * cost, 0) / rest if rest > 1e-6 else 0
+        last = (await db.execute(select(StockItemBatch.unit_cost).outerjoin(
+            PostingLine, PostingLine.id == StockItemBatch.id).outerjoin(
+            Posting, Posting.id == PostingLine.posting_id).where(
+            StockItemBatch.part_id == part.id, StockItemBatch.id != layer.id,
+            func.coalesce(Posting.status, "posted") == "posted", func.coalesce(Posting.id, "") != doc.id)
+            .order_by(StockItemBatch.received_at.desc()).limit(1))).scalar()
+        if q2(part.cost_price or 0) == q2(ln.unit_cost or 0):       # not changed by hand since
+            part.cost_price = q2(last) if last is not None else q2(before) if before else part.cost_price
+        part.avg_cost = q4(before) if rest > 1e-6 else 0
+        if ln.markup_pct is not None:
+            priced.append(part.name)
+    if doc.supplier_id and doc.total:
+        sup = (await db.execute(select(Supplier).where(Supplier.id == doc.supplier_id))).scalar_one_or_none()
+        if sup:
+            from backend.services.ledger import adjust_supplier_ap
+            await adjust_supplier_ap(db, doc.org_id, sup, -float(doc.total), entry_type="posting",
+                                     note=f"Delivery {doc.number} undone", ref_type="posting", ref_id=doc.id,
+                                     created_by_id=actor_id)
+    return priced
 
 
 async def apply_cost_adjustment(

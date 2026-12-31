@@ -172,7 +172,9 @@ async def checkin_status(status_token: str, db: AsyncSession = Depends(get_db)):
     track = None
     if c.converted_order_id:
         o = (await db.execute(select(Order).where(Order.id == c.converted_order_id))).scalar_one_or_none()
-        token = getattr(o, "public_token", None) if o else None
+        from backend.services.job_customer import changed_at
+        moved = await changed_at(db, o.id) if o else None      # the job is somebody else's now
+        token = getattr(o, "public_token", None) if o and not moved else None
         track = f"/track/{token}" if token else None
     asset = " ".join(str(x) for x in [(c.decoded or {}).get("model_year") or (c.answers or {}).get("year"),
                                        (c.answers or {}).get("make") or (c.answers or {}).get("brand")
@@ -191,15 +193,17 @@ async def checkin_status(status_token: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("/s/{status_token}/qr.svg")
 async def checkin_qr(status_token: str, db: AsyncSession = Depends(get_db)):
-    """The code the customer shows at the counter; staff scan it to open their check-in."""
+    """The customer scans it to follow their place; staff scan it to open the check-in. It is the
+    status page's address, so a phone camera opens it."""
     from fastapi.responses import Response
 
     from backend.routers.media import MEDIA_CACHE
+    from backend.config import settings
     from backend.services.codes import qr_svg
     c = await _by_status(db, status_token)
     # Like the other token-reached media (routers/media._public_media): kept briefly by this browser
     # only (N-8, it was an hour), and the token in the URL isn't sent on or indexed.
-    return Response(qr_svg(c.status_token, module=6), media_type="image/svg+xml",
+    return Response(qr_svg(svc.status_url(c) if settings.PUBLIC_BASE_URL else c.status_token, module=6), media_type="image/svg+xml",
                     headers={"Cache-Control": MEDIA_CACHE, "Referrer-Policy": "no-referrer",
                              "X-Robots-Tag": "noindex"})
 

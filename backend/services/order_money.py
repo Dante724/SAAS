@@ -220,6 +220,10 @@ async def primary_invoice(db: AsyncSession, order_id: str):
     return (open_ or invs or [None])[0]
 
 
+# A link the customer can still pay: one that failed keeps its Pay button (public.py).
+PAYABLE_LINK = ("created", "viewed", "pending", "failed")
+
+
 async def cancel_open_pay_links(db: AsyncSession, order: Order) -> int:
     """Once nothing is owed, kill unpaid pay links so a stale link can't charge the customer
     again. Caller commits."""
@@ -227,7 +231,7 @@ async def cancel_open_pay_links(db: AsyncSession, order: Order) -> int:
         return 0
     open_ = (await db.execute(select(PaymentIntent).where(
         PaymentIntent.order_id == order.id,
-        PaymentIntent.status.in_(["created", "viewed", "pending"])))).scalars().all()
+        PaymentIntent.status.in_(PAYABLE_LINK)))).scalars().all()
     for i in open_:
         await revoke_pay_link(db, i)
     return len(open_)
@@ -248,7 +252,7 @@ async def revoke_links_above_balance(db: AsyncSession, inv: Invoice) -> int:
     if oids:
         cond = cond | PaymentIntent.order_id.in_(oids)
     open_ = (await db.execute(select(PaymentIntent).where(
-        cond, PaymentIntent.status.in_(["created", "viewed", "pending"])))).scalars().all()
+        cond, PaymentIntent.status.in_(PAYABLE_LINK)))).scalars().all()
     n = 0
     for i in open_:
         limit = due.get(i.order_id, due[None]) if i.order_id else due[None]

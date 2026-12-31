@@ -59,9 +59,9 @@ const Box = Node.create({
   group: "block",
   content: "block+",
   defining: true,
-  addAttributes() { return { tag: { default: "div", parseHTML: (el) => el.tagName.toLowerCase(), renderHTML: () => ({}) }, ...keepAttrs() }; },
+  addAttributes() { return { tag: { default: "div", parseHTML: (el: any) => el.tagName.toLowerCase(), renderHTML: () => ({}) }, ...keepAttrs() }; },
   parseHTML() { return ["div", "section", "header", "footer", "article", "aside", "main", "nav", "center", "address"].map((tag) => ({ tag, getAttrs: (el: HTMLElement) => (hasBlockChild(el) ? null : false) })); },
-  renderHTML({ node, HTMLAttributes }) { return [node.attrs.tag, HTMLAttributes, 0]; },
+  renderHTML({ node, HTMLAttributes }: any) { return [node.attrs.tag, HTMLAttributes, 0]; },
 });
 /** <div>/<section>/… holding only text and placeholders. */
 const TextBox = Node.create({
@@ -69,9 +69,9 @@ const TextBox = Node.create({
   group: "block",
   content: "inline*",
   defining: true,
-  addAttributes() { return { tag: { default: "div", parseHTML: (el) => el.tagName.toLowerCase(), renderHTML: () => ({}) }, ...keepAttrs() }; },
+  addAttributes() { return { tag: { default: "div", parseHTML: (el: any) => el.tagName.toLowerCase(), renderHTML: () => ({}) }, ...keepAttrs() }; },
   parseHTML() { return ["div", "section", "header", "footer", "article", "aside", "main", "nav", "center", "address"].map((tag) => ({ tag, getAttrs: (el: HTMLElement) => (hasBlockChild(el) ? false : null) })); },
-  renderHTML({ node, HTMLAttributes }) { return [node.attrs.tag, HTMLAttributes, 0]; },
+  renderHTML({ node, HTMLAttributes }: any) { return [node.attrs.tag, HTMLAttributes, 0]; },
 });
 
 // prosemirror-tables needs colspan/rowspan/colwidth on every cell; only real spans are written.
@@ -84,7 +84,7 @@ const cell = (name: string, tag: "td" | "th", role: "cell" | "header_cell", bloc
   isolating: true,
   addAttributes: cellAttrs,
   parseHTML() { return [{ tag, getAttrs: (el: HTMLElement) => (hasBlockChild(el) === blocks ? null : false) }]; },
-  renderHTML({ HTMLAttributes }) { return [tag, HTMLAttributes, 0]; },
+  renderHTML({ HTMLAttributes }: any) { return [tag, HTMLAttributes, 0]; },
 });
 // The plain-text cells come last, so new tables get them (no <p> inside cells).
 const CELLS = [cell("tableCellBlocks", "td", "cell", true), cell("tableHeaderBlocks", "th", "header_cell", true),
@@ -104,7 +104,7 @@ const Row = Node.create({
   tableRole: "row",
   addAttributes() { return { section: { default: null, parseHTML: sectionOf, renderHTML: (a: any) => (a.section ? { "data-tk-sec": a.section } : {}) }, ...keepAttrs() }; },
   parseHTML() { return [{ tag: "tr" }]; },
-  renderHTML({ HTMLAttributes }) { return ["tr", HTMLAttributes, 0]; },
+  renderHTML({ HTMLAttributes }: any) { return ["tr", HTMLAttributes, 0]; },
 });
 function regroupSections(root: HTMLElement) {
   root.querySelectorAll("table").forEach((table) => {
@@ -124,7 +124,7 @@ function regroupSections(root: HTMLElement) {
   });
 }
 const PrintTable = Table.extend({
-  renderHTML({ HTMLAttributes }) { return ["table", mergeAttributes(HTMLAttributes), ["tbody", 0]]; },
+  renderHTML({ HTMLAttributes }: any) { return ["table", mergeAttributes(HTMLAttributes), ["tbody", 0]]; },
 }).configure({ resizable: false, renderWrapper: false, HTMLAttributes: {}, View: null });
 
 // Bold/italic/underline/strike from their tags only. The stock marks also read inline styles
@@ -140,9 +140,9 @@ export const VariableBlock = Node.create({
   atom: true,
   selectable: true,
   draggable: true,
-  addAttributes() { return { tok: { default: "", parseHTML: (el) => el.getAttribute("data-tok") || "", renderHTML: (a) => ({ "data-tok": a.tok }) } }; },
+  addAttributes() { return { tok: { default: "", parseHTML: (el: any) => el.getAttribute("data-tok") || "", renderHTML: (a) => ({ "data-tok": a.tok }) } }; },
   parseHTML() { return [{ tag: "div[data-tok]", priority: 200 }]; },
-  renderHTML({ node, HTMLAttributes }) {
+  renderHTML({ node, HTMLAttributes }: any) {
     return ["div", mergeAttributes(HTMLAttributes, { class: "tok-block", contenteditable: "false" }),
       ["span", { class: isLogicToken(node.attrs.tok) ? "tok-pill tok-logic" : "tok-pill" }, chipLabel(node.attrs.tok)]];
   },
@@ -157,9 +157,9 @@ export const Variable = Node.create({
   inline: true,
   atom: true,
   selectable: true,
-  addAttributes() { return { tok: { default: "", parseHTML: (el) => el.getAttribute("data-tok") || "", renderHTML: (a) => ({ "data-tok": a.tok }) } }; },
+  addAttributes() { return { tok: { default: "", parseHTML: (el: any) => el.getAttribute("data-tok") || "", renderHTML: (a) => ({ "data-tok": a.tok }) } }; },
   parseHTML() { return [{ tag: "span[data-tok]", priority: 200 }]; },
-  renderHTML({ node, HTMLAttributes }) {
+  renderHTML({ node, HTMLAttributes }: any) {
     return ["span", mergeAttributes(HTMLAttributes, { class: isLogicToken(node.attrs.tok) ? "tok-pill tok-logic" : "tok-pill", contenteditable: "false" }), chipLabel(node.attrs.tok)];
   },
   addNodeView() { return fieldView("span") as any; },

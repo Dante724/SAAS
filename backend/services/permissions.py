@@ -59,6 +59,7 @@ CATALOG = {
         ("can_manage_inventory", "Manage inventory (stock, POs, receiving)"),
         ("can_export_products", "Export products"),               # F15 (p1d01 stored it)
         ("can_create_purchase_orders", "Create purchase orders"),
+        ("can_approve_purchase_orders", "Approve purchase orders over the spend limit"),
         ("can_reserve_stock", "Reserve stock for a job"),
         ("can_override_reservation", "Use stock reserved for another job (admin override)"),
         ("can_receive_inventory_alerts", "Receive low-stock & job-unblocked alerts"),
@@ -143,6 +144,7 @@ CATALOG = {
         ("can_manage_roles", "Manage roles and permissions"),
         ("can_manage_employees", "Manage employees"),
         ("can_manage_terminals", "Add and remove card readers"),
+        ("can_manage_campaigns", "Run marketing campaigns"),     # owner 24 Dec 2026 (LATER_FOLLOWS)
     ],
     "Checklists": [
         ("can_manage_checklist_templates", "Manage checklist templates"),
@@ -241,6 +243,14 @@ LATER_FOLLOWS: dict[str, tuple[str, ...]] = {
     # P2-05, migration rv03_merge_products: a merge can't be undone, so it is for owner/admin roles
     # (those who manage roles and may delete products); the owner always has it.
     "can_merge_products": ("can_manage_roles", "can_delete_products"),
+    # Owner 24 Dec 2026: writing and sending campaigns had ridden on "Manage company settings". No
+    # migration: a role with no value yet follows that right (role_allows), so nobody gains or loses
+    # anything, and a new role gets it from that right unless the editor sends it.
+    "can_manage_campaigns": ("can_manage_settings",),
+    # H-37, migration poapp01: approving a purchase order over the spend-approval limit was the
+    # "Manage company settings" manager's job, so a role with no value for it follows that right —
+    # today's managers keep the ability, nobody gains it, and it is now a right of its own.
+    "can_approve_purchase_orders": ("can_manage_settings",),
 }
 
 # e1a1 (PR E): the two read rights for chats and inquiries. Each is ON when ANY of today's codes
@@ -297,6 +307,13 @@ _NOT_FOR_STAFF = {
     "can_delete_clients": False, "can_delete_orders": False, "can_delete_sales": False,
     "can_delete_refunds": False, "can_delete_products": False, "can_delete_invoices": False,
     "can_delete_tickets": False, "can_issue_credit_notes": False,
+    # H-06 (Orderry parity): a technician/partner has no catalog or price editing. Orderry gates
+    # these as distinct rights — "Can create new product", "Can edit products" (name/price/stock
+    # control), "Can create purchase orders" — so the desk owns the catalog while the bench keeps
+    # can_manage_inventory (receiving/transfers/stock counts) and can_add_products (parts on a job).
+    # Asset write-offs and supplier creation still ride can_manage_inventory (see PR flag).
+    "can_create_products": False, "can_edit_products": False,
+    "can_create_purchase_orders": False,
     "can_refund_card_payments": False, "can_manage_terminals": False,
     "can_view_purchase_price": False, "can_see_profit": False, "can_set_cost_price": False,
     "can_see_asset_cost": False,

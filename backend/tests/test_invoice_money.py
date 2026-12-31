@@ -65,6 +65,22 @@ async def test_deposit_taken_after_the_invoice_lands_on_it(client):
     assert await _remaining(client, H, o["id"]) == 0
 
 
+async def test_a_card_deposit_before_anything_is_priced_comes_off_the_total(client):
+    H, loc, cid, _till = await _shop(client)
+    cards = (await client.post("/api/cash/accounts", json={"name": "Cards", "payment_option": "card"},
+                               headers=H)).json()["id"]
+    o = await _job(client, H, loc, cid)
+    r = await client.post(f"/api/cash/orders/{o['id']}/prepay",
+                          json={"amount": 50, "account_id": cards, "method": "card"}, headers=H)
+    assert r.status_code == 201, r.text
+    pays = (await client.get(f"/api/cash/orders/{o['id']}/invoices", headers=H)).json()["payments"]
+    assert [(p["kind"], p["method"], float(p["amount"])) for p in pays] == [("prepayment", "card", 50)]
+    r = await client.post(f"/api/orders/{o['id']}/lines", json={
+        "kind": "custom", "line_type": "labour", "description": "Screen", "qty": 1, "unit_price": 200}, headers=H)
+    assert r.status_code in (200, 201), r.text
+    assert await _remaining(client, H, o["id"]) == 150
+
+
 async def test_deposit_larger_than_the_invoice_only_fills_it(client):
     H, loc, cid, acc = await _shop(client)
     o = await _job(client, H, loc, cid, 100)

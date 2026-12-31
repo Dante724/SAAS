@@ -34,9 +34,11 @@ function groupByCategory(items: CatalogItem[]) {
   return groups.sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title));
 }
 
-export default function CatalogPicker({ type = "all", placeholder = "Search services & products…", onPick, deviceId, openOnFocus = true }: {
+export default function CatalogPicker({ type = "all", placeholder = "Search services & products…", onPick, deviceId, openOnFocus = true, kits = true, label }: {
   type?: "all" | "service" | "product" | "bundle"; placeholder?: string; onPick: (i: CatalogItem) => void;
   deviceId?: string;   // 144jt: when set, products get a "Fits" badge for this device
+  kits?: boolean;      // false: one part or service only, never a kit
+  label?: string;      // the box's name for screen readers, when a page has several
   openOnFocus?: boolean;   // focus shows the catalog to browse (dropdown-style), no typing needed
 }) {
   const [q, setQ] = useState("");
@@ -57,9 +59,9 @@ export default function CatalogPicker({ type = "all", placeholder = "Search serv
     const lim = qs ? "&limit=30" : "&limit=100";   // empty box: browse the catalog
     let live = true;   // a slower, older request must never replace newer results
     const h = setTimeout(() => api.get<{ items: CatalogItem[] }>(`/catalog/search?q=${encodeURIComponent(qs)}&type=${type}${dev}${lim}`)
-      .then((r) => { if (!live) return; setItems(r.items || []); setLoaded(true); setOpen(true); }).catch(() => { if (live) setItems([]); }), qs ? 200 : 0);
+      .then((r) => { if (!live) return; setItems((r.items || []).filter((i) => kits || i.kind !== "bundle")); setLoaded(true); setOpen(true); }).catch(() => { if (live) setItems([]); }), qs ? 200 : 0);
     return () => { live = false; clearTimeout(h); };
-  }, [q, type, deviceId, browse, openOnFocus]);
+  }, [q, type, deviceId, browse, openOnFocus, kits]);
   const flat = !!q.trim() || view === "all";
   const groups = q.trim() ? [{ title: "", items }]
     : view === "all" ? [{ title: "", items: [...items].sort((a, b) => a.name.localeCompare(b.name)) }]
@@ -67,10 +69,10 @@ export default function CatalogPicker({ type = "all", placeholder = "Search serv
   const allOpen = groups.every((g) => openCats.has(g.title));
   return (
     <div className="relative" ref={box}>
-      <input value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} placeholder={placeholder} role="combobox" aria-expanded={open} autoComplete="off"
+      <input value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} placeholder={placeholder} aria-label={label} role="combobox" aria-expanded={open} autoComplete="off"
         onFocus={() => { if (openOnFocus) setBrowse(true); setOpen(true); }} onClick={() => { if (openOnFocus) setBrowse(true); setOpen(true); }}
         onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}
-        className="glass-input w-full px-3 py-2 rounded-lg text-sm font-semibold text-ink-primary" />
+        className="glass-input h-9 w-full px-3 rounded-xl text-sm font-semibold text-ink-primary" />
       {open && (items.length > 0 || (loaded && q.trim())) && (
         <>
           <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setOpen(false)} />
@@ -81,7 +83,7 @@ export default function CatalogPicker({ type = "all", placeholder = "Search serv
                 <span role="tablist" aria-label="Show" className="inline-flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5">
                   {([["category", "By category"], ["all", "All items"]] as const).map(([v, t]) => (
                     <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => pickView(v)}
-                      className={`h-7 rounded-md px-2.5 text-xs font-medium transition ${view === v ? "bg-white text-ink-primary shadow-sm ring-1 ring-slate-200/70" : "text-ink-secondary hover:text-ink-primary"}`}>{t}</button>
+                      className={`hit44 h-7 rounded-md px-2.5 text-xs font-medium transition ${view === v ? "bg-white text-ink-primary shadow-sm ring-1 ring-slate-200/70" : "text-ink-secondary hover:text-ink-primary"}`}>{t}</button>
                   ))}
                 </span>
                 {view === "category" && groups.length > 1 && (

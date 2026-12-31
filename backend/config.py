@@ -225,7 +225,14 @@ class Settings(BaseSettings):
     SIGNATURE_MAX_H: int = 2048
     SIGNATURE_MAX_PIXELS: int = 4_000_000
     DOC_RENDER_MAX_BYTES: int = 5_000_000   # a document's {{component: …}} blocks expand to at most this
-    TEMPLATE_BODY_MAX_CHARS: int = 2_000_000
+    # B-08: template rendering is CPU-bound regex work on shop-supplied HTML. A 60 KB body froze
+    # the (single) event loop ~2.7 s; the old 2 M cap meant one print preview could freeze every
+    # shop for ~45 min. A real printable template (even with an inline logo) is a few hundred KB at
+    # most, so cap the body far tighter, run every render off the event loop in a small dedicated
+    # pool, and put a hard wall-clock bound on each render. See backend/routers/documents.py.
+    TEMPLATE_BODY_MAX_CHARS: int = 512_000
+    DOC_RENDER_TIMEOUT_S: float = 5.0       # hard wall-clock bound on one document render
+    DOC_RENDER_WORKERS: int = 4             # dedicated render threads (never the shared default pool)
     # Whole request body cap (base64 of a 10 MB upload is ~13.4 MB of JSON). 0 disables.
     MAX_REQUEST_BYTES: int = 16 * 1024 * 1024
     MEDIA_LOCAL_DIR: str = "/tmp/repairos-media"

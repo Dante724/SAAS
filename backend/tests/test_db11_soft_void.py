@@ -44,7 +44,7 @@ async def _paid_job(client, H, amount=500):
 
 
 async def _refund(client, H, oid, till, amount):
-    r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": amount, "order_id": oid},
+    r = await client.post("/api/returns/refunds", json={"account_id": till, "amount": amount, "order_id": oid, "reason": "Goodwill"},
                           headers=H)
     assert r.status_code == 201, r.text
     return r.json()["id"]

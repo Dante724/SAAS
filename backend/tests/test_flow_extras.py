@@ -40,6 +40,7 @@ async def _estimate(client, H, loc, cid, prices=(50,)):
                                                 "is_estimate": True}, headers=H)).json()
     for i, p in enumerate(prices):
         await _line(client, H, o["id"], f"Work {i + 1}", p)
+    await client.patch(f"/api/orders/{o['id']}/status", json={"status": "est_sent"}, headers=H)   # a draft can't be answered
     tok = (await client.post(f"/api/orders/{o['id']}/public-link", headers=H)).json()["token"]
     return o, tok
 
@@ -113,9 +114,11 @@ async def test_revision_keeps_history_and_reopens_approval(client):
     assert hist[0]["decline_reason"] == "Cheaper please"
     assert [ln["description"] for ln in hist[0]["lines"]] == ["Work 1"]
 
-    # staff change the price; the customer sees the latest version and can answer again
+    # staff change the price and send it; the customer sees the latest version and can answer again
+    assert (await _track(client, tok))["awaiting_approval"] is False      # the new version is still being written
     d = (await client.get(f"/api/orders/{o['id']}", headers=H)).json()
     await client.patch(f"/api/orders/{o['id']}/lines/{d['lines'][0]['id']}", json={"unit_price": 60}, headers=H)
+    await client.patch(f"/api/orders/{o['id']}/status", json={"status": "est_sent"}, headers=H)
     d = (await client.get(f"/api/orders/{o['id']}", headers=H)).json()
     assert d["estimate_revision"] == 2 and d["estimate_decline_reason"] is None
     page = await _track(client, tok)
@@ -212,6 +215,7 @@ async def test_approved_recommendation_moves_the_job_through_the_status_change(c
     rec = (await client.post(f"/api/orders/{o['id']}/recommendations", json={"title": "Case", "kind": "custom",
                                                                             "unit_price": 20}, headers=H)).json()
     await client.post(f"/api/orders/{o['id']}/recommendations/{rec['id']}/publish", headers=H)
+    await client.patch(f"/api/orders/{o['id']}/status", json={"status": "est_sent"}, headers=H)   # a draft can't be answered
     tok = (await client.post(f"/api/orders/{o['id']}/public-link", headers=H)).json()["token"]
     r = await client.post(f"/api/public/track/{tok}/recommendations/decide", json={"approve_ids": [rec["id"]]})
     assert r.status_code == 200, r.text
@@ -467,6 +471,7 @@ async def test_approved_extra_never_moves_a_job_backwards(client):
     rec = (await client.post(f"/api/orders/{o['id']}/recommendations", json={"title": "Case", "kind": "custom",
                                                                             "unit_price": 20}, headers=H)).json()
     await client.post(f"/api/orders/{o['id']}/recommendations/{rec['id']}/publish", headers=H)
+    await client.patch(f"/api/orders/{o['id']}/status", json={"status": "est_sent"}, headers=H)   # a draft can't be answered
     tok = (await client.post(f"/api/orders/{o['id']}/public-link", headers=H)).json()["token"]
     await client.post(f"/api/public/track/{tok}/recommendations/decide", json={"approve_ids": [rec["id"]]})
     assert (await client.get(f"/api/orders/{o['id']}", headers=H)).json()["status"] == later["key"]

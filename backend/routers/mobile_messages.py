@@ -180,8 +180,13 @@ async def resolve_handoff(handoff_id: str, data: HandoffPatch, db: AsyncSession 
         from backend.routers.feed import log_system_event
         await log_system_event(db, current.org_id, "order", h.order_id,
                                f"{current.name} sent a {how} from their phone to {h.to_number}")
+    out = {"id": h.id, "state": h.state}
+    text, order_id = h.body, h.order_id
     await db.commit()
-    return {"id": h.id, "state": h.state}
+    if out["state"] == "sent":
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, text, order_id=order_id)
+    return out
 
 
 class ConsentIn(BaseModel):

@@ -272,7 +272,7 @@ function CreateKeyDrawer({ onClose, onCreated }: { onClose: () => void; onCreate
             <div key={k} className="flex items-center justify-between gap-3 px-3 py-2">
               <label htmlFor={`ak-scope-${k}`} className="text-sm text-ink-primary">{label}</label>
               <TeklySelect id={`ak-scope-${k}`} value={pick[k] || ""} onChange={(e) => setPick({ ...pick, [k]: e.target.value as ScopePick[string] })}
-                className="glass-input rounded-xl px-3 py-2 text-sm">
+                className="glass-input h-9 rounded-xl px-3 text-sm">
                 <option value="">No access</option><option value="read">Read</option><option value="write">Read and change</option>
               </TeklySelect>
             </div>

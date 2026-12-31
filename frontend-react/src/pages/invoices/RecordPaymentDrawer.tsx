@@ -96,7 +96,7 @@ export default function RecordPaymentDrawer({ invoice, onClose, onPaid }: { invo
           {METHODS.map((m) => (
             <button key={m.key} type="button" role="radio" aria-checked={method === m.key} onClick={() => setMethod(m.key)}
               disabled={m.key === "balance" && !hasClient}
-              className={`px-3 py-2.5 rounded-lg border text-xs font-semibold disabled:opacity-40 ${method === m.key ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary hover:bg-slate-50"}`}>{m.label}</button>
+              className={`hit44 px-3 min-h-9 py-1 rounded-xl border text-xs font-semibold disabled:opacity-40 ${method === m.key ? "border-primary bg-primary/5 text-primary" : "border-slate-200 text-ink-secondary hover:bg-slate-50"}`}>{m.label}</button>
           ))}
         </div>
       </div>

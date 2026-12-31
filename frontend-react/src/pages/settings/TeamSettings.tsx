@@ -3,13 +3,14 @@ import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { M } from "../../components/Shell";
 import Drawer from "../../components/Drawer";
-import EmptyState from "../../components/EmptyState";
+import EmptyState, { ErrorState } from "../../components/EmptyState";
 import Switch from "../../components/Switch";
 import { api } from "../../api/client";
 import { confirmDialog } from "../../lib/dialog";
 import { Avatar } from "../orders/look";
 import { clickable } from "../../lib/clickable";
 import { useMe } from "../../context/Me";
+import { laborText } from "../../lib/labor";
 
 /* Settings › Team & roles — people (with pending invites), roles (who has each one and what it
    can see), and commission rules. Same endpoints as before; the drawers for people and
@@ -39,14 +40,18 @@ export { Avatar };
 
 type Tab = "people" | "roles" | "pay" | "signin";
 
-export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEditPerson, onNewPerson, onInvite, onEditRole, onNewRole, onEditRule, onNewRule, onChanged, onFlash, showPay = true }: {
+export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEditPerson, onNewPerson, onInvite, onEditRole, onNewRole, onEditRule, onNewRule, onChanged, onFlash, showPay = true, follows, showPeople = true, signIn }: {
   team: any[] | null | undefined; roles: any[] | null; invites: any[] | null; rules: any[] | null | undefined; catalog: Record<string, any[]> | null;
   payLabel: (r: any) => { event: string; amount: string };
   onEditPerson: (e: any) => void; onNewPerson: () => void; onInvite: () => void;
   onEditRole: (r: any) => void; onNewRole: () => void; onEditRule: (r: any) => void; onNewRule: () => void;
-  onChanged: () => void; onFlash: (m: string) => void; showPay?: boolean;
+  onChanged: () => void; onFlash: (m: string) => void; showPay?: boolean; follows?: RoleFollows;
+  /** Off for a role that only runs company settings: it gets the sign-in tab alone. */
+  showPeople?: boolean;
+  /** The company settings on the sign-in tab. Left out for a role that can't change them, and the tab with it. */
+  signIn?: React.ReactNode;
 }) {
-  const [tab, setTab] = useState<Tab>("people");
+  const [tab, setTab] = useState<Tab>(showPeople ? "people" : "signin");
   const [q, setQ] = useState("");
   const [showBlocked, setShowBlocked] = useState(false);
   const people = team || [];
@@ -64,26 +69,30 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
   }
 
   // Commissions are part of payroll, a Pro feature.
-  const tabs: [Tab, string, number | undefined][] = [["people", "People", people.length], ["roles", "Roles", roles?.length],
-    ...(showPay ? [["pay", "Commissions", rules?.length] as [Tab, string, number | undefined]] : []), ["signin", "Sign-in", undefined]];
+  const tabs: [Tab, string, number | undefined][] = [
+    ...(showPeople ? [["people", "People", people.length], ["roles", "Roles", roles?.length]] as [Tab, string, number | undefined][] : []),
+    ...(showPeople && showPay ? [["pay", "Commissions", rules?.length] as [Tab, string, number | undefined]] : []),
+    ...(signIn ? [["signin", "Sign-in & clock", undefined] as [Tab, string, number | undefined]] : [])];
   const primary = tab === "people" ? { label: "Invite someone", icon: "person_add", on: onInvite }
-    : tab === "roles" ? { label: "New role", icon: "add", on: onNewRole } : { label: "New rule", icon: "add", on: onNewRule };
+    : tab === "roles" ? { label: "Role", icon: "add", on: onNewRole } : { label: "Commission rule", icon: "add", on: onNewRule };
 
   return (
     <div className="space-y-4">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Your team</h2>
-        <p className="text-xs text-ink-tertiary">Who works here, what they can do, and how commission is paid.</p>
+        {showPeople && <p className="text-xs text-ink-tertiary">Who works here, what they can do, and how commission is paid.</p>}
       </div>
 
-      <div className="inline-flex rounded-xl bg-slate-100 p-1">
-        {tabs.map(([id, label, n]) => (
-          <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
-            {label}{n != null && <span className="ml-1.5 text-ink-tertiary font-normal">{n}</span>}
-          </button>
-        ))}
-      </div>
+      {tabs.length > 1 && (
+        <div className="inline-flex flex-wrap max-w-full rounded-xl bg-slate-100 p-1">
+          {tabs.map(([id, label, n]) => (
+            <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}
+              className={`hit44 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>
+              {label}{n != null && <span className="hidden sm:inline ml-1.5 text-ink-tertiary font-normal">{n}</span>}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Actions sit under the tabs, so the tab bar stays put on Sign-in (which has none). */}
       {tab !== "signin" && (
@@ -99,10 +108,10 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
             <div className="relative flex-1">
               <M n="search" c="absolute left-3 top-2.5 text-base text-ink-tertiary pointer-events-none" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, email, role…" aria-label="Search people"
-                className="w-full bg-slate-50 border border-transparent focus:border-slate-200 focus:bg-white rounded-xl pl-9 pr-3 py-2 text-sm outline-none" />
+                className="w-full bg-slate-50 border border-transparent focus:border-slate-200 focus:bg-white rounded-xl pl-9 pr-3 h-9 text-sm outline-none" />
             </div>
             {blocked > 0 && (
-              <button onClick={() => setShowBlocked((v) => !v)} aria-pressed={showBlocked} className={`px-3 py-2 rounded-xl text-xs font-semibold ${showBlocked ? "bg-slate-100 text-ink-primary" : "text-ink-tertiary hover:text-ink-secondary"}`}>{showBlocked ? "Hide" : "Show"} blocked ({blocked})</button>
+              <button onClick={() => setShowBlocked((v) => !v)} aria-pressed={showBlocked} className={`hit44 px-3 py-2 rounded-xl text-xs font-semibold ${showBlocked ? "bg-slate-100 text-ink-primary" : "text-ink-tertiary hover:text-ink-secondary"}`}>{showBlocked ? "Hide" : "Show"} blocked ({blocked})</button>
             )}
           </div>
 
@@ -148,10 +157,11 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
         <div className="grid sm:grid-cols-2 gap-3">
           {(roles || []).map((r) => {
             const members = people.filter((p) => p.role_id === r.id && p.active !== false);
-            const denied = liveCodes.filter((c) => (r.permissions || {})[c] === false).length;
-            const allowedN = totalPerms ? totalPerms - denied : null;
-            const limits = [r.order_scope === "own" && "Only their own jobs", r.contact_scope === "own" && "Only their own customers",
-              r.location_scope && r.location_scope !== "all" && "Some locations", (r.hidden_status_keys || []).length > 0 && "Some statuses hidden"].filter(Boolean) as string[];
+            const allowedN = totalPerms ? liveCodes.filter((c) => roleAllows(r, c, follows)).length : null;
+            const denied = totalPerms - (allowedN ?? 0);
+            const limits = [r.order_scope === "own" && "Only work orders assigned to them", r.contact_scope === "own" && "Only their own customers",
+              r.location_scope && r.location_scope !== "all" && "Some locations", (r.hidden_status_keys || []).length > 0 && "Some statuses hidden",
+              Array.isArray(r.report_keys) && roleAllows(r, "can_view_reports", follows) && "Some reports", Array.isArray(r.price_type_ids) && "Some price levels"].filter(Boolean) as string[];
             return (
               <button key={r.id} onClick={() => onEditRole(r)} className="text-left bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 hover:border-slate-300 transition-colors">
                 <div className="flex items-center gap-2">
@@ -178,7 +188,7 @@ export function TeamPage({ team, roles, invites, rules, catalog, payLabel, onEdi
         </div>
       )}
 
-      {tab === "signin" && <DeviceLimitCard onFlash={onFlash} />}
+      {tab === "signin" && signIn && <>{signIn}<DeviceLimitCard onFlash={onFlash} /></>}
 
       {tab === "pay" && (
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-2">
@@ -257,7 +267,7 @@ export function TaskCommissionCard({ onFlash }: { onFlash: (m: string) => void }
       </div>
       <span className="sm:w-64 flex-shrink-0">
         <TeklySelect value={mode || "split"} onChange={(e) => save(e.target.value)} disabled={off} aria-label="When a task has several people" aria-describedby={reason ? "task-commission-why" : undefined}
-          className="glass-input w-full h-9 py-2 px-3 text-xs rounded-xl">
+          className="glass-input h-9 w-full px-3 text-xs rounded-xl">
           {(allowed || TASK_COMMISSION_MODES.map(([v]) => v)).map((v) => <option key={v} value={v}>{TASK_COMMISSION_MODES.find(([k]) => k === v)?.[1] || v.replace(/_/g, " ")}</option>)}
         </TeklySelect>
       </span>
@@ -271,7 +281,7 @@ export function Choice({ value, set, options, disabled }: { value: string; set: 
     <div className="inline-flex flex-wrap max-w-full gap-0.5 rounded-xl bg-slate-100 p-1">
       {options.map(([v, l]) => (
         <button key={v} type="button" onClick={() => set(v)} aria-pressed={value === v} disabled={disabled}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${value === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+          className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors disabled:opacity-60 ${value === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
       ))}
     </div>
   );
@@ -281,6 +291,64 @@ export function Choice({ value, set, options, disabled }: { value: string; set: 
 // off for "No"; the second is on for "Yes", off for "Needs approval") and `limits` (role numbers).
 export type RoleLevels = Record<string, { codes: string[]; group: string; label: string }>;
 export type RoleLimits = Record<string, { group: string; label: string; min?: number; max?: number }>;
+// Rights a role has no value for read as the rights they follow (backend permissions.role_allows):
+// "all" = on when every one of them is on, "any" = on when one of them is. From GET /settings/rbac/catalog.
+export type RoleFollows = { all: Record<string, string[]>; any: Record<string, string[]> };
+
+// Whether a role can do something, as the server decides it (backend permissions.role_allows). The
+// role list sends `effective` (role_allows for every catalogue code), so the role card and the editor
+// show the same count as what the API enforces: legacy deny-wins roles, the always-opt-in codes and
+// rights that follow others included. `changed` = the editor's unsaved switches; a right the role has
+// no value for and that follows others is worked out from them, so the editor updates as you toggle.
+export function roleAllows(role: any, code: string, follows: RoleFollows = { all: {}, any: {} },
+  changed: Record<string, boolean> = {}, explicitNew = true, seen: string[] = []): boolean {
+  if (code in changed) return changed[code] === true;
+  const stored: Record<string, unknown> = role?.permissions || {};
+  const legacyAdmin = !role?.perms_explicit && stored.all === "write";
+  if (!(code in stored) && !legacyAdmin && !seen.includes(code)) {
+    const next = [...seen, code];
+    const all = follows.all[code], any = follows.any[code];
+    if (all) return all.length > 0 && all.every((c) => roleAllows(role, c, follows, changed, explicitNew, next));
+    if (any) return any.some((c) => roleAllows(role, c, follows, changed, explicitNew, next));
+  }
+  const eff = role?.effective;
+  if (eff && code in eff) return eff[code] === true;
+  // No `effective` (a new role, or an older server): the stored values.
+  const explicit = role ? !!role.perms_explicit : explicitNew;
+  if (code in stored) return explicit ? stored[code] === true : stored[code] !== false;
+  return !explicit;
+}
+
+// One row of "What they see" / "Their home screen". Module scope: defined inside the editor it
+// was a new component on every keystroke, so a field in it lost focus after one character.
+function Row({ title, titleId, hint, children }: { title: string; titleId?: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start gap-3 py-3.5 border-t border-slate-100 first:border-0">
+      <div className="flex-1 min-w-0">
+        <div id={titleId} className="text-sm text-ink-primary">{title}</div>
+        {hint && <div className="text-xs text-ink-tertiary mb-2">{hint}</div>}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// The pill chip used for Locations, people and price levels / reports: aria-pressed with a tick.
+function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={on}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${on ? "bg-white border-primary/40 text-ink-primary shadow-sm" : "border-dashed border-slate-300 text-ink-tertiary"}`}>
+      {on && <M n="check" c="text-xs text-primary" />}{children}
+    </button>
+  );
+}
+
+const toggleIn = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+// "Also allowed: …" under a limited editor's list: what the role has that the editor can't see.
+const alsoAllowed = (n: number | "all", what: string) =>
+  n === "all" ? `Also allowed: all the ${what} you can't manage.` : `Also allowed: ${n} ${n === 1 ? what.replace(/s$/, "") : what} you can't manage.`;
+
+type ReportGroup = { name: string; reports: { key: string; title: string }[] };
 type Level = "yes" | "approval" | "no";
 const LEVEL_CHOICES: [string, string][] = [["yes", "Yes"], ["approval", "Needs approval"], ["no", "No"]];
 const LEVEL_HINT: Record<string, string> = {
@@ -288,16 +356,36 @@ const LEVEL_HINT: Record<string, string> = {
   sale_price: "Needs approval: a manager enters their PIN at the till.",
 };
 
-export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, members = 0, onClose, onSaved }: {
+const NO_FOLLOWS: RoleFollows = { all: {}, any: {} };
+
+export function RoleEditor({ role, catalog, levels = {}, limits = {}, follows = NO_FOLLOWS, statuses, members = 0, onClose, onSaved }: {
   role: any | null; catalog: Record<string, { code: string; label: string }[]>; levels?: RoleLevels; limits?: RoleLimits;
-  statuses: any[]; members?: number; onClose: () => void; onSaved: () => void;
+  follows?: RoleFollows; statuses: any[]; members?: number; onClose: () => void; onSaved: () => void;
 }) {
   const isNew = !role?.id;
+  // rp01: the editor's own reports and price levels (null = all). A limited editor hands out only
+  // those; what the role has beyond them is kept by the server (they can't see it to take it away).
+  const { me } = useMe();
+  const myReports: string[] | null = me?.report_keys ?? null;
+  const myPrices: string[] | null = me?.price_type_ids ?? null;
+  const startList = (saved: string[] | null | undefined, mine: string[] | null): string[] | null => {
+    if (mine === null) return saved ?? null;
+    return isNew || saved == null ? [...mine] : saved.filter((k) => mine.includes(k));
+  };
+  const hiddenOf = (saved: string[] | null | undefined, mine: string[] | null): number | "all" => {
+    if (mine === null || isNew) return 0;
+    return saved == null ? "all" : saved.filter((k) => !mine.includes(k)).length;
+  };
+  const hiddenReports = hiddenOf(role?.report_keys, myReports);
+  const hiddenPrices = hiddenOf(role?.price_type_ids, myPrices);
   const [name, setName] = useState<string>(role?.name || "");
   const [preset, setPreset] = useState<string | null>(null);
   // Keep only real permission codes with yes/no values. Roles saved in the old format
   // ({"orders": "write", "finance": "none"}) carry keys the API rejects and that grant or deny nothing.
+  // An existing role starts from what the server grants (`effective`, see roleAllows), so `perms`
+  // holds only what is switched here. Without `effective` (an older server), the stored yes/no values.
   const [perms, setPerms] = useState<Record<string, boolean>>(() => {
+    if (role?.effective) return {};
     const known = new Set(Object.values(catalog).flat().map((c) => c.code));
     return Object.fromEntries(Object.entries(role?.permissions || {}).filter(([k, v]) => known.has(k) && typeof v === "boolean")) as Record<string, boolean>;
   });
@@ -318,7 +406,16 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
   const [tab, setTab] = useState<"can" | "sees" | "home">("can");
   const [q, setQ] = useState("");
   const [locations, setLocations] = useState<any[]>([]);
+  // rp01 (Orderry: a tick per report, and "Access to prices"): null = all of them.
+  const [reportKeys, setReportKeys] = useState<string[] | null>(() => startList(role?.report_keys, myReports));
+  const [priceIds, setPriceIds] = useState<string[] | null>(() => startList(role?.price_type_ids, myPrices));
+  // null = loading, "error" = couldn't load. The catalog's `choices`: every report the editor may
+  // hand out, whatever other rights a report also needs.
+  const [reportTabs, setReportTabs] = useState<ReportGroup[] | null | "error">(null);
+  const [priceTypes, setPriceTypes] = useState<{ id: string; name: string }[] | null | "error">(null);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { api.get<any>("/reports/catalog").then((r) => setReportTabs(r?.choices || r?.tabs || [])).catch(() => setReportTabs("error")); }, []);
+  useEffect(() => { api.get<any>("/pricing/types").then((r) => setPriceTypes(r?.items || [])).catch(() => setPriceTypes("error")); }, []);
   useEffect(() => { api.get<any>("/staff/locations").then((r) => setLocations(r.items || r || [])).catch(() => setLocations([])); }, []);
   useEffect(() => { api.get<any>("/staff/employees").then((r) => setPeople((r.items || r || []).map((e: any) => ({ id: e.id, name: e.name })))).catch(() => setPeople([])); }, []);
 
@@ -326,8 +423,13 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
   // (otherwise a permission added later looks granted here while the API refuses it).
   // A new role with no preset starts with nothing on: the server grants only what's sent.
   const explicit = !!role?.perms_explicit || (isNew && !preset);
-  const allowed = (code: string) => (explicit ? perms[code] === true : perms[code] !== false);
-  const toggle = (code: string) => setPerms((p) => ({ ...p, [code]: !(explicit ? p[code] === true : p[code] !== false) }));
+  // A right the role has no value for reads as what it follows, as on the server (role_allows):
+  // "Run marketing campaigns" shows On for a role that manages company settings.
+  // The same function as the role card, so both show the same count.
+  const shownRole = role?.effective ? role : (role ? { ...role, permissions: {} } : null);
+  const allowed = (code: string): boolean => roleAllows(shownRole, code, follows,
+    role?.effective ? perms : Object.fromEntries(Object.entries(perms).map(([k, v]) => [k, explicit ? v === true : v !== false])), explicit);
+  const toggle = (code: string) => { const on = allowed(code); setPerms((p) => ({ ...p, [code]: !on })); };
   const grantAll = (codes: { code: string }[], on: boolean) => setPerms((p) => { const n = { ...p }; codes.forEach((c) => { n[c.code] = on; }); return n; });
   // Three-way rights show once, as Yes / Needs approval / No in their group; their codes are not
   // also listed as switches (wherever the catalog files them).
@@ -356,11 +458,23 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
     if (!name.trim()) { setErr("Give the role a name"); return; }
     if (locScope !== "all" && locIds.length === 0) { setErr("Pick at least one location, or allow all locations"); return; }
     if (payrollScope === "selected" && payrollIds.length === 0) { setErr("Pick at least one person whose pay they can see, or choose another payroll option"); return; }
+    // Reports row hidden (the role can't view reports): its saved value goes back unchanged.
+    const seesReports = allowed("can_view_reports");
+    const reportsOut = seesReports ? reportKeys : (isNew ? myReports : (role?.report_keys ?? null));
+    // Only levels that still exist (a deleted one may linger on the role); kept as is if they didn't load.
+    const priceOut = priceIds === null || !Array.isArray(priceTypes) ? priceIds : priceIds.filter((id) => priceTypes.some((p) => p.id === id));
+    if (seesReports && reportsOut && reportsOut.length === 0 && hiddenReports === 0) { setErr("Pick at least one report, or allow all reports"); return; }
+    if (priceOut && priceOut.length === 0 && hiddenPrices === 0) { setErr("Pick at least one price level, or allow all price levels"); return; }
     const cap = maxPct.trim() === "" ? null : Number(maxPct);
     if (cap != null && !(cap >= 0 && cap <= 100)) { setErr("Max discount must be between 0 and 100%, or empty for the shop's default"); return; }
     setBusy(true); setErr(null);
+    // Rights shown through what they follow are saved as shown (not for a new role from a preset:
+    // the server fills those from the preset itself).
+    // An existing role sends every switch as shown, so saving with no changes changes nothing.
+    const followed = isNew && preset ? {} : Object.fromEntries(all.map((c) => c.code)
+      .filter((c) => !(c in perms) && (!!role?.effective || c in follows.all || c in follows.any)).map((c) => [c, allowed(c)]));
     const body: any = {
-      name: name.trim(), permissions: perms,
+      name: name.trim(), permissions: { ...perms, ...followed },
       contact_scope: contactScope, order_scope: orderScope,
       // Sent back as they are so saving never widens a role's reach (the API resets missing ones to "all").
       location_scope: locScope, location_ids: locScope === "all" ? [] : locIds,
@@ -370,6 +484,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
       payroll_scope: payrollScope, payroll_employee_ids: payrollScope === "selected" ? payrollIds : [],
       hidden_status_keys: hiddenStatuses, home_feed_sources: feedSources, home_route: homeRoute,
       max_discount_pct: cap,
+      report_keys: reportsOut, price_type_ids: priceOut,
     };
     if (isNew && preset) body.template = preset;
     try {
@@ -384,16 +499,6 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
     try { await api.del(`/settings/rbac/roles/${role.id}`); onSaved(); }
     catch (e: any) { setErr(e?.message || "Couldn't delete the role"); setBusy(false); }
   }
-
-  const Row = ({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) => (
-    <div className="flex items-start gap-3 py-3.5 border-t border-slate-100 first:border-0">
-      <div className="flex-1 min-w-0">
-        <div className="text-sm text-ink-primary">{title}</div>
-        {hint && <div className="text-xs text-ink-tertiary mb-2">{hint}</div>}
-        {children}
-      </div>
-    </div>
-  );
 
   return (
     <Drawer size="md" flush label={isNew ? "New role" : `Edit ${name}`} onClose={onClose}
@@ -410,7 +515,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
           <div className="mt-4 inline-flex rounded-xl bg-slate-100 p-1">
             {([["can", "What they can do"], ["sees", "What they see"], ["home", "Their home screen"]] as [typeof tab, string][]).map(([id, l]) => (
               <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+                className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
             ))}
           </div>
         </div>
@@ -446,7 +551,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
               <div className="relative flex-1">
                 <M n="search" c="absolute left-3 top-2.5 text-base text-ink-tertiary pointer-events-none" />
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a permission…" aria-label="Find a permission"
-                  className="w-full bg-slate-50 border border-transparent focus:border-slate-200 focus:bg-white rounded-xl pl-9 pr-3 py-2 text-sm outline-none" />
+                  className="w-full bg-slate-50 border border-transparent focus:border-slate-200 focus:bg-white rounded-xl pl-9 pr-3 h-9 text-sm outline-none" />
               </div>
               <button type="button" onClick={() => grantAll(all, true)} className="px-3 py-2 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100 whitespace-nowrap">Allow all</button>
               <button type="button" onClick={() => grantAll(all, false)} className="px-3 py-2 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100 whitespace-nowrap">Allow none</button>
@@ -485,7 +590,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                               <div className="flex items-center gap-1.5">
                                 <input type="number" min={0} max={100} step={1} inputMode="decimal" value={maxPct} onChange={(e) => setMaxPct(e.target.value)}
                                   placeholder="Shop default" aria-label={limits.max_discount_pct.label} disabled={levelOf(k) === "no"}
-                                  className="w-28 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-primary tabular-nums disabled:opacity-60 disabled:bg-slate-50" />
+                                  className="w-28 bg-white border border-slate-200 rounded-xl px-3 h-9 text-sm outline-none focus:border-primary tabular-nums disabled:opacity-60 disabled:bg-slate-50" />
                                 <span className="text-xs text-ink-secondary">%</span>
                               </div>
                             </div>
@@ -507,8 +612,8 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
 
           {tab === "sees" && (
             <div>
-              <Row title="Work orders">
-                <Choice value={orderScope} set={setOrderScope} options={[["all", "All jobs"], ["own", "Only jobs assigned to them"]]} />
+              <Row title="Work orders" hint="“Assigned to them” means they're the technician or the manager on it.">
+                <Choice value={orderScope} set={setOrderScope} options={[["all", "All work orders"], ["own", "Only work orders assigned to them"]]} />
               </Row>
               <Row title="Contacts">
                 <Choice value={contactScope} set={setContactScope} options={[["all", "All contacts"], ["own", "Only their own"]]} />
@@ -543,19 +648,80 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
               <Row title="Pay history" hint="How far back they can see payroll. Leave empty for all of it.">
                 <div className="flex items-center gap-2">
                   <input type="number" min={0} value={payrollDays} onChange={(e) => setPayrollDays(e.target.value)} placeholder="All" aria-label="Days of pay history"
-                    className="w-24 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-primary" />
+                    className="w-24 bg-white border border-slate-200 rounded-xl px-3 h-9 text-sm outline-none focus:border-primary" />
                   <span className="text-xs text-ink-secondary">days</span>
                 </div>
               </Row>
-              <Row title="Hidden statuses" hint="Jobs in these statuses don't appear for this role.">
+              <Row title="Hidden statuses" hint="Work orders in these statuses don't appear for this role.">
                 {statuses.length === 0 ? <EmptyState size="inline" title="No statuses yet." /> : (
                   <div className="flex flex-wrap gap-1.5">
                     {statuses.map((s) => { const on = hiddenStatuses.includes(s.key); return (
                       <button key={s.key} type="button" onClick={() => setHiddenStatuses((h) => (on ? h.filter((k) => k !== s.key) : [...h, s.key]))} aria-pressed={on}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${on ? "bg-rose-50 border-rose-200 text-rose-700" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
+                        className={`hit44 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${on ? "bg-rose-50 border-rose-200 text-rose-700" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
                         {on ? <M n="visibility_off" c="text-xs" /> : <span className="w-2 h-2 rounded-full" style={{ background: s.color }} />}{s.name}
                       </button>
                     ); })}
+                  </div>
+                )}
+              </Row>
+              {allowed("can_view_reports") && (
+                <Row title="Reports" hint="Which reports they can open. Some reports also need their own right, like Payroll.">
+                  <div role="group" aria-label="Reports">
+                    {reportTabs === null && <div className="text-xs text-ink-tertiary">Loading reports…</div>}
+                    {reportTabs === "error" && <div className="text-xs text-rose-600">Couldn't load the reports. Close and open the role again.</div>}
+                    {Array.isArray(reportTabs) && (<>
+                      {myReports === null && (
+                        <Choice value={reportKeys === null ? "all" : "some"} set={(v) => setReportKeys(v === "all" ? null : (reportKeys ?? []))} options={[["all", "All reports"], ["some", "Only some"]]} />
+                      )}
+                      {reportKeys !== null && (
+                        <div className={myReports === null ? "mt-2" : ""}>
+                          <div className="text-xs text-ink-tertiary mb-2">Tick the reports they can open.</div>
+                          <div className="space-y-3">
+                            {reportTabs.map((t) => {
+                              const gid = `role-reports-${t.name.replace(/\W+/g, "-").toLowerCase()}`;
+                              const keys = t.reports.map((r) => r.key);
+                              return (
+                                <div key={t.name} role="group" aria-labelledby={gid}>
+                                  <div className="flex items-center gap-2 mb-1.5">
+                                    <span id={gid} className="text-xs font-semibold text-ink-tertiary">{laborText(t.name)}</span>
+                                    <button type="button" onClick={() => setReportKeys((cur) => [...(cur ?? []).filter((k) => !keys.includes(k)), ...keys])} className="text-xs text-primary hover:underline">All</button>
+                                    <button type="button" onClick={() => setReportKeys((cur) => (cur ?? []).filter((k) => !keys.includes(k)))} className="text-xs text-primary hover:underline">None</button>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {t.reports.map((r) => (
+                                      <Chip key={r.key} on={reportKeys.includes(r.key)} onClick={() => setReportKeys((cur) => toggleIn(cur ?? [], r.key))}>{laborText(r.title)}</Chip>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                      {hiddenReports !== 0 && <div className="text-xs text-ink-tertiary mt-2">{alsoAllowed(hiddenReports, "reports")}</div>}
+                    </>)}
+                  </div>
+                </Row>
+              )}
+              <Row title="Price levels" titleId="role-price-levels" hint={Array.isArray(priceTypes) && priceTypes.length === 0 && hiddenPrices === 0 ? "No price levels yet. Add them in Settings › Pricing." : "Price levels they can see and give to customers."}>
+                {priceTypes === null && <div className="text-xs text-ink-tertiary">Loading price levels…</div>}
+                {priceTypes === "error" && <div className="text-xs text-rose-600">Couldn't load the price levels. Close and open the role again.</div>}
+                {Array.isArray(priceTypes) && (priceTypes.length > 0 || hiddenPrices !== 0) && (
+                  <div role="group" aria-labelledby="role-price-levels">
+                    {myPrices === null && (
+                      <Choice value={priceIds === null ? "all" : "some"} set={(v) => setPriceIds(v === "all" ? null : (priceIds ?? []))} options={[["all", "All price levels"], ["some", "Only some"]]} />
+                    )}
+                    {priceIds !== null && (
+                      <div className={myPrices === null ? "mt-2" : ""}>
+                        <div className="text-xs text-ink-tertiary mb-2">Tick the price levels they can use.</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {priceTypes.map((p) => (
+                            <Chip key={p.id} on={priceIds.includes(p.id)} onClick={() => setPriceIds((cur) => toggleIn(cur ?? [], p.id))}>{p.name}</Chip>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {hiddenPrices !== 0 && <div className="text-xs text-ink-tertiary mt-2">{alsoAllowed(hiddenPrices, "price levels")}</div>}
                   </div>
                 )}
               </Row>
@@ -566,7 +732,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
             <div>
               <Row title="Opens on" hint="Where someone with this role lands when they open the app.">
                 <TeklySelect value={homeRoute} onChange={(e) => setHomeRoute(e.target.value)} aria-label="Landing page"
-                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm outline-none focus:border-primary">
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 h-9 text-sm outline-none focus:border-primary">
                   {LANDING_PAGES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </TeklySelect>
               </Row>
@@ -574,7 +740,7 @@ export function RoleEditor({ role, catalog, levels = {}, limits = {}, statuses, 
                 <div className="flex flex-wrap gap-1.5">
                   {FEED_SIGNALS.map(([key, label]) => { const on = feedSources.includes(key); return (
                     <button key={key} type="button" onClick={() => setFeedSources((s) => (on ? s.filter((k) => k !== key) : [...s, key]))} aria-pressed={on}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${on ? "bg-white border-primary/40 text-ink-primary shadow-sm" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
+                      className={`hit44 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${on ? "bg-white border-primary/40 text-ink-primary shadow-sm" : "border-slate-200 text-ink-secondary hover:border-slate-300"}`}>
                       {on && <M n="check" c="text-xs text-primary" />}{label}
                     </button>
                   ); })}
@@ -595,9 +761,12 @@ const LIMITS: [string, string][] = [["", "No limit"], ["2", "2 devices"], ["3", 
 export function DeviceLimitCard({ onFlash }: { onFlash: (m: string) => void }) {
   const [value, setValue] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    api.get<any>("/staff/company").then((c) => setValue(c?.max_sessions_per_login ? String(c.max_sessions_per_login) : "")).catch(() => setValue(""));
-  }, []);
+  const [failed, setFailed] = useState(false);   // never shown as "No limit"
+  const load = () => {
+    setFailed(false);
+    api.get<any>("/staff/company").then((c) => setValue(c?.max_sessions_per_login ? String(c.max_sessions_per_login) : "")).catch(() => setFailed(true));
+  };
+  useEffect(() => { load(); }, []);
   async function save(v: string) {
     const before = value;
     setValue(v); setBusy(true);
@@ -607,6 +776,7 @@ export function DeviceLimitCard({ onFlash }: { onFlash: (m: string) => void }) {
     } catch (e: any) { setValue(before); onFlash(e?.message || "Couldn't save"); }
     finally { setBusy(false); }
   }
+  if (failed) return <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card"><ErrorState title="The device limit didn't load" onRetry={load} /></div>;
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-5">
       <div className="flex flex-wrap items-start gap-4">
@@ -616,7 +786,7 @@ export function DeviceLimitCard({ onFlash }: { onFlash: (m: string) => void }) {
             they pick a device to sign out before they can sign in somewhere new. The phone app counts as a device.</p>
         </div>
         <TeklySelect id="device-limit" value={value ?? ""} disabled={value === null || busy} onChange={(e) => save(e.target.value)}
-          className="glass-input rounded-xl px-3 py-2 text-sm font-semibold text-ink-primary">
+          className="glass-input h-9 rounded-xl px-3 text-sm font-semibold text-ink-primary">
           {LIMITS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </TeklySelect>
       </div>

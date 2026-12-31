@@ -195,7 +195,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
           <div role="radiogroup" aria-label="Billing period" className="inline-flex p-0.5 rounded-lg bg-slate-100 text-xs font-semibold">
             {(["month", "year"] as const).map((p) => (
               <button key={p} role="radio" aria-checked={period === p} onClick={() => setPeriod(p)}
-                className={`px-3 py-1.5 rounded-md ${period === p ? "bg-white shadow-sm text-ink-primary" : "text-ink-secondary"}`}>
+                className={`hit44 px-3 py-1.5 rounded-md ${period === p ? "bg-white shadow-sm text-ink-primary" : "text-ink-secondary"}`}>
                 {p === "month" ? "Monthly" : `Yearly · ${12 - b.yearly_months} months free`}
               </button>
             ))}
@@ -231,7 +231,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
                   ))}
                 </ul>
                 <button onClick={() => choose(plan.id)} disabled={current || !!busy || !b.configured}
-                  className={`mt-4 w-full py-2 rounded-lg text-xs font-semibold disabled:opacity-60 ${plan.id === "shop" ? "bg-primary text-white hover:bg-primary-container" : "bg-slate-900 text-white hover:bg-slate-800"}`}>
+                  className={`hit44 mt-4 w-full min-h-9 py-1 rounded-xl text-xs font-semibold disabled:opacity-60 ${plan.id === "shop" ? "bg-primary text-white hover:bg-primary-container" : "bg-slate-900 text-white hover:bg-slate-800"}`}>
                   {current ? "Current plan" : busy === plan.id ? "One moment…" : b.has_subscription ? `Switch to ${plan.name}` : `Choose ${plan.name}`}
                 </button>
               </section>

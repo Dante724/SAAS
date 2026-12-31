@@ -35,7 +35,9 @@ const REPORT_PAGE = 50;
 // Shared by the report export and the custom-report export.
 const exportAoa = downloadSheet;
 
-type Catalog = { tabs: { name: string; reports: { key: string; title: string }[] }[] };
+// `pages`: the other pages on Reports the role has (rp01: each has its own key on the role's Reports
+// list). Left out by an older server = all of them.
+type Catalog = { tabs: { name: string; reports: { key: string; title: string }[] }[]; pages?: string[] };
 type RunResult = { key: string; title: string; columns: { key: string; label: string; align?: string }[] | string[]; rows: any[]; row_count: number };
 
 // Dependency-free horizontal bar chart (CSS widths, no canvas/lib). Values may be negative.
@@ -169,7 +171,7 @@ export function CustomView() {
       <div className="flex flex-col md:flex-row gap-4">
         {/* saved reports */}
         <aside className="md:w-52 flex-shrink-0 bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-2 h-fit">
-          <button onClick={() => pickSource("")} className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary hover:bg-blue-50 flex items-center gap-1.5"><M n="add" c="text-sm" />New report</button>
+          <button aria-label="New report" onClick={() => pickSource("")} className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary hover:bg-blue-50 flex items-center gap-1.5"><M n="add" c="text-sm" />Report</button>
           <div className="text-xs font-semibold text-ink-tertiary px-2 py-1.5 mt-1">Saved</div>
           {saved.length === 0 && <div className="px-2.5 py-1 text-xs text-ink-tertiary">None yet.</div>}
           {saved.map((r) => (
@@ -182,12 +184,12 @@ export function CustomView() {
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 space-y-3">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs font-semibold text-ink-tertiary">Source</span>
-              <TeklySelect value={src} onChange={(e) => pickSource(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg text-xs">
+              <TeklySelect value={src} onChange={(e) => pickSource(e.target.value)} className="glass-input h-9 px-2.5 rounded-xl text-xs">
                 <option value="">Choose data…</option>
                 {sources && Object.entries(sources).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}
               </TeklySelect>
               {meta?.has_location && locs.length > 1 && (
-                <TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg text-xs">
+                <TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input h-9 px-2.5 rounded-xl text-xs">
                   <option value="">All locations</option>
                   {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                 </TeklySelect>
@@ -212,7 +214,7 @@ export function CustomView() {
                     {fieldsOf.map((f) => {
                       const on = cols.includes(f.key);
                       return <button key={f.key} onClick={() => setCols((c) => on ? c.filter((k) => k !== f.key) : [...c, f.key])}
-                        className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${on ? "bg-blue-50 text-primary border-blue-200" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{f.label}</button>;
+                        className={`hit44 px-2.5 py-1 rounded-full text-xs font-semibold border ${on ? "bg-blue-50 text-primary border-blue-200" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{f.label}</button>;
                     })}
                   </div>
                   {cols.length === 0 && <p className="mt-1.5 text-xs text-ink-tertiary flex items-center gap-1"><M n="info" c="text-xs" />No columns selected — the report will show all of them.</p>}
@@ -225,15 +227,15 @@ export function CustomView() {
                   <button onClick={() => setFilters((f) => [...f, { field: fieldsOf[0]?.key || "", op: "eq", value: "" }])} className="text-xs font-semibold text-primary hover:underline">+ Add</button></div>
                 {filters.map((flt, i) => (
                   <div key={i} className="flex items-center gap-1.5 mt-1.5">
-                    <TeklySelect value={flt.field} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, field: e.target.value, op: OPS_FOR(fType(e.target.value))[0][0] } : x))} className="glass-input px-2.5 py-1.5 rounded-lg text-xs min-w-[130px]">
+                    <TeklySelect value={flt.field} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, field: e.target.value, op: OPS_FOR(fType(e.target.value))[0][0] } : x))} className="glass-input h-9 px-2.5 rounded-xl text-xs min-w-[130px]">
                       {fieldsOf.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
                     </TeklySelect>
-                    <TeklySelect value={flt.op} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, op: e.target.value } : x))} className="glass-input px-2.5 py-1.5 rounded-lg text-xs min-w-[110px]">
+                    <TeklySelect value={flt.op} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, op: e.target.value } : x))} className="glass-input h-9 px-2.5 rounded-xl text-xs min-w-[110px]">
                       {OPS_FOR(fType(flt.field)).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                     </TeklySelect>
                     {fType(flt.field) === "date"
                       ? <DateField className="w-40" value={flt.value} onChange={(d) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, value: d } : x))} label="Filter date" />
-                      : <input value={flt.value} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} placeholder="value" className="glass-input px-2.5 py-1.5 rounded-lg text-xs w-32" />}
+                      : <input value={flt.value} onChange={(e) => setFilters((fs) => fs.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} placeholder="value" className="glass-input h-9 px-2.5 rounded-xl text-xs w-32" />}
                     <button aria-label="Remove filter" onClick={() => setFilters((fs) => fs.filter((_, j) => j !== i))} className="p-1 rounded-md text-ink-tertiary hover:text-rose-500 hover:bg-rose-50 shrink-0"><M n="close" c="text-sm" /></button>
                   </div>
                 ))}
@@ -243,7 +245,7 @@ export function CustomView() {
               <div className="rounded-xl bg-slate-50/70 border border-slate-200/70 p-3 flex flex-wrap items-start gap-x-6 gap-y-3">
                 <div className="min-w-[160px]">
                   <span className="block text-xs font-semibold text-ink-tertiary mb-1.5">Group by</span>
-                  <TeklySelect value={groupBy} onChange={(e) => setGroupBy(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg text-xs w-full">
+                  <TeklySelect value={groupBy} onChange={(e) => setGroupBy(e.target.value)} className="glass-input h-9 px-2.5 rounded-xl text-xs w-full">
                     <option value="">— none (list rows) —</option>
                     {fieldsOf.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
                   </TeklySelect>
@@ -257,11 +259,11 @@ export function CustomView() {
                     <div className="space-y-1.5">
                       {aggs.map((a, i) => (
                         <div key={i} className="flex items-center gap-1.5">
-                          <TeklySelect value={a.fn} onChange={(e) => setAggs((as) => as.map((x, j) => j === i ? { ...x, fn: e.target.value } : x))} className="glass-input px-2.5 py-1.5 rounded-lg text-xs min-w-[110px]">
+                          <TeklySelect value={a.fn} onChange={(e) => setAggs((as) => as.map((x, j) => j === i ? { ...x, fn: e.target.value } : x))} className="glass-input h-9 px-2.5 rounded-xl text-xs min-w-[110px]">
                             <option value="count">Count</option><option value="sum">Sum</option><option value="avg">Average</option>
                           </TeklySelect>
                           {a.fn !== "count" && (
-                            <TeklySelect value={a.field} onChange={(e) => setAggs((as) => as.map((x, j) => j === i ? { ...x, field: e.target.value } : x))} className="glass-input px-2.5 py-1.5 rounded-lg text-xs min-w-[130px]">
+                            <TeklySelect value={a.field} onChange={(e) => setAggs((as) => as.map((x, j) => j === i ? { ...x, field: e.target.value } : x))} className="glass-input h-9 px-2.5 rounded-xl text-xs min-w-[130px]">
                               <option value="">field…</option>
                               {numFields.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
                             </TeklySelect>
@@ -277,7 +279,7 @@ export function CustomView() {
               {/* actions */}
               <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-100">
                 <button disabled={busy} onClick={run} className={buttonClass("primary", "sm")}>Run</button>
-                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Report name" className="glass-input px-2.5 py-1.5 rounded-lg text-xs w-44" />
+                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Report name" className="glass-input h-9 px-2.5 rounded-xl text-xs w-44" />
                 <button disabled={busy} onClick={save} className={buttonClass("secondary", "sm")}>{curId ? "Update" : "Save"}</button>
                 {res && <ExportMenu onExport={exportRes} />}
                 {curId && <button disabled={busy} onClick={del} className={buttonClass("danger", "sm", "ml-auto")}>Delete</button>}
@@ -369,8 +371,13 @@ function ReportsPage() {
   const [prevTotals, setPrevTotals] = useState<(number | null)[] | null>(null);
   const [page, setPage] = useState(1);
   const [ppage, setPpage] = useState(1);
+  // The role can't open this report (rp01: roles can be limited to some reports).
+  const [denied, setDenied] = useState(false);
 
-  useEffect(() => { api.get<any>("/reports/dashboard").then((r) => setDash(r?.stats || r || {})).catch(() => setDash({})); }, []);
+  // A report page is shown once the catalog says the role has it (rp01).
+  const pageOk = (key: string) => !!cat && (!cat.pages || cat.pages.includes(key));
+  const showSummary = pageOk("summary");
+  useEffect(() => { if (showSummary) api.get<any>("/reports/dashboard").then((r) => setDash(r?.stats || r || {})).catch(() => setDash({})); }, [showSummary]);
   useEffect(() => { api.get<any>("/staff/locations").then((r) => setLocs(r.items || r || [])).catch(() => setLocs([])); }, []);
   useEffect(() => {
     // Open the report you had last time (with its location and filters), else the first one.
@@ -431,14 +438,14 @@ function ReportsPage() {
   const gv = (o: any, keys: string[], fb = "—") => { for (const k of keys) { const v = o?.[k]; if (v !== undefined && v !== null && v !== "") return String(v); } return fb; };
 
   async function runWith(key: string, f: string, t: string, flt: ReportFilters = filters, loc: string = locId) {
-    setActive(key); setLoading(true); setSort(null); setQ(""); setChartCol(null); setPrevTotals(null); setPage(1);
+    setActive(key); setLoading(true); setSort(null); setQ(""); setChartCol(null); setPrevTotals(null); setPage(1); setDenied(false);
     remember(key, flt, loc);
     try {
       const qs = new URLSearchParams({ date_from: f, date_to: t, ...filterParams(key, flt) });
       if (loc) qs.set("location_id", loc);
       const r = await api.get<RunResult>(`/reports/run/${key}?${qs.toString()}`); setResult(r);
       loadPrevPeriod(key, f, t, r, flt, loc);   // fire-and-forget; never blocks the table
-    } catch { setResult(null); } finally { setLoading(false); }
+    } catch (e: any) { setResult(null); setDenied(e?.status === 403); } finally { setLoading(false); }
   }
   const run = (key: string) => runWith(key, from, to);
 
@@ -521,10 +528,24 @@ function ReportsPage() {
     : [];
   const deltaPct = (cur: number, prev: number) => prev === 0 ? null : ((cur - prev) / Math.abs(prev)) * 100;
 
+  // Each page shows only for a role that has it: its right, and its key on the role's Reports list.
+  const viewTabs = ([["reports", "Reports", "summarize"],
+    ...(can("can_see_profit") && pageOk("total_profit") ? [["total_profit", "Total profit", "savings"]] : []),
+    ...(pageOk("custom_reports") ? [["custom", "Custom report", "tune"]] : []),
+    ...(pageOk("business_analytics") ? [["fleet", "Business & analytics", "insights"]] : []),
+    ...(pageOk("wo_profitability") ? [["profitability", "Work order profitability", "payments"]] : []),
+    ...(can("can_view_cashflow") && pageOk("marketing") ? [["marketing", "Marketing", "campaign"]] : []),
+    ...(pageOk("insights") ? [["insights", "Insights", "lightbulb"]] : []),
+    ...(pageOk("feedback") ? [["feedback", "Feedback", "reviews"]] : []),
+    ...(can("can_manage_settings") ? [["gopilot", "Go pilot", "qr_code_scanner"]] : [])] as [typeof view, string, string][]);
+  // A page taken off the role mid-session: back to the report list.
+  const viewShown = viewTabs.some(([id]) => id === view);
+  useEffect(() => { if (cat && !viewShown) setView("reports"); }, [cat, viewShown]);
+
   return (
     <Shell title="Reports">
       <Tabs label="Reports sections" className="px-6 pt-3 bg-white/40 flex-shrink-0" value={view} onChange={setView}
-        tabs={([["reports", "Reports", "summarize"], ...(can("can_see_profit") ? [["total_profit", "Total profit", "savings"]] : []), ["custom", "Custom report", "tune"], ["fleet", "Business & analytics", "insights"], ["profitability", "Job profitability", "payments"], ...(can("can_view_cashflow") ? [["marketing", "Marketing", "campaign"]] : []), ["insights", "Insights", "lightbulb"], ["feedback", "Feedback", "reviews"], ...(can("can_manage_settings") ? [["gopilot", "Go pilot", "qr_code_scanner"]] : [])] as [typeof view, string, string][]).map(([id, label, icon]) => ({ id, label, icon: <M n={icon} c="text-sm" /> }))} />
+        tabs={viewTabs.map(([id, label, icon]) => ({ id, label, icon: <M n={icon} c="text-sm" /> }))} />
 
       {view === "custom" && <CustomView />}
       {view === "total_profit" && <div className="flex-1 overflow-y-auto px-6 py-5"><TotalProfit locs={locs} /></div>}
@@ -537,7 +558,7 @@ function ReportsPage() {
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           {view === "profitability" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-              <div className="p-3.5 border-b border-slate-100 text-xs font-semibold text-ink-primary ">Job profitability</div>
+              <div className="p-3.5 border-b border-slate-100 text-xs font-semibold text-ink-primary ">Work order profitability</div>
               <table className="w-full text-left border-collapse text-xs">
                 <thead><tr className={theadRowClass}>
                   <th className="py-3 px-4">Order</th><th className="py-3 px-4">Customer</th><th className="py-3 px-4 text-right">Sales</th><th className="py-3 px-4 text-right">Costs</th><th className="py-3 px-4 text-right">Profit</th><th className="py-3 px-4 text-right">Margin</th>
@@ -560,7 +581,7 @@ function ReportsPage() {
               </table>
               {profit && profit.length > 0 && (
                 <Pager total={profit.length} page={Math.min(ppage, Math.max(1, Math.ceil(profit.length / REPORT_PAGE)))}
-                       pageSize={REPORT_PAGE} onPage={setPpage} noun="jobs" />
+                       pageSize={REPORT_PAGE} onPage={setPpage} noun="work orders" />
               )}
             </div>
           )}
@@ -636,7 +657,7 @@ function ReportsPage() {
 
       {view === "reports" && (
       <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
-        <PageSummary stats={kpiStats} />
+        {showSummary && <PageSummary stats={kpiStats} />}
 
         <div className="flex flex-col md:flex-row gap-4">
           {/* report catalog */}
@@ -644,7 +665,7 @@ function ReportsPage() {
             {!cat && <div className="p-3 text-xs text-ink-tertiary">Loading…</div>}
             {cat?.tabs.map((t) => (
               <div key={t.name} className="mb-2">
-                <div className="text-xs font-semibold text-ink-tertiary px-2 py-1.5">{t.name === "Work Orders" ? "Work orders" : laborText(t.name)}</div>
+                <div className="text-xs font-semibold text-ink-tertiary px-2 py-1.5">{laborText(t.name)}</div>
                 {t.reports.map((r) => (
                   <button key={r.key} onClick={() => run(r.key)} className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${active === r.key ? "bg-blue-50/80 text-primary font-semibold" : "text-ink-secondary hover:bg-slate-100"}`} title={laborText(r.title)}><span className="line-clamp-2">{laborText(r.title)}</span></button>
                 ))}
@@ -659,7 +680,7 @@ function ReportsPage() {
                 <h3 className="text-sm font-semibold text-ink-primary">{result?.title ? laborText(result.title) : "Select a report"}</h3>
                 <div className="ml-auto flex items-center gap-2 flex-wrap text-xs">
                   {locs.length > 1 && (
-                    <TeklySelect value={locId} onChange={(e) => { setLocId(e.target.value); remember(active, filters, e.target.value); }} className="glass-input h-9 px-2.5 py-0 rounded-lg">
+                    <TeklySelect value={locId} onChange={(e) => { setLocId(e.target.value); remember(active, filters, e.target.value); }} className="glass-input h-9 px-2.5 rounded-xl">
                       <option value="">All locations</option>
                       {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                     </TeklySelect>
@@ -673,7 +694,7 @@ function ReportsPage() {
               {active && (REPORT_FILTERS[active] || []).length > 0 && (
                 <div className="flex items-center gap-2 flex-wrap text-xs" aria-label="Report filters">
                   {REPORT_FILTERS[active].includes("movement") && (
-                    <TeklySelect aria-label="Stock movement" value={filters.movement} onChange={(e) => changeFilter({ movement: e.target.value as ReportFilters["movement"] })} className="glass-input px-2.5 py-1.5 rounded-lg">
+                    <TeklySelect aria-label="Stock movement" value={filters.movement} onChange={(e) => changeFilter({ movement: e.target.value as ReportFilters["movement"] })} className="glass-input h-9 px-2.5 rounded-xl">
                       <option value="with">Products that moved</option>
                       <option value="without">Products that didn't move</option>
                       <option value="all">All products</option>
@@ -682,18 +703,18 @@ function ReportsPage() {
                   {REPORT_FILTERS[active].includes("hideZero") && (
                     <label className="inline-flex items-center gap-1.5 text-ink-secondary cursor-pointer">
                       <input type="checkbox" className="accent-primary" checked={filters.hideZero} onChange={(e) => changeFilter({ hideZero: e.target.checked })} />
-                      Hide jobs with a zero total
+                      Hide work orders with a zero total
                     </label>
                   )}
                   {REPORT_FILTERS[active].includes("status") && dropStatuses.length > 1 && (
-                    <TeklySelect aria-label="Status" value={filters.status} onChange={(e) => changeFilter({ status: e.target.value })} className="glass-input px-2.5 py-1.5 rounded-lg">
+                    <TeklySelect aria-label="Status" value={filters.status} onChange={(e) => changeFilter({ status: e.target.value })} className="glass-input h-9 px-2.5 rounded-xl">
                       <option value="">Any dropped status</option>
                       {dropStatuses.map((st) => <option key={st.key} value={st.key}>{st.name}</option>)}
                     </TeklySelect>
                   )}
                   {REPORT_FILTERS[active].includes("typeId") && woTypes.length > 0 && (
-                    <TeklySelect aria-label="Job type" value={filters.typeId} onChange={(e) => changeFilter({ typeId: e.target.value })} className="glass-input px-2.5 py-1.5 rounded-lg">
-                      <option value="">Any job type</option>
+                    <TeklySelect aria-label="Work order type" value={filters.typeId} onChange={(e) => changeFilter({ typeId: e.target.value })} className="glass-input h-9 px-2.5 rounded-xl">
+                      <option value="">Any work order type</option>
                       {woTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                     </TeklySelect>
                   )}
@@ -705,11 +726,11 @@ function ReportsPage() {
               <div className="flex items-center gap-2 flex-wrap">
                 {result && can(EXPORT_PERMS[active || ""]) && <ExportMenu onExport={download} busy={exporting} />}
                 {presets.map(([label, fn]) => (
-                  <button key={label} onClick={() => applyPreset(fn)} className="px-2.5 py-1 rounded-lg text-xs font-semibold text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary transition-colors">{label}</button>
+                  <button key={label} onClick={() => applyPreset(fn)} className="hit44 px-2.5 min-h-8 py-1 rounded-xl text-xs font-semibold text-ink-secondary bg-slate-100 hover:bg-blue-50 hover:text-primary transition-colors">{label}</button>
                 ))}
                 {result && (
                   <div className="ml-auto flex items-center gap-2">
-                    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search rows…" aria-label="Search report rows" className="glass-input px-2.5 py-1.5 rounded-lg text-xs w-40" />
+                    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search rows…" aria-label="Search report rows" className="glass-input h-9 px-2.5 rounded-xl text-xs w-40" />
                   </div>
                 )}
               </div>
@@ -719,7 +740,7 @@ function ReportsPage() {
                 <div className="flex items-center gap-2 mb-3">
                   <h4 className="text-xs font-semibold text-ink-primary ">Chart</h4>
                   {numericIdxs.length > 1 && (
-                    <TeklySelect value={activeChartCol} onChange={(e) => setChartCol(Number(e.target.value))} className="glass-input px-2 py-1 rounded-lg text-xs">
+                    <TeklySelect value={activeChartCol} onChange={(e) => setChartCol(Number(e.target.value))} className="glass-input h-9 px-2 rounded-xl text-xs">
                       {numericIdxs.map((i) => <option key={i} value={i}>{colLabel(cols[i])}</option>)}
                     </TeklySelect>
                   )}
@@ -787,7 +808,8 @@ function ReportsPage() {
                 <Pager total={viewRows.length} page={safePage} pageSize={REPORT_PAGE} onPage={setPage}
                        noun={q.trim() ? "matching rows" : "rows"} />
               )}
-              {!loading && !result && <div className="p-12 text-center"><M n="insert_chart" c="mx-auto mb-2 text-4xl text-ink-placeholder" /><p className="mt-2 text-xs text-ink-tertiary">Pick a report from the left to get started.</p></div>}
+              {!loading && !result && denied && <div className="p-12 text-center"><M n="lock" c="mx-auto mb-2 text-4xl text-ink-placeholder" /><p className="mt-2 text-xs text-ink-tertiary">You don't have access to this report.</p></div>}
+              {!loading && !result && !denied && <div className="p-12 text-center"><M n="insert_chart" c="mx-auto mb-2 text-4xl text-ink-placeholder" /><p className="mt-2 text-xs text-ink-tertiary">Pick a report from the left to get started.</p></div>}
             </div>
           </div>
         </div>
@@ -829,7 +851,7 @@ function FleetAnalytics() {
       <div className="flex items-center gap-2">
         <span className="text-xs font-semibold text-ink-tertiary">Period</span>
         <div className="flex bg-slate-100 rounded-lg p-0.5 border border-slate-200/60">
-          {[7, 30, 90].map((d) => <button key={d} type="button" onClick={() => setDays(d)} className={`px-3 py-1 rounded-md text-xs font-semibold ${days === d ? "bg-white text-primary shadow-xs" : "text-ink-secondary"}`}>{d}d</button>)}
+          {[7, 30, 90].map((d) => <button key={d} type="button" onClick={() => setDays(d)} className={`hit44 px-3 py-1 rounded-md text-xs font-semibold ${days === d ? "bg-white text-primary shadow-xs" : "text-ink-secondary"}`}>{d}d</button>)}
         </div>
       </div>
 

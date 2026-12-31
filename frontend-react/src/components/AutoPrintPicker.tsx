@@ -14,7 +14,7 @@ const WHEN: Record<AutoPrintEvent, string> = {
   create: "a job is created", close: "a job is closed", sale: "a sale is made",
 };
 
-export default function AutoPrintPicker({ event }: { event: AutoPrintEvent }) {
+export default function AutoPrintPicker({ event, className }: { event: AutoPrintEvent; className?: string }) {
   const { can } = useMe();
   const canEdit = can("can_manage_settings");
   const [tpls, setTpls] = useState<Tpl[] | null>(null);
@@ -52,8 +52,8 @@ export default function AutoPrintPicker({ event }: { event: AutoPrintEvent }) {
     <>
       <button type="button" data-auto-print={event} aria-label={`Print automatically when ${WHEN[event]}`} aria-expanded={open}
         onClick={() => setOpen((v) => !v)} title={`Print automatically when ${WHEN[event]}`}
-        className={`text-xs font-semibold flex items-center gap-1 border rounded-lg px-2 py-1 bg-white max-w-[180px] ${on.length ? "border-primary/40 text-primary" : "border-slate-200 text-ink-tertiary hover:text-ink-primary"}`}>
-        <M n={on.length ? "print" : "print_disabled"} c="text-xs" /><span className="truncate">{label}</span>
+        className={className ? `${className} max-w-[180px] ${on.length ? "!text-primary" : "!text-ink-secondary"}` : `hit44 text-xs font-semibold flex items-center gap-1 border rounded-xl px-2 min-h-8 py-1 bg-white max-w-[180px] ${on.length ? "border-primary/40 text-primary" : "border-slate-200 text-ink-tertiary hover:text-ink-primary"}`}>
+        <M n={on.length ? "print" : "print_disabled"} c={className ? "text-base" : "text-xs"} /><span className="truncate">{label}</span>
       </button>
       {open && (
         <FloatingMenu anchorSel={`[data-auto-print="${event}"]`} onClose={() => setOpen(false)} width={264}>

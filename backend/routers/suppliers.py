@@ -29,6 +29,7 @@ from backend.models import (
     Supplier,
 )
 from backend.services.auth import get_current_employee, require_perm
+from backend.services.redact import can_see_costs
 from backend.services.currency import group_amount
 from backend.services.money import q2
 from backend.services.dates import shop_today
@@ -37,14 +38,17 @@ from backend.core.spreadsheet import MAX_IMPORT_ROWS
 router = APIRouter(prefix="/api/suppliers", tags=["inventory"])
 
 
-def _ser(s: Supplier) -> dict:
-    return {"id": s.id, "name": s.name, "contact_name": s.contact_name,
-            "phone": s.phone, "email": s.email, "lead_days": s.lead_days,
-            "balance": float(s.balance or 0), "currency": s.currency,
-            # Build 144am — the unified Contact this supplier mirrors, so the UI can open
-            # the one contact form (with the Client/Supplier role switch) instead of a
-            # separate supplier sheet.
-            "client_id": s.client_id}
+def _ser(s: Supplier, money: bool = True) -> dict:
+    d = {"id": s.id, "name": s.name, "contact_name": s.contact_name,
+         "phone": s.phone, "email": s.email, "lead_days": s.lead_days,
+         "currency": s.currency,
+         # Build 144am — the unified Contact this supplier mirrors, so the UI can open
+         # the one contact form (with the Client/Supplier role switch) instead of a
+         # separate supplier sheet.
+         "client_id": s.client_id}
+    if money:                           # what the shop owes: price OR finance right (redact.py)
+        d["balance"] = float(s.balance or 0)
+    return d
 
 
 @router.get("")
@@ -61,7 +65,9 @@ async def list_suppliers(
         q = q.where(sm.contact_match([Supplier.name, Supplier.contact_name], Supplier.phone,
                                      Supplier.email, search))
     rows = (await db.execute(q.order_by(Supplier.name))).scalars().all()
-    return {"items": [_ser(s) for s in rows]}
+    from backend.services.redact import can_see_supplier_money
+    money = await can_see_supplier_money(db, current)
+    return {"items": [_ser(s, money) for s in rows]}
 
 
 @router.get("/{supplier_id}/ledger")
@@ -115,7 +121,7 @@ async def pay_supplier(
     data: SupplierPayIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_create_expenses")),
 ):
     """Re-review N9 (FIN-01 pattern): a retry with the same Idempotency-Key gets the first answer
     back; without a key, the same payment again within a few seconds is refused as a double click."""
@@ -145,6 +151,14 @@ async def _pay_supplier(supplier_id: str, data: SupplierPayIn, db: AsyncSession,
         Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(404, "Cashbox not found")
+    # B-03: a supplier payment may not drive the account below zero. Only a role allowed to manage
+    # accounts (the owner always is) can authorise an overdraft; everyone else is held to the
+    # money actually in the account, so a stock clerk can't empty the bank by "paying" a supplier.
+    from backend.services.auth import has_perm
+    if q2(float(acc.balance or 0) - amount) < 0 and not await has_perm(db, current, "can_manage_accounts"):
+        raise HTTPException(409, f"“{acc.name}” holds only {group_amount(float(acc.balance or 0))}; "
+                                 f"paying {group_amount(amount)} would take it below zero. "
+                                 "Add funds first, or ask someone who manages the accounts.")
 
     # Atomic decrement (guards against a concurrent double-pay losing an update). No >= guard:
     # overpaying is allowed and simply tips the balance negative (supplier now owes us a credit).
@@ -195,7 +209,7 @@ async def reverse_supplier_payment(
     data: ReversePaymentIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_create_expenses")),
 ):
     """Re-review N9: undo a supplier payment made by mistake (wrong supplier, paid twice). Cash refuses
     to void the payment's till row on its own (FIN-02), so this is the one way back, and it undoes all
@@ -309,7 +323,11 @@ async def supplier_performance(
         po_time = {p.id: (p.ordered_at or p.created_at) for p in pos}
         by_part: dict = {}
         for l in lines:
-            by_part.setdefault(l.part_id, []).append((po_time.get(l.po_id), l.unit_cost or 0))
+            # B6 #6: a blank line carries no agreed price — it's not a data point in the price
+            # trend (a real typed 0, a free line, still counts).
+            if l.unit_cost is None:
+                continue
+            by_part.setdefault(l.part_id, []).append((po_time.get(l.po_id), l.unit_cost))
         from backend.services.batching import names_by_id
         part_names = await names_by_id(db, Part.id, Part.name, by_part,
                                        org_col=Part.org_id, org_id=current.org_id)
@@ -324,10 +342,15 @@ async def supplier_performance(
                               "latest": q2(latest),
                               "change_pct": round(100 * (latest - first) / first, 1)})
         trend.sort(key=lambda t: abs(t["change_pct"]), reverse=True)
-    return {"total_pos": total, "received_pos": len(received), "open_pos": len(open_pos),
-            "total_spend": spend, "on_time_pct": on_time_pct, "on_time_n": len(dated),
-            "last_order_at": last_order.isoformat() if last_order else None,
-            "balance": float(s.balance or 0), "price_trend": trend[:6]}
+    # Spend, the balance owed and the price trend are cost figures, so they need the purchase-price
+    # right — the same the product and PO views require. Delivery and order counts stay for everyone
+    # who can open the supplier page.
+    out = {"total_pos": total, "received_pos": len(received), "open_pos": len(open_pos),
+           "on_time_pct": on_time_pct, "on_time_n": len(dated),
+           "last_order_at": last_order.isoformat() if last_order else None}
+    if await can_see_costs(db, current):
+        out.update({"total_spend": spend, "balance": float(s.balance or 0), "price_trend": trend[:6]})
+    return out
 
 
 class SupplierIn(BaseModel):
@@ -389,7 +412,8 @@ async def update_supplier(
         if v is not None:
             setattr(s, k, v)
     await db.commit()
-    return _ser(s)
+    from backend.services.redact import can_see_supplier_money
+    return _ser(s, await can_see_supplier_money(db, current))
 
 
 @router.delete("/{supplier_id}")

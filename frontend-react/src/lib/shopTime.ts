@@ -10,7 +10,7 @@
 //   fmtShop(iso, tz, opts)  an instant formatted on the shop's clock
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
-import { serverDate } from "./serverTime";
+import { serverDate, wallDate } from "./serverTime";
 
 let cached: string | null = null;
 let cachedLocale: string | undefined;
@@ -132,6 +132,22 @@ export function fmtShop(iso: string | null | undefined, tz: string, opts: Intl.D
   if (DATE_ONLY.test(iso)) { const [y, mo, d] = iso.split("-").map(Number); return new Date(y, mo - 1, d).toLocaleDateString(shopLocale() ?? [], { month: opts.month || "short", day: "numeric" }); }
   const d = serverDate(iso);
   return d ? d.toLocaleString(shopLocale() ?? [], { ...opts, timeZone: tz }) : "";
+}
+
+/** An instant on the shop's clock: fmtShop once the shop's zone is known; until then the viewer's clock, in the same style. */
+export const DAY: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+export function fmtAt(iso: string | null | undefined, tz: string | null, opts: Intl.DateTimeFormatOptions = { ...DAY, hour: "numeric", minute: "2-digit" }): string {
+  return tz ? fmtShop(iso, tz, opts) : serverDate(iso)?.toLocaleString(shopLocale() ?? [], opts) ?? "";
+}
+
+/** A booked or due time, or a plain date. It is already the shop's wall clock, so only the style is
+ *  the shop's: "Dec 28, 9:12 AM", or "28 Dec, 9:12 am" in India. The year shows when it isn't this one. */
+export function fmtWall(iso: string | null | undefined): string {
+  const d = iso ? wallDate(DATE_ONLY.test(iso) ? `${iso}T00:00` : iso) : null;
+  if (!d) return "";
+  return d.toLocaleString(shopLocale() ?? [], { month: "short", day: "numeric",
+    ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+    ...(DATE_ONLY.test(iso!) ? {} : { hour: "numeric", minute: "2-digit" }) });
 }
 
 /** Today in the shop as a local Date at midnight (for date pickers and "This week"-style presets),

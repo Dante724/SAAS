@@ -33,6 +33,8 @@ const SYS_HINT: Record<string, string> = { client: "Search by name or phone", as
 
 export default function FormCustomizer({ form, typeId, title }: { form: FormKey; typeId?: string | null; title?: string }) {
   const [items, setItems] = useState<Item[] | null>(null);
+  // The start of the "a job needs a customer" rule for this shop, while it still has a say (Customer not decided yet).
+  const undecided = useRef(false);
   const [sugg, setSugg] = useState<Sugg[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [addAt, setAddAt] = useState<number | null>(null);
@@ -44,15 +46,17 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
 
   // QA 12-13 bug 17: a job form belongs to a job type. With none there is nothing to load or add to.
   const noType = form === "order" && !typeId;
-  const load = () => api.get<{ items: Item[]; suggestions: Sugg[] }>(`/forms/layout?${q}`)
-    .then((r) => { setItems(r.items || []); setSugg(r.suggestions || []); }).catch(() => setItems([]));
+  const load = () => api.get<{ items: Item[]; suggestions: Sugg[]; customer_required_from?: string | null }>(`/forms/layout?${q}`)
+    .then((r) => { undecided.current = !!r.customer_required_from; setItems(r.items || []); setSugg(r.suggestions || []); }).catch(() => setItems([]));
   useEffect(() => { setItems(null); setSel(null); setAddAt(null); if (!noType) load(); /* eslint-disable-next-line */ }, [form, typeId]);
   useEffect(() => { api.get<any>("/directories").then((r) => setDirs(r.items || [])).catch(loadFailed("lists")); }, []);
 
   async function persist(next: Item[]) {
     setItems(next); setState("saving");
     try {
-      await api.put("/forms/layout", { form, type_id: typeId || null, items: next.map((i) => ({ ref: i.ref, visible: i.visible, required: i.require })) });
+      await api.put("/forms/layout", { form, type_id: typeId || null, items: next.map((i) => ({ ref: i.ref, visible: i.visible,
+        // Moving other fields isn't an answer about Customer: leave that one out until they give it.
+        ...(undecided.current && i.ref === "sys:client" && i.visible && !i.require ? {} : { required: i.require }) })) });
       setState("saved"); setTimeout(() => setState((s) => (s === "saved" ? "" : s)), 1800);
     } catch { setState("error"); }
   }
@@ -117,15 +121,15 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
         <button onClick={() => setAddAt(null)} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button></div>
       {sugg.length > 0 && <div className="flex flex-wrap gap-1.5">
         {sugg.map((s) => <button key={s.label} onClick={() => createField(s.label, s.field_type, s.options, at)}
-          className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:border-primary hover:text-primary flex items-center gap-1"><M n="add" c="text-xs" />{s.label}</button>)}
+          className="hit44 px-2.5 min-h-8 py-1 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-secondary hover:border-primary hover:text-primary flex items-center gap-1"><M n="add" c="text-xs" />{s.label}</button>)}
       </div>}
       {hidden.length > 0 && <div className="flex flex-wrap gap-1.5 items-center"><span className="text-xs text-ink-tertiary">Hidden:</span>
         {hidden.map((h) => <button key={h.ref} onClick={() => { const next = (items || []).filter((x) => x.ref !== h.ref); next.splice(Math.min(at, next.length), 0, { ...h, visible: true }); persist(next); setAddAt(null); setSel(h.ref); }}
-          className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-ink-tertiary hover:text-primary flex items-center gap-1"><M n="visibility" c="text-xs" />{h.label}</button>)}
+          className="hit44 px-2.5 min-h-8 py-1 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-ink-tertiary hover:text-primary flex items-center gap-1"><M n="visibility" c="text-xs" />{h.label}</button>)}
       </div>}
       <div className="flex gap-2">
-        <button onClick={() => blankField(at)} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold">Blank field…</button>
-        <button onClick={() => addSection(at)} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-ink-secondary">Section…</button>
+        <button onClick={() => blankField(at)} className="hit44 px-3 min-h-8 py-1 rounded-xl bg-primary text-white text-xs font-semibold">Blank field…</button>
+        <button onClick={() => addSection(at)} className="hit44 px-3 min-h-8 py-1 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-secondary">Section…</button>
       </div>
     </div>
   ) : (
@@ -186,7 +190,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
                         {it.field?.directory_key && <span className="px-1.5 py-px rounded bg-slate-100 text-xs font-semibold text-ink-secondary">List: {dirs.find((d) => d.key === it.field?.directory_key)?.name || it.field.directory_key}</span>}
                       </div>
                       <div className="h-8 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center px-3 text-xs text-ink-tertiary truncate">
-                        {it.kind === "system" ? SYS_HINT[it.key] || "" : (it.field?.placeholder || HINT[it.field?.field_type || "text"])}</div>
+                        {it.kind === "system" ? SYS_HINT[it.key] || "" : it.field?.locked_code ? "Uses the item's locked passcode" : (it.field?.placeholder || HINT[it.field?.field_type || "text"])}</div>
                     </div>
                     <Arrows idx={idx} n={items.length} move={move} />
                   </div>
@@ -209,7 +213,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
           <FieldPanel key={selected.ref} it={selected} dirs={dirs} form={form}
             onLabel={(v) => selected.field && saveField(selected, { field_label: v })}
             onField={(p) => saveField(selected, p)}
-            onRequired={(v) => patch(selected.ref, { require: v, required: v === "intake" })}
+            onRequired={(v) => { if (selected.ref === "sys:client") undecided.current = false; patch(selected.ref, { require: v, required: v === "intake" }); }}
             onHide={() => { patch(selected.ref, { visible: false, required: false, require: "" }); setSel(null); }}
             onDelete={() => remove(selected)} />
         )}
@@ -249,7 +253,7 @@ function FieldPanel({ it, dirs, form, onLabel, onField, onRequired, onHide, onDe
       {it.kind !== "system" && (
         <div><label className={lbl}>{it.kind === "header" ? "Section name" : "Label"}</label>
           <input value={label} onChange={(e) => setLabel(e.target.value)} onBlur={() => label.trim() && label !== it.label && onLabel(label.trim())}
-            onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="glass-input w-full rounded-lg px-3 py-2 text-sm font-semibold" /></div>
+            onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} className="glass-input h-9 w-full rounded-xl px-3 text-sm font-semibold" /></div>
       )}
       {it.kind !== "header" && it.requirable !== false && !(isBool && form !== "order") && (
         <div><label className={lbl}>Required</label>
@@ -262,15 +266,15 @@ function FieldPanel({ it, dirs, form, onLabel, onField, onRequired, onHide, onDe
       )}
       {it.kind === "custom" && f && (<>
         <div><label className={lbl}>Answer type</label>
-          <TeklySelect value={f.field_type} onChange={(e) => onField({ field_type: e.target.value })} className="glass-input w-full rounded-lg px-3 py-2 text-sm">
+          <TeklySelect value={f.field_type} onChange={(e) => onField({ field_type: e.target.value })} className="glass-input h-9 w-full rounded-xl px-3 text-sm">
             {TYPES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</TeklySelect></div>
         {isChoice && (
           <div><label className={lbl}>Choices</label>
-            <TeklySelect value={f.directory_key || ""} onChange={(e) => onField({ directory_key: e.target.value || null })} className="glass-input w-full rounded-lg px-3 py-2 text-sm mb-2">
+            <TeklySelect value={f.directory_key || ""} onChange={(e) => onField({ directory_key: e.target.value || null })} className="glass-input h-9 w-full rounded-xl px-3 text-sm mb-2">
               <option value="">Type the choices here</option>
               {dirs.map((d) => <option key={d.key} value={d.key}>Use the “{d.name}” list</option>)}</TeklySelect>
             {!f.directory_key && <input value={opts} onChange={(e) => setOpts(e.target.value)} onBlur={() => onField({ options: opts.split(",").map((o) => o.trim()).filter(Boolean) })}
-              placeholder="Charger, Case, SIM card" className="glass-input w-full rounded-lg px-3 py-2 text-sm" />}
+              placeholder="Charger, Case, SIM card" className="glass-input h-9 w-full rounded-xl px-3 text-sm" />}
           </div>
         )}
         {form !== "product" && (
@@ -292,7 +296,7 @@ function FieldPanel({ it, dirs, form, onLabel, onField, onRequired, onHide, onDe
         {f.field_type !== "bool" && (
           <div><label className={lbl}>Hint inside the box</label>
             <input value={ph} onChange={(e) => setPh(e.target.value)} onBlur={() => ph !== (f.placeholder || "") && onField({ placeholder: ph || null })}
-              placeholder="If applicable" className="glass-input w-full rounded-lg px-3 py-2 text-sm" /></div>
+              placeholder="If applicable" className="glass-input h-9 w-full rounded-xl px-3 text-sm" /></div>
         )}
       </>)}
       {it.kind === "system" && <p className="text-xs text-ink-tertiary">{it.requirable === false

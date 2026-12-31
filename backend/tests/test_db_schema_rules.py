@@ -165,6 +165,7 @@ SOFT_REFS = {
                            "(services/tax.py) and the line keeps its rate; the tenant guard checks it on write"),
     "message_handoffs.template_id": "free label of whichever kind of template (message or notification) was used",
     "form_layouts.type_id": "'' means 'no work-order type' and is part of uq_form_layout; NULL would break the key",
+    "payments.split_id": "not a row: the mark shared by the rows of one payment put on several invoices",
     "payments.refund_id": ("refunds.payment_id already points here; a refunds <-> payments cycle can't be "
                            "created on SQLite"),
     "order_lines.bundle_group_id": "a group label shared by a kit's lines, not a row id",

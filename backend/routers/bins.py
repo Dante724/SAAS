@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import StorageBin, StockLevel, StockMovement, Location, Organisation, Part
 from backend.services import numbering, stock_rows
+from backend.services import warehouses as _wh
 from backend.services.auth import get_current_employee, require_perm, Employee
 from backend.services.money import Qty  # NUMERIC input bounds (N3)
 
@@ -56,11 +57,28 @@ async def find_by_code(db, org_id: str, code: str, *, names: bool = True) -> Opt
     if not code:
         return None
     base = select(StorageBin).where(StorageBin.org_id == org_id, StorageBin.active == True)  # noqa: E712
-    b = (await db.execute(base.where(StorageBin.barcode.in_({code, code.upper()})))).scalars().first()
+    b = (await db.execute(base.where(func.upper(StorageBin.barcode) == code.upper()))).scalars().first()
     if b or not names:
         return b
     named = (await db.execute(base.where(func.lower(StorageBin.name) == code.lower()).limit(2))).scalars().all()
     return named[0] if len(named) == 1 else None
+
+
+async def find_by_name(db, org_id: str, name: str, *, location_id: str, warehouse_id: Optional[str] = None) -> Optional[StorageBin]:
+    """The bin a typed name means to someone working at `location_id`: the one there (in
+    `warehouse_id` when two warehouses there share the name), else a bin of that name elsewhere, so
+    the caller can say it's at another location. None when the name fits no bin, or several here."""
+    name = (name or "").strip()
+    if not name:
+        return None
+    named = (await db.execute(select(StorageBin).where(
+        StorageBin.org_id == org_id, StorageBin.active == True,  # noqa: E712
+        func.lower(StorageBin.name) == name.lower()).order_by(StorageBin.created_at))).scalars().all()
+    here = [b for b in named if b.location_id == location_id]
+    if len(here) > 1:
+        here = [b for b in here if b.warehouse_id == warehouse_id]
+        return here[0] if len(here) == 1 else None
+    return (here or named or [None])[0]
 
 
 @router.get("")
@@ -125,7 +143,6 @@ class BinIn(BaseModel):
 
 async def _warehouse_for(db, org_id: str, location_id: str, warehouse_id: Optional[str]) -> str:
     from backend.models import Warehouse
-    from backend.services import warehouses as _wh
     if warehouse_id:
         w = (await db.execute(select(Warehouse).where(
             Warehouse.id == warehouse_id, Warehouse.org_id == org_id, Warehouse.location_id == location_id,
@@ -208,6 +225,7 @@ async def create_bin(
     if not loc:
         raise HTTPException(404, "Warehouse not found")
     wid = await _warehouse_for(db, current.org_id, data.location_id, data.warehouse_id)
+    await _wh.require_reach(db, data.location_id, wid, current)
     code = (data.barcode or "").strip()
     if code:
         code = _label_code(data.barcode_type, code)
@@ -238,6 +256,7 @@ async def update_bin(
         StorageBin.id == bin_id, StorageBin.org_id == current.org_id))).scalar_one_or_none()
     if not b:
         raise HTTPException(404, "Bin not found")
+    await _wh.require_reach(db, b.location_id, b.warehouse_id, current)
     if not b.warehouse_id:
         b.warehouse_id = await _warehouse_for(db, current.org_id, b.location_id, None)
     name = (data.name or "").strip() or b.name
@@ -272,11 +291,22 @@ async def delete_bin(
         StorageBin.id == bin_id, StorageBin.org_id == current.org_id))).scalar_one_or_none()
     if not b:
         raise HTTPException(404, "Bin not found")
+    await _wh.require_reach(db, b.location_id, b.warehouse_id, current)
     qty = (await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0))
         .join(Part, Part.id == StockLevel.part_id)
         .where(StockLevel.bin_id == b.id, Part.org_id == current.org_id))).scalar() or 0
     if qty > 0:
         raise HTTPException(409, f"Bin still holds {qty:g} units — move them out first")
+    # The bin is empty, so a unit still pointing here had drifted from its stock: it becomes unbinned.
+    from backend.models import SerializedItem
+    from backend.services import serial_log
+    stray = (await db.execute(select(SerializedItem).where(
+        SerializedItem.org_id == current.org_id, SerializedItem.bin_id == b.id,
+        SerializedItem.status == "in_stock").with_for_update())).scalars().all()
+    for u in stray:
+        u.bin_id = None
+    serial_log.record_many(db, stray, "moved", ref_type="bin", ref_id=b.id, label=f"Bin {b.name} deleted",
+                           actor_id=current.id)
     b.active = False
     await _set_default(db, current.org_id, b, False)
     await db.commit()

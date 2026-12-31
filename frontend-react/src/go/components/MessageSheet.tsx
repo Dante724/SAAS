@@ -24,8 +24,8 @@ type Compose = {
   templates: Tpl[];
 };
 
-export default function MessageSheet({ open, onClose, orderId, onRead }: {
-  open: boolean; onClose: () => void; orderId: string; onRead: () => void;
+export default function MessageSheet({ open, onClose, orderId, customerId, onRead }: {
+  open: boolean; onClose: () => void; orderId: string; /** Who the job screen shows. */ customerId?: string | null; onRead: () => void;
 }) {
   const { can } = useMe();
   const toast = useToast();
@@ -43,6 +43,10 @@ export default function MessageSheet({ open, onClose, orderId, onRead }: {
   const end = useRef<HTMLDivElement>(null);
   const onReadRef = useRef(onRead);    // the parent passes a fresh function each render
   onReadRef.current = onRead;
+  // A reply is for the customer shown when this was opened: the server refuses it if the job changed hands since.
+  const writesTo = useRef(customerId);
+  const customerRef = useRef(customerId);
+  customerRef.current = customerId;
 
   const loadThread = useCallback(async () => {
     try {
@@ -54,6 +58,7 @@ export default function MessageSheet({ open, onClose, orderId, onRead }: {
 
   useEffect(() => {
     if (!open) return;
+    writesTo.current = customerRef.current;
     setThread(null); setReply(""); setConfirmSent(false); setAsked(null);
     loadThread();
     if (mayText) {
@@ -83,7 +88,7 @@ export default function MessageSheet({ open, onClose, orderId, onRead }: {
     if (!text || sending) return;
     setSending(true);
     try {
-      const m = await api.post<Msg>(`/orders/${encodeURIComponent(orderId)}/thread`, { body: text });
+      const m = await api.post<Msg>(`/orders/${encodeURIComponent(orderId)}/thread`, { body: text, client_id: writesTo.current || undefined });
       setThread((t) => [...(t || []), m]);
       setReply("");
     } catch (e: any) {

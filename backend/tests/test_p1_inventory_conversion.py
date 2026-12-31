@@ -38,7 +38,7 @@ async def test_asset_to_product_stock_unit_is_received_on_a_layer(client, tenant
     did = await _asset(client, tenant, db, "CONV-1")
     loc = await _loc(client, tenant)
     r = await client.post("/api/conversions/asset-to-product", headers=tenant, json={
-        "device_id": did, "create_stock_unit": True, "location_id": loc, "cost_price": 250})
+        "device_id": did, "location_id": loc, "cost_price": 250, "to_credit": True})
     assert r.status_code == 201, r.text
     pid = r.json()["part_id"]
     assert await _on_hand(db, pid) == 1

@@ -4,19 +4,21 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, selectinload
 
 from backend.core import paging as _paging
 from backend.db.database import get_db
 from backend.models import Employee, Part, SerializedItem, StockLevel, StockMovement
+from backend.services import bin_picks
 from backend.services import product_codes, stock_posting, stock_rows
 from backend.services.currency import group_amount
 from backend.services.serial_intake import SerialStr
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.batching import names_by_id
 from backend.services.numbering import next_number
+from backend.services.valuation import cost_or_blank
 from backend.services.redact import can_see_costs, drop_cost_fields
 from backend.services.dates import now_utc
 from backend.services.owned import get_owned_or_404, problem, require_location
@@ -39,6 +41,7 @@ class PartIn(BaseModel):
     min_order_qty: Qty = 0
     weight: Optional[float] = None       # kg — used for weight-basis freight allocation (144ar)
     dimensions: Optional[str] = None     # "LxWxH" cm
+    track_inventory: Optional[bool] = None
     active: Optional[bool] = None        # false archives (refused while the product still has stock)
     write_off_remaining: Optional[bool] = None   # with active=false: write the stock off, then archive
 
@@ -62,6 +65,8 @@ class StockAdjust(BaseModel):
     unit_cost: Optional[float] = Field(None, ge=0)
     # QA F2: a serialized product's stock only rises with one serial / IMEI per unit coming in
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)
+    bin_id: Optional[str] = None      # the bin it goes into, or comes out of
+    bins: Optional[list[bin_picks.BinPick]] = Field(None, max_length=200)   # stock out of several bins
 
 
 # A stock quantity above this is almost certainly a barcode/serial typed into the
@@ -113,6 +118,7 @@ def _ser_part(p: Part, stock: list[StockLevel], image=_FULL_PHOTO) -> dict:
         "min_order_qty": getattr(p, "min_order_qty", 0) or 0,
         "qty_available": total_qty, "qty_reserved": total_res,
         "low_stock": total_qty <= p.min_stock,
+        "track_inventory": getattr(p, "track_inventory", True),
         "created_at": p.created_at.isoformat(),
     }
 
@@ -303,6 +309,15 @@ async def adjust_stock(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    return await _do_adjust(part_id, data, db, current)
+
+
+async def _do_adjust(part_id: str, data: StockAdjust, db: AsyncSession, current: Employee,
+                     *, commit: bool = True):
+    """Core of one stock adjustment, shared by the /adjust route and bulk-adjust. With commit=False
+    the caller owns the transaction: bulk-adjust applies every row and commits once, so a refused
+    row rolls the whole batch back instead of leaving earlier rows saved (and a re-press can't
+    double-count)."""
     _guard_qty(data.qty)
     # Receive and write-off are a positive count of units moving in the named direction (a negative
     # "receive" used to take stock out, and a negative write-off put it back in). A correction
@@ -327,16 +342,40 @@ async def adjust_stock(
     if data.movement_type in ("receive", "adjust") and data.qty > 0:
         # Stock coming in is a receipt like any other: quantity, movement, FIFO layer and moving
         # average through the one inflow path, at a real cost.
-        cost = data.unit_cost if data.unit_cost is not None else (part.avg_cost or part.cost_price or 0)
         from backend.services import serial_intake
+        # Blocker B-01: a blank cost must never book stock in as free. Fall back to the product's last
+        # known cost (with a warning), or refuse when there's nothing to fall back on. A real 0 entered
+        # on purpose (free stock) still posts at 0. (unit_cost is validated >= 0 on the model.)
+        if data.unit_cost is not None:
+            cost = float(data.unit_cost)
+        else:
+            last = part.avg_cost or part.cost_price or 0
+            if not last:
+                raise HTTPException(422, f"Enter a cost for “{part.name}”: it has no earlier cost to "
+                                         "fall back on. For free stock, enter 0 on purpose.")
+            cost = float(last)
+            # B5: the amount goes in a redactable field, never in the free-text message (which the
+            # cost middleware can't scrub), so a role that can't see prices can't read it there.
+            db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
+                {"reason": "cost_defaulted", "product": part.name, "avg_cost": cost,
+                 "message": f"No cost entered for “{part.name}”, so its last known cost was used."})
         serials = await serial_intake.validate_intake(db, current.org_id, part, data.qty, data.serials)
+        into, loose = await bin_picks.put_in(db, current.org_id, data.bin_id), False
+        if data.bins and await bin_picks.enabled(db, current.org_id):
+            picks = bin_picks.merged(data.bins, None, data.qty)
+            if len(picks) > 1:
+                raise HTTPException(422, "Choose one bin for stock coming in")
+            bin_picks.check_total(picks, data.qty, part.name)
+            into = picks[0][0]
+            loose = into is None      # "no bin" was named, so not the default one either
         await stock_posting.apply_receipt_line(
             db, org_id=current.org_id, part=part, location_id=data.location_id, qty=data.qty,
             unit_cost=float(cost), created_by_id=current.id, ref_type=data.movement_type,
             movement_type=data.movement_type, warehouse_id=_w.id if _w else None,
-            cost_known=data.unit_cost is not None, serials=serials or None)
+            cost_known=data.unit_cost is not None, serials=serials or None, bin_id=into, loose=loose)
         warnings = serial_intake.take_warnings(db)
-        await db.commit()
+        if commit:
+            await db.commit()
         return {"ok": True, "qty_available": (await stock_rows.totals(db, part_id, data.location_id))[0],
                 "warnings": warnings}
     if data.movement_type == "writeoff" or (data.movement_type in ("receive", "adjust") and data.qty < 0):
@@ -353,13 +392,15 @@ async def adjust_stock(
             out = await stock_writeoff.write_off_units(
                 db, part=part, location_id=data.location_id, serials=data.serials, created_by_id=current.id,
                 movement_type=data.movement_type, ref_type=data.movement_type,
-                warehouse_id=_w.id if _w else None, label=data.note)
+                warehouse_id=_w.id if _w else None, label=data.note, respect_reservations=True)
         else:
             out = await stock_writeoff.write_off(
                 db, part=part, location_id=data.location_id, qty=abs(data.qty), created_by_id=current.id,
                 movement_type=data.movement_type, ref_type=data.movement_type,
-                warehouse_id=_w.id if _w else None)
-        await db.commit()
+                warehouse_id=_w.id if _w else None,
+                picks=bin_picks.merged(data.bins, data.bin_id, abs(data.qty)), respect_reservations=True)
+        if commit:
+            await db.commit()
         return {"ok": True, "qty_available": out["qty_available"]}
 
     movement = StockMovement(
@@ -369,7 +410,8 @@ async def adjust_stock(
         warehouse_id=_w.id if _w else None,
     )
     db.add(movement)
-    await db.commit()
+    if commit:
+        await db.commit()
     return {"ok": True, "qty_available": (await stock_rows.totals(db, part_id, data.location_id))[0]}
 
 
@@ -379,6 +421,10 @@ class ScanAdjust(BaseModel):
     qty: Qty
     movement_type: str = "receive"    # receive|writeoff|adjust
     note: Optional[str] = None
+    # B-01: what the scanned stock cost. Blank → the product's last/avg cost, else refused; a
+    # deliberate 0 (free stock) is allowed. Scan-adjust refuses a blank cost just like every other
+    # inflow path, so it must be able to carry one.
+    unit_cost: Optional[float] = Field(None, ge=0)
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)   # QA F2: serialized products
 
 
@@ -407,8 +453,10 @@ async def scan_adjust(
             serials, qty = [unit.serial_number], 1.0
     if not part:
         raise HTTPException(404, "No part matches that code")
+    if not part.active and (data.movement_type == "receive" or qty > 0 and data.movement_type == "adjust"):
+        raise HTTPException(409, f"{part.name} is archived. Restore it before adding stock.")
     out = await adjust_stock(part.id, StockAdjust(
-        location_id=data.location_id, qty=qty,
+        location_id=data.location_id, qty=qty, unit_cost=data.unit_cost,
         movement_type=data.movement_type, note=data.note, serials=serials), db, current)
     return {**out, "part_id": part.id, "part_name": part.name, "sku": part.sku}
 
@@ -416,7 +464,9 @@ async def scan_adjust(
 class PostingLine(BaseModel):
     part_id: str
     qty: Qty
-    purchase_price: float = 0.0
+    # Left out → the product's last known cost, never a silent 0 (which made COGS 0 and stock value
+    # drift from the batch ledger). A deliberate 0 (free stock) is still allowed — send it explicitly.
+    purchase_price: Optional[float] = Field(None, ge=0)
     markup_pct: Optional[Pct] = None   # if set, new sell price = purchase * (1 + markup/100)
     serials: Optional[list[SerialStr]] = Field(None, max_length=500)  # serial-tracked: one serial / IMEI per unit
     bin_id: Optional[str] = None         # ii144a: put away straight into a bin at the posting's location
@@ -430,10 +480,11 @@ class PostingIn(BaseModel):
     lines: list[PostingLine] = Field(max_length=500)
 
 
-async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines):
+async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines, note=None):
     """Shared posting engine used by create_posting + bulk commit. `lines` is an iterable of
     objects/dicts with part_id, qty, purchase_price, markup_pct. Assumes parts already exist.
     Returns (lines_posted, total_cost). Does NOT commit — caller owns the transaction.
+    The delivery is saved as a numbered document, so one typed in wrong can be undone (Orderry).
     Serial-tracked products need one serial per unit (`serials`), checked before anything moves."""
     from backend.services import serial_intake
 
@@ -442,10 +493,24 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
     posted = 0
     total_cost = 0.0
     seen_serials: set = set()
+    # B3: snapshot each product's fall-back cost once, before any line posts. Two lines for the same
+    # product — one with a typed cost, one blank — used to diverge: the first line moved the average,
+    # then the blank line read the NEW average, so it booked a cost the review never showed. Reading
+    # the fall-back once (the value the review displayed) keeps the booked cost and the screen in step.
+    fallback_cost: dict[str, float] = {}
     lines = list(lines)
     # Every product first, in id order (receive_po does the same): line by line, two postings
     # holding the same products in opposite order deadlocked on each other's first line.
     await stock_posting.lock_parts(db, [_g(ln, "part_id") for ln in lines])
+    from backend.models import Posting, _uuid
+    from backend.models import PostingLine as DocLine
+    from backend.services import numbering
+    sup = (await db.execute(select(Supplier).where(
+        Supplier.id == supplier_id, Supplier.org_id == org_id))).scalar_one_or_none() if supplier_id else None
+    doc = Posting(org_id=org_id, number=await numbering.next_number(db, org_id, "posting", location_id=location_id),
+                  supplier_id=sup.id if sup else None, note=(note or "").strip() or None, created_by_id=created_by_id)
+    db.add(doc)
+    await db.flush()
     for ln in lines:
         qty = float(_g(ln, "qty") or 0)
         if qty <= 0:
@@ -456,35 +521,59 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
         if not part:
             raise HTTPException(404, f"Part {pid} not found")
         stock_rows.check_whole(part, qty)
-        cost = float(_g(ln, "purchase_price") or 0.0)
+        # Blocker B-01: a blank cost must never book stock as free. Fall back to the product's last
+        # known cost (with a warning); refuse the line when there's nothing to fall back on. A real
+        # 0 entered on purpose (free stock) still posts at 0. `cost_known` tells the inflow path the
+        # cost is deliberate, so it weights the moving average even when that cost is 0.
+        raw = _g(ln, "purchase_price")
+        # Read the fall-back once per product, before any line of it has moved the average (B3).
+        if part.id not in fallback_cost:
+            fallback_cost[part.id] = float(part.avg_cost or part.cost_price or 0)
+        if raw is None:
+            last = fallback_cost[part.id]
+            if not last:
+                raise HTTPException(422, f"Enter a cost for “{part.name}”: it has no earlier cost to "
+                                         "fall back on. For free stock, enter 0 on purpose.")
+            cost = float(last)
+            # B5: the cost goes in a redactable `avg_cost` field, never in the free-text message —
+            # the message passes straight through to the client, so a role that can't see prices
+            # would read the amount there. The field is stripped for that role by the cost middleware.
+            db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
+                {"reason": "cost_defaulted", "product": part.name, "avg_cost": cost,
+                 "message": f"No cost entered for “{part.name}”, so its average cost was used."})
+        else:
+            cost = float(raw)
         serials = await serial_intake.validate_intake(db, org_id, part, qty, _g(ln, "serials"), seen_serials)
         from backend.services import inventory_alerts as _alerts
         before_oh = await _alerts.global_on_hand(db, part.id)
+        markup = _g(ln, "markup_pct")
+        line = DocLine(id=_uuid(), org_id=org_id, posting_id=doc.id, part_id=part.id, qty=qty, unit_cost=q2(cost),
+                       markup_pct=markup if cost else None, total=q2(qty * cost))
+        db.add(line)
+        out: dict = {}
         await stock_posting.apply_receipt_line(
             db, org_id=org_id, part=part, location_id=location_id,
             qty=qty, unit_cost=cost, created_by_id=created_by_id,
-            ref_type="supplier" if supplier_id else "posting", ref_id=supplier_id,
+            ref_type="posting", ref_id=doc.id, batch_id=line.id, out=out,
             serials=serials, create_batch=True, set_last_cost=True, bin_id=_g(ln, "bin_id"), lot=_g(ln, "lot"),
-            supplier_id=supplier_id,
+            supplier_id=supplier_id, cost_known=raw is not None,
             expiry_date=_g(ln, "expiry_date") if part.expiry_tracking else None)
         # 144bo: fresh stock arrived — reset low-stock dedupe + ping any job that was waiting.
         after_oh = await _alerts.global_on_hand(db, part.id)
         await _alerts.on_received(db, org_id, part, before_oh, after_oh)
-        markup = _g(ln, "markup_pct")
+        doc.warehouse_id = out["batch"].warehouse_id
         if markup is not None and cost:
             part.sell_price = q2(cost * (1 + float(markup) / 100.0))
         posted += 1
-        total_cost += qty * cost
-    if supplier_id and total_cost:
-        sup = (await db.execute(select(Supplier).where(
-            Supplier.id == supplier_id, Supplier.org_id == org_id))).scalar_one_or_none()
-        if sup:
-            # 144ax: single write-path keeps Supplier.balance + contact ledger in lockstep.
-            from backend.services.ledger import adjust_supplier_ap
-            await adjust_supplier_ap(db, org_id, sup, total_cost, entry_type="posting",
-                                     note="Stock posting", ref_type="supplier", ref_id=sup.id,
-                                     created_by_id=created_by_id)
-    return posted, q2(total_cost)
+        total_cost += float(line.total)
+    doc.total = total_cost = q2(total_cost)
+    if sup and total_cost:
+        # 144ax: single write-path keeps Supplier.balance + contact ledger in lockstep.
+        from backend.services.ledger import adjust_supplier_ap
+        await adjust_supplier_ap(db, org_id, sup, float(total_cost), entry_type="posting",
+                                 note=f"Delivery {doc.number}", ref_type="posting", ref_id=doc.id,
+                                 created_by_id=created_by_id)
+    return posted, total_cost
 
 
 @router.post("/postings", status_code=201)
@@ -510,11 +599,76 @@ async def _create_posting(data: PostingIn, db: AsyncSession, current: Employee):
     if not data.lines:
         raise HTTPException(422, "Add at least one product line")
     posted, total_cost = await _do_posting(
-        db, current.org_id, current.id, data.location_id, data.supplier_id, data.lines)
+        db, current.org_id, current.id, data.location_id, data.supplier_id, data.lines, data.note)
     from backend.services import serial_intake
     warnings = serial_intake.take_warnings(db)
     await db.commit()
     return {"ok": True, "lines_posted": posted, "total_cost": total_cost, "warnings": warnings}
+
+
+async def _posting(db, current, posting_id: str, *, lock: bool = False):
+    from backend.models import Posting
+    q = select(Posting).where(Posting.id == posting_id, Posting.org_id == current.org_id)
+    doc = (await db.execute(q.with_for_update().execution_options(populate_existing=True) if lock else q)
+           ).scalar_one_or_none()
+    from backend.services import warehouses as _wh
+    reach = await _wh.reach(db, current)
+    if doc is None or (reach is not None and not _wh.reachable(reach, None, doc.warehouse_id)):
+        raise HTTPException(404, "Delivery not found")
+    return doc
+
+
+@router.get("/postings/{posting_id}")
+async def get_posting(
+    posting_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """One delivery as it was typed in, and whether it can still be undone."""
+    from backend.models import PostingLine as DocLine
+    from backend.models import StockItemBatch, Warehouse
+    doc = await _posting(db, current, posting_id)
+    rows = (await db.execute(select(DocLine, Part.name, StockItemBatch.qty_received, StockItemBatch.qty_remaining)
+                             .join(Part, Part.id == DocLine.part_id)
+                             .outerjoin(StockItemBatch, StockItemBatch.id == DocLine.id)
+                             .where(DocLine.posting_id == doc.id).order_by(Part.name))).all()
+    used = [name for _l, name, got, left in rows if got is None or got != left]
+    costs = await can_see_costs(db, current)
+
+    async def name(model, i):
+        return (await db.execute(select(model.name).where(model.id == i))).scalar() if i else None
+    return {"id": doc.id, "number": doc.number, "status": doc.status, "note": doc.note,
+            "at": doc.created_at.isoformat() if doc.created_at else None,
+            "supplier": await name(Supplier, doc.supplier_id), "warehouse": await name(Warehouse, doc.warehouse_id),
+            "created_by": await name(Employee, doc.created_by_id),
+            "total": float(doc.total or 0) if costs else None,
+            "used": used if doc.status == "posted" else [],
+            "lines": [{"id": ln.id, "part_id": ln.part_id, "part_name": n, "qty": float(ln.qty),
+                       "unit_cost": float(ln.unit_cost or 0) if costs else None} for ln, n, _g, _r in rows]}
+
+
+@router.delete("/postings/{posting_id}")
+async def undo_posting(
+    posting_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """Undo a delivery typed in wrong, while none of it has been used."""
+    doc = await _posting(db, current, posting_id, lock=True)
+    # claimed first, so two presses can't both take the stock out
+    from backend.models import Posting
+    claimed = await db.execute(update(Posting).where(Posting.id == doc.id, Posting.status == "posted")
+                               .values(status="deleted"))
+    if claimed.rowcount != 1:
+        raise HTTPException(409, f"{doc.number} was already undone")
+    from backend.services import audit
+    from backend.services import warehouses as _wh
+    await _wh.guard_action(db, current, "post", warehouse_id=doc.warehouse_id)
+    priced = await stock_posting.undo_posting(db, doc, actor_id=current.id)
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="posting_undone",
+                       entity_type="posting", entity_id=doc.id, diff={"number": doc.number})
+    await db.commit()
+    return {"ok": True, "number": doc.number, "check_prices": priced}
 
 
 # ── 144bk: bulk-posting front doors (preview + commit) + bulk qty adjust ──────
@@ -594,7 +748,13 @@ async def preview_posting(
                     close.append(n)
             cands = [{"id": names[n].id, "name": names[n].name, "sku": names[n].sku,
                       "serialized": bool(names[n].serialized),
-                      "expiry_tracking": bool(names[n].expiry_tracking)} for n in close[:5]]
+                      "expiry_tracking": bool(names[n].expiry_tracking),
+                      # B-01 follow-up: each candidate's own last cost, so a blank row shows the cost of
+                      # the product actually chosen. has_last_cost is a yes/no (not an amount), so it
+                      # survives cost redaction for a role that can't see prices; last_cost is redacted.
+                      "last_cost": (float(names[n].avg_cost or names[n].cost_price) or None),
+                      "has_last_cost": bool(names[n].avg_cost or names[n].cost_price)}
+                     for n in close[:5]]
             status = "unsure" if cands else "new"
         # 16a: an existing product keeps its own type; the sheet's type only shapes new products.
         ptype = serial_intake.parse_product_type(row.product_type)
@@ -622,6 +782,13 @@ async def preview_posting(
             "candidates": cands,
             "code": code or None, "mpn": mpn or None, "name": nm or None,
             "qty": row.qty, "purchase_price": row.purchase_price, "markup_pct": row.markup_pct,
+            # B-01 follow-up: the cost a blank line would fall back to (the matched product's last
+            # known cost), so the review can show what will really be booked and warn, never a
+            # silent 0. has_last_cost is a yes/no (not an amount), so the review can tell a role that
+            # can't see prices that the last cost will be used, without the number; last_cost itself
+            # is redacted for that role. Both are None/False when there's nothing to fall back on.
+            "last_cost": (float(part.avg_cost or part.cost_price) or None) if part else None,
+            "has_last_cost": bool(part.avg_cost or part.cost_price) if part else False,
         })
     return {"rows": out}
 
@@ -633,7 +800,7 @@ class CommitRow(BaseModel):
     new_mpn: Optional[str] = Field(None, max_length=64)
     new_type: Optional[str] = None       # 16a: standard | serialized | expiry (new products only)
     qty: Qty = 1
-    purchase_price: Optional[float] = None
+    purchase_price: Optional[float] = Field(None, ge=0)   # B-01: a cost is never negative (blank → last cost)
     markup_pct: Optional[Pct] = None
     serials: Optional[list[SerialStr]] = Field(None, max_length=1000)  # one per unit for serial-tracked products
     expiry_date: Optional[date] = None   # dates this delivery's batch (expiry-tracked products)
@@ -765,7 +932,9 @@ async def _commit_posting(data: PostingCommitIn, db: AsyncSession, current: Empl
         db, current.org_id, current.id, data.location_id, data.supplier_id, lines)
     from backend.routers.catalog_products import commit_mpn_safe
     await commit_mpn_safe(db)
-    return {"ok": True, "lines_posted": posted, "created_parts": created, "total_cost": total_cost}
+    from backend.services import serial_intake
+    return {"ok": True, "lines_posted": posted, "created_parts": created, "total_cost": total_cost,
+            "warnings": serial_intake.take_warnings(db)}
 
 
 class SerialCheckIn(BaseModel):
@@ -895,7 +1064,8 @@ async def extract_posting(
 class BulkAdjustRow(BaseModel):
     part_id: str
     set_qty: Optional[Qty] = None      # set absolute on-hand at the location
-    delta: Optional[float] = None        # or add/subtract this much
+    delta: Optional[Qty] = None        # or add/subtract this much (bounded like set_qty: a barcode
+                                       # typed as an amount is refused with a hint, not a 500)
     note: Optional[str] = None
 
 
@@ -907,41 +1077,143 @@ class BulkAdjustIn(BaseModel):
 @router.post("/parts/bulk-adjust")
 async def bulk_adjust(
     data: BulkAdjustIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
     """ShopMonkey-style bulk quantity adjustment across selected parts. Each row either
-    sets an absolute on-hand (`set_qty`) or applies a `delta`; one `adjust` movement each."""
+    sets an absolute on-hand (`set_qty`) or applies a `delta`; one `adjust` movement per product."""
     if not data.location_id:
         raise HTTPException(422, "Warehouse is required")
     if not data.rows:
         raise HTTPException(422, "No rows to adjust")
-    adjusted = 0
-    for r in data.rows:
-        if r.set_qty is None and r.delta is None:
-            raise HTTPException(422, "Each row needs set_qty or delta")
-        part = (await db.execute(select(Part).where(
-            Part.id == r.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
-        if not part:
-            raise HTTPException(404, f"Part {r.part_id} not found")
-        if r.delta is not None:
-            delta = float(r.delta)
-        else:
-            cur = (await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0))
-                                    .where(StockLevel.part_id == r.part_id,
-                                           StockLevel.location_id == data.location_id))).scalar() or 0
-            delta = float(r.set_qty) - float(cur)
-        if delta == 0:
-            continue
-        # A count down is a write-off of the difference (never below zero, logged negative); a
-        # count up is an adjustment in. The single adjust endpoint only takes positive quantities.
-        await adjust_stock(r.part_id, StockAdjust(
-            location_id=data.location_id, qty=abs(delta),
-            movement_type="adjust" if delta > 0 else "writeoff",
-            note=r.note or "Bulk adjust"), db, current)
-        adjusted += 1
-    await db.commit()
-    return {"ok": True, "adjusted": adjusted}
+    from backend.services import warehouses as _wh
+    from backend.services.idempotency import run_once
+
+    async def _apply():
+        # Lock the products, then their stock rows, both ordered by (part_id, id), BEFORE reading any
+        # quantity. Two bulk adjusts (or a bulk adjust beside a till sale, write-off, return or transfer)
+        # that touch the same products in a different row order would otherwise take the row locks in
+        # opposite orders and deadlock (Postgres aborts one with a 500); and two people setting the same
+        # products to an absolute on-hand would each read the old count and overwrite instead of
+        # serialising. Locking up front in a fixed order removes both. Only the rows this person can
+        # reach are locked, read and set, so the count shown, the count locked and the count saved agree.
+        part_ids = sorted({r.part_id for r in data.rows if r.part_id})
+        await stock_posting.lock_parts(db, part_ids)
+        reach = await _wh.reach(db, current)
+        rc = _wh.reach_clause(reach)
+        if part_ids:
+            lock_q = select(StockLevel.id).where(
+                StockLevel.part_id.in_(part_ids),
+                StockLevel.location_id == data.location_id)
+            if rc is not None:
+                lock_q = lock_q.where(rc)
+            await db.execute(lock_q.order_by(StockLevel.part_id, StockLevel.id).with_for_update())
+
+        # Read the on-hand at this location AFTER locking, and keep a running count per product so a
+        # "Set to" resolves against what it will actually be, not a stale read: the same product listed
+        # twice (set 9, then set 9) ends at 9, not 13, and a set-then-delta on one product composes.
+        parts: dict[str, Part] = {}
+        running: dict[str, float] = {}
+        start: dict[str, float] = {}
+        for pid in part_ids:
+            part = (await db.execute(select(Part).where(
+                Part.id == pid, Part.org_id == current.org_id))).scalar_one_or_none()
+            if not part:
+                raise HTTPException(404, f"Part {pid} not found")
+            parts[pid] = part
+            sum_q = select(func.coalesce(func.sum(StockLevel.qty_available), 0)).where(
+                StockLevel.part_id == pid, StockLevel.location_id == data.location_id)
+            if rc is not None:
+                sum_q = sum_q.where(rc)
+            cur = float((await db.execute(sum_q)).scalar() or 0)
+            running[pid] = start[pid] = cur
+
+        # Resolve every row against the running count, in the order sent, collecting a per-product note.
+        notes: dict[str, Optional[str]] = {}
+        for r in data.rows:
+            if r.set_qty is None and r.delta is None:
+                raise HTTPException(422, "Each row needs set_qty or delta")
+            if r.delta is not None:
+                running[r.part_id] = running[r.part_id] + float(r.delta)
+            else:
+                running[r.part_id] = float(r.set_qty)
+            if r.note:
+                notes[r.part_id] = r.note
+
+        # All or nothing. Net each product to one change, collect anything that can't be saved, and
+        # refuse the whole batch before a single write — so a refused row never leaves earlier rows
+        # saved, and a re-press can't double-count (that path is also guarded by the Idempotency-Key).
+        plan: list[tuple] = []           # (part, net_delta, note) per changed product
+        need_cost: list[str] = []        # products counted up with no cost to fall back on
+        for pid in part_ids:             # id order = lock order, so the writes keep it too
+            # Round the net to 4 places so tiny float residue (0.1 + 0.2 − 0.3) nets to exactly nothing
+            # instead of a 1e-17 "change" that the scale step then rejects with a 500.
+            delta = round(running[pid] - start[pid], 4)
+            if delta == 0:
+                continue
+            part = parts[pid]
+            # A net past the single-movement limit (several huge rows summed, or a barcode typed as a
+            # quantity) is refused clearly here, before it reaches the quantity field and 500s.
+            if abs(delta) > MAX_STOCK_QTY:
+                raise HTTPException(422, f"“{part.name}”: a change of {delta:,g} is out of range "
+                                         f"(max {MAX_STOCK_QTY:,}). Check the amounts — a barcode or "
+                                         "serial number typed as a quantity does this.")
+            # A count up books stock in and must have a cost; a never-priced product can't be priced
+            # here (no cost box), so refuse the batch and name it rather than booking it in at 0 (B6).
+            if delta > 0 and not (part.avg_cost or part.cost_price):
+                need_cost.append(part.name)
+            plan.append((part, delta, notes.get(pid)))
+        if need_cost:
+            names = ", ".join(f"“{n}”" for n in need_cost)
+            raise HTTPException(422, "These products have no cost yet, so a bulk count-up can't price them: "
+                                     f"{names}. Receive or adjust each one on its own, where you can enter a "
+                                     "unit cost, then run the bulk adjust again.")
+        # Apply in ONE transaction (commit=False per product, one commit at the end). Any failure here
+        # raises and the session rolls back, so nothing is saved — never a partial batch.
+        for part, delta, note in plan:
+            # A count down is a write-off of the difference (never below zero, logged negative); a
+            # count up is an adjustment in. The single adjust path only takes positive quantities.
+            await _do_adjust(part.id, StockAdjust(
+                location_id=data.location_id, qty=abs(delta),
+                movement_type="adjust" if delta > 0 else "writeoff",
+                note=note or "Bulk adjust"), db, current, commit=False)
+        await db.commit()
+        return {"ok": True, "adjusted": len(plan)}
+
+    # Idempotency-Key (when the client sends one): a lost reply that the person retries replays the
+    # first answer instead of applying the batch twice. Without the header this just runs _apply once.
+    return await run_once(db, current.org_id, request, "inventory.bulk_adjust", data.model_dump(), _apply)
+
+
+@router.get("/stock-at")
+async def stock_at_location(
+    location_id: str,
+    part_ids: str = Query(""),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """On-hand AT one location for the given products (comma-separated ids). The bulk-adjust screen
+    reads this so it shows and sets the quantity at the chosen location — not the all-locations total,
+    which made "Set to" send an unchanged product's grand total to one location and invent stock."""
+    ids = [p for p in (part_ids or "").split(",") if p]
+    if not location_id or not ids:
+        return {"levels": {}}
+    from backend.services import warehouses as _wh
+    r = await _wh.reach(db, current)
+    # A location this person can't use at all is a 403, not a silent empty list — the drawer leaves
+    # such locations out, so a direct ask for one is a mistake it should hear about.
+    if r is not None and not r.touches(location_id):
+        raise HTTPException(403, "You can't use this location.")
+    rc = _wh.reach_clause(r)                                # only the rows this person can reach, so
+    q = (select(StockLevel.part_id, func.coalesce(func.sum(StockLevel.qty_available), 0))   # the count
+         .where(StockLevel.org_id == current.org_id,        # shown here matches the product stock view
+                StockLevel.part_id.in_(ids),                # and what a "Set to" will actually change.
+                StockLevel.location_id == location_id))
+    if rc is not None:
+        q = q.where(rc)
+    rows = (await db.execute(q.group_by(StockLevel.part_id))).all()
+    return {"levels": {pid: float(q) for pid, q in rows}}
 
 
 @router.get("/to-order")
@@ -1149,18 +1421,21 @@ async def part_stock(
     bin_ids = {sl.bin_id for sl in levels if sl.bin_id}
     locs = dict((await db.execute(select(Location.id, Location.name).where(
         Location.id.in_(loc_ids), Location.org_id == current.org_id))).all()) if loc_ids else {}
-    bins = dict((await db.execute(select(StorageBin.id, StorageBin.name).where(
-        StorageBin.id.in_(bin_ids), StorageBin.org_id == current.org_id))).all()) if bin_ids else {}
+    found = (await db.execute(select(StorageBin.id, StorageBin.name, StorageBin.warehouse_id).where(
+        StorageBin.id.in_(bin_ids), StorageBin.org_id == current.org_id))).all() if bin_ids else []
+    bins, bin_wh = {b.id: b.name for b in found}, {b.id: b.warehouse_id for b in found}
     rows = []
+    turn = {sl.id: i for i, sl in enumerate(stock_rows.in_order(levels))}     # the order stock is taken in
     for sl in sorted(levels, key=lambda r: (locs.get(r.location_id) or "", r.bin_id is None,
                                                        bins.get(r.bin_id) or "")):
         avail = sl.qty_available or 0
         rows.append({"location": locs.get(sl.location_id) or "—", "location_id": sl.location_id,
                      "warehouse_id": sl.warehouse_id, "bin_id": sl.bin_id, "bin": bins.get(sl.bin_id),
-                     "available": avail, "reserved": sl.qty_reserved or 0,
+                     "bin_warehouse_id": bin_wh.get(sl.bin_id), "whole": stock_rows.is_counted(part.uom),
+                     "take_order": turn[sl.id], "available": avail, "reserved": sl.qty_reserved or 0,
                      "value": q2(avail * unit_cost)})   # 144jv: Amount column (Orderry parity)
     total = sum(r["available"] for r in rows)
-    out = {"total_available": total,
+    out = {"total_available": total, "serialized": bool(part.serialized),
            "total_reserved": sum(r["reserved"] for r in rows),
            "total_value": q2(sum(r["value"] for r in rows)),
            "unit_cost": q2(unit_cost), "items": rows}
@@ -1175,6 +1450,7 @@ async def part_stock(
 from datetime import datetime, timedelta
 
 from backend.models import (
+    ApprovalRequest,
     Organisation,
     POLine,
     PurchaseOrder,
@@ -1312,7 +1588,9 @@ async def list_reservations(
 class POLineIn(BaseModel):
     part_id: str
     qty_ordered: Qty
-    unit_cost: float = 0.0
+    # B-01: a blank cost stays blank (None), kept apart from a deliberate 0 (a free line). On receipt
+    # a blank line takes the product's last known cost or is refused, never silently booked at 0.
+    unit_cost: Optional[float] = Field(None, ge=0)
 
 class POIn(BaseModel):
     supplier_id: str
@@ -1358,6 +1636,14 @@ async def _post_charges_owed(db, current, po: PurchaseOrder, lines, before: floa
         await adjust_supplier_ap(db, current.org_id, sup, delta, entry_type="posting",
                                  note=f"PO {po.po_number} charges revised", ref_type="po",
                                  ref_id=po.id, created_by_id=current.id)
+
+
+def _cost_changed(a: Optional[float], b: Optional[float]) -> bool:
+    """B6: compare two PO-line costs treating blank (NULL) as its own value — blank vs a set cost is
+    a change; blank vs blank, and equal amounts, are not. Keeps a blank apart from 0."""
+    if a is None or b is None:
+        return (a is None) != (b is None)
+    return abs(float(a) - float(b)) > 1e-9
 
 
 def _po_retotal(po: PurchaseOrder, lines) -> None:
@@ -1494,7 +1780,7 @@ async def list_pos(
 async def create_po(
     data: POIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_inventory")),
+    current: Employee = Depends(require_perm("can_create_purchase_orders")),  # H-06: not just "manage inventory"
 ):
     # Build 144aa (QA hardening): only accept line items for this org's own parts,
     # so a crafted request can't attach another tenant's part_id to a PO.
@@ -1517,7 +1803,7 @@ async def create_po(
         raise problem(404, "That supplier doesn't exist any more. Pick another.",
                       f"No supplier with id {data.supplier_id!r} (GET /api/suppliers lists them)")
     await require_location(db, current.org_id, data.location_id)
-    total = sum(l.qty_ordered * l.unit_cost for l in data.lines)
+    total = sum((l.qty_ordered or 0) * (l.unit_cost or 0) for l in data.lines)   # a blank line cost counts as 0 in the order total
     po = PurchaseOrder(supplier_id=data.supplier_id, location_id=data.location_id,
                        org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
                        status="draft" if data.draft else "ordered", total=total, on_credit=data.on_credit,
@@ -1608,6 +1894,20 @@ async def get_po(
         Part.serialized == True))).scalars().all()) if lines else set()  # noqa: E712
     for ln in out["lines"]:
         ln["serialized"] = ln["part_id"] in serialized
+    # H-37 — approval state for the drawer: the limit, whether this PO is over it and still to be
+    # placed, whether it's parked for approval, and whether the viewer may approve/reject.
+    thr = await _po_limit(db, current.org_id)
+    over = bool(thr) and float(po.total or 0) > thr
+    pending = await _po_pending_request(db, current.org_id, po.id) if over else None
+    from backend.services.auth import has_perm
+    out["approval"] = {
+        "limit": thr,
+        "over": over,
+        "needs": over and (po.status or "").lower() == "draft",
+        "pending": bool(pending),
+        "requested_by": pending.requested_by_id if pending else None,
+        "can_approve": await has_perm(db, current, "can_approve_purchase_orders"),
+    }
     return out
 
 
@@ -1643,7 +1943,10 @@ class POEditLineIn(BaseModel):
     id: Optional[str] = None          # existing line to update; omit to add a new one
     part_id: str
     qty_ordered: Qty
-    unit_cost: float = 0.0
+    # B6: nullable with no default — a blank cost stays NULL (received at the average, never a silent
+    # 0). Omitting the field entirely (a role that can't see prices editing only a quantity) is kept
+    # apart from sending null: the handler leaves the stored cost untouched when it is not sent.
+    unit_cost: Optional[float] = Field(None, ge=0)
 
 
 class POEditIn(BaseModel):
@@ -1714,8 +2017,16 @@ async def edit_po(
         keep_ids = set()
         for ln in data.lines:
             row = existing.get(ln.id) if ln.id else None
+            # B6: a line that omits unit_cost (a role that can't see prices editing only a quantity)
+            # keeps whatever cost is stored; sending null clears it to blank on purpose.
+            cost_given = "unit_cost" in ln.model_fields_set
             if row:
                 got = float(row.qty_received or 0)
+                # B6 #3: the stored cost only follows the SAME product. If a no-prices role swaps the
+                # product on a line and sends no cost, the line goes blank (received at the new
+                # product's own average) — the old product's price must never ride onto the new one.
+                kept = row.unit_cost if ln.part_id == row.part_id else None
+                new_cost = ln.unit_cost if cost_given else kept
                 if got > 0:
                     # council M4: a received line IS the receiving record (movements, cost layers,
                     # qty_received). Its product and price stay; its quantity can't drop below
@@ -1725,15 +2036,15 @@ async def edit_po(
                     if float(ln.qty_ordered or 0) < got - 1e-9:
                         raise HTTPException(409, f"{got:g} of this line has already been received — "
                                                  "the quantity can't go below that")
-                    if abs(float(ln.unit_cost or 0) - float(row.unit_cost or 0)) > 1e-9:
+                    if _cost_changed(new_cost, row.unit_cost):
                         raise HTTPException(409, "Can't change the price on a line that has already been received")
                 row.part_id = ln.part_id
                 row.qty_ordered = ln.qty_ordered
-                row.unit_cost = ln.unit_cost
+                row.unit_cost = new_cost
                 keep_ids.add(row.id)
             else:
                 new = POLine(po_id=po.id, part_id=ln.part_id,
-                             qty_ordered=ln.qty_ordered, unit_cost=ln.unit_cost)
+                             qty_ordered=ln.qty_ordered, unit_cost=ln.unit_cost if cost_given else None)
                 db.add(new)
         # delete removed lines, but never one that already has received stock
         for lid, row in existing.items():
@@ -1812,20 +2123,24 @@ async def group_pos(
         raise HTTPException(422, "All purchase orders must be from the same supplier")
     if any(p.status in ("received", "partial", "cancelled", "grouped") for p in pos):
         raise HTTPException(409, "Only fully-open purchase orders can be grouped")
+    # B6: key by product AND cost so a blank cost (NULL) stays apart from a typed 0 — lines are summed
+    # only when both match. A blank line keeps its NULL (received at the average later, never a silent
+    # 0); in the order total a blank counts as 0, the same as the create and reconcile paths.
     merged: dict = {}
     for p in pos:
         for ln in (await db.execute(select(POLine).where(POLine.po_id == p.id))).scalars().all():
-            if ln.part_id in merged:
-                merged[ln.part_id][0] += ln.qty_ordered
+            k = (ln.part_id, None if ln.unit_cost is None else round(float(ln.unit_cost), 4))
+            if k in merged:
+                merged[k][0] += ln.qty_ordered
             else:
-                merged[ln.part_id] = [ln.qty_ordered, ln.unit_cost]
-    total = sum(q * c for q, c in merged.values())
+                merged[k] = [ln.qty_ordered, ln.unit_cost]
+    total = sum(q * (c or 0) for q, c in merged.values())
     newpo = PurchaseOrder(supplier_id=pos[0].supplier_id, location_id=pos[0].location_id,
                           org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
                           status="ordered", workflow_status="po_ordered", total=total, ordered_at=now_utc())
     db.add(newpo)
     await db.flush()
-    for pid, (q, c) in merged.items():
+    for (pid, _ck), (q, c) in merged.items():
         db.add(POLine(po_id=newpo.id, part_id=pid, qty_ordered=q, unit_cost=c))
     for p in pos:
         p.status = "grouped"
@@ -1876,13 +2191,16 @@ async def merge_draft_pos(
                                  "product cost, one as an expense). Make them the same, then merge.")
     if modes:
         target.charges_to_cost = modes.pop()
+    target.on_credit = any(p.on_credit for p in pos)   # never lose that the supplier is still owed
     charges = list(charge_rows(target.charges))
     tlines = (await db.execute(select(POLine).where(POLine.po_id == target.id)
                                .order_by(POLine.id))).scalars().all()
     for ln in tlines:
         if target.source_order_id and not ln.reserved_order_id:
             ln.reserved_order_id = target.source_order_id
-    key = lambda ln: (ln.part_id, round(float(ln.unit_cost or 0), 4), ln.reserved_order_id)  # noqa: E731
+    # B6: a blank cost (NULL) keys apart from a typed 0 so "2 @ 0" and "3 @ blank" never collapse
+    # into "5 @ 0" (free). Equal costs still merge; blank + blank merge into one blank line.
+    key = lambda ln: (ln.part_id, None if ln.unit_cost is None else round(float(ln.unit_cost), 4), ln.reserved_order_id)  # noqa: E731
     by_key = {key(ln): ln for ln in tlines}
     moved = 0
     for src in sources:
@@ -1921,6 +2239,55 @@ class SendPOIn(BaseModel):
     channel: str = "email"          # email|sms|whatsapp
 
 
+# ── H-37: PO spend-approval limit (Build 144ah; owner 29 Dec 2026 — optional, OFF by default) ──
+# The limit is the owner's control: blank / 0 = no gate at all (the small-shop default, so no
+# approval wording appears anywhere). When set, a PO whose total is at/over it can only be PLACED
+# (sent to the supplier or marked ordered) by someone holding "Approve purchase orders"
+# (can_approve_purchase_orders). A role without that right is never dead-ended: the over-limit PO
+# is parked as a pending approval request a manager can approve (place it) or reject (send back).
+# Receiving can't slip past either — a draft PO can't be received at all, and reaching "ordered"
+# always runs this gate.
+
+async def _po_limit(db, org_id) -> float:
+    org = (await db.execute(select(Organisation.po_approval_threshold).where(
+        Organisation.id == org_id))).scalar_one_or_none()
+    return float(org or 0)
+
+
+async def _po_pending_request(db, org_id, po_id):
+    return (await db.execute(select(ApprovalRequest).where(
+        ApprovalRequest.org_id == org_id, ApprovalRequest.ref_type == "purchase_order",
+        ApprovalRequest.ref_id == po_id, ApprovalRequest.status == "pending"))).scalars().first()
+
+
+async def _guard_po_placement(db, current, po: PurchaseOrder) -> None:
+    """Called before a PO is placed (send / mark ordered). If it is over the limit and the caller
+    lacks the approval right, park it as a pending approval request and refuse — with a plain
+    message, not a dead-end. The owner and anyone with can_approve_purchase_orders pass straight
+    through (a roleless invitee is not a manager — launch B10)."""
+    thr = await _po_limit(db, current.org_id)
+    if not thr or float(po.total or 0) <= thr:
+        return
+    from backend.services.auth import has_perm
+    if await has_perm(db, current, "can_approve_purchase_orders"):
+        return
+    if not await _po_pending_request(db, current.org_id, po.id):
+        db.add(ApprovalRequest(org_id=current.org_id, kind="po", amount=po.total,
+                               ref_type="purchase_order", ref_id=po.id, requested_by_id=current.id,
+                               reason=f"Purchase order {po.po_number} is over the {group_amount(thr)} "
+                                      "approval limit"))
+        await db.commit()
+    # The PO total and the limit are cost figures — keep both out of the refusal for a role that
+    # can't see purchase prices (parity H-06 redaction); it still learns the PO is parked for approval.
+    from backend.services.redact import can_see_costs
+    tail = ("it's been sent for approval. A manager with the \u201cApprove purchase orders\u201d "
+            "permission can approve it.")
+    if await can_see_costs(db, current):
+        raise HTTPException(403, f"Purchase order {po.po_number} ({group_amount(po.total)}) is over the "
+                                 f"{group_amount(thr)} approval limit — {tail}")
+    raise HTTPException(403, f"Purchase order {po.po_number} is over the approval limit — {tail}")
+
+
 @router.post("/po/{po_id}/send")
 async def send_po(
     po_id: str,
@@ -1937,19 +2304,21 @@ async def send_po(
           .where(PurchaseOrder.id == po_id, Supplier.org_id == current.org_id))).scalar_one_or_none()
     if not po:
         raise HTTPException(404, "Purchase order not found")
-    # Build 144ah — spend-approval gate: a PO over the org threshold can only be sent by a
-    # manager (a role NOT denied can_manage_settings). Deny-wins, consistent with the rest of RBAC.
-    org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
-    thr = (org.po_approval_threshold if org else None) or 0
-    if thr and float(po.total or 0) > thr:
-        from backend.services.auth import has_perm   # a roleless invitee is not a manager (launch B10)
-        if not await has_perm(db, current, "can_manage_settings"):
-            raise HTTPException(403, f"PO total {group_amount(po.total)} is over the approval limit "
-                                     f"of {group_amount(thr)} — a manager must send it.")
+    # H-37 — sending a PO to the supplier places it, so it runs the spend-approval gate.
+    await _guard_po_placement(db, current, po)
     sup = (await db.execute(select(Supplier).where(Supplier.id == po.supplier_id))).scalar_one_or_none()
+    # H-16 — don't claim a PO was sent when there is nowhere to send it. Each channel needs the
+    # supplier's own address for it; without one the send is refused (nothing is logged, and the
+    # drawer never shows a false "Sent").
+    contact = (sup.email if data.channel == "email" else sup.phone) if sup else None
+    if not (contact or "").strip():
+        where = "email" if data.channel == "email" else "phone number"
+        raise HTTPException(422, f"The supplier has no {where} on file — add one before you send "
+                                 f"this purchase order by {data.channel}.")
     nlines = (await db.execute(select(func.count()).select_from(POLine).where(POLine.po_id == po.id))).scalar() or 0
-    from backend.services.currency import org_formatter
-    body = f"Purchase order {po.po_number}: {nlines} item(s), total {org_formatter(org)(po.total)}."
+    # The message to the supplier states the item count only — the PO total is a cost figure and is
+    # kept out of the thread, which staff without the purchase-price right can read.
+    body = f"Purchase order {po.po_number}: {nlines} item(s)."
     logged = False
     if sup and sup.client_id:
         from backend.models import InboxMessage, InboxThread
@@ -1970,7 +2339,10 @@ async def send_po(
     from backend.services.po_links import notify_po_change
     await notify_po_change(db, current.org_id, po, "sent to the supplier", actor_id=current.id)
     await db.commit()
-    return {"ok": True, "channel": data.channel, "po_number": po.po_number, "logged": logged}
+    # `delivered` is the honest result: it went to the supplier's thread (stubbed provider, as every
+    # channel). It is never True without a recorded message, so the caller can't show a false "Sent".
+    return {"ok": True, "channel": data.channel, "po_number": po.po_number,
+            "logged": logged, "delivered": logged, "to": contact}
 
 
 @router.post("/po/{po_id}/cancel")
@@ -2033,13 +2405,66 @@ async def set_po_status(
     else:  # ordered
         if cur != "draft":
             raise HTTPException(409, f"Can't move a {cur.replace('_', ' ')} purchase order to ordered")
+        # H-37 — marking a PO ordered places it, so it runs the spend-approval gate like Send does.
+        # For a caller with the approval right this is also the "Approve" action on an over-limit
+        # PO: it resolves any parked request and records the approval in the activity log.
+        await _guard_po_placement(db, current, po)
+        thr = await _po_limit(db, current.org_id)
+        over = bool(thr) and float(po.total or 0) > thr
+        req = await _po_pending_request(db, current.org_id, po.id) if over else None
         po.status = "ordered"
         po.ordered_at = po.ordered_at or now_utc()
         if (po.workflow_status or "po_draft") == "po_draft":
             po.workflow_status = await _resolve_received_workflow(db, current.org_id, "po_ordered") or po.workflow_status
+        if over:
+            if req:
+                req.status = "approved"
+                req.decided_by_id = current.id
+                req.decided_at = now_utc()
+            from backend.services.audit import record as _audit
+            await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.approve",
+                         entity_type="purchase_order", entity_id=po.id,
+                         diff={"po_number": po.po_number, "total": float(po.total or 0)})
     from backend.services.po_links import notify_po_change
     await notify_po_change(db, current.org_id, po, "marked ordered" if po.status == "ordered" else f"back to {po.status.replace('_', ' ')}",
                            actor_id=current.id)
+    await db.commit()
+    return {"ok": True, "status": po.status}
+
+
+class PORejectIn(BaseModel):
+    reason: Optional[str] = None
+
+
+@router.post("/po/{po_id}/reject")
+async def reject_po(
+    po_id: str,
+    data: PORejectIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_approve_purchase_orders")),
+):
+    """H-37 — reject a purchase order that was parked for approval (over the spend limit). The PO
+    stays a draft so it can be edited down and re-submitted; the parked request is closed and the
+    decision recorded in the activity log. Approving is the other half: a holder of this right
+    marks the PO ordered (set_po_status), which places it and resolves the request."""
+    po = await _load_po_scoped(db, current.org_id, po_id)
+    if not po:
+        raise HTTPException(404, "Purchase order not found")
+    req = await _po_pending_request(db, current.org_id, po.id)
+    if not req:
+        raise HTTPException(409, "This purchase order isn't waiting for approval")
+    req.status = "rejected"
+    req.decided_by_id = current.id
+    req.decided_at = now_utc()
+    if (data.reason or "").strip():
+        req.reason = data.reason.strip()
+    from backend.services.audit import record as _audit
+    await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.reject",
+                 entity_type="purchase_order", entity_id=po.id,
+                 diff={"po_number": po.po_number, "total": float(po.total or 0)},
+                 reason=(data.reason or "").strip() or None)
+    from backend.services.po_links import notify_po_change
+    await notify_po_change(db, current.org_id, po, "sent back — approval was declined", actor_id=current.id)
     await db.commit()
     return {"ok": True, "status": po.status}
 
@@ -2330,16 +2755,44 @@ async def receive_po(
                                  qty_of=lambda pl: next(r for p, r, _, _ in plan if p.id == pl.id))
                if ship_capitalise else {})
 
+    # B6 #4: snapshot each product's known cost BEFORE any line is posted. A blank line falls back to
+    # this, so its cost can't depend on the order lines are received in — posting an earlier line for
+    # the same product shifts its moving average, which a later blank line would otherwise read.
+    cost_snapshot = {}
+    for pl, recv, part, rline in plan:
+        if part.id not in cost_snapshot:
+            cost_snapshot[part.id] = cost_or_blank(part)
+
     received_any = False
     received_cost_now = 0.0
+    can_cost = await can_see_costs(db, current)   # a no-price role can't set a cost, so word it for them
     freight_added_now = 0.0   # 144ap — PO-level freight capitalised into units received in this call
     ship_freight_now = 0.0    # 144ar — per-shipment freight capitalised in this call
     for pl, recv, part, rline in plan:
         line_bin = (rline.bin_id if rline and rline.bin_id else data.bin_id)
         pl.qty_received = (pl.qty_received or 0) + recv
-        # The PO line's price is what we pay — an explicit 0 (a free line) is 0, not the catalog cost;
-        # only a line with no price at all (older data) falls back to the catalog.
-        unit_cost = pl.unit_cost if pl.unit_cost is not None else (part.cost_price or 0)
+        # The PO line's price is what we pay — an explicit 0 (a free line) is 0, not the catalog cost.
+        # Blocker B-01: a line with no price at all must never book at 0 — fall back to the product's
+        # last known cost (with a warning), or refuse when there's nothing to fall back on.
+        if pl.unit_cost is not None:
+            unit_cost = pl.unit_cost
+        else:
+            last = cost_snapshot.get(part.id)
+            if not last:
+                if not can_cost:
+                    # They have no cost box (and see "—"), so "enter 0 on purpose" is impossible for
+                    # them — point them at someone who can price it, as Scan to stock does.
+                    raise HTTPException(422, f"No price set for “{part.name}” yet, so it can't be received. "
+                                             "Ask someone who can set prices to add one first.")
+                raise HTTPException(422, f"Enter a cost for “{part.name}” on this purchase order: it "
+                                         "has no earlier cost to fall back on. For a free line, enter 0 "
+                                         "on purpose.")
+            unit_cost = float(last)
+            # B5: amount in a redactable field, not in the message (see the note on the adjust path).
+            db.info.setdefault(serial_intake.WARNINGS_KEY, []).append(
+                {"reason": "cost_defaulted", "product": part.name, "avg_cost": unit_cost,
+                 "message": f"No cost on the purchase order line for “{part.name}”, so its last known "
+                            "cost was used."})
         if allocate_freight:
             fpu = po_freight_pu.get(pl.id, 0.0)
             unit_cost = q4(unit_cost + fpu)
@@ -2351,12 +2804,13 @@ async def receive_po(
         # Single source of truth: global WAC + StockMovement + FIFO batch + serials.
         from backend.services import inventory_alerts as _alerts
         before_oh = await _alerts.global_on_hand(db, part.id)
+        made: dict = {}
         await stock_posting.apply_receipt_line(
             db, org_id=current.org_id, part=part, location_id=po.location_id,
             qty=recv, unit_cost=unit_cost, created_by_id=current.id,
             ref_type="po", ref_id=po_id, bin_id=line_bin, supplier_id=po.supplier_id,
             serials=checked_serials.get(pl.id) or None, create_batch=True,
-            cost_known=pl.unit_cost is not None)
+            cost_known=pl.unit_cost is not None, out=made)
         # 144bo: reset low-stock dedupe + notify any job that was waiting on this part.
         after_oh = await _alerts.global_on_hand(db, part.id)
         await _alerts.on_received(db, current.org_id, part, before_oh, after_oh)
@@ -2364,7 +2818,8 @@ async def receive_po(
         #    for it instead of landing as free stock. Orderry reserves incoming goods too;
         #    we go further by keeping the exact cost layer as well. ──
         from backend.services.po_links import apply_receipt_to_orders
-        to_reserve = recv - await apply_receipt_to_orders(db, current.org_id, po, pl, recv)
+        to_reserve = recv - await apply_receipt_to_orders(
+            db, current.org_id, po, pl, recv, bin_id=made["batch"].bin_id)
         if pl.reserved_order_id and to_reserve > 0:
             from backend.models import StockReservation
             await stock_rows.reserve(db, pl.part_id, po.location_id, to_reserve,   # ii144a: on the location
@@ -2679,12 +3134,14 @@ async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
     for sup_id, items in by_sup.items():
         po = PurchaseOrder(supplier_id=sup_id, location_id=loc_id, org_id=current.org_id,
                            po_number=await next_number(db, current.org_id, "po"),
-                           status="draft", workflow_status="po_draft", total=0)
+                           status="draft", workflow_status="po_draft", total=0, on_credit=True)
         db.add(po)
         await db.flush()
         total, nlines = 0.0, 0
         for p, qty in items:
-            cost = float(p.avg_cost or p.cost_price or 0)
+            # B6: a product we price ourselves books at its known cost or, if never priced, BLANK —
+            # never 0 — so a reorder-list draft can't be received free (the average is used on receipt).
+            cost = cost_or_blank(p)
             left = qty
             for j in (waiting.get(p.id, {}).get("jobs") or {}).values():
                 if left <= 0:
@@ -2699,7 +3156,7 @@ async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
             if left > 0:
                 db.add(POLine(po_id=po.id, part_id=p.id, qty_ordered=left, unit_cost=cost))
                 nlines += 1
-            total += qty * cost
+            total += qty * (cost or 0)   # a blank (never-priced) line counts as 0 in the order total
         po.total = q2(total)
         created.append({"po_id": po.id, "po_number": po.po_number, "supplier_id": sup_id,
                         "supplier_name": sups[sup_id].name, "lines": len(items), "total": q2(total)})
@@ -2778,9 +3235,11 @@ async def purchasing_cockpit(
             below_min.append({"id": p.id, "name": p.name, "sku": p.sku, "available": avail,
                               "min_stock": p.min_stock, "suggested_qty": max((p.min_stock or 0) * 2 - avail, 1)})
 
+    from backend.services.redact import can_see_supplier_money
     balances = [{"id": s.id, "name": s.name, "client_id": s.client_id, "balance": float(s.balance or 0)}
                 for s in (await db.execute(select(Supplier).where(
-                    Supplier.org_id == current.org_id, Supplier.balance != 0))).scalars().all()]
+                    Supplier.org_id == current.org_id, Supplier.balance != 0))).scalars().all()] \
+        if await can_see_supplier_money(db, current) else []
     balances.sort(key=lambda b: b["balance"], reverse=True)
 
     buckets = {
@@ -2922,14 +3381,16 @@ async def create_pos_from_forecast(
         by_sup.setdefault(s["supplier_id"], []).append((pid, qty, s["unit_cost"]))
     created = []
     for sup_id, lines in by_sup.items():
-        total = sum(q * c for _, q, c in lines)
+        total = sum(q * (c or 0) for _, q, c in lines)
         po = PurchaseOrder(supplier_id=sup_id, location_id=loc_id,
                            org_id=current.org_id, po_number=await next_number(db, current.org_id, "po"),
-                           status="draft", workflow_status="po_draft", total=total)
+                           status="draft", workflow_status="po_draft", total=total, on_credit=True)
         db.add(po)
         await db.flush()
         for pid, q, c in lines:
-            db.add(POLine(po_id=po.id, part_id=pid, qty_ordered=q, unit_cost=c))
+            # B6: a product with no known cost (suggested 0) becomes a BLANK line, never a 0 one, so
+            # an auto-reorder draft is not received as free — the average is used on receipt instead.
+            db.add(POLine(po_id=po.id, part_id=pid, qty_ordered=q, unit_cost=cost_or_blank(c)))
         created.append({"po_id": po.id, "po_number": po.po_number,
                         "supplier_id": sup_id, "lines": len(lines), "total": q2(total)})
     await db.commit()
@@ -2982,8 +3443,10 @@ async def list_suppliers(
     current: Employee = Depends(get_current_employee),
 ):
     rows = (await db.execute(select(Supplier).where(Supplier.org_id == current.org_id))).scalars().all()
+    from backend.services.redact import can_see_supplier_money
+    show_bal = await can_see_supplier_money(db, current)
     return {"items": [{"id": s.id, "name": s.name, "phone": s.phone, "email": s.email,
-                       "balance": s.balance, "currency": s.currency} for s in rows]}
+                       **({"balance": s.balance} if show_bal else {}), "currency": s.currency} for s in rows]}
 
 
 @router.get("/movements")
@@ -2995,7 +3458,7 @@ async def list_movements(
     """Global stock movement log, grouped for Orderry's Postings / Write-offs tabs.
     Postings = stock coming in (receive/adjust); Write-offs = stock going out manually."""
     from backend.models import Location
-    types = ["writeoff"] if kind == "writeoff" else ["receive", "adjust"]
+    types = ["writeoff"] if kind == "writeoff" else ["receive", "adjust", "posting_undone"]
     rows = (await db.execute(
         select(StockMovement)
         .join(Part, StockMovement.part_id == Part.id)
@@ -3004,6 +3467,9 @@ async def list_movements(
     rows = await _reachable_rows(db, current, rows)   # SEC-04
     parts = await names_by_id(db, Part.id, Part.name, [m.part_id for m in rows],
                               org_col=Part.org_id, org_id=current.org_id)
+    from backend.models import Posting
+    numbers = await names_by_id(db, Posting.id, Posting.number, [m.ref_id for m in rows if m.ref_type == "posting" and m.ref_id],
+                                org_col=Posting.org_id, org_id=current.org_id)
     locs = {l.id: l.name for l in (await db.execute(
         select(Location).where(Location.org_id == current.org_id))).scalars().all()}
     return {"items": [{
@@ -3011,6 +3477,7 @@ async def list_movements(
         "location": locs.get(m.location_id, "-"), "type": m.movement_type,
         "qty": m.qty, "unit_cost": float(m.unit_cost or 0),
         "ref_type": m.ref_type, "at": m.created_at.isoformat() if m.created_at else None,
+        "posting_id": m.ref_id if m.ref_id in numbers else None, "posting_number": numbers.get(m.ref_id),
     } for m in rows]}
 
 
@@ -3273,7 +3740,7 @@ async def merge_parts(
                 StockLevel.part_id.in_(all_ids)).distinct())).all():
             if not _whs.reachable(_r, _loc, _wid):
                 raise await _whs.deny(db, _loc, _wid)
-    await stock_posting.lock_parts(db, all_ids)
+    await stock_posting.lock_parts(db, all_ids, alone=True)
     for p in [target, *sources]:
         await db.refresh(p)
     await db.execute(select(StockLevel.id).where(StockLevel.part_id.in_(all_ids))

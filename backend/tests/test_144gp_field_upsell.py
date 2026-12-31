@@ -22,9 +22,10 @@ async def test_field_below_threshold_drafts_upsell(client, tenant):
     assert fr.status_code == 201, fr.text
     key = fr.json()["field_key"]
 
+    cid = (await client.post("/api/clients", json={"name": "Ana"}, headers=H)).json()["id"]
     # Order with battery 71 → drafts a field-sourced upsell.
     o = (await client.post("/api/orders", json={
-        "location_id": loc_id, "type_id": t["id"], "complaint": "slow",
+        "location_id": loc_id, "client_id": cid, "type_id": t["id"], "complaint": "slow",
         "custom_data": {key: "71"}}, headers=H)).json()
     recs = (await client.get(f"/api/orders/{o['id']}/recommendations", headers=H)).json()
     items = recs.get("items", recs) if isinstance(recs, dict) else recs
@@ -35,7 +36,7 @@ async def test_field_below_threshold_drafts_upsell(client, tenant):
 
     # Order with battery 95 → nothing drafted.
     o2 = (await client.post("/api/orders", json={
-        "location_id": loc_id, "type_id": t["id"], "complaint": "fine",
+        "location_id": loc_id, "client_id": cid, "type_id": t["id"], "complaint": "fine",
         "custom_data": {key: "95"}}, headers=H)).json()
     recs2 = (await client.get(f"/api/orders/{o2['id']}/recommendations", headers=H)).json()
     items2 = recs2.get("items", recs2) if isinstance(recs2, dict) else recs2

@@ -11,7 +11,7 @@ export default function NotFound() {
           <M n="search_off" c="text-3xl text-ink-tertiary" />
           <div className="mt-2 text-sm font-semibold text-ink-primary">This page doesn't exist</div>
           <div className="text-xs text-ink-tertiary mt-1">The link may be old or mistyped.</div>
-          <Link to="/" className="inline-flex items-center mt-4 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90">Go to Home</Link>
+          <Link to="/" className="hit44 inline-flex items-center mt-4 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90">Go to Home</Link>
         </div>
       </div>
     </Shell>

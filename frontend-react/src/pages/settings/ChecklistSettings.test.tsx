@@ -29,6 +29,13 @@ describe("checklist editor round trip", () => {
     expect(sec.items[1]).toMatchObject({ field_kind: "dropdown", options: ["Perfect", "Cracked"], required: false });
   });
 
+  it("sends the check's id only when its price was left out for this person, so the server keeps it", () => {
+    const { upsell_price: _, ...noPrice } = tpl.steps[0].sections[0].items[0] as any;
+    const items = (i: any) => toBody("x", "all", [], toSteps({ steps: [{ title: "S", sections: [{ items: [{ ...i, id: "c1" }] }] }] })).steps[0].sections[0].items[0];
+    expect(items(noPrice)).toMatchObject({ id: "c1", upsell_price: null });
+    expect(items({ ...noPrice, upsell_price: 49 })).not.toHaveProperty("id");
+  });
+
   it("only sends choices for pick-one / pick-several", () => {
     const steps = toSteps(tpl);
     steps[0].items[1].field_kind = "text";

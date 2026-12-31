@@ -4,17 +4,23 @@
 import type { MutateResult } from "./offlineQueue";
 import { readableError } from "../../api/client";
 
+export const NO_CUSTOMER_UNPAID = "unpaid_no_customer";
+
 export type StatusOutcome =
   | { kind: "saved"; data: any }
   | { kind: "queued"; held: boolean }
-  | { kind: "refused"; title: string; message: string };
+  | { kind: "refused"; title: string; message: string; code?: string };
 
 type Mutate = (method: string, url: string, body?: unknown) => Promise<MutateResult>;
 
 /** Plain-words reason for a refused status change. 409 = a gate on the target status. */
-export function refusal(status: number, data: any, targetName: string): { title: string; message: string } {
+export function refusal(status: number, data: any, targetName: string): { title: string; message: string; code?: string } {
   const detail = typeof data?.detail === "string" ? data.detail
     : data ? readableError(JSON.stringify(data)) : "";
+  // Money owed and nobody to owe it: there is no way past this one, so the screen offers the customer instead.
+  if (status === 409 && data?.detail?.code === NO_CUSTOMER_UNPAID) {
+    return { title: "Add a customer first", message: detail || "This job still has money to pay and no customer.", code: NO_CUSTOMER_UNPAID };
+  }
   if (status === 409) {
     return { title: `Can't move to ${targetName} yet`, message: detail || "Something on the job needs finishing first." };
   }

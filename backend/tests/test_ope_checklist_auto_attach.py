@@ -110,7 +110,8 @@ async def test_respects_record_type_job_type_and_active(client):
     await _move(client, H, plain["id"], "in_repair")
     assert await _checklists(client, H, plain["id"]) == []              # wrong job type, inactive template
 
-    warranty = await _order(client, H, type_id=wt)
+    cid = (await client.post("/api/clients", json={"name": "Ana"}, headers=H)).json()["id"]
+    warranty = await _order(client, H, type_id=wt, client_id=cid)
     await _move(client, H, warranty["id"], "in_repair")
     assert [c["title"] for c in await _checklists(client, H, warranty["id"])] == ["Warranty QC"]
 

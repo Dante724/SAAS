@@ -21,6 +21,7 @@ The rules:
 
 Callers commit; notify_payment_received() runs after the commit.
 """
+import uuid
 from datetime import datetime
 from typing import Optional
 
@@ -35,7 +36,7 @@ from backend.services.money import add_to_column, q2
 
 MONEY_IN = ("payment", "prepayment")
 _COPY = ("org_id", "client_id", "method", "kind", "order_id", "account_id", "received_by_id", "shift_id",
-         "reference", "provider_ref", "paid_at")
+         "reference", "provider_ref", "paid_at", "split_id")
 
 
 def is_locked(inv: Invoice) -> bool:
@@ -278,6 +279,14 @@ async def room_for_job(db: AsyncSession, inv: Invoice, order_id: str) -> float:
     return q2(max(0.0, min(bal, share - paid)))
 
 
+def one_payment(*rows: Payment) -> None:
+    """Mark rows as parts of one payment (job_activity.as_taken lists them as one)."""
+    if len(rows) > 1:
+        mark = next((r.split_id for r in rows if r.split_id), None) or str(uuid.uuid4())
+        for r in rows:
+            r.split_id = mark
+
+
 def _new_payment(**kw) -> Payment:
     return Payment(**{k: v for k, v in kw.items() if v is not None or k in ("invoice_id", "order_id")})
 
@@ -323,6 +332,7 @@ async def apply_order_money(db: AsyncSession, order: Order) -> float:
             if take < q2(float(r.amount or 0)):
                 rest = Payment(**{k: getattr(r, k) for k in _COPY}, invoice_id=None,
                                amount=q2(float(r.amount) - take))
+                one_payment(r, rest)
                 db.add(rest)
                 r.amount = take
                 rows[0] = rest
@@ -367,6 +377,7 @@ async def apply_order_payment(db: AsyncSession, order: Order, amount: float, **f
     if left > 0:
         out.append(_new_payment(invoice_id=None, order_id=order.id, amount=left, **fields))
         db.add(out[-1])
+    one_payment(*out)
     await db.flush()
     from backend.services.order_money import resync_write_off   # paid after dropping: less is written off
     await resync_write_off(db, order, fields.get("received_by_id"))
@@ -398,6 +409,7 @@ async def apply_payment_to_invoice(db: AsyncSession, inv: Invoice, amount: float
     for oid, amt in parts:
         out.append(_new_payment(invoice_id=inv.id, order_id=oid, amount=amt, **fields))
         db.add(out[-1])
+    one_payment(*out)
     await _credit(db, inv, q2(amount))
     await db.flush()
     from backend.services.order_money import resync_write_off   # paid after dropping: less is written off
@@ -450,7 +462,9 @@ async def release_payments(db: AsyncSession, inv: Invoice, amount: float, *, pre
             break
         take = q2(min(float(r.amount or 0), left))
         if take < q2(float(r.amount or 0)):
-            db.add(Payment(**{k: getattr(r, k) for k in _COPY}, invoice_id=None, amount=take))
+            off = Payment(**{k: getattr(r, k) for k in _COPY}, invoice_id=None, amount=take)
+            one_payment(r, off)
+            db.add(off)
             r.amount = q2(float(r.amount) - take)
         else:
             r.invoice_id = None

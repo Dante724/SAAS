@@ -18,6 +18,9 @@ vi.mock("../../components/Shell", () => ({
 }));
 const dialogs = vi.hoisted(() => ({ confirm: vi.fn(async () => true), alert: vi.fn(async () => {}) }));
 vi.mock("../../lib/dialog", async (orig) => ({ ...(await orig<any>()), confirmDialog: dialogs.confirm, alertDialog: dialogs.alert }));
+// @zxing is an optional dep absent from this worktree's node_modules; stub the scanner so ClientsHub's
+// transitive import of it doesn't break test collection.
+vi.mock("../../lib/cameraScan", () => ({ nativeDetector: async () => null, startCameraScan: async () => () => {} }));
 
 import ClientsHub, { balanceText, deleteOneBody, deleteOneTitle, deletedText } from "./ClientsHub";
 import { daysLeftText } from "./RecentlyDeletedDrawer";
@@ -110,7 +113,7 @@ describe("restoredText (review: links to rows deleted since are named)", () => {
 describe("Contacts › merge preview balance", () => {
   it("shows the currency and says plainly when nothing is owed", () => {
     expect(balanceText(0)).toBe("Nothing owed");
-    expect(balanceText(null)).toBe("Nothing owed");
+    expect(balanceText(null)).toBe("—");   // 392: a withheld supplier total is a dash, not a false "Nothing owed"
     expect(balanceText(1250)).toMatch(/1,250 owed$/);
     expect(balanceText(-40)).toMatch(/40 credit$/);
     expect(balanceText(-40)).not.toMatch(/−/);

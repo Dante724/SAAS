@@ -17,10 +17,13 @@ from backend.models import (
     Employee, Order, OrderStatus, Sale, Payment, WorkOrderType, Location, InsightCard,
 )
 from backend.services.auth import get_current_employee, require_perm
+from backend.services.role_limits import report_allowed
 from backend.services.money import q2
 from backend.services.dates import day_start_utc, now_utc, shop_tzname, utc_to_wall
 
-router = APIRouter(prefix="/api/reports/insights", tags=["insights"])
+# rp01: a page on Reports with its own key on a role's Reports list
+router = APIRouter(prefix="/api/reports/insights", tags=["insights"],
+                   dependencies=[Depends(report_allowed("insights"))])
 
 # ── builder config (drives the UI) ───────────────────────────────
 SUBJECTS = {
@@ -194,6 +197,11 @@ def _bucket_key(ts, period):
 async def data(kind: str = "diagram", subject: str = "closed_orders", metric: str = "amount",
                group: Optional[str] = None, period: str = "30d", location_id: Optional[str] = None,
                db: AsyncSession = Depends(get_db), current: Employee = Depends(require_perm("can_view_reports"))):
+    # B-06: the build-your-own diagrams/trends aggregate every order, sale and payment in the shop
+    # (grouped by seller, location, method…), with no per-person version — a role limited to its own
+    # work can't see the whole shop's money/customers through it.
+    from backend.services.scoping import assert_not_scope_limited
+    await assert_not_scope_limited(db, current)
     if subject not in SUBJECTS:
         raise HTTPException(400, "Unknown subject")
     if metric not in SUBJECTS[subject]["metrics"]:

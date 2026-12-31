@@ -35,7 +35,7 @@ describe("TeamNotes", () => {
     expect(TEAM_NOTE_HINT).toBe("Team notes can be shown to the customer if they ask for their data.");
     expect(await screen.findByText("Waiting on the screen")).toBeInTheDocument();
     expect(screen.getByText("Team note · Lee")).toBeInTheDocument();
-    expect(calls[0].url).toBe("/api/chats/notes?order_id=o1");
+    expect(calls.map((c) => c.url)).toContain("/api/chats/notes?order_id=o1");
   });
 
   it("adds a note to the job through the notes route only, never a send route", async () => {
@@ -43,7 +43,7 @@ describe("TeamNotes", () => {
     render(<TeamNotes orderId="o1" />);
     await screen.findByText("Waiting on the screen");
     await u.type(screen.getByLabelText("Team note"), "Ordered the part");
-    await u.click(screen.getByRole("button", { name: "Add note" }));
+    await u.click(screen.getByRole("button", { name: "Add note for your team" }));
     expect(await screen.findByText("Ordered the part")).toBeInTheDocument();
     const posts = calls.filter((c) => c.method === "POST");
     expect(posts).toEqual([{ method: "POST", url: "/api/chats/notes", body: { order_id: "o1", body: "Ordered the part" } }]);
@@ -54,15 +54,15 @@ describe("TeamNotes", () => {
     const u = userEvent.setup();
     render(<TeamNotes clientId="c1" />);
     await u.type(screen.getByLabelText("Team note"), "Prefers email");
-    await u.click(screen.getByRole("button", { name: "Add note" }));
+    await u.click(screen.getByRole("button", { name: "Add note for your team" }));
     await screen.findByText("Prefers email");
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({ client_id: "c1", body: "Prefers email" });
-    expect(calls[0].url).toBe("/api/chats/notes?client_id=c1");
+    expect(calls.map((c) => c.url)).toContain("/api/chats/notes?client_id=c1");
   });
 
   it("can't add an empty note", async () => {
     render(<TeamNotes orderId="o1" />);
-    expect(screen.getByRole("button", { name: "Add note" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add note for your team" })).toBeDisabled();
   });
 
   it("deletes a note after confirming, only where the server allows it", async () => {

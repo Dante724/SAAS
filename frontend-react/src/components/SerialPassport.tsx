@@ -4,6 +4,7 @@ import DateField from "./DateField";
 import Drawer from "./Drawer";
 import { api } from "../api/client";
 import { useMe } from "../context/Me";
+import { useBinsEnabled } from "../hooks/useBins";
 import { money } from "../pages/inventory/types";
 
 type Passport = {
@@ -12,7 +13,7 @@ type Passport = {
   unit_cost: number | null; supplier?: { id: string; name: string } | null;
   supplier_warranty_until: string | null; in_supplier_warranty: boolean | null; received_at: string | null;
   where: { location?: string | null; warehouse?: string | null; bin?: string | null; order_id?: string | null; order_number?: string | null; asset?: string | null };
-  history: { kind: string; at: string | null; label?: string | null; ref_label?: string | null; location?: string | null; bin?: string | null; by?: string | null }[];
+  history: { kind: string; at: string | null; label?: string | null; ref_type?: string | null; ref_label?: string | null; location?: string | null; bin?: string | null; by?: string | null }[];
 };
 
 const KIND: Record<string, { label: string; icon: string }> = {
@@ -27,6 +28,7 @@ const day = (s?: string | null) => (s ? new Date(s).toLocaleDateString() : "—"
 /** ii144c — the unit passport: one serialized unit's cost, supplier, warranty, where it is and its history. */
 export default function SerialPassport({ unitId, onClose }: { unitId: string; onClose: () => void }) {
   const { can } = useMe();
+  const binsOn = useBinsEnabled();
   const [p, setP] = useState<Passport | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [editW, setEditW] = useState<string | null>(null);
@@ -36,7 +38,7 @@ export default function SerialPassport({ unitId, onClose }: { unitId: string; on
     try { await api.patch(`/serials/${unitId}`, { supplier_warranty_until: editW || null }); setEditW(null); load(); }
     catch (e: any) { setErr(e?.message || "Couldn't save the date"); }
   }
-  const where = p ? [p.where.location, p.where.warehouse && p.where.warehouse !== p.where.location ? p.where.warehouse : null, p.where.bin ? `bin ${p.where.bin}` : null].filter(Boolean).join(" · ") : "";
+  const where = p ? [p.where.location, p.where.warehouse && p.where.warehouse !== p.where.location ? p.where.warehouse : null, binsOn && p.where.bin ? `bin ${p.where.bin}` : null].filter(Boolean).join(" · ") : "";
   const row = "flex items-start justify-between gap-3 py-2";
   return (
     <Drawer title={<span className="font-mono">{p?.serial_number || "…"}</span>} sub="Unit passport" label="Unit passport" onClose={onClose} size="sm" z={60}>
@@ -69,7 +71,7 @@ export default function SerialPassport({ unitId, onClose }: { unitId: string; on
                   <li key={i} className="ml-4">
                     <span className="absolute -left-[9px] w-[18px] h-[18px] rounded-full bg-white border border-slate-200 grid place-items-center"><M n={KIND[h.kind]?.icon || "circle"} c="text-xs text-primary" /></span>
                     <div className="font-semibold text-ink-primary">{KIND[h.kind]?.label || h.kind}{h.ref_label ? ` · ${h.ref_label}` : ""}</div>
-                    <div className="text-ink-tertiary">{[day(h.at), h.label, h.bin ? `bin ${h.bin}` : null, h.by].filter(Boolean).join(" · ")}</div>
+                    <div className="text-ink-tertiary">{[day(h.at), binsOn || (h.ref_type !== "bin_transfer" && !/\bbin\b/i.test(h.label || "")) ? h.label : null, binsOn && h.bin ? `bin ${h.bin}` : null, h.by].filter(Boolean).join(" · ")}</div>
                   </li>
                 ))}
               </ol>

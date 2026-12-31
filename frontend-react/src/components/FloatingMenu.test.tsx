@@ -99,3 +99,18 @@ describe("FloatingMenu", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Amit Singh" }));
   });
 });
+
+describe("FloatingMenu with a dropdown inside", () => {
+  it("stays open when the press lands on a dropdown's list drawn on <body>", async () => {
+    await openAt(100);
+    const list = document.createElement("div");
+    list.setAttribute("data-tk-popover", "");
+    list.innerHTML = "<button>No customer</button>";
+    document.body.appendChild(list);
+    fireEvent.mouseDown(list.querySelector("button")!);
+    expect(screen.getByRole("button", { name: "Amit Singh" })).toBeInTheDocument();
+    list.remove();
+    fireEvent.mouseDown(screen.getByText("outside"));
+    expect(screen.queryByRole("button", { name: "Amit Singh" })).toBeNull();
+  });
+});

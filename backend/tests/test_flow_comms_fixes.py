@@ -49,6 +49,7 @@ async def _estimate(client, H, loc, cid, **extra):
                                                 "is_estimate": True, **extra}, headers=H)).json()
     await client.post(f"/api/orders/{o['id']}/lines", json={"kind": "custom", "line_type": "labour",
                                                             "description": "w", "qty": 1, "unit_price": 50}, headers=H)
+    await client.patch(f"/api/orders/{o['id']}/status", json={"status": "est_sent"}, headers=H)   # a draft can't be answered
     tok = (await client.post(f"/api/orders/{o['id']}/public-link", headers=H)).json()["token"]
     return o, tok
 
@@ -82,6 +83,7 @@ async def test_both_message_boxes_share_one_thread_and_both_send(client, capsys)
     bodies = [m["body"] for m in (await client.get(f"/api/orders/{o['id']}/thread", headers=H)).json()["items"]]
     assert "From the activity box" in bodies and "From the conversation box" in bodies
     # the customer sees both on their page, once each
+    await client.patch(f"/api/orders/{o['id']}/status", json={"status": "est_sent"}, headers=H)   # a draft can't be answered
     tok = (await client.post(f"/api/orders/{o['id']}/public-link", headers=H)).json()["token"]
     page = (await client.get(f"/api/public/track/{tok}")).json()
     shown = [u["body"] for u in page["updates"]]
@@ -289,6 +291,7 @@ async def test_invoice_text_only_goes_to_the_number_on_file(client):
 async def test_customer_messages_alert_staff_once_per_burst(client):
     H, _, loc, cid = await _shop(client)
     o = (await client.post("/api/orders", json={"client_id": cid, "location_id": loc, "complaint": "x"}, headers=H)).json()
+    await client.patch(f"/api/orders/{o['id']}/status", json={"status": "est_sent"}, headers=H)   # a draft can't be answered
     tok = (await client.post(f"/api/orders/{o['id']}/public-link", headers=H)).json()["token"]
     for i in range(3):
         assert (await client.post(f"/api/public/track/{tok}/message", json={"body": f"hi {i}"})).status_code == 200
@@ -312,6 +315,7 @@ async def test_approved_estimate_becomes_an_open_job_without_a_warranty_yet(clie
                                                 "is_estimate": True}, headers=H)).json()
     await client.post(f"/api/orders/{o['id']}/lines", json={"kind": "product", "line_type": "part", "ref_id": part["id"],
                                                             "description": "Screen", "qty": 1, "unit_price": 100}, headers=H)
+    await client.patch(f"/api/orders/{o['id']}/status", json={"status": "est_sent"}, headers=H)   # a draft can't be answered
     tok = (await client.post(f"/api/orders/{o['id']}/public-link", headers=H)).json()["token"]
     await client.post(f"/api/public/track/{tok}/respond", json={"decision": "accept", "signature": PNG, "name": "Dana"})
     o2 = (await client.get(f"/api/orders/{o['id']}", headers=H)).json()
@@ -395,6 +399,7 @@ async def test_approved_recommendations_update_the_draft_invoice(client):
         await client.post(f"/api/orders/{o['id']}/recommendations/{r['id']}/publish", headers=H)
         return r["id"]
     online = await rec("Case", 40)
+    await client.patch(f"/api/orders/{o['id']}/status", json={"status": "est_sent"}, headers=H)   # a draft can't be answered
     tok = (await client.post(f"/api/orders/{o['id']}/public-link", headers=H)).json()["token"]
     r = await client.post(f"/api/public/track/{tok}/recommendations/decide", json={"approve_ids": [online]})
     assert r.status_code == 200, r.text

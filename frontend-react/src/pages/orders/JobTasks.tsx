@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { api } from "../../api/client";
 import { M } from "../../components/Shell";
-import EmptyState from "../../components/EmptyState";
 import { Avatar } from "./look";
-import { buttonClass } from "../../components/Button";
+import ControlButton from "../../components/ControlButton";
+import { SheetLine } from "./jobSheet";
 import { Badge } from "../../components/Card";
 import { isAuto, normPriority, PRIORITY_LABEL, AUTO_LABEL, AUTO_HINT } from "../tasks/taskModel";
 import { useShopTz, fmtShop } from "../../lib/shopTime";
@@ -47,46 +47,41 @@ export default function JobTasks({ orderId, emps, onFlash, readOnly = false }: {
 
   const open = (items || []).filter((t) => !t.completed_at).length;
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-clay-sm space-y-3">
-      <div className="flex items-center gap-2">
-        {!readOnly && <button type="button" onClick={() => setAdding((v) => !v)}
-          className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-primary hover:opacity-90 flex items-center gap-1.5"><M n="add" c="text-xs" />Add task</button>}
-        <h4 className={`text-sm font-semibold text-ink-primary ${readOnly ? "" : "ml-1"}`}>Tasks</h4>
-        {items && items.length > 0 && <span className="text-xs text-ink-tertiary">{open ? `${open} open` : "All done"}</span>}
-      </div>
+    <SheetLine title="Tasks" action={!readOnly && <ControlButton className="max-sm:h-11" icon={<M n="add" c="text-base text-ink-tertiary" />} aria-expanded={adding} onClick={() => setAdding((v) => !v)}>Add task</ControlButton>}
+      note={items === null ? "Loading…" : items.length === 0 ? "No tasks on this job yet." : open ? `${open} open` : "All done"}>
       {adding && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
           <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }}
-            aria-label="Task" placeholder="What needs doing? e.g. Order the screen" className="glass-input flex-1 min-w-[200px] py-2 px-3 text-xs rounded-xl" />
-          <TeklySelect value={who} onChange={(e) => setWho(e.target.value)} aria-label="Assign to" className="glass-input py-2 px-2 text-xs rounded-xl">
+            aria-label="Task" placeholder="What needs doing? e.g. Order the screen" className="glass-input min-w-[200px] flex-1" />
+          <TeklySelect value={who} onChange={(e) => setWho(e.target.value)} aria-label="Assign to" className="glass-input">
             <option value="">Nobody yet</option>
             {emps.filter((e) => e.in_assignees !== false).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
           </TeklySelect>
-          <button type="button" onClick={add} disabled={busy || !title.trim()} className={buttonClass("primary", "md")}>{busy ? "Adding…" : "Add"}</button>
-          <button type="button" onClick={() => { setAdding(false); setTitle(""); }} className="px-3 py-2 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-50">Cancel</button>
+          <div className="flex gap-2.5">
+            <ControlButton variant="main" className="max-sm:h-11" onClick={add} disabled={busy || !title.trim()}>{busy ? "Adding…" : "Add"}</ControlButton>
+            <ControlButton className="max-sm:h-11" onClick={() => { setAdding(false); setTitle(""); }}>Cancel</ControlButton>
+          </div>
         </div>
       )}
-      {items === null ? <p className="text-xs text-ink-tertiary">Loading…</p>
-        : items.length === 0 ? (!adding && <EmptyState size="inline" title="No tasks on this job yet." />)
-        : (
-          <ul className="divide-y divide-slate-100">
+      {items && items.length > 0 && (
+          <ul className="mt-2.5 divide-y divide-hairline">
             {items.map((t) => (
-              <li key={t.id} className="flex items-center gap-3 py-2">
+              <li key={t.id} className="flex items-center gap-3 py-2.5">
                 {readOnly
                   ? <M n={t.completed_at ? "check_circle" : "radio_button_unchecked"} c={`text-base ${t.completed_at ? "text-emerald-600" : "text-ink-tertiary"}`} />
                   : <input type="checkbox" checked={!!t.completed_at} onChange={() => toggle(t)} aria-label={`Done: ${t.title}`} className="h-4 w-4 accent-[rgb(var(--c-primary))]" />}
                 <span className="flex-1 min-w-0 flex items-center gap-1.5">
-                  <span className={`min-w-0 truncate text-xs ${t.completed_at ? "line-through text-ink-tertiary" : "text-ink-primary font-medium"}`}>{t.title}</span>
+                  <span className={`min-w-0 truncate text-sm ${t.completed_at ? "line-through text-ink-tertiary" : "text-ink-primary font-medium"}`}>{t.title}</span>
                   {isAuto(t) && <span title={AUTO_HINT}><Badge tone="neutral" size="sm">{AUTO_LABEL}</Badge></span>}
                   {!t.completed_at && normPriority(t.priority) > 0 && <Badge tone={normPriority(t.priority) === 2 ? "danger" : "warning"} size="sm">{PRIORITY_LABEL[normPriority(t.priority)]}</Badge>}
                 </span>
-                {t.due_at && tz && !t.completed_at && <span className={`text-xs whitespace-nowrap ${t.overdue ? "font-semibold text-rose-600" : "text-ink-tertiary"}`}>{t.overdue ? "Overdue · " : "Due "}{fmtShop(t.due_at, tz)}</span>}
-                {t.overdue && !t.completed_at && !(t.due_at && tz) && <span className="text-xs font-semibold text-rose-600">Overdue</span>}
+                {t.due_at && tz && !t.completed_at && <span className={`text-label whitespace-nowrap ${t.overdue ? "font-semibold text-rose-600" : "text-ink-tertiary"}`}>{t.overdue ? "Overdue · " : "Due "}{fmtShop(t.due_at, tz)}</span>}
+                {t.overdue && !t.completed_at && !(t.due_at && tz) && <span className="text-label font-semibold text-rose-600">Overdue</span>}
                 <span className="flex items-center gap-1.5">
                   {t.assigned_to_id && <Avatar name={t.assignee_name || ""} personId={t.assigned_to_id} size={20} />}
-                  {readOnly ? <span className="text-xs text-ink-secondary max-w-[130px] truncate">{t.assigned_to_id ? (t.assignee_name || emps.find((e) => e.id === t.assigned_to_id)?.name || "Assigned") : "Unassigned"}</span> : (
+                  {readOnly ? <span className="text-label text-ink-secondary max-w-[130px] truncate">{t.assigned_to_id ? (t.assignee_name || emps.find((e) => e.id === t.assigned_to_id)?.name || "Assigned") : "Unassigned"}</span> : (
                   <TeklySelect value={t.assigned_to_id || ""} onChange={(e) => assign(t, e.target.value)} aria-label={`Assignee for ${t.title}`}
-                    className="bg-transparent text-xs text-ink-secondary max-w-[130px] truncate">
+                    className="bg-transparent text-label text-ink-secondary max-w-[130px] truncate">
                     <option value="">Unassigned</option>
                     {emps.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
                   </TeklySelect>)}
@@ -94,7 +89,7 @@ export default function JobTasks({ orderId, emps, onFlash, readOnly = false }: {
               </li>
             ))}
           </ul>
-        )}
-    </div>
+      )}
+    </SheetLine>
   );
 }

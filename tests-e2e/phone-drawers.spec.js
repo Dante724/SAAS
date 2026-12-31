@@ -1,0 +1,108 @@
+// Phone widths (390 and 360): every button in the purchase order header, and the stock count's
+// Count button, is on the screen and can be tapped. On a desktop the header stays one row, with
+// the buttons in their usual order on the right.
+const { test, expect } = require('@playwright/test');
+const { demoAdminPassword } = require('./demo-credentials');
+
+const EMAIL = process.env.E2E_ADMIN_EMAIL || 'admin@repairos.dev';
+const PASS = process.env.E2E_ADMIN_PASS || demoAdminPassword();
+const PHONES = [390, 360].map((width) => ({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true }));
+const DESKTOP = { viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false };
+const PO_BUTTONS = ['Edit PO', 'Send to supplier', 'Cancel PO', 'Print / PDF', 'Close'];
+
+let token, po;
+test.beforeAll(async ({ request }) => {
+  const r = await request.post('/api/auth/token', { form: { username: EMAIL, password: PASS } });
+  expect(r.ok(), `sign-in failed: ${r.status()}`).toBeTruthy();
+  token = (await r.json()).access_token;
+  const headers = { Authorization: `Bearer ${token}` };
+  const get = async (p) => (await (await request.get(p, { headers })).json()).items;
+  const [loc] = await get('/api/staff/locations');
+  const [sup] = await get('/api/suppliers');
+  const [part] = await get('/api/catalog/products');
+  const made = await request.post('/api/inventory/po', { headers, data: {
+    supplier_id: sup.id, location_id: loc.id, lines: [{ part_id: part.id, qty_ordered: 1, unit_cost: 5 }] } });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  po = (await made.json()).po_number;
+});
+
+test.beforeEach(({}, info) => test.skip(info.project.name !== 'mobile', 'one run is enough; devices are set per test'));
+
+async function open(browser, baseURL, device) {
+  const page = await (await browser.newContext({ ...device, baseURL })).newPage();
+  await page.addInitScript((t) => localStorage.setItem('ros_tok', t), token);
+  await page.goto('/inventory');
+  return page;
+}
+
+async function openPO(browser, baseURL, device) {
+  const page = await open(browser, baseURL, device);
+  await page.getByRole('button', { name: 'Purchase orders', exact: true }).click();
+  await page.getByRole('cell', { name: po, exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: `Purchase order ${po}` });
+  await expect(drawer.getByRole('button', { name: 'Edit PO' })).toBeAttached();
+  await settled(drawer);
+  return { page, drawer };
+}
+
+// The panel slides in; wait for it to stop before measuring.
+const settled = (drawer) => drawer.evaluate((el) => Promise.all(el.getAnimations({ subtree: true })
+  .filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished)));
+
+// On the screen, and nothing covers its middle.
+async function reachable(page, button, name) {
+  const b = await button.boundingBox();
+  const width = page.viewportSize().width;
+  expect(b, `${name} is not drawn`).toBeTruthy();
+  expect(b.x, `${name} starts off the left edge`).toBeGreaterThanOrEqual(0);
+  expect(b.x + b.width, `${name} ends off the right edge`).toBeLessThanOrEqual(width);
+  expect(await button.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }), `${name} is covered`).toBe(true);
+  return b;
+}
+
+for (const device of PHONES) {
+  const w = device.viewport.width;
+  test(`purchase order header @ ${w}`, async ({ browser, baseURL }) => {
+    const { page, drawer } = await openPO(browser, baseURL, device);
+    for (const name of PO_BUTTONS) {
+      const b = await reachable(page, drawer.getByRole('button', { name, exact: true }), name);
+      expect(Math.min(b.width, b.height), `${name} is too small to tap`).toBeGreaterThanOrEqual(44);
+    }
+    await drawer.getByRole('button', { name: 'Send to supplier' }).click();
+    for (const name of ['Email', 'SMS', 'WhatsApp']) await reachable(page, drawer.getByRole('button', { name, exact: true }), name);
+    await drawer.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(drawer).toBeHidden();
+    await page.context().close();
+  });
+
+  test(`stock count row @ ${w}`, async ({ browser, baseURL }) => {
+    const page = await open(browser, baseURL, device);
+    await page.locator('main.app-main nav').getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: /^Stock takes/ }).click();
+    await page.getByRole('button', { name: 'New stock take' }).click();
+    const drawer = page.getByRole('dialog', { name: 'Stock take' });
+    await drawer.getByRole('button', { name: /Partial count/ }).click();
+    await drawer.getByRole('button', { name: 'Start count' }).click();
+    const box = drawer.getByLabel('Code to count');
+    await expect(box).toBeVisible();
+    await settled(drawer);
+    await reachable(page, drawer.getByRole('button', { name: 'Count', exact: true }), 'Count');
+    await reachable(page, drawer.getByRole('button', { name: 'Count with the camera' }), 'Camera');
+    const b = await reachable(page, box, 'Code to count');
+    expect(b.width, 'no room to read a typed code').toBeGreaterThanOrEqual(180);
+    await page.context().close();
+  });
+}
+
+test('purchase order header stays one row on a desktop', async ({ browser, baseURL }) => {
+  const { page, drawer } = await openPO(browser, baseURL, DESKTOP);
+  const boxes = [];
+  for (const name of PO_BUTTONS) boxes.push(await reachable(page, drawer.getByRole('button', { name, exact: true }), name));
+  expect(boxes.map((b) => [b.width, b.height, b.y])).toEqual(boxes.map(() => [32, 32, boxes[0].y]));
+  expect(boxes.map((b) => b.x)).toEqual([...boxes].map((b) => b.x).sort((x, y) => x - y));
+  expect(boxes[4].x + boxes[4].width).toBe(1440 - 24);
+  await page.context().close();
+});

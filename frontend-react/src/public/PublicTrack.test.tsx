@@ -1,7 +1,7 @@
 // A5 — the track page shows the scheduled visit when the shop shares it.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
-import PublicTrack, { scheduleLines } from "./PublicTrack";
+import { render, screen, within } from "@testing-library/react";
+import PublicTrack, { checkWords, scheduleLines } from "./PublicTrack";
 
 describe("scheduleLines", () => {
   it("is empty when the shop doesn't share a date", () => {
@@ -57,6 +57,30 @@ function renderTrack(doc: object) {
   return render(<PublicTrack />);
 }
 afterEach(() => vi.unstubAllGlobals());
+
+describe("the shop's checks on the customer page", () => {
+  it("lists each answer in plain words with nothing to press", async () => {
+    renderTrack({ ...BASE, checklist: [
+      { label: "Screen works", field_kind: "check_result", value: "pass" },
+      { label: "Part used", field_kind: "catalog_pick", value: "Glass back" },
+      { label: "Photo of the back", field_kind: "file", value: null },
+    ] });
+    const box = (await screen.findByText("What we checked")).closest("section") as HTMLElement;
+    expect(within(box).getAllByRole("definition").map((x) => x.textContent)).toEqual(["Pass", "Glass back", "Added"]);
+    expect(within(box).queryAllByRole("button")).toHaveLength(0);
+  });
+  it("isn't there when the shop shows no checks", async () => {
+    renderTrack({ ...BASE, checklist: [] });
+    await screen.findAllByText(/In repair/);
+    expect(screen.queryByText("What we checked")).not.toBeInTheDocument();
+  });
+  it("keeps typed words as they are and reads dates and lists", () => {
+    expect(checkWords({ label: "", field_kind: "text", value: "pass" })).toBe("pass");
+    expect(checkWords({ label: "", field_kind: "multiselect", value: ["Case", "Cable"] })).toBe("Case, Cable");
+    expect(checkWords({ label: "", field_kind: "date", value: "2026-12-30" })).toMatch(/30/);
+  });
+});
+
 
 describe("PublicTrack details", () => {
   it("lists the scheduled day in Details", async () => {

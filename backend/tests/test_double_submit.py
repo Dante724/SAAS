@@ -105,6 +105,7 @@ async def test_accept_after_staff_convert_does_not_convert_again(client, tenant,
 async def test_declined_estimate_cannot_be_accepted_later(client, tenant):
     oid, pid, _ = await _estimate_with_part(client, tenant)
     tok = (await K.order(client, tenant, oid))["public_token"]
+    await client.patch(f"/api/orders/{oid}/status", json={"status": "est_sent"}, headers=tenant)   # a draft can't be answered
     r = await client.post(f"/api/public/track/{tok}/respond", json={"decision": "decline", "name": "Bob"})
     assert r.status_code == 200, r.text
     r = await client.post(f"/api/public/track/{tok}/respond", json={"decision": "accept", "name": "Bob"})

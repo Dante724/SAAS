@@ -74,6 +74,7 @@ async def test_estimate_approved_notifies_assigned_tech(client, tenant, db):
     est = (await client.post("/api/orders", json={
         "location_id": loc, "client_id": cid, "is_estimate": True, "assigned_to_id": me["id"]}, headers=tenant)).json()
     token = (await client.post(f"/api/clients/{cid}/portal-link", headers=tenant)).json()["portal_token"]
+    await client.patch(f"/api/orders/{est['id']}/status", json={"status": "est_sent"}, headers=tenant)   # a draft can't be answered
     resp = await client.post(f"/api/public/portal/{token}/order/{est['id']}/respond", json={"decision": "accept"})
     assert resp.status_code == 200, resp.text
     notes = (await db.execute(select(StaffNotification).where(

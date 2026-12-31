@@ -30,16 +30,20 @@ function remember(orderId: string, choice: string) {
   try { localStorage.setItem(memKey(orderId), choice); } catch { /* private mode: no memory, still prints */ }
 }
 
-/** Best one-click choice: last used on this job, else a template made for this status, else the default work order, else the sticker. */
-export function pickDefault(fitting: Tpl[], last: string | null, all: Tpl[], itemisedOk = false): string {
+/** Best one-click choice: last used on this job, else the estimate itself when this is one, else a template made for this status, else the default work order, else the sticker. */
+export function pickDefault(fitting: Tpl[], last: string | null, all: Tpl[], itemisedOk = false, estimate = false): string {
   if (last && (last === STICKER || (last === ITEMISED && itemisedOk) || all.some((t) => t.id === last || INV + t.id === last))) return last;
+  if (estimate) {      // an estimate prints as an estimate, whatever its status
+    const e = [...fitting, ...all].filter((t) => t.doc_type === "estimate");
+    if (e.length) return (e.find((t) => t.is_default) || e[0]).id;
+  }
   const forStatus = fitting.find((t) => (t.print_statuses || []).length > 0);
   if (forStatus) return forStatus.id;
   const wo = fitting.find((t) => t.doc_type === "work_order" && t.is_default) || fitting.find((t) => t.doc_type === "work_order");
   return wo ? wo.id : STICKER;
 }
 
-export default function PrintMenu({ orderId, status, canInvoices = true, onSticker, onItemised, itemisedType = "work_order", autoPrint, onError }: {
+export default function PrintMenu({ orderId, status, canInvoices = true, onSticker, onItemised, itemisedType = "work_order", autoPrint, onPrinted, onError }: {
   orderId: string;
   status?: string | null;
   /** "View invoices": without it the menu offers no invoice templates. */
@@ -51,6 +55,8 @@ export default function PrintMenu({ orderId, status, canInvoices = true, onStick
   itemisedType?: "work_order" | "estimate";
   /** Show what prints by itself when a job closes, as ticks; `canChange` lets this person change them. */
   autoPrint?: { canChange: boolean };
+  /** After one of the job's own documents printed. */
+  onPrinted?: () => void | Promise<void>;
   onError: (msg: string) => void;
 }) {
   const [fitting, setFitting] = useState<Tpl[]>([]);
@@ -99,7 +105,7 @@ export default function PrintMenu({ orderId, status, canInvoices = true, onStick
     return () => { live = false; };
   }, [orderId, status]);
 
-  const choice = pickDefault(fitting, last, all, !!onItemised);
+  const choice = pickDefault(fitting, last, all, !!onItemised, itemisedType === "estimate");
   const woName = (all.find((t) => t.doc_type === itemisedType && t.is_default) || all.find((t) => t.doc_type === itemisedType))?.name || (itemisedType === "estimate" ? "Estimate" : "Work order");
   // "Print work order receipt": a name read mid-sentence starts lower-case, unless it opens with an acronym (VAT invoice).
   const midSentence = (s: string) => /^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
@@ -141,12 +147,15 @@ export default function PrintMenu({ orderId, status, canInvoices = true, onStick
         : `/documents/render/${encodeURIComponent(orderId)}/${encodeURIComponent(id)}`;
       const r = await api.get<{ html: string }>(url);
       printHtmlInFrame(r.html);
+      if (!id.startsWith(INV)) await onPrinted?.();
     } catch (e: any) {
       onError(e?.message || "Couldn't prepare that document");
     } finally { setBusy(false); }
   }
 
-  const listed = showAll ? all : fitting;
+  // An estimate always offers its own document, first.
+  const own = itemisedType === "estimate" ? all.filter((t) => t.doc_type === "estimate") : [];
+  const listed = showAll ? all : [...own, ...fitting.filter((t) => !own.some((o) => o.id === t.id))];
   const autoOn = (id: string) => (autoTpls || []).some((t) => t.id === id && (t.auto_print_events || []).includes("close"));
   // Which listed document the "List every kit item" switch belongs to: the default work order (or estimate).
   const itemisedAnchor = (listed.find((t) => t.doc_type === itemisedType && t.is_default) || listed.find((t) => t.doc_type === itemisedType))?.id;
@@ -160,14 +169,14 @@ export default function PrintMenu({ orderId, status, canInvoices = true, onStick
     </button>
   );
   return (
-    <div className="flex items-stretch">
+    <div className="flex items-stretch rounded-md bg-white shadow-control">
       <button type="button" onClick={() => print(choice)} disabled={busy}
-        className="h-9 px-3.5 text-xs text-ink-primary font-semibold flex items-center gap-1.5 border border-slate-200 rounded-l-xl bg-white hover:bg-slate-50 disabled:opacity-60">
-        <M n="print" c="text-sm" />{busy ? "Preparing…" : `Print ${midSentence(nameOf(choice))}`}</button>
+        className="hit44 inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-l-md px-3 text-sm font-medium text-ink-primary hover:bg-slate-50 disabled:opacity-60 max-sm:h-11">
+        <M n="print" c="text-base text-ink-tertiary" />{busy ? "Preparing…" : `Print ${midSentence(nameOf(choice))}`}</button>
       <button type="button" data-print-menu={orderId} aria-label="Choose what to print" aria-expanded={open}
         onClick={() => setOpen((v) => !v)} disabled={busy}
-        className="h-9 px-2 text-ink-secondary hover:text-ink-primary border border-l-0 border-slate-200 rounded-r-xl bg-white hover:bg-slate-50">
-        <M n="expand_more" c="text-[14px]" /></button>
+        className="hit44 grid h-[34px] place-items-center rounded-r-md border-l border-hairline px-2 text-ink-tertiary hover:bg-slate-50 hover:text-ink-primary max-sm:h-11">
+        <M n="expand_more" c="text-base" /></button>
       {open && (
         <FloatingMenu anchorSel={`[data-print-menu="${orderId}"]`} onClose={() => { setOpen(false); setUndo(null); }} width={300}>
           <div className="-m-1.5">

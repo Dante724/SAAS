@@ -124,7 +124,7 @@ function Menu({ opts, value, disabled, className, id, title, style, autoFocus, a
             <div className="relative p-1 flex-shrink-0">
               <Search aria-hidden size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none" />
               <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setActive(0); }} placeholder="Search…" aria-label="Search the list"
-                className="glass-input w-full h-8 pl-8 pr-3 rounded-md text-sm" />
+                className="glass-input h-9 w-full pl-8 pr-3 rounded-xl text-sm" />
             </div>
           )}
           <div id={listId} role="listbox" className="overflow-y-auto min-h-0">

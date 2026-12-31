@@ -76,6 +76,9 @@ async def dashboard(
     # Every list is counted in SQL and only its first rows are loaded. A tech with years of
     # closed jobs, or a solo owner with 33k imported jobs never closed, used to load all of them
     # (8.5s, 33,500 orders plus their clients and devices) on each open of Today.
+    # The technician's own work, on purpose: only work orders where they are the technician. Not
+    # the record scope's "assigned to them" (technician OR manager, scoping.own_order_cond): a
+    # manager's work orders aren't bench work for Today.
     base = and_(Order.org_id == current.org_id, Order.assigned_to_id == current.id,
                 Order.is_estimate == False)  # noqa: E712
     done_cond = Order.closed_at.isnot(None)

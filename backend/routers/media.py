@@ -190,7 +190,9 @@ async def _feed_media(db: AsyncSession, order, item_id: str) -> Response:
         EventFeedItem.entity_id == order.id,
         EventFeedItem.visibility == "client",
         EventFeedItem.item_type.in_(PUBLIC_MEDIA_ITEMS)))).scalar_one_or_none()
-    if not it:
+    from backend.services.job_customer import changed_at
+    since = await changed_at(db, order.id) if it else None
+    if not it or (since and it.created_at <= since):    # an earlier customer's photo or signature
         raise HTTPException(404, "Media not found")
     if it.media_blob_id:
         blob = (await db.execute(select(MediaBlob).where(

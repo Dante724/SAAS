@@ -11,7 +11,7 @@ vi.mock("./lib/cardReaders", () => ({ useCardReaders: () => readers.on }));
 
 import CardPaymentsList from "./components/CardPaymentsList";
 import CardReadersCard from "./pages/settings/CardReadersCard";
-import { InvoicesTab } from "./pages/orders/WODrawer";
+import BillingTab from "./pages/orders/BillingTab";
 
 const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 let calls: { method: string; url: string }[] = [];
@@ -58,12 +58,12 @@ describe("card readers off", () => {
   it("work order: card is recorded by hand, with no Charge on reader", async () => {
     const u = userEvent.setup();
     const onFlash = vi.fn();
-    render(<InvoicesTab orderId="o1" total={100} onFlash={onFlash} />);
+    render(<BillingTab orderId="o1" total={100} onFlash={onFlash} />);
     await u.click(await screen.findByRole("button", { name: /Take payment/ }));
     const method = await screen.findByDisplayValue("Cash");
     await u.selectOptions(method, "card");
     expect(screen.queryByRole("button", { name: /Charge on reader/ })).toBeNull();
-    await u.click(screen.getByRole("button", { name: "Record payment" }));
+    await u.click(screen.getByRole("button", { name: "Take $100" }));
     await vi.waitFor(() => expect(onFlash).toHaveBeenCalledWith("Payment recorded"));
     expect(calls.filter((c) => c.method === "POST").map((c) => c.url)).toEqual(["/api/cash/orders/o1/pay"]);
     expect(readerCalls()).toHaveLength(0);
@@ -74,7 +74,7 @@ describe("card readers on", () => {
   it("the work order offers Charge on reader again", async () => {
     readers.on = true;
     const u = userEvent.setup();
-    render(<InvoicesTab orderId="o1" total={100} onFlash={vi.fn()} />);
+    render(<BillingTab orderId="o1" total={100} onFlash={vi.fn()} />);
     await u.click(await screen.findByRole("button", { name: /Take payment/ }));
     await u.selectOptions(await screen.findByDisplayValue("Cash"), "card");
     expect(screen.getByRole("button", { name: /Charge on reader/ })).toBeInTheDocument();

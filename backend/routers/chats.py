@@ -397,8 +397,12 @@ async def _send_message(tid: str, data: SendIn, db: AsyncSession, current: Emplo
     else:
         cs.mark_outbound(t)
     await db.commit()
-    return {"id": m.id, "status": m.status, "simulated": simulated, "error": result.get("error"),
-            "thread_status": t.status}
+    out = {"id": m.id, "status": m.status, "simulated": simulated, "error": result.get("error"),
+           "thread_status": t.status}
+    if m.status not in cs.UNDELIVERED:
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, data.body)
+    return out
 
 
 @router.post("/threads/{tid}/inbound", status_code=201)

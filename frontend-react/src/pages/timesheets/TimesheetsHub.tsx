@@ -26,7 +26,7 @@ import { Badge } from "../../components/Card";
 // manual entry add/void/reopen, and a live "who's on the clock" roster.
 // Endpoints: /timeclock/timesheet, /timesheet/approve, /entries(+/{id}, /reopen), /roster.
 type Entry = {
-  id: string; started_at?: string; ended_at?: string; order_number?: string; category?: string; duration_min?: number; billable?: boolean; state?: string; note?: string;
+  id: string; started_at?: string; ended_at?: string; order_number?: string; category?: string; duration_min?: number; billable?: boolean; state?: string; note?: string; shared?: boolean;
   // PR D: a Request is time the person logged or changed themself (or the API's), waiting for a manager.
   request?: boolean; request_reason?: string | null; created_by_name?: string | null; self_approved?: boolean;
   original_started_at?: string | null; original_ended_at?: string | null;
@@ -113,7 +113,7 @@ export default function TimesheetsHub() {
     { key: "started_at", label: "Started", sortField: "started_at", width: 180, render: (e) => <span className="text-ink-secondary">{fmtServerTime(e.started_at) || "—"}</span> },
     { key: "for", label: "For", width: 180, render: (e) => <span className="font-semibold text-ink-primary">{e.order_number || e.category || "—"}{e.billable ? "" : <span className="ml-1 text-xs text-ink-tertiary">Not billable</span>}
       {entryNote(e) && <span className="block mt-0.5 text-xs font-medium text-ink-tertiary">{entryNote(e)}</span>}</span> },
-    { key: "duration", label: "Duration", sortField: "duration_min", num: true, width: 100, render: (e) => hm(e.duration_min) },
+    { key: "duration", label: "Duration", sortField: "duration_min", num: true, width: 120, render: (e) => <>{hm(e.duration_min)}{e.shared && <span className="block text-xs text-ink-tertiary">Shared time</span>}</> },
     { key: "state", label: "State", width: 150, render: (e) => <><span className={`text-xs font-semibold px-1.5 py-0.5 rounded ${e.state === "approved" ? "bg-emerald-100 text-emerald-700" : e.state === "running" ? "bg-blue-100 text-primary" : "bg-slate-100 text-ink-secondary"}`}>{STATE_LABEL[e.state || "logged"] || (e.state ? e.state.charAt(0).toUpperCase() + e.state.slice(1).replace(/_/g, " ") : "")}</span>
       {e.request && <Badge size="sm" className="ml-1.5">Request</Badge>}</> },
     { key: "actions", label: <span className="sr-only">Actions</span>, width: 90, resizable: false, draggable: false, cellClassName: "text-right whitespace-nowrap", render: (e) => e.state === "approved" ? <button onClick={() => reopen(e.id)} className="text-primary font-semibold">Reopen</button> : <button onClick={() => voidEntry(e.id)} className="text-rose-600 font-semibold">Void</button> },
@@ -136,7 +136,7 @@ export default function TimesheetsHub() {
           <PrintExportMenu from={from} to={to} onError={flash} />
           <div data-filters className="ml-auto flex flex-wrap items-end gap-3">
           <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Employee</label>
-            <TeklySelect value={empId} onChange={(e) => pickEmp(e.target.value)} aria-label="Employee" className="glass-input h-9 rounded-lg px-3 py-0 text-sm font-semibold text-ink-primary">{empChoices.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
+            <TeklySelect value={empId} onChange={(e) => pickEmp(e.target.value)} aria-label="Employee" className="glass-input h-9 rounded-xl px-3 text-sm font-semibold text-ink-primary">{empChoices.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</TeklySelect></div>
           <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">From</label><DateField mode="date" value={from} onChange={setFrom} className="w-40" /></div>
           <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">To</label><DateField mode="date" value={to} onChange={setTo} className="w-40" /></div>
           </div>
@@ -249,7 +249,7 @@ function ManualEntryDrawer({ employees, defaultEmp, onClose, onDone }: { employe
     try { await api.post("/timeclock/entries", { employee_id: f.employee_id, category: f.category, started_at: new Date(f.started_at).toISOString(), duration_min: Number(f.duration_min) || 0, billable: f.billable, note: f.note || null, reason: f.reason.trim() || null }); onDone(); }
     catch (e: any) { setErr(e.message || "Could not add"); setBusy(false); }
   }
-  const fld = "glass-input rounded-lg px-3 py-2 text-sm w-full";
+  const fld = "glass-input h-9 rounded-xl px-3 text-sm w-full";
   const lbl = "block text-xs font-semibold text-ink-tertiary  mb-1";
   return (
     <Drawer size="sm" title="Add time entry" label="Add time entry" onClose={onClose}
@@ -262,7 +262,7 @@ function ManualEntryDrawer({ employees, defaultEmp, onClose, onDone }: { employe
           </div>
           <div><label className={lbl}>Started at</label><DateField mode="datetime" value={f.started_at} onChange={(v) => set("started_at", v)} /></div>
           <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={f.billable} onChange={(e) => set("billable", e.target.checked)} className="accent-primary" />Billable</label>
-          <div><label className={lbl}>Note</label><textarea value={f.note} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
+          <div><label className={lbl}>Note</label><textarea value={f.note} onChange={(e) => set("note", e.target.value)} rows={2} className={`${fld} !h-auto py-2`} /></div>
           <div><label htmlFor="me-reason" className={lbl}>Why are you adding this?</label><input id="me-reason" value={f.reason} onChange={(e) => set("reason", e.target.value)} maxLength={500} placeholder="e.g. forgot to start the timer" className={fld} />
             <p className="mt-1 text-xs text-ink-tertiary">Time you add for yourself waits for a manager to confirm it.</p></div>
     </Drawer>
@@ -284,7 +284,7 @@ function ScheduleDrawer({ employees, defaultEmp, onClose, onDone }: { employees:
       onDone();
     } catch (e: any) { setErr(e.message || "Could not save (managers only)"); setBusy(false); }
   }
-  const fld = "glass-input rounded-lg px-3 py-2 text-sm w-full";
+  const fld = "glass-input h-9 rounded-xl px-3 text-sm w-full";
   const lbl = "block text-xs font-semibold text-ink-tertiary  mb-1";
   return (
     <Drawer size="sm" title="Add planned shift" label="Add planned shift" onClose={onClose}

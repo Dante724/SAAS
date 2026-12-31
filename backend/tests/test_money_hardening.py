@@ -38,7 +38,7 @@ async def test_refund_cannot_exceed_paid_and_posts_ledger(client, tenant):
     await client.post(f"/api/cash/orders/{oid}/pay", json={"method": "cash", "account_id": aid, "amount": 100}, headers=tenant)
 
     # Over-refund is refused.
-    r = await client.post("/api/returns/refunds", json={"account_id": aid, "amount": 150, "order_id": oid}, headers=tenant)
+    r = await client.post("/api/returns/refunds", json={"account_id": aid, "amount": 150, "order_id": oid, "reason": "Goodwill"}, headers=tenant)
     assert r.status_code == 400, r.text
 
     before = (await client.get(f"/api/clients/{cid}", headers=tenant)).json()["balance"]
@@ -69,7 +69,7 @@ async def test_archive_restocks_consumed_parts(client, tenant):
     loc = (await client.get("/api/staff/locations", headers=tenant)).json()["items"][0]["id"]
     pid = (await client.post("/api/inventory/parts", json={"name": "ArchPart", "sku": "AP-1"}, headers=tenant)).json()["id"]
     await client.post(f"/api/inventory/parts/{pid}/adjust", headers=tenant,
-                      json={"location_id": loc, "qty": 10, "movement_type": "receive"})
+                      json={"location_id": loc, "qty": 10, "movement_type": "receive", "unit_cost": 0})
     cid = (await client.post("/api/clients", json={"name": "C"}, headers=tenant)).json()["id"]
     oid = (await client.post("/api/orders", json={
         "client_id": cid, "location_id": loc,

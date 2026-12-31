@@ -55,7 +55,7 @@ async def test_refunds_and_bulk_actions_need_their_own_rights(client):
     H = await _register(client)
     T = await _as_role(client, H, permissions={"can_create_returns": False, "can_assign_staff": False,
                                                "can_create_invoices": False})
-    assert (await client.post("/api/returns/refunds", json={"amount": 10, "account_id": "x"}, headers=T)).status_code == 403
+    assert (await client.post("/api/returns/refunds", json={"amount": 10, "account_id": "x", "reason": "Goodwill"}, headers=T)).status_code == 403
     oid, _ = await _order_with_line(client, H)
     for action in ("assign", "create_invoice"):
         r = await client.post("/api/orders/bulk", json={"order_ids": [oid], "action": action, "value": None}, headers=T)

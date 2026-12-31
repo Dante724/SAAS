@@ -1,3 +1,4 @@
+import { NO_CUSTOMER } from "../../lib/noCustomer";
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
 import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
 import { TableCount, useClientSort } from "../../components/Table";
@@ -76,6 +77,7 @@ export default function WorkOrdersHub() {
   const [fPriority, setFPriority] = useState("");              // "" any · "0"|"1"|"2" · "urgent" = 1 or 2
   const [kpis, setKpis] = useState<Kpis | null>(null);
   const [fScheduled, setFScheduled] = useState<"" | "yes" | "no">("");
+  const [fCustomer, setFCustomer] = useState<"" | "__none">("");   // "__none": jobs with no customer yet
   const [sel, setSel] = useState<Set<string>>(new Set());
   // Archive and restore need both delete permissions (same rule as the server's bulk archive).
   const { can } = useMe();
@@ -91,7 +93,7 @@ export default function WorkOrdersHub() {
   useEffect(() => { loadViews(); }, []);
   async function saveView() {
     const name = await promptDialog("Name this view:"); if (!name) return;
-    try { await api.post("/orders/filters/saved", { name, params: { q, filter, view, hiddenCols: [...colPrefs.hidden], fAssignee, fPriority, fScheduled }, is_shared: false }); loadViews(); }
+    try { await api.post("/orders/filters/saved", { name, params: { q, filter, view, hiddenCols: [...colPrefs.hidden], fAssignee, fPriority, fScheduled, fCustomer }, is_shared: false }); loadViews(); }
     catch (e: any) { await alertDialog(e.message || "Couldn't save the view. Try again."); }
   }
   function applyView(v: SavedView) {
@@ -99,7 +101,7 @@ export default function WorkOrdersHub() {
     if (p.q != null) setQ(p.q); setFilter(p.filter ?? null);
     // Views saved before server paging stored the assignee's name; map it to the id.
     const a = p.fAssignee ?? "";
-    setFAssignee(a && a !== "__none" ? (facets?.assignees.find((x) => x.id === a || x.name === a)?.id ?? a) : a); setFPriority(p.fPriority ?? ""); setFScheduled(p.fScheduled ?? "");
+    setFAssignee(a && a !== "__none" ? (facets?.assignees.find((x) => x.id === a || x.name === a)?.id ?? a) : a); setFPriority(p.fPriority ?? ""); setFScheduled(p.fScheduled ?? ""); setFCustomer(p.fCustomer === "__none" ? "__none" : "");
     if (p.view) setView(p.view);
     if (Array.isArray(p.hiddenCols)) colPrefs.setHiddenColumns(p.hiddenCols);
     else if (Array.isArray(p.cols)) colPrefs.setHiddenColumns(OLD_COLS.filter((k) => !p.cols.includes(k)));
@@ -127,6 +129,7 @@ export default function WorkOrdersHub() {
     if (fAssignee) p.set("assigned_to_id", fAssignee);
     if (fPriority === "urgent") p.set("priority_min", "1"); else if (fPriority) p.set("priority", fPriority);
     if (fScheduled) p.set("scheduled", fScheduled);
+    if (fCustomer) p.set("client_id", fCustomer);
     return p;
   }
   useEffect(() => {
@@ -151,7 +154,7 @@ export default function WorkOrdersHub() {
     }
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, woPage, dq, filter, fAssignee, fPriority, fScheduled, tick]);
+  }, [view, woPage, dq, filter, fAssignee, fPriority, fScheduled, fCustomer, tick]);
   // Stall badges only for the rows or cards on screen (the endpoint otherwise walks every open
   // order). The board can hold more cards than one request takes, so its ids go in chunks.
   const flagIds = view !== "scheduler" ? (orders || []).map((o) => o.id).join(",") : "";
@@ -198,7 +201,8 @@ export default function WorkOrdersHub() {
   }, []);
 
   const norm = (s?: string) => (s || "").toLowerCase().replace(/\s+/g, "_");
-  const all = orders || [];
+  // The board's endpoint takes no customer filter, so its cards are narrowed here (the list asks the server).
+  const all = (orders || []).filter((o) => view !== "board" || fCustomer !== "__none" || !o.client?.id && !o.client?.name);
   // Rows are already filtered by the server; the board's status chip narrows its cards locally.
   const rows = view === "board" && filter ? all.filter((o) => norm(o.status) === filter) : all;
   const dash = (n?: number) => (kpis && n != null ? String(n) : "\u00a0");
@@ -209,23 +213,23 @@ export default function WorkOrdersHub() {
     { label: "To collect", value: kpis?.receivables != null ? money(kpis.receivables) : "\u00a0" },
   ];
   const assignees = facets?.assignees || [];
-  const activeFacets = (fAssignee ? 1 : 0) + (fPriority ? 1 : 0) + (fScheduled ? 1 : 0);
+  const activeFacets = (fAssignee ? 1 : 0) + (fPriority ? 1 : 0) + (fScheduled ? 1 : 0) + (fCustomer ? 1 : 0);
   const statusCounts = view === "board" ? boardCounts : (facets?.status_counts || {});
   const countFor = (key: string) => Object.entries(statusCounts).reduce((n, [k, v]) => n + (norm(k) === key ? v : 0), 0);
   const countAll = Object.values(statusCounts).reduce((n, v) => n + v, 0);
   const filtersOn = !!(filter || activeFacets || q.trim());
-  const clearFilters = () => { setFilter(null); setFAssignee(""); setFPriority(""); setFScheduled(""); setQ(""); };
+  const clearFilters = () => { setFilter(null); setFAssignee(""); setFPriority(""); setFScheduled(""); setFCustomer(""); setQ(""); };
   const emptyState = filtersOn ? (
     <EmptyState size="section" icon={<M n="search_off" c="text-lg" />} title="No work orders match these filters."
       action={<button onClick={clearFilters} className={buttonClass("secondary", "md")}>Clear filters</button>} />
   ) : (
     <EmptyState size="section" icon={<M n="build" c="text-lg" />} title="No work orders yet."
-      action={<Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 inline-flex items-center gap-1.5"><M n="add" c="text-sm" />New work order</button></Gate>} />
+      action={<Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 inline-flex items-center gap-1.5"><M n="add" c="text-sm" />Order</button></Gate>} />
   );
   // Numbered pagination — table view only (board = kanban columns, scheduler = calendar).
   const woPages = Math.max(1, Math.ceil(total / WO_PAGE_SIZE));
   // Back to page 1 when the filtered set or view changes; a selection never outlives the rows it was made on.
-  useEffect(() => { setWoPage(1); setSel(new Set()); }, [q, filter, view, fAssignee, fPriority, fScheduled]);
+  useEffect(() => { setWoPage(1); setSel(new Set()); }, [q, filter, view, fAssignee, fPriority, fScheduled, fCustomer]);
   useEffect(() => { setSel(new Set()); }, [woPage]);
 
   function toggle(id: string) { setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; }); }
@@ -279,7 +283,7 @@ export default function WorkOrdersHub() {
         {o.checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}
       </span>
     ) },
-    { key: "client", label: "Customer", sortField: "client", width: 176, render: (o) => <span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className="block font-semibold text-sm text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>{o.client?.phone && <span className="text-xs font-normal text-ink-tertiary block truncate">{o.client.phone}</span>}</span></span> },
+    { key: "client", label: "Customer", sortField: "client", width: 188, render: (o) => <span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className={`block text-sm truncate ${o.client?.name ? "font-semibold text-ink-primary" : "text-ink-secondary"}`}>{o.client?.name || NO_CUSTOMER}</span>{o.client?.phone && <span className="text-xs font-normal text-ink-tertiary block truncate">{o.client.phone}</span>}</span></span> },
     { key: "device", label: "Device / Asset", sortField: "device", width: 134, render: (o) => <span className="text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</span> },
     { key: "status", label: "Status", sortField: "status", width: 140, render: (o) => {
       const st = stOf(o), look = pill(o.status, st);
@@ -304,7 +308,7 @@ export default function WorkOrdersHub() {
   const colPrefs = useColumnPrefs("work-orders", colDefs);
   // The server sends the newest first; a header click sorts the rows on this page.
   const woSort = useClientSort<Order>();
-  const pageRows = woSort.sorted(rows, (o, f) => f === "client" ? o.client?.name || "Walk-in" : f === "device" ? deviceName(o.device) : f === "assignee" ? o.assigned_to?.name
+  const pageRows = woSort.sorted(rows, (o, f) => f === "client" ? o.client?.name || NO_CUSTOMER : f === "device" ? deviceName(o.device) : f === "assignee" ? o.assigned_to?.name
     : f === "status" ? stOf(o)?.name || o.status : f === "priority" ? o.priority || 0 : o[f as keyof Order]);
   const orderLabel = (id: string) => (orders || []).find((o) => o.id === id)?.order_number || id.slice(0, 8);
   const bulkBtn = buttonClass("secondary", "sm");
@@ -326,18 +330,18 @@ export default function WorkOrdersHub() {
         {/* Toolbar: actions on the left (main one first), the view switch, then search and filters on the right. */}
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 space-y-3.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5 whitespace-nowrap transition-all"><M n="add" c="text-sm" />New work order</button></Gate>
-            <Gate perm="can_create_estimates"><button onClick={() => setCreate("estimate")} className={toolBtn}><M n="request_quote" c="text-sm" />New estimate</button></Gate>
+            <Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5 whitespace-nowrap transition-all"><M n="add" c="text-sm" />Order</button></Gate>
+            <Gate perm="can_create_estimates"><button onClick={() => setCreate("estimate")} className={toolBtn}><M n="add" c="text-sm" />Estimate</button></Gate>
             <button data-wo-menu="views" aria-expanded={menu === "views"} aria-label="Saved views" title="Saved views" onClick={() => toggleMenu("views")} className={toolBtn}><M n="bookmark" c="text-sm" /><span className="hidden 2xl:inline">Saved views</span></button>
             <button onClick={openArchived} aria-label="Archived" title="Archived" className={toolBtn}><M n="inventory" c="text-sm" /><span className="hidden 2xl:inline">Archived</span></button>
             <div className="h-9 flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/70 text-xs flex-shrink-0" role="group" aria-label="View">
               {([["table", "table_rows", "Table"], ["board", "view_kanban", "Board"], ["scheduler", "calendar_month", "Scheduler"]] as const).map(([v, icon, label]) => (
                 <button key={v} onClick={() => setView(v)} aria-label={label} title={label} aria-pressed={view === v}
-                  className={`h-full px-2.5 rounded-lg font-semibold flex items-center gap-1 ${view === v ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n={icon} c="text-xs" /><span className="hidden 2xl:inline">{label}</span></button>
+                  className={`hit44 h-full px-2.5 rounded-lg font-semibold flex items-center gap-1 ${view === v ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n={icon} c="text-xs" /><span className="hidden 2xl:inline">{label}</span></button>
               ))}
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-2">
-              <div className="relative w-56"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} className="glass-input w-full h-9 rounded-xl pl-9 pr-3 py-0 text-sm" aria-label="Search work orders" placeholder="Search work orders…" /></div>
+              <div className="relative w-56"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} className="glass-input h-9 w-full rounded-xl pl-9 pr-3 text-sm" aria-label="Search work orders" placeholder="Search work orders…" /></div>
               <button data-wo-menu="filter" aria-expanded={menu === "filter"} aria-label="Filter" title="Filter" onClick={() => toggleMenu("filter")} className={`${toolBtn} flex-shrink-0 ${activeFacets ? "!bg-primary/10 !text-primary !border-primary/30" : ""}`}><M n="filter_list" c="text-sm" /><span className="hidden xl:inline">Filter</span>{/* The count keeps its space (hidden at 0), so Search never shifts when a filter is applied. */}<span className={`ml-0.5 px-1.5 rounded-lg bg-primary text-white text-xs font-semibold tabular-nums ${activeFacets ? "" : "invisible"}`} aria-hidden={!activeFacets || undefined}>{activeFacets || 0}</span></button>
             </div>
           </div>
@@ -359,16 +363,18 @@ export default function WorkOrdersHub() {
           {menu === "filter" && (
             <FloatingMenu anchorSel='[data-wo-menu="filter"]' onClose={closeMenu} width={256}>
               <div className="p-1.5 space-y-3">
-                <div className="flex items-center justify-between"><span className="text-xs font-semibold text-ink-tertiary">Filter work orders</span>{activeFacets ? <button onClick={() => { setFAssignee(""); setFPriority(""); setFScheduled(""); }} className="text-xs font-semibold text-primary">Clear</button> : null}</div>
+                <div className="flex items-center justify-between"><span className="text-xs font-semibold text-ink-tertiary">Filter work orders</span>{activeFacets ? <button onClick={() => { setFAssignee(""); setFPriority(""); setFScheduled(""); setFCustomer(""); }} className="text-xs font-semibold text-primary">Clear</button> : null}</div>
                 <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Technician</span>
-                  <TeklySelect value={fAssignee} onChange={(e) => setFAssignee(e.target.value)} className="glass-input w-full rounded-xl px-3 py-2 text-sm"><option value="">Any</option><option value="__none">Unassigned</option>{assignees.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></label>
+                  <TeklySelect value={fAssignee} onChange={(e) => setFAssignee(e.target.value)} className="glass-input h-9 w-full rounded-xl px-3 text-sm"><option value="">Any</option><option value="__none">Unassigned</option>{assignees.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></label>
                 {fAssignee && fAssignee !== "__none" && (
                   <JobLabelsButton pick={{ assignedToId: fAssignee }} label="Print QR labels for all their open jobs" className="text-xs font-semibold text-primary hover:underline text-left" />
                 )}
                 <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Priority</span>
-                  <TeklySelect value={fPriority} onChange={(e) => setFPriority(e.target.value)} className="glass-input w-full rounded-xl px-3 py-2 text-sm"><option value="">Any</option><option value="0">Normal</option><option value="1">High</option><option value="2">Urgent</option><option value="urgent">High or urgent</option></TeklySelect></label>
+                  <TeklySelect value={fPriority} onChange={(e) => setFPriority(e.target.value)} className="glass-input h-9 w-full rounded-xl px-3 text-sm"><option value="">Any</option><option value="0">Normal</option><option value="1">High</option><option value="2">Urgent</option><option value="urgent">High or urgent</option></TeklySelect></label>
                 {view !== "scheduler" && <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Scheduling</span>
-                  <TeklySelect value={fScheduled} onChange={(e) => setFScheduled(e.target.value as "" | "yes" | "no")} className="glass-input w-full rounded-xl px-3 py-2 text-sm"><option value="">Any</option><option value="yes">Scheduled</option><option value="no">Unscheduled</option></TeklySelect></label>}
+                  <TeklySelect value={fScheduled} onChange={(e) => setFScheduled(e.target.value as "" | "yes" | "no")} className="glass-input h-9 w-full rounded-xl px-3 text-sm"><option value="">Any</option><option value="yes">Scheduled</option><option value="no">Unscheduled</option></TeklySelect></label>}
+                {view !== "scheduler" && <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Customer</span>
+                  <TeklySelect value={fCustomer} onChange={(e) => setFCustomer(e.target.value as "" | "__none")} className="glass-input h-9 w-full rounded-xl px-3 text-sm"><option value="">Any</option><option value="__none">No customer</option></TeklySelect></label>}
               </div>
             </FloatingMenu>
           )}
@@ -379,7 +385,7 @@ export default function WorkOrdersHub() {
               const on = filter === c.k;
               return (
                 <button key={c.id} onClick={() => setFilter(c.k)} aria-pressed={on} disabled={view === "scheduler"}
-                  className={`px-3 py-1.5 rounded-lg text-xs inline-flex items-center gap-1.5 transition-colors ${on ? "font-medium bg-primary/10 text-primary ring-1 ring-inset ring-primary/20" : "font-medium bg-white text-ink-secondary ring-1 ring-inset ring-slate-200 hover:bg-slate-50 hover:text-ink-primary"}`}>
+                  className={`hit44 px-3 min-h-8 py-1 rounded-xl text-xs inline-flex items-center gap-1.5 transition-colors ${on ? "font-medium bg-primary/10 text-primary ring-1 ring-inset ring-primary/20" : "font-medium bg-white text-ink-secondary ring-1 ring-inset ring-slate-200 hover:bg-slate-50 hover:text-ink-primary"}`}>
                   {c.name}{" "}<span className={`tabular-nums ${on ? "text-primary/70" : "text-ink-tertiary"}`}>{c.n}</span>
                 </button>
               );
@@ -387,20 +393,6 @@ export default function WorkOrdersHub() {
           </div>
         </div>
 
-        {/* Bulk action bar (P2-04): at most five actions, the rest under More. Each opens the preview. */}
-        {sel.size > 0 && (
-          <div className="bg-white text-ink-primary rounded-xl border border-slate-200/90 px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs font-semibold" role="region" aria-label="Selected work orders">
-            <span className="tabular-nums pr-1">{sel.size} selected</span>
-            <div className="h-4 w-px bg-slate-200 mr-1" />
-            <button data-wo-menu="bulk-status" aria-expanded={menu === "bulk-status"} onClick={() => toggleMenu("bulk-status")} className={bulkBtn}><M n="flag" c="text-sm" />Status<M n="expand_more" c="text-sm" /></button>
-            {canAssign && <button data-wo-menu="bulk-assign" aria-expanded={menu === "bulk-assign"} onClick={openAssign} className={bulkBtn}><M n="engineering" c="text-sm" />Assign<M n="expand_more" c="text-sm" /></button>}
-            {canPriority && <button data-wo-menu="bulk-priority" aria-expanded={menu === "bulk-priority"} onClick={() => toggleMenu("bulk-priority")} className={bulkBtn}><M n="priority_high" c="text-sm" />Priority<M n="expand_more" c="text-sm" /></button>}
-            {canInvoice && <button onClick={() => setBulk({ action: "create_invoice", title: "Create an invoice for each work order" })} className={bulkBtn}><M n="request_quote" c="text-sm" />Invoice</button>}
-            {canArchive && <button onClick={() => setBulk(archiveReq())} className={bulkBtn}><M n="archive" c="text-sm" />Archive</button>}
-            <button data-wo-menu="bulk-more" aria-expanded={menu === "bulk-more"} onClick={() => toggleMenu("bulk-more")} className={bulkBtn}><M n="more_horiz" c="text-sm" />More</button>
-            <button onClick={() => setSel(new Set())} className="ml-auto px-2.5 py-1 rounded-lg text-ink-secondary hover:bg-slate-100">Clear selection</button>
-          </div>
-        )}
         {menu === "bulk-status" && (
           <FloatingMenu anchorSel={bulkAnchor("bulk-status")} onClose={closeMenu} width={220}>
             <div className="px-2 py-1 text-xs font-semibold text-ink-tertiary">Set status to</div>
@@ -469,7 +461,7 @@ export default function WorkOrdersHub() {
                     <span className="ml-auto">{pill(o.status, stOf(o))}</span>
                   </span>
                   <span className="flex items-baseline gap-2">
-                    <span className="text-sm font-semibold text-ink-primary truncate">{o.client?.name || "Walk-in"}</span>
+                    <span className={`text-sm truncate ${o.client?.name ? "font-semibold text-ink-primary" : "text-ink-secondary"}`}>{o.client?.name || NO_CUSTOMER}</span>
                     <span className="ml-auto tabular-nums font-semibold text-ink-primary text-xs">{money(o.total)}</span>
                   </span>
                   <span className="text-xs text-ink-secondary truncate">{[deviceName(o.device), o.assigned_to?.name].filter((x) => x && x !== "—").join(" · ")}</span>
@@ -493,6 +485,15 @@ export default function WorkOrdersHub() {
               loading={!orders}
               error={err ? <div className="py-6 px-4 text-status-overdue-ink">Couldn't load the work orders. {err}</div> : undefined}
               onRowClick={(o) => setOpen(o)}
+              selection={{ count: sel.size, onClear: () => setSel(new Set()), label: "Selected work orders", actions: <>
+                {/* P2-04: at most five actions, the rest under More. Each opens the preview. */}
+                <button data-wo-menu="bulk-status" aria-expanded={menu === "bulk-status"} onClick={() => toggleMenu("bulk-status")} className={bulkBtn}><M n="flag" c="text-sm" />Status<M n="expand_more" c="text-sm" /></button>
+                {canAssign && <button data-wo-menu="bulk-assign" aria-expanded={menu === "bulk-assign"} onClick={openAssign} className={bulkBtn}><M n="engineering" c="text-sm" />Assign<M n="expand_more" c="text-sm" /></button>}
+                {canPriority && <button data-wo-menu="bulk-priority" aria-expanded={menu === "bulk-priority"} onClick={() => toggleMenu("bulk-priority")} className={bulkBtn}><M n="priority_high" c="text-sm" />Priority<M n="expand_more" c="text-sm" /></button>}
+                {canInvoice && <button onClick={() => setBulk({ action: "create_invoice", title: "Create an invoice for each work order" })} className={bulkBtn}><M n="request_quote" c="text-sm" />Invoice</button>}
+                {canArchive && <button onClick={() => setBulk(archiveReq())} className={bulkBtn}><M n="archive" c="text-sm" />Archive</button>}
+                <button data-wo-menu="bulk-more" aria-expanded={menu === "bulk-more"} onClick={() => toggleMenu("bulk-more")} className={bulkBtn}><M n="more_horiz" c="text-sm" />More</button>
+              </> }}
               onRowContextMenu={(o, e) => { if (!sel.has(o.id)) return; e.preventDefault(); setRowAt({ x: e.clientX, y: e.clientY }); setMenu("row"); }}
               rowClassName={(o) => [sel.has(o.id) ? "bg-primary/5" : "", urgency(o) === "overdue" ? "urg-overdue" : urgency(o) === "due_soon" ? "urg-soon" : ""].join(" ").trim()}
               emptyState={emptyState}
@@ -528,7 +529,7 @@ export default function WorkOrdersHub() {
                       <span className="font-medium tabular-nums text-ink-primary">{o.order_number || o.id?.slice(0, 8)}</span>
                       <span className="flex-1 text-ink-secondary truncate">{[o.client, o.archive_reason].filter(Boolean).join(" · ")}</span>
                       <span className="text-ink-tertiary capitalize">{stOf(o)?.name || (o.status || "").replace(/_/g, " ")}</span>
-                      {canArchive && <button onClick={() => restoreOne(o.id)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary border border-primary/30 hover:bg-primary/10"><M n="restore" c="text-sm" />Restore</button>}
+                      {canArchive && <button onClick={() => restoreOne(o.id)} className="hit44 flex items-center gap-1 px-2.5 min-h-8 py-1 rounded-xl text-xs font-semibold text-primary border border-primary/30 hover:bg-primary/10"><M n="restore" c="text-sm" />Restore</button>}
                     </div>
                   ))}
                 </div>

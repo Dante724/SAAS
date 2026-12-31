@@ -9,7 +9,7 @@ vi.mock("../../context/Me", async (orig) => ({
   useMe: () => ({ me: { id: "e1" }, loading: false, can: () => true, fmt: (n: number) => `${n}`, refresh: async () => {} }),
 }));
 
-import { InvoicesTab } from "./WODrawer";
+import BillingTab from "./BillingTab";
 
 const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 let currencies: { status: number; body: unknown } = { status: 403, body: { detail: "no" } };
@@ -27,16 +27,16 @@ afterEach(() => vi.unstubAllGlobals());
 describe("Take payment amount label", () => {
   it("says just Amount, never (base)", async () => {
     currencies = { status: 403, body: { detail: "no" } };
-    render(<InvoicesTab orderId="o1" total={100} askPay onFlash={vi.fn()} />);
+    render(<BillingTab orderId="o1" total={100} askPay onFlash={vi.fn()} />);
     await screen.findByRole("heading", { name: "Take payment" });
     expect(screen.queryByText(/\(base\)/)).not.toBeInTheDocument();
-    expect(screen.getByText("Amount", { selector: "label" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Amount \*$/)).toBeInTheDocument();
   });
 
   it("names the shop's currency when the job is priced in another one", async () => {
     currencies = { status: 200, body: { base: { code: "INR", symbol: "₹" }, items: [{ code: "USD", symbol: "$", rate: 0.012 }] } };
-    render(<InvoicesTab orderId="o1" total={100} askPay currencyCode="USD" currencySymbol="$" fxRate={0.012} onFlash={vi.fn()} />);
+    render(<BillingTab orderId="o1" total={100} askPay currencyCode="USD" currencySymbol="$" fxRate={0.012} onFlash={vi.fn()} />);
     await screen.findByRole("heading", { name: "Take payment" });
-    expect(await screen.findByText("Amount (INR)", { selector: "label" })).toBeInTheDocument();
+    expect(await screen.findByLabelText(/^Amount \(INR\)/)).toBeInTheDocument();
   });
 });

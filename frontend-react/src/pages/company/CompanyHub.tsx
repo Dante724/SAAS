@@ -52,7 +52,7 @@ export function RowMenu({ items, label = "More actions" }: { items: RowMenuItem[
           const right = Math.max(8, window.innerWidth - r.right);
           setAt(r.bottom + 48 * items.length + 24 > window.innerHeight ? { bottom: window.innerHeight - r.top + 4, right } : { top: r.bottom + 4, right });
         }}
-        className={`w-8 h-8 -my-1.5 inline-grid place-items-center rounded-lg text-ink-tertiary hover:text-ink-primary hover:bg-slate-100 ${at ? "bg-slate-100 text-ink-primary" : ""}`}>
+        className={`hit44 w-8 h-8 -my-1.5 inline-grid place-items-center rounded-lg text-ink-tertiary hover:text-ink-primary hover:bg-slate-100 ${at ? "bg-slate-100 text-ink-primary" : ""}`}>
         <M n="more_vert" c="text-base" />
       </button>
       {at && createPortal(
@@ -240,7 +240,7 @@ function Dashboard() {
                         <span className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${feedTone[it.kind] || feedTone.info}`}><M n={it.icon} c="text-sm" /></span>
                         <button onClick={() => navigate(it.to)} className="flex-1 py-1 text-sm font-medium text-ink-primary text-left focus:outline-none">{it.title}</button>
                         <button onClick={() => navigate(it.to)}
-                          className={`shrink-0 inline-flex items-center gap-1 text-xs font-semibold rounded-full border px-2.5 py-1 ${feedTone[it.kind] || feedTone.info} hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}>
+                          className={`hit44 shrink-0 inline-flex items-center gap-1 text-xs font-semibold rounded-full border px-2.5 py-1 ${feedTone[it.kind] || feedTone.info} hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}>
                           <M n={a.icon} c="text-sm" />{a.label}
                         </button>
                       </div>
@@ -387,7 +387,7 @@ export function Services({ onOpen, refresh }: { onOpen: (s?: Service) => void; r
       {cat && <CategoryManager entity="service" onClose={() => setCat(false)} onChanged={() => { load(); loadCats(); }} />}
       {importing && <ImportDrawer kind="services" onClose={() => setImporting(false)} onDone={() => { load(); loadCats(); }} />}
       <div className="flex items-center gap-3 flex-wrap">
-        <button onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New service</button>
+        <button aria-label="New service" onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Service</button>
         {can("can_edit_labors") && <button onClick={() => setImporting(true)} className={ghostBtn}><M n="upload" c="text-sm" />Import</button>}
         <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>
         <TeklySelect aria-label="Category" value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className={filterCls(!!catFilter)}>
@@ -411,7 +411,7 @@ export function Services({ onOpen, refresh }: { onOpen: (s?: Service) => void; r
             {items && !err && rows.length === 0 && (items.length
               ? <TableEmpty cols={5} icon={<M n="search_off" c="text-lg" />} title="No services match" body="Try another name, or clear the category filter." />
               : <TableEmpty cols={5} icon={<M n="handyman" c="text-lg" />} title="No services yet" body="Services are the work you charge for. Add one to put it on jobs, sales and online booking."
-                  action={<button onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />New service</button>} />)}
+                  action={<button aria-label="New service" onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />Service</button>} />)}
             {pageRows.map((s) => (
               <tr key={s.id} className="hover:bg-slate-50 cursor-pointer" {...clickableRow(() => onOpen(s))}>
                 <td className="py-3 px-5">
@@ -470,7 +470,7 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
       {cat && <CategoryManager entity="product" onClose={() => setCat(false)} onChanged={loadCats} />}
       {importing && <ImportDrawer kind="products" onClose={() => setImporting(false)} onDone={() => { load(); loadCats(); }} />}
       <div className="flex items-center gap-3 flex-wrap">
-        {canEdit && <button onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New product</button>}
+        {canEdit && <button aria-label="New product" onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Product</button>}
         {(can("can_create_products") || can("can_edit_products") || can("can_manage_inventory")) && <button onClick={() => setImporting(true)} className={ghostBtn}><M n="upload" c="text-sm" />Import</button>}
         {canEdit && <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>}
         <TeklySelect aria-label="Category" value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className={filterCls(!!catFilter)}>
@@ -495,7 +495,7 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
               ? <TableEmpty cols={8} icon={<M n="search_off" c="text-lg" />} title="No products match" body="Search by name, SKU, MPN or barcode, or clear the category filter." />
               : canEdit
                 ? <TableEmpty cols={8} icon={<M n="inventory_2" c="text-lg" />} title="No products yet" body="Products are the parts and items you sell. Add one to use it on jobs and at the till."
-                    action={<button onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />New product</button>} />
+                    action={<button aria-label="New product" onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />Product</button>} />
                 : <TableEmpty cols={8} icon={<M n="inventory_2" c="text-lg" />} title="No products yet" body="Products are the parts and items the shop sells. They show here once they're added." />)}
             {pageRows.map((p) => (
               <tr key={p.id} className="hover:bg-slate-50 cursor-pointer" {...clickableRow(() => onOpen(p))}>
@@ -542,7 +542,7 @@ export function Bundles({ onOpen, refresh }: { onOpen: (b?: Bundle) => void; ref
       {/* Same buttons in the same spots as Services and Products; Import is greyed here (kits can't be imported) so nothing slides.
           A role that can't make kits gets no greyed Import either: it would sit alone, holding no spot. */}
       {(canEdit || canCats) && <div className="flex items-center gap-3 flex-wrap">
-        {canEdit && <button onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New job kit</button>}
+        {canEdit && <button aria-label="New job kit" onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Job kit</button>}
         {canEdit && <button disabled title="Job kits can't be imported" className={`${ghostBtn} disabled:opacity-40 disabled:cursor-not-allowed`}><M n="upload" c="text-sm" />Import</button>}
         {canCats && <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>}
       </div>}

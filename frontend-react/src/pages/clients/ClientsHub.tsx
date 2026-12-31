@@ -20,7 +20,7 @@ import { useDebounced, useServerPage } from "../../hooks/useServerPage";
 import { alertDialog, confirmDialog } from "../../lib/dialog";
 import TagFilterChip from "./TagFilterChip";
 import { Avatar } from "../orders/look";
-import { MoreMenu, btnDanger, btnGhost, btnPrimary } from "../invoices/billing";
+import { MoreMenu, btnGhost, btnPrimary } from "../invoices/billing";
 import MembershipsView from "../memberships/MembershipsView";
 import { hueText, tint } from "../../lib/tint";
 import ImportDrawer from "../../components/ImportDrawer";
@@ -150,6 +150,38 @@ export default function ClientsHub() {
   const rowMenu = useSelectionMenu();
   function clearSel() { setSel(new Set()); }
 
+  const clientColDefs: ColumnDef<any>[] = [
+    { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} />, width: 40, resizable: false, draggable: false, render: (c: any) => <span onClick={(e: React.MouseEvent) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={sel.has(c.id)} onChange={() => toggle(c.id)} /></span> },
+    { key: "client_number", label: "#", sortField: "client_number", num: true, width: 60, render: (c: any) => <span className="tabular-nums text-ink-tertiary">{c.client_number ?? ""}</span> },
+    { key: "name", label: "Client", sortField: "name", width: 200, render: (c: any) => <span className="flex items-center gap-2.5 min-w-0"><Avatar name={/\p{L}/u.test(c.name || "") ? c.name : null} size={26} /><span className="font-semibold text-ink-primary truncate">{c.name || "\u2014"}</span></span> },
+    { key: "phone", label: "Phone", width: 130, render: (c: any) => <span className="tabular-nums whitespace-nowrap">{c.phone || "\u2014"}</span> },
+    { key: "email", label: "Email", width: 180, render: (c: any) => <span className="text-ink-tertiary">{c.email || "\u2014"}</span> },
+    { key: "tier", label: "Tier", width: 90, render: (c: any) => <TierPill tier={c.loyalty_tier} /> },
+    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (c: any) => <span className="tabular-nums font-semibold text-ink-primary">{money(c.balance ?? 0)}</span> },
+    { key: "assets", label: term.assets, width: 80, render: (c: any) => <span className="tabular-nums font-semibold text-ink-primary">{c.devices?.length ?? 0}</span> },
+    { key: "orders", label: "Orders", sortField: "order_count", width: 80, render: (c: any) => <span className="tabular-nums font-semibold text-ink-primary">{c.order_count ?? 0}</span> },
+    { key: "actions", label: "", width: 48, resizable: false, draggable: false, render: (c: any) => <span onClick={(e: React.MouseEvent) => e.stopPropagation()}><MoreMenu label={"More actions for " + (c.name || "client")} items={[
+      { label: "Open", icon: "open_in_new", onClick: () => setOpenClient(c.id) },
+      { label: "Print label", icon: "print", onClick: () => { setPrintIds([c.id]); setPrintDlg(true); } },
+      { label: "Delete", icon: "delete", danger: true, onClick: () => deleteOne(c) },
+    ]} /></span> },
+  ];
+  const cSort = useClientSort<any>({ field: "name", dir: "asc" });
+  const cColPrefs = useColumnPrefs("clients-list", clientColDefs);
+  const sortedPageC = cSort.sorted(pageC, (row: any, field: string) => row[field]);
+
+  const supplierColDefs: ColumnDef<Supplier>[] = [
+    { key: "name", label: "Supplier", sortField: "name", width: 200, render: (s) => <span className="font-semibold text-ink-primary">{s.name || "\u2014"}</span> },
+    { key: "contact", label: "Contact", width: 150, render: (s) => <>{(s as any).contact_name || "\u2014"}</> },
+    { key: "phone", label: "Phone", width: 130, render: (s) => <span className="tabular-nums">{s.phone || "\u2014"}</span> },
+    { key: "email", label: "Email", width: 180, render: (s) => <span className="text-ink-tertiary">{s.email || "\u2014"}</span> },
+    { key: "lead_days", label: "Lead days", sortField: "lead_days", num: true, width: 100, render: (s) => <span className="tabular-nums">{(s as any).lead_days ?? "\u2014"}</span> },
+    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (s) => <span className="tabular-nums font-semibold text-ink-primary">{money((s as any).balance ?? 0)}</span> },
+  ];
+  const sSort = useClientSort<Supplier>({ field: "name", dir: "asc" });
+  const sColPrefs = useColumnPrefs("suppliers-list", supplierColDefs);
+  const sortedPageS = sSort.sorted(pageS, (row: any, field: string) => row[field]);
+
   // F18: one server action. It deletes what it can and says what it kept and why (a contact
   // with history is merged, not deleted), instead of a DELETE per contact that stopped halfway.
   async function bulkDelete() {
@@ -223,6 +255,8 @@ export default function ClientsHub() {
     finally { setBulkBusy(false); }
   }
   const canExport = can("can_export_clients"), canDelete = can("can_delete_clients");
+  // Supplier money (what we owe) is visible with the purchase-price OR the finance right.
+  const canSupplierMoney = can("can_view_purchase_price") || can("can_view_finance");
 
   const clientColDefs: ColumnDef<Client>[] = [
     { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} />, width: 40, resizable: false, draggable: false,
@@ -231,7 +265,7 @@ export default function ClientsHub() {
     { key: "phone", label: "Phone", width: 130, render: (c) => <span className="tabular-nums whitespace-nowrap">{c.phone || "—"}</span> },
     { key: "email", label: "Email", width: 180, render: (c) => <span className="block truncate text-ink-tertiary" title={c.email || undefined}>{c.email || "—"}</span> },
     { key: "tier", label: "Tier", width: 90, render: (c) => <TierPill tier={c.loyalty_tier} /> },
-    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (c) => <span className="font-semibold text-ink-primary">{money(c.balance ?? 0)}</span> },
+    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (c) => <span className="font-semibold text-ink-primary">{c.balance == null ? "—" : money(c.balance)}</span> },
     { key: "assets", label: term.assets, num: true, width: 90, render: (c) => <span className="font-semibold text-ink-primary">{c.devices?.length ?? 0}</span> },
     { key: "orders", label: "Orders", sortField: "order_count", num: true, width: 90, render: (c) => <span className="font-semibold text-ink-primary">{c.order_count ?? 0}</span> },
     { key: "actions", label: <span className="sr-only">Actions</span>, width: 56, resizable: false, draggable: false, render: (c) => <span onClick={(e) => e.stopPropagation()}><MoreMenu label={`More actions for ${c.name || "contact"}`} items={[
@@ -249,7 +283,8 @@ export default function ClientsHub() {
     { key: "phone", label: "Phone", width: 130, render: (s) => <span className="tabular-nums">{s.phone || "—"}</span> },
     { key: "email", label: "Email", width: 180, render: (s) => <span className="block truncate text-ink-tertiary" title={s.email || undefined}>{s.email || "—"}</span> },
     { key: "lead_days", label: "Lead days", sortField: "lead_days", num: true, width: 100, render: (s) => s.lead_days ?? "—" },
-    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (s) => <span className="font-semibold text-ink-primary">{money(s.balance ?? 0)}</span> },
+    // Balance here is supplier money — only for a viewer with the purchase-price or finance right.
+    ...(canSupplierMoney ? [{ key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (s: Supplier) => <span className="font-semibold text-ink-primary">{s.balance == null ? "—" : money(s.balance)}</span> } as ColumnDef<Supplier>] : []),
   ];
   const sSort = useClientSort<Supplier>({ field: "name", dir: "asc" });
   const sColPrefs = useColumnPrefs("suppliers-list", supplierColDefs);
@@ -275,18 +310,18 @@ export default function ClientsHub() {
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex flex-wrap items-center justify-between gap-3">
             {tab === "clients"
               ? <div className="flex items-center gap-2">
-                  {can("can_create_clients") && <button onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New contact</button>}
+                  {can("can_create_clients") && <button aria-label="New contact" onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Contact</button>}
                   {can("can_create_clients") && <button onClick={() => setImporting("clients")} className={`${btnGhost} bg-white`}><M n="upload" c="text-sm" />Import</button>}
                 </div>
               : tab === "suppliers" ? <div className="flex items-center gap-2">
-                  <button onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New supplier</button>
+                  <button aria-label="New supplier" onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Supplier</button>
                   {can("can_manage_inventory") && <button onClick={() => setImporting("suppliers")} className={`${btnGhost} bg-white`}><M n="upload" c="text-sm" />Import</button>}
                 </div>
               : <a href="/catalog?tab=plans" className={`${btnGhost} bg-white`}><M n="workspace_premium" c="text-sm" />Manage plans</a>}
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               {tab === "clients" && canDelete && <button onClick={() => setShowDeleted(true)} className={`${btnGhost} bg-white`} title="Contacts deleted in the last 30 days"><M n="history" c="text-sm" />Recently deleted</button>}
               {tab === "clients" && <TagFilterChip value={tagId} onChange={(id) => { setTagId(id); clearSel(); }} />}
-              <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search contacts" className="glass-input w-full h-9 rounded-xl pl-8 pr-3 py-2 text-sm text-ink-primary" placeholder="Search name, phone or email…" /></div>
+              <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search contacts" className="glass-input h-9 w-full rounded-xl pl-8 pr-3 text-sm text-ink-primary" placeholder="Search name, phone or email…" /></div>
             </div>
           </div>
 
@@ -297,7 +332,7 @@ export default function ClientsHub() {
               <M n="check_circle" c="text-sm text-emerald-600" />
               <span className="text-emerald-800">Merged {merged.count} contact{merged.count === 1 ? "" : "s"} into {merged.targetName}.</span>
               <div className="flex-1" />
-              <button onClick={undoMerge} disabled={bulkBusy} className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
+              <button onClick={undoMerge} disabled={bulkBusy} className="hit44 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
               <button aria-label="Close" onClick={() => setMerged(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
             </div>
           )}
@@ -307,7 +342,7 @@ export default function ClientsHub() {
               <M n="check_circle" c="text-sm text-emerald-600" />
               <span className="text-emerald-800">{deletedText(deleted.names)} You can restore {deleted.ids.length === 1 ? "it" : "them"} for 30 days.</span>
               <div className="flex-1" />
-              <button onClick={undoDelete} disabled={bulkBusy} className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
+              <button onClick={undoDelete} disabled={bulkBusy} className="hit44 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-1"><M n="history" c="text-sm" />Undo</button>
               <button aria-label="Close" onClick={() => setDeleted(null)} className="px-2 py-1.5 rounded-lg hover:bg-emerald-100 text-emerald-700"><M n="close" c="text-sm" /></button>
             </div>
           )}
@@ -326,16 +361,6 @@ export default function ClientsHub() {
             ...(canDelete && sel.size > 1 ? [{ label: "Merge", icon: "merge", onClick: bulkMerge }] : []),
             ...(canDelete ? [{ label: "Delete", icon: "delete", onClick: bulkDelete, danger: true }] : []),
           ]} />}
-          {tab === "clients" && sel.size > 0 && (
-            <div className="bg-primary/5 rounded-2xl border border-primary/30 shadow-clay-sm px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs font-semibold">
-              <span className="text-primary mr-1">{sel.size} selected</span>
-              <button onClick={() => { setPrintIds(null); setPrintDlg(true); }} disabled={bulkBusy} className={btnGhost}><M n="print" c="text-sm" />Print</button>
-              {canExport && <button onClick={bulkExport} disabled={bulkBusy} className={btnGhost}><M n="download" c="text-sm" />Export</button>}
-              {canDelete && <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2} className={btnGhost}><M n="merge" c="text-sm" />Merge</button>}
-              {canDelete && <button onClick={bulkDelete} disabled={bulkBusy} className={btnDanger}><M n="delete" c="text-sm" />Delete</button>}
-              <button aria-label="Close" onClick={clearSel} className="ml-auto h-9 w-9 grid place-items-center rounded-xl hover:bg-slate-200/60 text-ink-tertiary"><M n="close" c="text-sm" /></button>
-            </div>
-          )}
 
           {tab === "clients" && (
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm overflow-hidden">
@@ -355,13 +380,19 @@ export default function ClientsHub() {
                 loading={!rows}
                 error={err && !rows ? <div className="px-4 py-3">{errNote}</div> : undefined}
                 onRowClick={(c) => setOpenClient(c.id)}
+                selection={{ count: sel.size, onClear: clearSel, label: "Selected contacts", actions: <>
+                  <button onClick={() => { setPrintIds(null); setPrintDlg(true); }} disabled={bulkBusy} className={buttonClass("secondary", "sm")}><M n="print" c="text-sm" />Print</button>
+                  {canExport && <button onClick={bulkExport} disabled={bulkBusy} className={buttonClass("secondary", "sm")}><M n="download" c="text-sm" />Export</button>}
+                  {canDelete && <button onClick={bulkMerge} disabled={bulkBusy || sel.size < 2} className={buttonClass("secondary", "sm")}><M n="merge" c="text-sm" />Merge</button>}
+                  {canDelete && <button onClick={bulkDelete} disabled={bulkBusy} className={buttonClass("danger", "sm")}><M n="delete" c="text-sm" />Delete</button>}
+                </> }}
                 onRowContextMenu={(c, e) => { if (sel.has(c.id) && !bulkBusy) rowMenu.openAt(e); }}
                 rowClassName={(c) => sel.has(c.id) ? "bg-primary/5" : ""}
                 emptyState={err ? undefined : <div className="py-10 px-4 text-center">
                   {tagId || dq ? <p className="text-ink-tertiary">{tagId ? "No contacts with this tag." : "No contacts found."}</p> : (
                     <div className="space-y-3">
                       <p className="text-ink-secondary">No contacts yet. Add one or import a CSV to start.</p>
-                      {can("can_create_clients") && <button onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New contact</button>}
+                      {can("can_create_clients") && <button aria-label="New contact" onClick={() => setNewClient(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Contact</button>}
                     </div>
                   )}
                 </div>}
@@ -388,7 +419,7 @@ export default function ClientsHub() {
                 loading={!suppliers}
                 onRowClick={(s) => s.client_id ? setOpenClient(s.client_id) : setOpenSupplier(s)}
                 emptyState={<EmptyState icon={<M n="local_shipping" c="text-lg" />} title={q ? "No suppliers found." : "No suppliers yet."}
-                  action={q ? undefined : <button onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />New supplier</button>} />}
+                  action={q ? undefined : <button aria-label="New supplier" onClick={() => setNewSupplier(true)} className={`${btnPrimary} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Supplier</button>} />}
               />
               {suppliers && <TableCount total={sRows.length} noun="suppliers" />}
               {suppliers && sRows.length > 0 && <Pager total={sRows.length} page={Math.min(listPage, sPages)} pageSize={PAGE_SIZE} onPage={setListPage} noun="suppliers" />}
@@ -411,9 +442,11 @@ export default function ClientsHub() {
   );
 }
 
-/* Combined balance after a merge: what they owe, their credit, or nothing at all. */
+/* Combined balance after a merge: what they owe, their credit, or nothing at all. A null total means
+ * a supplier balance was withheld from this viewer, so it can't be summed — show a neutral dash. */
 export function balanceText(b?: number | null): string {
-  const v = Math.round((b ?? 0) * 100) / 100;
+  if (b == null) return "—";
+  const v = Math.round(b * 100) / 100;
   if (v > 0) return `${money(v)} owed`;
   if (v < 0) return `${money(-v)} credit`;
   return "Nothing owed";
@@ -487,7 +520,7 @@ function NewSupplierDrawer({ onClose, onCreated }: { onClose: () => void; onCrea
           {[["name", "Supplier name *"], ["contact_name", "Contact person"], ["phone", "Phone"], ["email", "Email"], ["lead_days", "Lead time (days)"]].map(([k, l]) => (
             <div key={k}>
               <label className="block text-xs font-semibold text-ink-tertiary mb-1">{l}</label>
-              <input value={f[k]} onChange={set(k)} type={k === "lead_days" ? "number" : "text"} className="w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 focus:outline-none focus:ring-1 focus:ring-primary" />
+              <input value={f[k]} onChange={set(k)} type={k === "lead_days" ? "number" : "text"} className="w-full bg-white border border-slate-200 rounded-xl text-sm px-3 h-9 focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
           ))}
     </Drawer>

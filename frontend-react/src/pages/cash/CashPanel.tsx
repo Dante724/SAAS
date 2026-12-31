@@ -46,6 +46,14 @@ export default function CashPanel() {
   const { can, me } = useMe();
   // Creating a cashbox needs this permission (P6); without it the add buttons are left out (like Orderry).
   const mayNewBox = can("can_manage_accounts");
+  // H-44 (owner rule, 22 Dec): a button the role can't use is hidden, not shown-then-refused. Each
+  // matches the right the server enforces (correct/edit, delete/restore, transfer).
+  const mayCorrect = can("can_correct_transactions");
+  const mayDeleteTxn = can("can_delete_transactions");
+  const mayTransfer = can("can_transfer_money");
+  // The cash side of a work order / invoice / sale / payroll run can never be deleted here (the
+  // server refuses it — delete the document instead), so that button is hidden on those rows too.
+  const DOCUMENT_LEGS = ["order", "invoice", "sale", "payroll_run", "refund", "client_return", "purchase_return"];
   // The server counts "today" on the shop's clock, so the day asked for and each row's date are
   // on the shop's clock too (the browser's put a late-evening row on the wrong day).
   const { tz } = useShopClock();
@@ -167,7 +175,7 @@ export default function CashPanel() {
                   <div className="absolute z-20 right-2 top-10 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 w-40 text-xs" onClick={(e) => e.stopPropagation()}>
                     {can("can_create_incomes") && <button onClick={() => { setSel(a); openTxn("income"); }} disabled={!allows(a, "income")} title={allows(a, "income") ? undefined : NOT_ALLOWED} className="disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-50 text-emerald-700 font-semibold"><M n="add" c="text-sm" />Income</button>}
                     {can("can_create_expenses") && <button onClick={() => { setSel(a); openTxn("expense"); }} disabled={!allows(a, "expense")} title={allows(a, "expense") ? undefined : NOT_ALLOWED} className="disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-rose-50 text-rose-700 font-semibold"><M n="remove" c="text-sm" />Expense</button>}
-                    <button onClick={() => { setSel(a); openTransfer(); }} disabled={!allows(a, "transfer_out")} title={allows(a, "transfer_out") ? undefined : NOT_ALLOWED} className="disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-ink-secondary font-semibold"><M n="swap_horiz" c="text-sm" />Transfer</button>
+                    {mayTransfer && <button onClick={() => { setSel(a); openTransfer(); }} disabled={!allows(a, "transfer_out")} title={allows(a, "transfer_out") ? undefined : NOT_ALLOWED} className="disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-ink-secondary font-semibold"><M n="swap_horiz" c="text-sm" />Transfer</button>}
                     <div className="border-t border-slate-100 my-1" />
                     <button onClick={() => { setMenu(null); setDrawer({ edit: a }); }} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 text-ink-secondary font-semibold"><M n="settings" c="text-sm" />Configure / rename</button>
                   </div>
@@ -185,7 +193,7 @@ export default function CashPanel() {
               <M n="point_of_sale" c="text-3xl text-ink-tertiary mb-3" />
               <h3 className="text-base font-semibold text-ink-primary">{mayNewBox ? "Add your first cashbox" : "No cashboxes yet"}</h3>
               <p className="text-xs text-ink-tertiary max-w-sm mt-1">{mayNewBox ? "A cashbox is where money lands — your till, a card account, UPI, petty cash. Create one to start taking payments and tracking the drawer." : "A cashbox is where money lands — your till, a card account, UPI, petty cash. None have been set up for you yet."}</p>
-              {mayNewBox && <button onClick={() => setDrawer({ edit: null })} className={`${btnPrimary} mt-4`}><M n="add" c="text-sm" />New cashbox</button>}
+              {mayNewBox && <button aria-label="New cashbox" onClick={() => setDrawer({ edit: null })} className={`${btnPrimary} mt-4`}><M n="add" c="text-sm" />Cashbox</button>}
             </div>
           ) : (
           <>
@@ -218,7 +226,7 @@ export default function CashPanel() {
               <div className="flex items-center gap-2 flex-wrap">
                 {can("can_create_incomes") && <button onClick={() => sel && openTxn("income")} disabled={!allows(sel, "income")} title={sel && !allows(sel, "income") ? NOT_ALLOWED : undefined} className={btnGhost}><M n="add" c="text-sm text-emerald-600" />Income</button>}
                 {can("can_create_expenses") && <button onClick={() => sel && openTxn("expense")} disabled={!allows(sel, "expense")} title={sel && !allows(sel, "expense") ? NOT_ALLOWED : undefined} className={btnGhost}><M n="remove" c="text-sm text-rose-600" />Expense</button>}
-                <button onClick={() => sel && openTransfer()} disabled={!allows(sel, "transfer_out") || accounts.length < 2} title={sel && !allows(sel, "transfer_out") ? NOT_ALLOWED : undefined} className={btnGhost}><M n="swap_horiz" c="text-sm" />Transfer</button>
+                {mayTransfer && <button onClick={() => sel && openTransfer()} disabled={!allows(sel, "transfer_out") || accounts.length < 2} title={sel && !allows(sel, "transfer_out") ? NOT_ALLOWED : undefined} className={btnGhost}><M n="swap_horiz" c="text-sm" />Transfer</button>}
               </div>
             </div>
             <div className="overflow-x-auto">
@@ -249,13 +257,13 @@ export default function CashPanel() {
                       <td className="py-2.5 px-4 text-right whitespace-nowrap no-underline">
                         {t.split_pending && can("can_correct_transactions") && <button onClick={() => acceptSplit(t)} className="text-xs font-semibold text-primary hover:underline mr-3">Accept</button>}
                         {del ? (
-                          <button onClick={() => restoreTxn(t)} className="text-xs font-semibold text-sky-600 hover:underline">Restore</button>
+                          mayDeleteTxn && <button onClick={() => restoreTxn(t)} className="text-xs font-semibold text-sky-600 hover:underline">Restore</button>
                         ) : (
                           <>
-                            <button onClick={() => setEditTxn(t.id)} className="text-xs font-semibold text-primary hover:underline mr-3">Edit</button>
-                            {t.supplier_payment_reversible && t.ref_id && can("can_manage_inventory") && can("can_delete_transactions") && <button onClick={() => reverseSupplierPayment(t)} className="text-xs font-semibold text-primary hover:underline mr-3">Reverse payment</button>}
-                            <button onClick={() => correctTxn(t)} className="text-xs font-semibold text-amber-600 hover:underline mr-3">Correct</button>
-                            <button onClick={() => deleteTxn(t)} className="text-xs font-semibold text-rose-600 hover:underline">Delete</button>
+                            {mayCorrect && <button onClick={() => setEditTxn(t.id)} className="text-xs font-semibold text-primary hover:underline mr-3">Edit</button>}
+                            {t.supplier_payment_reversible && t.ref_id && can("can_manage_inventory") && mayDeleteTxn && <button onClick={() => reverseSupplierPayment(t)} className="text-xs font-semibold text-primary hover:underline mr-3">Reverse payment</button>}
+                            {mayCorrect && <button onClick={() => correctTxn(t)} className="text-xs font-semibold text-amber-600 hover:underline mr-3">Correct</button>}
+                            {mayDeleteTxn && !DOCUMENT_LEGS.includes(t.ref_type || "") && <button onClick={() => deleteTxn(t)} className="text-xs font-semibold text-rose-600 hover:underline">Delete</button>}
                           </>
                         )}
                       </td>
@@ -280,13 +288,13 @@ export default function CashPanel() {
         <Dialog size="sm" title={`${modal === "transfer" ? "Transfer money" : `Record ${modal}`} · ${sel.name}`} onClose={() => setModal(null)}
           footer={<><button onClick={submit} disabled={saving} className={btnPrimary}>{KIND_LABEL[modal]}</button><button onClick={() => setModal(null)} className={btnGhost}>Cancel</button></>}>
             {modal === "transfer" && (
-              <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">To cashbox</label><TeklySelect value={form.to_account_id} onChange={(e) => setForm({ ...form, to_account_id: e.target.value })} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl">{accounts.filter((a) => a.id !== sel.id).map((a) => <option key={a.id} value={a.id} disabled={!allows(a, "transfer_in")}>{a.name}{allows(a, "transfer_in") ? "" : " (doesn't take transfers)"}</option>)}</TeklySelect></div>
+              <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">To cashbox</label><TeklySelect value={form.to_account_id} onChange={(e) => setForm({ ...form, to_account_id: e.target.value })} className="glass-input h-9 w-full px-3 text-xs font-semibold rounded-xl">{accounts.filter((a) => a.id !== sel.id).map((a) => <option key={a.id} value={a.id} disabled={!allows(a, "transfer_in")}>{a.name}{allows(a, "transfer_in") ? "" : " (doesn't take transfers)"}</option>)}</TeklySelect></div>
             )}
-            <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Amount ({sym})</label><input type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="glass-input w-full py-2 px-3 text-sm font-semibold tabular-nums rounded-xl" /></div>
+            <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Amount ({sym})</label><input type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="glass-input h-9 w-full px-3 text-sm font-semibold tabular-nums rounded-xl" /></div>
             {modal !== "transfer" && (
-              <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Category</label><TeklySelect value={form.cash_flow_item_id} onChange={(e) => setForm({ ...form, cash_flow_item_id: e.target.value })} className="glass-input w-full py-2 px-3 text-xs font-semibold rounded-xl"><option value="">— None —</option>{flow.filter((f) => !f.direction || f.direction === modal).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</TeklySelect></div>
+              <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Category</label><TeklySelect value={form.cash_flow_item_id} onChange={(e) => setForm({ ...form, cash_flow_item_id: e.target.value })} className="glass-input h-9 w-full px-3 text-xs font-semibold rounded-xl"><option value="">— None —</option>{flow.filter((f) => !f.direction || f.direction === modal).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</TeklySelect></div>
             )}
-            <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Comment</label><input value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} className="glass-input w-full py-2 px-3 text-xs rounded-xl" placeholder="Optional…" /></div>
+            <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Comment</label><input value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} className="glass-input h-9 w-full px-3 text-xs rounded-xl" placeholder="Optional…" /></div>
         </Dialog>
       )}
 

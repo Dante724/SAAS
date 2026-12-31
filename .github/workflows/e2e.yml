@@ -71,6 +71,9 @@ jobs:
       - name: Tab-shift check (switching tabs never moves the toolbar)
         working-directory: tests-e2e
         run: npx playwright test tab-shift.spec.js --project=mobile
+      - name: Phone width check (drawer buttons stay on the screen)
+        working-directory: tests-e2e
+        run: npx playwright test phone-drawers.spec.js --project=mobile
       - name: Run Lighthouse PWA audit
         working-directory: tests-e2e
         run: |

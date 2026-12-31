@@ -33,7 +33,7 @@ async def test_gdpr_export(client, tenant, db):
     from backend.models import Device
     cid = (await client.post("/api/clients",
                              json={"name": "Jane Subject", "phone": "555-9", "email": "jane@x.dev"}, headers=tenant)).json()["id"]
-    dev = Device(client_id=cid, owner_type="client", asset_type="Phone", brand="Apple", model="15", imei="359...")
+    dev = Device(client_id=cid, owner_type="client", asset_type="Phone", brand="Apple", model="15", imei="352099001761481")
     db.add(dev)
     await db.commit()
     loc = await _loc(client, tenant)
@@ -41,7 +41,7 @@ async def test_gdpr_export(client, tenant, db):
 
     exp = (await client.get(f"/api/compliance/gdpr/client/{cid}/export", headers=tenant)).json()
     assert exp["client"]["name"] == "Jane Subject" and exp["client"]["email"] == "jane@x.dev"
-    assert len(exp["assets"]) == 1 and exp["assets"][0]["imei"] == "359..."
+    assert len(exp["assets"]) == 1 and exp["assets"][0]["imei"] == "352099001761481"
     assert len(exp["orders"]) == 1
     # the export itself is audited
     audit = (await client.get("/api/compliance/audit?action=gdpr.export", headers=tenant)).json()["items"]
@@ -70,7 +70,7 @@ async def test_gdpr_erase_anonymizes_but_keeps_financials(client, tenant, db):
     cl = (await db.execute(select(ClientM).where(ClientM.id == cid))).scalar_one()
     assert cl.name.startswith("[erased") and cl.phone is None and cl.email is None and cl.address is None
     d = (await db.execute(select(Device).where(Device.client_id == cid))).scalar_one()
-    assert d.serial is None and d.imei is None
+    assert d.imei is None and d.serial != "SER-123" and d.is_generated_serial    # only a fresh shop number
     # financial record (order total) is retained
     ordr = (await db.execute(select(Order).where(Order.id == o["id"]))).scalar_one()
     assert ordr.total == pytest.approx(200.0)

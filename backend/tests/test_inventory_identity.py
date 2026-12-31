@@ -105,7 +105,7 @@ async def test_bin_transfer_cannot_move_more_than_the_bin_holds(client):
     # a bin from another shop can't be posted into
     B = await _register(client, "B")
     r = await client.post("/api/inventory/postings", json={"location_id": await _loc(client, B), "lines": [
-        {"part_id": (await _product(client, B))["id"], "qty": 1, "bin_id": a["id"]}]}, headers=B)
+        {"part_id": (await _product(client, B))["id"], "qty": 1, "purchase_price": 1, "bin_id": a["id"]}]}, headers=B)
     assert r.status_code == 404
 
 
@@ -562,7 +562,7 @@ async def test_extra_barcodes_are_found_by_every_scan_path(client):
     r = await client.post("/api/scan/resolve", json={"code": "EXTRA-1"}, headers=H)
     assert r.json()["type"] == "product" and r.json()["id"] == p["id"]
     r = await client.post("/api/inventory/scan-adjust", json={
-        "code": "EXTRA-1", "location_id": loc, "qty": 2, "movement_type": "receive"}, headers=H)
+        "code": "EXTRA-1", "location_id": loc, "qty": 2, "movement_type": "receive", "unit_cost": 0}, headers=H)
     assert r.status_code == 200 and r.json()["part_id"] == p["id"], r.text
     r = await client.get("/api/catalog/products?search=EXTRA-1", headers=H)
     assert [x["id"] for x in r.json()["items"]] == [p["id"]]

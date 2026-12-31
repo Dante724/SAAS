@@ -208,6 +208,7 @@ async def test_bin_labels_print_in_the_chosen_barcode_type(client):
 async def test_a_bin_barcode_scans_anywhere(client):
     H = await _register(client)
     loc = await _loc(client, H)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
     a = await _bin(client, H, loc, "A1")
     r = await client.post("/api/scan/resolve", json={"code": a["barcode"]}, headers=H)
     assert r.status_code == 200, r.text
@@ -259,6 +260,7 @@ async def test_product_card_shows_per_bin_quantities_and_moves_between_bins(clie
 @pytest.mark.asyncio
 async def test_a_job_takes_from_the_chosen_bin_and_gives_back_to_it(client):
     H = await _register(client)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
     loc = await _loc(client, H)
     a = await _bin(client, H, loc, "A1")
     b = await _bin(client, H, loc, "B1")
@@ -302,7 +304,7 @@ async def test_putaway_a_bulk_posting_into_a_scanned_bin(client):
     H2 = await _register(client, "Other")
     loc2 = await _loc(client, H2)
     r = await client.post("/api/inventory/postings/commit", json={"location_id": loc2, "bin_id": a["id"], "rows": [
-        {"new_name": "X", "qty": 1}]}, headers=H2)
+        {"new_name": "X", "qty": 1, "purchase_price": 1}]}, headers=H2)
     assert r.status_code == 404
 
 
@@ -481,6 +483,7 @@ async def test_serial_labels_print_each_unit(client):
 async def test_job_documents_fill_serial_number_and_bin_location(client):
     H = await _register(client)
     loc = await _loc(client, H)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
     a = await _bin(client, H, loc, "Shelf A")
     p = await _product(client, H, name="Screen X", serialized=True)
     await _receive(client, H, loc, p["id"], 1, bin_id=a["id"], serials=[SN[0]])
@@ -578,6 +581,7 @@ async def test_a_serial_scanned_twice_counts_once_in_a_normal_count_too(client):
 async def test_scanning_a_bin_label_sets_the_bin_for_the_next_scans(client):
     H = await _register(client)
     loc = await _loc(client, H)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
     a = await _bin(client, H, loc, "A1")
     b = await _bin(client, H, loc, "B1")
     p = await _product(client, H, barcode="4006381333948")
@@ -803,6 +807,7 @@ async def test_only_inventory_staff_can_reveal_a_blind_count(client):
 async def test_a_new_shop_has_bin_and_serial_label_templates_ready(client):
     H = await _register(client)
     loc = await _loc(client, H)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
     a = await _bin(client, H, loc, "A1")
     items = (await client.get("/api/documents/templates", headers=H)).json()["items"]
     tpl = {t["name"]: t["id"] for t in items}
@@ -870,7 +875,7 @@ async def test_deleting_a_job_line_gives_each_bin_back_what_it_gave(client):
     await _receive(client, H, loc, p["id"], 2, bin_id=a["id"])
     await _receive(client, H, loc, p["id"], 1, bin_id=b["id"])
     oid = await _order(client, H, loc)
-    r = await _add_product_line(client, H, oid, p["id"], qty=3, bin_id=a["id"])
+    r = await _add_product_line(client, H, oid, p["id"], qty=3, bins=[{"bin_id": a["id"], "qty": 2}, {"bin_id": b["id"], "qty": 1}])
     assert r.status_code == 201, r.text
     assert _by_bin(await _stock(client, H, p["id"])) == {"A1": 0, "B1": 0}
     assert (await client.delete(f"/api/orders/{oid}/lines/{r.json()['line_id']}", headers=H)).status_code == 200
@@ -880,6 +885,7 @@ async def test_deleting_a_job_line_gives_each_bin_back_what_it_gave(client):
 @pytest.mark.asyncio
 async def test_a_named_serial_comes_out_of_its_own_bin(client):
     H = await _register(client)
+    await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)
     loc = await _loc(client, H)
     a = await _bin(client, H, loc, "A1")
     b = await _bin(client, H, loc, "B1")

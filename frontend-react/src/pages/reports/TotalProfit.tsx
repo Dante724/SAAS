@@ -74,7 +74,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
   const showOther = !!other && (other.revenue !== 0 || (other.profit ?? 0) !== 0 || other.tax !== 0);
   const cards: { key: CardKey; title: string; hint: string; icon: string }[] = [
     { key: "jobs", title: "Jobs", hint: "Jobs closed, or invoiced and sent", icon: "build" },
-    { key: "dropped", title: "Dropped jobs", hint: "Money paid and kept on jobs that weren't finished", icon: "block" },
+    { key: "dropped", title: "Dropped work orders", hint: "Money paid and kept on work orders that weren't finished", icon: "block" },
     { key: "sales", title: "Counter sales", hint: "Sales without a job", icon: "point_of_sale" },
     ...(showOther ? [{ key: "other" as const, title: "Refunds and other", hint: "Refunds and returns made this period for jobs from other periods, plus invoices not tied to a job", icon: "undo" }] : []),
   ];
@@ -87,23 +87,23 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 flex items-center gap-2 flex-wrap text-xs">
         <h3 className="text-sm font-semibold text-ink-primary mr-auto">Total profit</h3>
         {locs.length > 1 && (
-          <TeklySelect aria-label="Location" value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg">
+          <TeklySelect aria-label="Location" value={locId} onChange={(e) => setLocId(e.target.value)} className="glass-input h-9 px-2.5 rounded-xl">
             <option value="">All locations</option>
             {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
           </TeklySelect>
         )}
-        <TeklySelect aria-label="Technician" value={techId} onChange={(e) => setTechId(e.target.value)} className="glass-input px-2.5 py-1.5 rounded-lg">
+        <TeklySelect aria-label="Technician" value={techId} onChange={(e) => setTechId(e.target.value)} className="glass-input h-9 px-2.5 rounded-xl">
           <option value="">Everyone</option>
           {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </TeklySelect>
         <DateField mode="date" value={from} onChange={setFrom} className="w-36" />
         <span className="text-ink-tertiary">→</span>
         <DateField mode="date" value={to} onChange={setTo} className="w-36" />
-        <button onClick={() => load()} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110">Show</button>
+        <button onClick={() => load()} className={buttonClass("primary", "md")}>Show</button>
         {/* the CSV route also checks this permission */}
         {can("can_export_sales") && (
           <button type="button" onClick={exportCsv}
-            className={buttonClass("secondary", "sm")}><M n="download" c="text-sm" />Export</button>
+            className={buttonClass("secondary", "md")}><M n="download" c="text-sm" />Export</button>
         )}
       </div>
 

@@ -45,7 +45,7 @@ async def test_restricted_role_cannot_void_a_refund_paid_from_another_cashbox(cl
     r = await client.post(f"/api/cash/orders/{oid}/pay", json={"method": "cash", "account_id": safe,
                                                                "amount": 100}, headers=tenant)
     assert r.status_code == 200, r.text
-    r = await client.post("/api/returns/refunds", json={"account_id": safe, "amount": 30, "order_id": oid},
+    r = await client.post("/api/returns/refunds", json={"account_id": safe, "amount": 30, "order_id": oid, "reason": "Goodwill"},
                           headers=tenant)
     assert r.status_code == 201, r.text
     rid = r.json()["id"]

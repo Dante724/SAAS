@@ -15,6 +15,12 @@ describe("checkFinish (B11: validate the close before taking money)", () => {
     });
   });
 
+  it("says to add a customer when the job owes money and has none", async () => {
+    const post = vi.fn(async () => ({ ok: false, code: "unpaid_no_customer", message: "This job still has 178.00 to pay and no customer." })) as any;
+    const r = await checkFinish(post, "o1", "done", "Done", false);
+    expect(r).toMatchObject({ ok: false, code: "unpaid_no_customer", title: "Add a customer first" });
+  });
+
   it("names an unpaid balance when this person can't take the payment", async () => {
     const post = vi.fn(async () => ({ ok: false, code: "unpaid", message: "This job still has 178.00 to pay." })) as any;
     const r = await checkFinish(post, "o1", "done", "Done", false);
