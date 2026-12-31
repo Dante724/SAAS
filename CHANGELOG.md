@@ -1,5 +1,12 @@
 # Changelog
 
+## Teckli — the app's new name and logo
+
+- Everything people read says Teckli: screens, emails, PDFs, exports, API docs, Teckli Go and the technician app.
+- New logo and app icons, in light and dark.
+- Unchanged, so nothing connected breaks: webhook headers (`Tekly-Signature` and the rest), `X-Tekly-Client`,
+  API key prefixes, database and storage names, and tekly.app addresses. Spreadsheets with a "Tekly ID" column still import.
+
 ## bl144s1 — Subscription billing: one global price list, plans enforced (launch audit C13)
 
 - **Plans (USD, yearly = 10 × monthly; same numbers as the website, `website/site.config.js`):**

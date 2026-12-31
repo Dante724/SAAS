@@ -169,6 +169,16 @@ async def test_services_unknown_or_foreign_id_is_an_error_not_a_new_record(clien
     assert set(await _services(db, org1)) == {mine}
 
 
+async def test_a_file_exported_under_the_old_name_still_updates_its_records(client, db):
+    """Files exported before the Teckli rename head the column "Tekly ID"."""
+    H, org = await _shop(client)
+    a = await _service(client, H, name="A", price=1)
+    out = (await _reimport(client, H, "services", _xlsx([["Tekly ID", "Name", "Price"], [a, "A", 7]]))).json()
+    assert out["created"] == 0
+    s = await _services(db, org)
+    assert set(s) == {a} and float(s[a].price) == 7
+
+
 async def test_services_id_row_cannot_take_another_services_barcode(client, db):
     H, org = await _shop(client)
     a = await _service(client, H, name="A", price=1, barcode="111")
