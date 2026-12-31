@@ -74,7 +74,7 @@ export function deletedText(names: string[]): string {
   return `Deleted ${plural(names.length, "contact")}.`;
 }
 
-type Client = { id: string; name?: string; phone?: string; email?: string; loyalty_tier?: string; balance?: number; devices?: any[]; order_count?: number };
+type Client = { id: string; client_number?: number | null; name?: string; phone?: string; email?: string; loyalty_tier?: string; balance?: number; devices?: any[]; order_count?: number };
 type Tab = "clients" | "memberships" | "suppliers";
 const TAB_LABEL: Record<Tab, string> = { clients: "Contacts", memberships: "Memberships", suppliers: "Suppliers" };
 
@@ -149,38 +149,6 @@ export default function ClientsHub() {
   function toggleAll() { const n = new Set(sel); cRows.forEach((c) => (allSel ? n.delete(c.id) : n.add(c.id))); setSel(n); }
   const rowMenu = useSelectionMenu();
   function clearSel() { setSel(new Set()); }
-
-  const clientColDefs: ColumnDef<any>[] = [
-    { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} />, width: 40, resizable: false, draggable: false, render: (c: any) => <span onClick={(e: React.MouseEvent) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={sel.has(c.id)} onChange={() => toggle(c.id)} /></span> },
-    { key: "client_number", label: "#", sortField: "client_number", num: true, width: 60, render: (c: any) => <span className="tabular-nums text-ink-tertiary">{c.client_number ?? ""}</span> },
-    { key: "name", label: "Client", sortField: "name", width: 200, render: (c: any) => <span className="flex items-center gap-2.5 min-w-0"><Avatar name={/\p{L}/u.test(c.name || "") ? c.name : null} size={26} /><span className="font-semibold text-ink-primary truncate">{c.name || "\u2014"}</span></span> },
-    { key: "phone", label: "Phone", width: 130, render: (c: any) => <span className="tabular-nums whitespace-nowrap">{c.phone || "\u2014"}</span> },
-    { key: "email", label: "Email", width: 180, render: (c: any) => <span className="text-ink-tertiary">{c.email || "\u2014"}</span> },
-    { key: "tier", label: "Tier", width: 90, render: (c: any) => <TierPill tier={c.loyalty_tier} /> },
-    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (c: any) => <span className="tabular-nums font-semibold text-ink-primary">{money(c.balance ?? 0)}</span> },
-    { key: "assets", label: term.assets, width: 80, render: (c: any) => <span className="tabular-nums font-semibold text-ink-primary">{c.devices?.length ?? 0}</span> },
-    { key: "orders", label: "Orders", sortField: "order_count", width: 80, render: (c: any) => <span className="tabular-nums font-semibold text-ink-primary">{c.order_count ?? 0}</span> },
-    { key: "actions", label: "", width: 48, resizable: false, draggable: false, render: (c: any) => <span onClick={(e: React.MouseEvent) => e.stopPropagation()}><MoreMenu label={"More actions for " + (c.name || "client")} items={[
-      { label: "Open", icon: "open_in_new", onClick: () => setOpenClient(c.id) },
-      { label: "Print label", icon: "print", onClick: () => { setPrintIds([c.id]); setPrintDlg(true); } },
-      { label: "Delete", icon: "delete", danger: true, onClick: () => deleteOne(c) },
-    ]} /></span> },
-  ];
-  const cSort = useClientSort<any>({ field: "name", dir: "asc" });
-  const cColPrefs = useColumnPrefs("clients-list", clientColDefs);
-  const sortedPageC = cSort.sorted(pageC, (row: any, field: string) => row[field]);
-
-  const supplierColDefs: ColumnDef<Supplier>[] = [
-    { key: "name", label: "Supplier", sortField: "name", width: 200, render: (s) => <span className="font-semibold text-ink-primary">{s.name || "\u2014"}</span> },
-    { key: "contact", label: "Contact", width: 150, render: (s) => <>{(s as any).contact_name || "\u2014"}</> },
-    { key: "phone", label: "Phone", width: 130, render: (s) => <span className="tabular-nums">{s.phone || "\u2014"}</span> },
-    { key: "email", label: "Email", width: 180, render: (s) => <span className="text-ink-tertiary">{s.email || "\u2014"}</span> },
-    { key: "lead_days", label: "Lead days", sortField: "lead_days", num: true, width: 100, render: (s) => <span className="tabular-nums">{(s as any).lead_days ?? "\u2014"}</span> },
-    { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (s) => <span className="tabular-nums font-semibold text-ink-primary">{money((s as any).balance ?? 0)}</span> },
-  ];
-  const sSort = useClientSort<Supplier>({ field: "name", dir: "asc" });
-  const sColPrefs = useColumnPrefs("suppliers-list", supplierColDefs);
-  const sortedPageS = sSort.sorted(pageS, (row: any, field: string) => row[field]);
 
   // F18: one server action. It deletes what it can and says what it kept and why (a contact
   // with history is merged, not deleted), instead of a DELETE per contact that stopped halfway.
@@ -261,6 +229,7 @@ export default function ClientsHub() {
   const clientColDefs: ColumnDef<Client>[] = [
     { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={allSel} onChange={toggleAll} />, width: 40, resizable: false, draggable: false,
       render: (c) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={sel.has(c.id)} onChange={() => toggle(c.id)} /></span> },
+    { key: "client_number", label: "No.", sortField: "client_number", num: true, width: 70, render: (c) => <span className="tabular-nums text-ink-tertiary">{c.client_number ?? "—"}</span> },
     { key: "name", label: "Contact", sortField: "name", width: 200, render: (c) => <span className="flex items-center gap-2.5 min-w-0"><Avatar name={/\p{L}/u.test(c.name || "") ? c.name : null} size={26} /><span className="font-semibold text-ink-primary truncate">{c.name || "—"}</span></span> },
     { key: "phone", label: "Phone", width: 130, render: (c) => <span className="tabular-nums whitespace-nowrap">{c.phone || "—"}</span> },
     { key: "email", label: "Email", width: 180, render: (c) => <span className="block truncate text-ink-tertiary" title={c.email || undefined}>{c.email || "—"}</span> },

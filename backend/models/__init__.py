@@ -2429,6 +2429,9 @@ for _sql in AUDIT_LOG_PG_TRIGGERS:
 from backend.db.activity import fill_audit_context as _fill_audit_context  # noqa: E402
 
 event.listen(AuditLog, "before_insert", _fill_audit_context)
+from backend.db.contact_numbers import number_contact as _number_contact  # noqa: E402
+
+event.listen(Client, "before_insert", _number_contact)
 
 
 class EventFeedItem(OrgScoped, Base):

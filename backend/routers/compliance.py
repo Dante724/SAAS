@@ -4,7 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -113,8 +113,13 @@ async def gdpr_export(
     await db.commit()
     from backend.services import locked_codes
     code_keys = await locked_codes.code_keys(db, current.org_id, "client")
+    from backend.models import DeliveryAddress
+    addresses = await rows(DeliveryAddress, DeliveryAddress.org_id == current.org_id,
+                           DeliveryAddress.client_id == client_id, order=DeliveryAddress.created_at)
     return {
         "exported_at": now_utc().isoformat(),
+        "delivery_addresses": [{"label": a.label, "street": a.street, "city": a.city, "region": a.region,
+                                "postcode": a.postcode, "country": a.country} for a in addresses],
         "client": {"id": cl.id, "name": cl.name,
                    "phone": getattr(cl, "phone", None), "email": getattr(cl, "email", None),
                    "address": getattr(cl, "address", None), "client_type": cl.client_type},
@@ -279,6 +284,9 @@ async def _erase_related(db, org_id: str, client_id: str) -> None:
                      .values(comment=None))
     await db.execute(update(Order).where(Order.org_id == org_id, Order.client_id == client_id)
                      .values(signature=None))
+    from backend.models import DeliveryAddress
+    await db.execute(delete(DeliveryAddress).where(
+        DeliveryAddress.org_id == org_id, DeliveryAddress.client_id == client_id))
     await _erase_media(db, org_id, client_id)
 
 

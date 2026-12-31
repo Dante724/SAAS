@@ -16,9 +16,10 @@ Webhooks (services/webhooks.emit_event, written to the outbox in the same transa
   task.completed       the task was marked done
   task.overdue         sent by the overdue sweep (services/task_alerts), once per overdue spell
 """
+import calendar
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Union
 
 from fastapi import HTTPException
@@ -36,7 +37,8 @@ from backend.models import (
     normalise_task_priority,
 )
 from backend.services.auth import has_perm
-from backend.services.dates import now_utc, parse_date, parse_dt, range_edge, shop_tzname, wall_to_utc
+from backend.services.dates import now_utc, parse_date, parse_dt, range_edge, shop_tzname, utc_to_wall, wall_to_utc
+from backend.services.html_clean import clean_template_html, plain_text
 from backend.services.task_visibility import visibility_conds
 
 log = logging.getLogger("tekly.tasks")
@@ -348,56 +350,97 @@ async def prepare_create(db: AsyncSession, current: Employee, data: TaskIn) -> t
     return ids, primary
 
 
-def _next_due(rule: dict, base: datetime) -> Optional[datetime]:
-    freq = rule.get("frequency", "daily")
-    interval = max(1, rule.get("interval", 1))
+FREQUENCIES = ("daily", "weekly", "monthly", "yearly")
+
+
+def clean_rule(value: Optional[str]) -> Optional[str]:
+    """A repeat rule as it is stored, or None for none. 422 when it can't be followed.
+    weekdays count from Sunday (0), as the screen's S M T W T F S does."""
+    if not value:
+        return None
+    try:
+        r = json.loads(value)
+        if r is None:
+            return None
+        out = {"frequency": r["frequency"], "interval": int(r.get("interval") or 1)}
+        if out["frequency"] not in FREQUENCIES or not 1 <= out["interval"] <= 99:
+            raise ValueError
+        days = sorted({int(d) for d in r.get("weekdays") or []})
+        if days and (out["frequency"] != "weekly" or days[0] < 0 or days[-1] > 6):
+            raise ValueError
+        if days:
+            out["weekdays"] = days
+        if r.get("day") and out["frequency"] in ("monthly", "yearly"):
+            out["day"] = int(r["day"])      # the day of the month it started on (_month_day)
+            if not 1 <= out["day"] <= 31:
+                raise ValueError
+        if r.get("end_after"):      # how many tasks in all, the first one included
+            out["end_after"] = int(r["end_after"])
+        if r.get("end_date"):
+            out["end_date"] = date.fromisoformat(str(r["end_date"])[:10]).isoformat()
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise HTTPException(422, "This repeat setting can't be used. Pick how often the task repeats again.")
+    return json.dumps(out)
+
+
+def _next_due(rule: dict, base: datetime) -> datetime:
+    """The next due time after `base`, both on the shop's clock."""
+    interval, freq = rule["interval"], rule["frequency"]
     if freq == "daily":
         return base + timedelta(days=interval)
     if freq == "weekly":
-        weekdays = rule.get("weekdays")
-        if weekdays:
-            current_wd = base.weekday()
-            future = sorted([d for d in weekdays if d > current_wd])
-            if future:
-                return base + timedelta(days=future[0] - current_wd)
-            return base + timedelta(days=7 * interval - current_wd + weekdays[0])
-        return base + timedelta(weeks=interval)
-    if freq == "monthly":
-        m = base.month + interval
-        y = base.year + (m - 1) // 12
-        m = (m - 1) % 12 + 1
-        d = min(base.day, 28)
-        return base.replace(year=y, month=m, day=d)
-    if freq == "yearly":
-        return base.replace(year=base.year + interval, month=base.month, day=min(base.day, 28))
-    return base + timedelta(days=1)
+        days = rule.get("weekdays")
+        if not days:
+            return base + timedelta(weeks=interval)
+        today = (base.weekday() + 1) % 7        # Sunday is 0
+        later = [d for d in days if d > today]
+        return base + timedelta(days=later[0] - today if later else 7 * interval - today + days[0])
+    months = base.month - 1 + interval * (12 if freq == "yearly" else 1)
+    y, m = base.year + months // 12, months % 12 + 1
+    return base.replace(year=y, month=m, day=min(_month_day(rule, base), calendar.monthrange(y, m)[1]))
+
+
+def _month_day(rule: dict, base: datetime) -> int:
+    """The day a monthly repeat aims for: 31 stays 31 after a February, until someone moves the task."""
+    want = rule.get("day") or base.day
+    return want if base.day == min(want, calendar.monthrange(base.year, base.month)[1]) else base.day
 
 
 async def _spawn_next_recurrence(db: AsyncSession, current: Employee, t: Task) -> Optional[Task]:
+    """The next task of a repeating one, once: finishing the same task again makes no second."""
     try:
-        rule = json.loads(t.recurrence_rule) if isinstance(t.recurrence_rule, str) else t.recurrence_rule
-    except (json.JSONDecodeError, TypeError):
-        return None
+        rule = json.loads(clean_rule(t.recurrence_rule) or "null")
+    except HTTPException:
+        return None     # an old rule nothing can follow must not stop the task from being finished
     if not rule:
         return None
     parent_id = t.recurrence_parent_id or t.id
-    parent = t if parent_id == t.id else (await db.execute(
-        select(Task).where(Task.id == parent_id))).scalar_one_or_none()
-    if parent and rule.get("end_after") and parent.recurrence_count >= rule["end_after"]:
+    parent = t if parent_id == t.id else (await db.execute(select(Task).where(
+        Task.id == parent_id, Task.org_id == t.org_id))).scalar_one_or_none()
+    if parent and rule.get("end_after") and (parent.recurrence_count or 0) + 1 >= rule["end_after"]:
         return None
-    base = t.due_at or now_utc()
-    next_due = _next_due(rule, base)
-    if rule.get("end_date"):
-        end = datetime.fromisoformat(rule["end_date"]).replace(tzinfo=timezone.utc) if isinstance(rule["end_date"], str) else rule["end_date"]
-        if next_due > end:
-            return None
+    tz = await shop_tzname(db, t.org_id)
+    base, now = utc_to_wall(t.due_at or now_utc(), tz), utc_to_wall(now_utc(), tz)
+    if rule["frequency"] in ("monthly", "yearly"):
+        rule["day"] = _month_day(rule, base)
+    nxt = _next_due(rule, base)
+    while nxt <= now:       # finished late: the next one still to come, not one already overdue
+        nxt = _next_due(rule, nxt)
+    if rule.get("end_date") and nxt.date().isoformat() > rule["end_date"]:
+        return None
+    next_due = wall_to_utc(nxt, tz)
+    # The one after this task: made since it, in the same series.
+    if (await db.execute(select(Task.id).where(
+            Task.org_id == t.org_id, Task.recurrence_parent_id == parent_id, Task.id != t.id,
+            Task.created_at > t.created_at).limit(1))).scalar_one_or_none():
+        return None
     child = Task(
         org_id=t.org_id, title=t.title, description=t.description,
         description_html=t.description_html,
         assigned_to_id=t.assigned_to_id, assignee_ids=list(t.assignee_ids or []),
-        created_by_id=current.id, priority=t.priority,
+        created_by_id=t.created_by_id, priority=t.priority,
         location_id=t.location_id, client_id=t.client_id, order_id=t.order_id,
-        due_at=next_due, recurrence_rule=t.recurrence_rule,
+        due_at=next_due, recurrence_rule=json.dumps(rule),
         recurrence_parent_id=parent_id,
         status="todo", source="recurrence")
     db.add(child)
@@ -405,6 +448,9 @@ async def _spawn_next_recurrence(db: AsyncSession, current: Employee, t: Task) -
         parent.recurrence_count = (parent.recurrence_count or 0) + 1
     await db.flush()
     await feed(db, current, child, "Recurring task created")
+    from backend.services.notification_rules import task_people
+    await notify(db, current, child, "assigned", recipients=task_people(child))
+    await emit_created(db, child)
     return child
 
 
@@ -412,14 +458,15 @@ async def create(db: AsyncSession, current: Employee, data: TaskIn, ids: list, p
                  source: str = "manual") -> Task:
     """Insert the task, write its feed line, alert its people, queue its webhooks and commit."""
     t = Task(
-        org_id=current.org_id, title=data.title, description=data.description,
-        description_html=data.description_html,
+        org_id=current.org_id, title=data.title,
+        description=data.description if data.description is not None else (plain_text(data.description_html) or None),
+        description_html=clean_template_html(data.description_html) or None,
         assigned_to_id=primary, assignee_ids=ids, created_by_id=current.id,
         order_id=data.order_id or None, client_id=data.client_id, lead_id=data.lead_id,
         location_id=data.location_id or current.location_id,
         parent_task_id=data.parent_task_id, priority=data.priority,
         due_at=await parse_due(db, current, data.due_at),
-        recurrence_rule=data.recurrence_rule,
+        recurrence_rule=clean_rule(data.recurrence_rule),
         status="todo", source=source)
     db.add(t)
     await db.flush()
@@ -449,11 +496,20 @@ async def update(db: AsyncSession, current: Employee, t: Task, data: TaskPatch) 
     if data.order_id and data.order_id != t.order_id:
         await check_order_link(db, current, data.order_id)
 
+    # Plain words from a screen without the editor (Tekly Go, the API) replace the formatted ones.
+    if data.description_html is not None:
+        data.description_html = clean_template_html(data.description_html)
+        if data.description is None:
+            data.description = plain_text(data.description_html)
+    elif data.description is not None and data.description != (t.description or ""):
+        t.description_html = None
+    if data.recurrence_rule is not None:
+        data.recurrence_rule = clean_rule(data.recurrence_rule) or ""
     for f in ("title", "description", "description_html", "priority", "assigned_to_id", "client_id", "order_id", "recurrence_rule"):
         v = getattr(data, f)
         if v is not None:
             # an empty link means "unlink" (the job picker's Change → clear)
-            setattr(t, f, (v or None) if f in ("assigned_to_id", "client_id", "order_id") else v)
+            setattr(t, f, (v or None) if f in ("assigned_to_id", "client_id", "order_id", "recurrence_rule", "description_html") else v)
     if data.assignee_ids is not None:
         ids = list(dict.fromkeys(data.assignee_ids))
         # keep the primary owner inside the set (and default it if it fell out)

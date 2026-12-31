@@ -231,8 +231,9 @@ async def create_part(
     if not payload.get("name"):
         raise HTTPException(422, "Name is required")
     payload.pop("write_off_remaining", None)
-    if payload.get("active") is None:
-        payload.pop("active", None)
+    for k in ("active", "track_inventory"):     # left out: the default
+        if payload.get(k) is None:
+            payload.pop(k, None)
     if not await can_see_costs(db, current):
         drop_cost_fields(payload)
     part = Part(org_id=current.org_id, **payload)
@@ -276,6 +277,8 @@ async def update_part(
     if "name" in payload and not payload["name"]:
         raise HTTPException(422, "Name is required")
     write_off = bool(payload.pop("write_off_remaining", None))
+    if payload.get("track_inventory", True) is None:
+        payload.pop("track_inventory")
     if not await can_see_costs(db, current):
         drop_cost_fields(payload)
     if "active" in payload:

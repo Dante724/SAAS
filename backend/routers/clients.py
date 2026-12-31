@@ -331,10 +331,7 @@ async def add_client(data: ClientIn, db: AsyncSession, current: Employee) -> Cli
     payload.setdefault("consent_phone", org.contact_consent_phone_default)
     payload.setdefault("consent_email", org.contact_consent_email_default)
     addr = {k: payload.pop(k) for k in _addr.PARTS}
-    next_num = (await db.execute(
-        select(func.coalesce(func.max(Client.client_number), 0) + 1).where(
-            Client.org_id == current.org_id))).scalar()
-    client = Client(org_id=current.org_id, client_number=next_num, **payload)
+    client = Client(org_id=current.org_id, **payload)
     _addr.apply(client, {k: v for k, v in addr.items() if k in data.model_fields_set})
     db.add(client)
     await db.flush()
@@ -459,7 +456,9 @@ async def restore_deleted_client(
     await _guard_duplicates(db, org, restored.client_type, phone=restored.phone, email=restored.email,
                             exclude_id=client_id)
     dropped = await _drop_dead_links(db, restored, current.org_id)
+    await _free_number(db, restored)
     db.add(restored)
+    db.add_all(_restore_addresses(snap))
     from sqlalchemy.exc import IntegrityError
     try:
         await db.flush()
@@ -863,8 +862,8 @@ async def _clients_with_history(db: AsyncSession, ids: list) -> set:
     if not ids:
         return found
     for cls, col in _client_fk_targets():
-        if cls is Client and col == "id":
-            continue
+        if (cls is Client and col == "id") or cls.__name__ == "DeliveryAddress":
+            continue        # a saved address isn't history: it goes with the contact, and comes back with it
         c = getattr(cls, col)
         q = select(c).where(c.in_(list(ids)))
         if cls.__name__ == "ChatMessage":
@@ -879,8 +878,15 @@ async def _delete_one(db: AsyncSession, client: Client, *, actor_id: Optional[st
     P2-14: an encrypted copy is kept in "Recently deleted" for 30 days (restore brings it back
     with the same id). Portal links are access, not data: a restored contact gets new ones."""
     from backend.services import portal_links
-    await recently_deleted.keep(db, org_id=client.org_id, entity_id=client.id,
-                                snapshot=_snapshot_client(client), actor_id=actor_id)
+    from backend.models import DeliveryAddress
+    addresses = (await db.execute(select(DeliveryAddress).where(
+        DeliveryAddress.org_id == client.org_id, DeliveryAddress.client_id == client.id))).scalars().all()
+    await recently_deleted.keep(
+        db, org_id=client.org_id, entity_id=client.id, actor_id=actor_id,
+        snapshot={**_snapshot_client(client), "delivery_addresses": [_snapshot_row(a) for a in addresses]})
+    for a in addresses:
+        await db.delete(a)
+    await db.flush()
     await portal_links.revoke_all(db, client.id)
     # P2-11: the contact's own team notes go with it (a job's notes stay with the job; a contact
     # with jobs is never deleted anyway)
@@ -1143,12 +1149,31 @@ async def _resolve_merge(db, org_id: str, data: MergeClientsIn):
 
 def _snapshot_client(c: Client) -> dict:
     """Full column dict of a contact (datetimes as ISO strings) so it can be recreated verbatim."""
+    return _snapshot_row(c)
+
+
+def _snapshot_row(row) -> dict:
     from datetime import date as _date
     out = {}
-    for col in Client.__table__.columns:
-        v = getattr(c, col.name)
+    for col in row.__table__.columns:
+        v = getattr(row, col.name)
         out[col.name] = v.isoformat() if isinstance(v, (datetime, _date)) else v
     return out
+
+
+def _restore_addresses(snap: dict) -> list:
+    """The delivery addresses kept with a deleted contact."""
+    from backend.models import DeliveryAddress
+    return [DeliveryAddress(**{**a, "org_id": snap["org_id"], "client_id": snap["id"],
+                               "created_at": datetime.fromisoformat(a["created_at"])})
+            for a in snap.get("delivery_addresses") or []]
+
+
+async def _free_number(db: AsyncSession, c: Client) -> None:
+    """A contact coming back keeps its number, unless another contact has it: then it gets a new one."""
+    if c.client_number is not None and (await db.execute(select(Client.id).where(
+            Client.org_id == c.org_id, Client.client_number == c.client_number).limit(1))).first():
+        c.client_number = None
 
 
 def _restore_client(snap: dict) -> Client:
@@ -1318,6 +1343,17 @@ async def merge_clients(
     if getattr(target, "payer_id", None) == target.id:
         target.payer_id = None
 
+    # One default delivery address: the kept contact's own, else the first that came over.
+    from backend.models import DeliveryAddress
+    came = moved_map.get("DeliveryAddress.client_id", {})
+    if came:
+        defaults = (await db.execute(select(DeliveryAddress).where(
+            DeliveryAddress.org_id == current.org_id, DeliveryAddress.client_id == target.id,
+            DeliveryAddress.is_default == True)       # noqa: E712
+            .order_by(DeliveryAddress.created_at))).scalars().all()
+        for a in sorted(defaults, key=lambda a: a.id in came)[1:]:
+            a.is_default = False
+
     log = MergeLog(org_id=current.org_id, target_id=target.id, source_snapshots=snapshots,
                    moved=moved_map, target_before=target_before, created_by_id=current.id)
     db.add(log)
@@ -1348,7 +1384,9 @@ async def undo_merge(
     for snap in (log.source_snapshots or []):
         exists = (await db.execute(select(Client).where(Client.id == snap["id"]))).scalar_one_or_none()
         if not exists:
-            db.add(_restore_client(snap))
+            back = _restore_client(snap)
+            await _free_number(db, back)
+            db.add(back)
     await db.flush()
 
     # 2) Move records back to their original source — only if still sitting on the target

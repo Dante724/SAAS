@@ -209,6 +209,13 @@ POST /api/tasks/move-to-today [staff]  # moves only tasks the caller may change:
 DELETE /api/tasks/{task_id} [staff]  # inline tasks_core.check_may_change: assignee/author, or a manager
 PATCH /api/tasks/{task_id} [staff]  # inline tasks_core.check_may_change + tasks_core.check_assign + tasks_core.check_order_link
 POST /api/tasks/{task_id}/comments [staff]  # commenting on a task the caller can see (_load applies task visibility)
+PATCH /api/tasks/{task_id}/comments/{comment_id} [staff]  # the caller's own comment (author_id) on a task they can see (_load applies task visibility)
+DELETE /api/tasks/{task_id}/comments/{comment_id} [staff]  # the caller's own comment (author_id) on a task they can see (_load applies task visibility)
+PATCH /api/tasks/{task_id}/comments/{comment_id}/visibility [staff]  # the caller's own comment (author_id) on a task they can see (_load applies task visibility)
+POST /api/task-templates [staff]  # inline _may_write: anyone keeps personal ones, shared ones need can_assign_staff
+PATCH /api/task-templates/{template_id} [staff]  # inline _mine (shared or own) + _may_write (shared ones need can_assign_staff)
+DELETE /api/task-templates/{template_id} [staff]  # inline _mine (shared or own) + _may_write (shared ones need can_assign_staff)
+POST /api/task-templates/{template_id}/apply [staff]  # inline _mine, then tasks_core.check_assign as POST /api/tasks
 POST /api/tasks/{task_id}/restore [staff]  # inline tasks_core.check_may_change (creator/assignee, or a manager), as delete
 # tech
 POST /api/tech/notifications/dismiss-all [staff]  # self-service: the caller's own notifications

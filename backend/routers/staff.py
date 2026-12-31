@@ -1076,6 +1076,8 @@ async def update_company(
         valid = ("auto", "stripe", "square", "sumup", "simulated")
         if payload["payment_provider"] not in valid:
             raise HTTPException(422, f"Unknown payment_provider. Valid: {list(valid)}")
+    if payload.get("enable_asset_tracking", True) is None:
+        payload.pop("enable_asset_tracking")
     if payload.get("multi_asset_jobs"):
         from backend.services import industry as _ind
         tmpl = payload.get("industry_template", org.industry_template)

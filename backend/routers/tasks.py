@@ -523,6 +523,11 @@ class CommentIn(BaseModel):
     is_private: bool = False
 
 
+class CommentPatch(BaseModel):
+    body: str = Field(min_length=1)
+    is_private: Optional[bool] = None       # left out: as it was
+
+
 @router.post("/{task_id}/comments", status_code=201)
 async def add_comment(
     task_id: str, data: CommentIn,
@@ -535,7 +540,7 @@ async def add_comment(
 
 @router.patch("/{task_id}/comments/{comment_id}")
 async def edit_comment(
-    task_id: str, comment_id: str, data: CommentIn,
+    task_id: str, comment_id: str, data: CommentPatch,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
@@ -550,7 +555,8 @@ async def edit_comment(
     if not item:
         raise HTTPException(404, "Comment not found or not yours")
     item.body = data.body
-    item.is_private = data.is_private
+    if data.is_private is not None:
+        item.is_private = data.is_private
     item.edited_at = now_utc()
     await db.commit()
     return {"ok": True}
@@ -592,10 +598,12 @@ async def set_comment_visibility(
     row = (await db.execute(select(EventFeedItem).where(
         EventFeedItem.id == comment_id, EventFeedItem.org_id == current.org_id,
         EventFeedItem.entity_type == "task", EventFeedItem.entity_id == task_id,
+        EventFeedItem.author_id == current.id, EventFeedItem.item_type == "comment",
         EventFeedItem.deleted_at.is_(None),
     ))).scalar_one_or_none()
     if not row:
-        raise HTTPException(404, "Comment not found")
+        raise HTTPException(404, "Comment not found or not yours")
     row.visibility = data.visibility
+    row.is_private = data.visibility == "private"
     await db.commit()
     return {"ok": True}

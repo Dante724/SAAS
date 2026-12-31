@@ -626,22 +626,24 @@ function DiscountMatrix({ disc, onChange }: { disc: any; onChange: (d: any) => v
 
 type DAddr = { id: string; label: string; street: string; city: string; region: string; postcode: string; country: string; delivery_method: string; is_default: boolean };
 function DeliveryAddresses({ clientId }: { clientId: string }) {
+  const { can } = useMe();
+  const mayEdit = can("can_create_clients");   // the right the server asks for
   const [addrs, setAddrs] = useState<DAddr[]>([]);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState({ label: "", street: "", city: "", region: "", postcode: "", country: "", delivery_method: "pickup", is_default: false });
-  const load = () => { api.get<{ items: DAddr[] }>(`/clients/${clientId}/delivery-addresses`).then((r) => setAddrs(r.items || [])).catch(() => {}); };
+  const load = () => { api.get<{ items: DAddr[] }>(`/clients/${clientId}/delivery-addresses`).then((r) => setAddrs(r.items || [])).catch(() => setAddrs([])); };
   useEffect(() => { load(); }, [clientId]);
   const save = async () => {
     if (!draft.label.trim()) return;
     try { await api.post(`/clients/${clientId}/delivery-addresses`, draft); setAdding(false); setDraft({ label: "", street: "", city: "", region: "", postcode: "", country: "", delivery_method: "pickup", is_default: false }); load(); }
-    catch { /* noop */ }
+    catch (e: any) { await alertDialog(e.message || "Couldn't save the address"); }
   };
-  const remove = async (id: string) => { try { await api.del(`/clients/${clientId}/delivery-addresses/${id}`); load(); } catch {} };
+  const remove = async (id: string) => { try { await api.del(`/clients/${clientId}/delivery-addresses/${id}`); load(); } catch (e: any) { await alertDialog(e.message || "Couldn't delete the address"); } };
   return (
     <div className={`${sectionCard} p-4 space-y-2.5`}>
       <div className="flex items-center justify-between">
         <div className="text-sm font-semibold text-ink-primary">Delivery addresses</div>
-        {!adding && addrs.length < 10 && <button type="button" onClick={() => setAdding(true)} className="text-xs text-primary hover:text-primary/80 font-semibold flex items-center gap-0.5"><M n="add" c="text-sm" />Add</button>}
+        {mayEdit && !adding && addrs.length < 10 && <button type="button" onClick={() => setAdding(true)} className="text-xs text-primary hover:text-primary/80 font-semibold flex items-center gap-0.5"><M n="add" c="text-sm" />Add</button>}
       </div>
       {addrs.length === 0 && !adding && <p className="text-xs text-ink-tertiary">No delivery addresses yet.</p>}
       {addrs.map((a) => (
@@ -651,19 +653,19 @@ function DeliveryAddresses({ clientId }: { clientId: string }) {
             <div className="text-xs text-ink-tertiary">{[a.street, a.city, a.region, a.postcode, a.country].filter(Boolean).join(", ") || "No address"}</div>
             <div className="text-xs text-ink-tertiary capitalize">{a.delivery_method}</div>
           </div>
-          <button type="button" onClick={() => remove(a.id)} className="text-ink-tertiary hover:text-rose-600 flex-shrink-0"><M n="delete" c="text-sm" /></button>
+          {mayEdit && <button type="button" aria-label={`Delete address ${a.label}`} onClick={() => remove(a.id)} className="text-ink-tertiary hover:text-rose-600 flex-shrink-0"><M n="delete" c="text-sm" /></button>}
         </div>
       ))}
       {adding && (
         <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-2">
-          <input value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} placeholder="Label (e.g. Home, Office)" className="glass-input w-full px-3 py-2 rounded-xl text-xs" />
-          <input value={draft.street} onChange={(e) => setDraft({ ...draft, street: e.target.value })} placeholder="Street" className="glass-input w-full px-3 py-2 rounded-xl text-xs" />
+          <input value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} aria-label="Label" maxLength={100} placeholder="Label (e.g. Home, Office)" className="glass-input w-full px-3 py-2 rounded-xl text-xs" />
+          <input value={draft.street} onChange={(e) => setDraft({ ...draft, street: e.target.value })} aria-label="Street" maxLength={200} placeholder="Street" className="glass-input w-full px-3 py-2 rounded-xl text-xs" />
           <div className="grid grid-cols-2 gap-2">
-            <input value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} placeholder="City" className="glass-input w-full px-3 py-2 rounded-xl text-xs" />
-            <input value={draft.postcode} onChange={(e) => setDraft({ ...draft, postcode: e.target.value })} placeholder="Postcode" className="glass-input w-full px-3 py-2 rounded-xl text-xs" />
+            <input value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} aria-label="City" maxLength={120} placeholder="City" className="glass-input w-full px-3 py-2 rounded-xl text-xs" />
+            <input value={draft.postcode} onChange={(e) => setDraft({ ...draft, postcode: e.target.value })} aria-label="Postcode" maxLength={20} placeholder="Postcode" className="glass-input w-full px-3 py-2 rounded-xl text-xs" />
           </div>
           <div className="flex items-center gap-2">
-            <select value={draft.delivery_method} onChange={(e) => setDraft({ ...draft, delivery_method: e.target.value })} className="glass-input px-3 py-2 rounded-xl text-xs">
+            <select aria-label="Delivery method" value={draft.delivery_method} onChange={(e) => setDraft({ ...draft, delivery_method: e.target.value })} className="glass-input px-3 py-2 rounded-xl text-xs">
               <option value="pickup">Pickup</option><option value="courier">Courier</option><option value="post">Post</option>
             </select>
             <label className="flex items-center gap-1.5 text-xs text-ink-secondary cursor-pointer"><input type="checkbox" checked={draft.is_default} onChange={(e) => setDraft({ ...draft, is_default: e.target.checked })} className="w-3.5 h-3.5 rounded text-primary border-slate-300" />Default</label>
