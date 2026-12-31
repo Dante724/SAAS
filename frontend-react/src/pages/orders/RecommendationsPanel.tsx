@@ -21,7 +21,7 @@ import { Badge, type BadgeTone } from "../../components/Card";
    someone allowed to (it's logged with their name). */
 
 export type RecRow = {
-  id: string; title: string; note?: string | null; kind?: string; qty?: number; unit_price?: number; line_total?: number;
+  id: string; title: string; note?: string | null; kind?: string; qty?: number; unit_price?: number; line_total?: number; priced?: boolean;
   status: "draft" | "sent" | "approved" | "declined" | string; urgency?: "now" | "soon" | null;
   media_data?: string | null; media_url?: string | null; order_item_id?: string | null; source?: string;
   decline_reason?: string | null; remind_after?: string | null; decided_by_name?: string | null; decided_at?: string | null;
@@ -43,6 +43,7 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
   orderId: string; items: Item[]; locked?: boolean; onFlash: Flash; onChanged?: () => void;
 }) {
   const { can: allowed } = useMe();
+  const prices = allowed("can_view_item_prices");
   const tz = useShopTz();
   const can = (code: string) => !locked && allowed(code);   // a locked job reads as plain text
   const [recs, setRecs] = useState<RecRow[] | null>(null);
@@ -70,11 +71,26 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
     await call(async () => {
       await api.post(`/orders/${orderId}/recommendations`, {
         title: form.title.trim(), note: form.note.trim() || null, kind: form.kind,
-        unit_price: priceOf(form.price) ?? 0, qty: Number(form.qty) || 1,
+        ...(prices ? { unit_price: priceOf(form.price) ?? 0 } : {}), qty: Number(form.qty) || 1,
         urgency: form.urgency || null, media_data: form.photo, order_item_id: form.item || null,
       });
       setForm(null);
     }, "Recommendation saved as a draft");
+  }
+
+  const unpriced = (r: RecRow) => !(r.priced ?? !!r.unit_price);
+  // Nothing goes to the customer without a price unless the sender means it.
+  const sendAnyway = async (list: RecRow[]) => {
+    const none = list.filter(unpriced);
+    return !none.length || await confirmDialog(`${none.length === 1 ? `"${none[0].title}" has` : `${none.length} of them have`} no price yet. The customer will see it at ${money(0)}.`,
+      { title: "Send without a price?", confirmLabel: "Send anyway" });
+  };
+  async function addPrice(r: RecRow) {
+    const raw = await promptDialog(`Price for ${r.title}`, { title: "Add a price", confirmLabel: "Save" });
+    if (raw === null || !raw.trim()) return;
+    const price = parseMoneyInput(raw);
+    if (price === null) { onFlash("Type the price like 12.50"); return; }
+    await call(() => api.patch(`/orders/${orderId}/recommendations/${r.id}`, { unit_price: price }), "Price saved");
   }
 
   const drafts = (recs || []).filter((r) => r.status === "draft");
@@ -88,7 +104,7 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
       <div className="mt-3 flex flex-wrap items-center gap-2 empty:hidden">
         {can("can_recommend") && !form && <ControlButton className="max-sm:h-11" icon={<M n="add" c="text-base text-ink-tertiary" />} onClick={() => setForm({ title: "", price: "", qty: "1", kind: "service", urgency: "", note: "", photo: null, item: "" })}>Add</ControlButton>}
         {drafts.length > 1 && can("can_publish_recommend") && (
-          <ControlButton className="max-sm:h-11" disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/publish-all`, {}), (r) => flashDelivery(onFlash, r?.delivery, `${Array.isArray(r?.published) ? r.published.length : (r?.published ?? drafts.length)} shown on the customer's tracking page`))}>Send all {drafts.length}</ControlButton>
+          <ControlButton className="max-sm:h-11" disabled={busy} onClick={async () => { if (await sendAnyway(drafts)) await call(() => api.post(`/orders/${orderId}/recommendations/publish-all`, {}), (r) => flashDelivery(onFlash, r?.delivery, `${Array.isArray(r?.published) ? r.published.length : (r?.published ?? drafts.length)} shown on the customer's tracking page`)); }}>Send all {drafts.length}</ControlButton>
         )}
       </div>
       {!enabled && (
@@ -121,7 +137,7 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
             </div>
 
             <div className="mt-4 flex flex-wrap items-end gap-x-2.5 gap-y-3 border-t border-hairline px-5 py-4">
-                <label className="block">
+                {prices && <label className="block">
                   <span className={LABEL}>Price</span>
                   <span className="flex h-[34px] w-28 items-center rounded-md border border-slate-200 max-sm:h-11 bg-white px-3 focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15">
                     <span className="text-sm text-ink-tertiary">{currencySymbol()}</span>
@@ -129,7 +145,7 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
                       aria-invalid={price === null} aria-describedby={price === null ? "rec-price-why" : undefined}
                       className="ml-1 w-full min-w-0 bg-transparent text-sm font-medium tabular-nums text-ink-primary outline-none" />
                   </span>
-                </label>
+                </label>}
                 <div>
                   <span className={LABEL}>Qty</span>
                   <span className="flex h-[34px] items-center rounded-md border max-sm:h-11 border-slate-200 bg-white">
@@ -157,10 +173,10 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
               <ControlButton variant="main" className="max-sm:h-11" disabled={busy || !form.title.trim() || price === null} onClick={save}>Save draft</ControlButton>
               <ControlButton className="max-sm:h-11" onClick={() => setForm(null)}>Cancel</ControlButton>
               {price === null && <span id="rec-price-why" role="status" className="text-label text-rose-600">Type the price like 12.50</span>}
-              <div className="min-w-0 text-label text-ink-tertiary">
+              {prices && <div className="min-w-0 text-label text-ink-tertiary">
                 Customer sees <span className="ml-0.5 text-sm font-semibold tabular-nums text-ink-primary">{money(total)}</span>
                 {(Number(form.qty) || 1) > 1 && <span className="ml-1 tabular-nums">({form.qty} × {money(price ?? 0)})</span>}
-              </div>
+              </div>}
             </div>
           </div>
         );
@@ -196,8 +212,11 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
                         <option value="">Not urgent</option><option value="soon">Soon</option><option value="now">Needs it now</option>
                       </TeklySelect>
                     )}
+                    {r.status === "draft" && prices && unpriced(r) && can("can_recommend") && (
+                      <button disabled={busy} aria-label={`Add a price for ${r.title}`} onClick={() => void addPrice(r)} className={controlClass("plain", false, "max-sm:h-11")}>Add price</button>
+                    )}
                     {r.status === "draft" && can("can_publish_recommend") && (
-                      <button disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/publish`, {}), (res) => flashDelivery(onFlash, res?.delivery, "Shown on the customer's tracking page"))}
+                      <button disabled={busy} onClick={async () => { if (await sendAnyway([r])) await call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/publish`, {}), (res) => flashDelivery(onFlash, res?.delivery, "Shown on the customer's tracking page")); }}
                         className={controlClass("plain", false, "max-sm:h-11")}>Send to customer</button>
                     )}
                     {r.status === "sent" && can("can_publish_recommend") && (
@@ -206,7 +225,7 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
                     )}
                     {(r.status === "sent" || r.status === "declined" || r.status === "draft") && can("can_approve_rec_for_customer") && can("can_edit_tickets") && (
                       <button disabled={busy} onClick={async () => {
-                        const name = await promptDialog("Who said yes? (the customer's name)", { title: "Customer said yes", confirmLabel: `Add ${money(total)} to the job` });
+                        const name = await promptDialog("Who said yes? (the customer's name)", { title: "Customer said yes", confirmLabel: prices ? `Add ${money(total)} to the job` : "Add to the job" });
                         if (name === null) return;
                         await call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/approve-for-customer`, { how: "phone", customer_name: name || null }), `${r.title} added to the job`);
                       }} className={controlClass("plain", false, "max-sm:h-11")}>Customer said yes</button>
@@ -220,8 +239,10 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-sm font-medium tabular-nums text-ink-primary">{money(total)}</div>
-                  {(r.qty || 1) > 1 && <div className="text-label tabular-nums text-ink-tertiary">{r.qty} × {money(r.unit_price || 0)}</div>}
+                  {unpriced(r) ? <div className="text-label text-ink-tertiary">No price yet</div>
+                    : prices && <div className="text-sm font-medium tabular-nums text-ink-primary">{money(total)}</div>}
+                  {(r.qty || 1) > 1 && !prices && <div className="text-label tabular-nums text-ink-tertiary">Qty {r.qty}</div>}
+                  {(r.qty || 1) > 1 && prices && !unpriced(r) && <div className="text-label tabular-nums text-ink-tertiary">{r.qty} × {money(r.unit_price || 0)}</div>}
                 </div>
               </li>
             );
