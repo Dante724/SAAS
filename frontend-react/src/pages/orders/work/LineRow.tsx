@@ -35,6 +35,7 @@ export default function LineRow({ line: l, kit, emps, items, bins, locked, close
   const taggable = !locked && !isPlanFee(l) && !l.bundle_group_id;      // a kit's lines stay with the kit
   const labour = isLabour(l);
   const words = part && partWords(part, qty, !!closed);
+  const orders = [...new Set((part?.from || []).flatMap((f) => f.po_number || []))], short = part?.short || 0;
   const quiet = kit?.fixed ? "text-ink-tertiary" : "text-ink-primary";
   const amount = <span className={`tabular-nums ${quiet}`}>{+qty.toFixed(3)}</span>;
   const each = prices && qty !== 1 && <span className="text-ink-tertiary sm:hidden">&nbsp;× {money(l.unit_price)}</span>;
@@ -48,9 +49,9 @@ export default function LineRow({ line: l, kit, emps, items, bins, locked, close
   if (words) notes.push(
     <span key="part" className="inline-flex flex-wrap gap-x-3">
       <span className={TONE[words.tone]}>{words.text}</span>
-      {part!.po_number && (onOpenPO ? <button type="button" onClick={onOpenPO} aria-label={`${part!.po_number}, the order for ${full}`} className={LINK}>{part!.po_number}</button> : <span>{part!.po_number}</span>)}
-      {part!.state === "out" && onOrder && <button type="button" onClick={onOrder} aria-label={`Order ${full}`} className={LINK}>Order it</button>}
-      {["shelf", "held", "arrived"].includes(part!.state) && onTake && <button type="button" onClick={onTake} aria-label={`Use ${full} from stock`} className={LINK}>Use from stock</button>}
+      {orders.map((no) => onOpenPO ? <button key={no} type="button" onClick={onOpenPO} aria-label={`${no}, the order for ${full}`} className={LINK}>{no}</button> : <span key={no}>{no}</span>)}
+      {short > 0 && onOrder && <button type="button" onClick={onOrder} aria-label={`Order ${short < qty ? `${+short.toFixed(3)} × ` : ""}${full}`} className={LINK}>Order it</button>}
+      {part!.from?.some((f) => ["shelf", "held", "arrived"].includes(f.state)) && onTake && <button type="button" onClick={onTake} aria-label={`Use ${full} from stock`} className={LINK}>Use from stock</button>}
     </span>);
   if (bins && !!l.bins?.length) notes.push(<span key="bins">From {l.bins.join(", ")}</span>);
   if (onPlan) notes.push(<span key="plan" className="inline-flex items-center gap-1 text-primary"><M n="workspace_premium" c="text-sm" />{discount >= 100 ? "Covered by plan" : `Plan ${discount}% off`}</span>);

@@ -113,14 +113,14 @@ describe("Work & parts", () => {
 describe("where a part is", () => {
   it("ordered: the date, and the order for those who may open it", async () => {
     const open = vi.fn();
-    states = { p1: { state: "ordered", missing: 1, expected_at: null, po_id: "x", po_number: "PO-00012" } };
+    states = { p1: { missing: 1, short: 0, from: [{ state: "ordered", qty: 1, expected_at: null, po_id: "x", po_number: "PO-00012" }] } };
     show([part], { onOpenParts: open });
     expect(await screen.findByText("Ordered, no date yet")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "PO-00012, the order for Keyboard assembly" }));
     expect(open).toHaveBeenCalled();
   });
   it("not in stock: 'Order it' only for those who can order, and not on a locked job", async () => {
-    states = { p1: { state: "out", missing: 1 } };
+    states = { p1: { missing: 1, short: 1, from: [] } };
     const { unmount } = show([part]);
     expect(await screen.findByRole("button", { name: "Order Keyboard assembly" })).toBeInTheDocument();
     unmount();
@@ -133,10 +133,17 @@ describe("where a part is", () => {
     expect(screen.queryByRole("button", { name: /^Order / })).toBeNull();
   });
   it("on the shelf: it can be taken for the job", async () => {
-    states = { p1: { state: "shelf", missing: 1 } };
+    states = { p1: { missing: 1, short: 0, from: [{ state: "shelf", qty: 1 }] } };
     show([part]);
     await userEvent.click(await screen.findByRole("button", { name: "Use Keyboard assembly from stock" }));
     await waitFor(() => expect(calls.some((c) => c.m === "POST" && c.url.endsWith("/orders/o1/lines/p1/receive-stock"))).toBe(true));
+  });
+  it("ordered in part: says each amount in one line, keeps the order and 'Order it' for the rest", async () => {
+    states = { p1: { missing: 3, short: 2, from: [{ state: "ordered", qty: 1, expected_at: null, po_number: "PO-1" }] } };
+    show([{ ...part, qty: 3 }]);
+    expect(await screen.findByText("1 of 3 ordered, no date yet. 2 not in stock")).toHaveClass("text-amber-800");
+    expect(screen.getByRole("button", { name: "PO-1, the order for Keyboard assembly" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Order 2 × Keyboard assembly" })).toBeInTheDocument();
   });
   it("an estimate asks nothing: it takes no stock", async () => {
     show([part], { isEstimate: true });
@@ -145,13 +152,21 @@ describe("where a part is", () => {
   });
   it("says only what the records say, and how much of the quantity it is about", () => {
     const w = (s: any, qty = 1, closed = false) => partWords(s, qty, closed).text;
-    expect(w({ state: "taken", missing: 0 })).toBe("In stock, kept for this job");
-    expect(w({ state: "taken", missing: 0, arrived: true })).toBe("Part arrived, kept for this job");
-    expect(w({ state: "taken", missing: 0 }, 1, true)).toBe("Taken from stock");
-    expect(w({ state: "out", missing: 2 }, 3)).toBe("2 of 3 not in stock");
-    expect(w({ state: "arrived", missing: 1 })).toBe("Part arrived");
-    expect(w({ state: "draft", missing: 1 })).toBe("Order not sent yet");
-    expect(partWords({ state: "ordered", missing: 1, expected_at: "2020-01-02T12:00:00" }, 1, false)).toEqual({ tone: "warn", text: "Ordered, was due Jan 2, 2020" });
+    expect(w({ missing: 0 })).toBe("In stock, kept for this job");
+    expect(w({ missing: 0, arrived: true })).toBe("Part arrived, kept for this job");
+    expect(w({ missing: 0 }, 1, true)).toBe("Taken from stock");
+    expect(w({ missing: 2, short: 2, from: [] }, 3)).toBe("2 of 3 not in stock");
+    expect(w({ missing: 1, from: [{ state: "arrived", qty: 1 }] })).toBe("Part arrived");
+    expect(w({ missing: 1, from: [{ state: "draft", qty: 1 }] })).toBe("Order not sent yet");
+    expect(partWords({ missing: 1, from: [{ state: "ordered", qty: 1, expected_at: "2020-01-02T12:00:00" }] }, 1, false)).toEqual({ tone: "warn", text: "Ordered, was due Jan 2, 2020" });
+  });
+  it("is green only when all of it is here", () => {
+    const p = (from: any[], short: number, qty = 3) => partWords({ missing: 3, from, short }, qty, false);
+    const held = { state: "held", qty: 1 }, late = "2020-01-02T12:00:00";
+    expect(p([held, { state: "ordered", qty: 1, expected_at: null }], 1)).toEqual({ tone: "warn", text: "1 of 3 in stock, held for this job. 1 ordered, no date yet. 1 not in stock" });
+    expect(p([held, { state: "ordered", qty: 2, expected_at: null }], 0)).toEqual({ tone: "plain", text: "1 of 3 in stock, held for this job. 2 ordered, no date yet" });
+    expect(p([{ state: "arrived", qty: 1 }, { ...held, qty: 2 }], 0).tone).toBe("good");
+    expect(p([{ state: "ordered", qty: 1, expected_at: late }, { state: "ordered", qty: 2, expected_at: null }], 0).text).toBe("Ordered, first was due Jan 2, 2020");
   });
 });
 

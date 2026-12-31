@@ -3765,7 +3765,8 @@ async def order_incoming_po(
 ):
     """Parts this work order is waiting on from a supplier — POs raised for it
     (source_order_id) or whose lines are reserved for it (reserved_order_id), that
-    haven't fully arrived yet. Powers the 'Waiting on PO' badge on the WO."""
+    haven't fully arrived yet. Powers the 'Waiting on PO' badge on the WO. Which purchase order it
+    is (id and number) goes only to people who work with them, as in part-states."""
     from sqlalchemy import or_
 
     from backend.models import Part, POLine, PurchaseOrder, Supplier
@@ -3790,11 +3791,12 @@ async def order_incoming_po(
     part_names = await names_by_id(db, Part.id, Part.name,
                                    [l.part_id for ls in lines_by.values() for l in ls],
                                    org_col=Part.org_id, org_id=current.org_id)
+    named = await has_perm(db, current, "can_manage_inventory")
     out = []
     for po in pos:
         lines = lines_by.get(po.id, [])
         rel = [l for l in lines if l.reserved_order_id == order_id] or lines
-        out.append({"po_id": po.id, "po_number": po.po_number, "status": po.status,
+        out.append({**({"po_id": po.id, "po_number": po.po_number} if named else {}), "status": po.status,
                     "expected_at": po.expected_at.isoformat() if po.expected_at else None,
                     "parts": [{"part": part_names.get(l.part_id, l.part_id),
                                "outstanding": max((l.qty_ordered or 0) - (l.qty_received or 0), 0)} for l in rel]})
