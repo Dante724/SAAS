@@ -38,7 +38,7 @@ export default function AddressFields({ value, onChange, legacy, idPrefix = "add
   const current = (value.addr_country || "").toUpperCase();
   const options = current && !COUNTRIES.includes(current) ? [current, ...COUNTRIES] : COUNTRIES;
   return (
-    <fieldset className={sheet ? "space-y-3.5" : "space-y-2.5"}>
+    <fieldset className={sheet ? "[&>div+div]:mt-3.5" : "space-y-2.5"}>
       <legend className={lbl}>Address{required && <span className="text-rose-500"> *</span>}</legend>
       {legacy && !hasParts(value) && <p className="text-xs text-ink-tertiary">Saved as one line: <span className="text-ink-secondary">{legacy}</span>. Fill in the fields below to split it.</p>}
       <div><label htmlFor={id("street")} className="sr-only">Street</label>

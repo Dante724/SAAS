@@ -82,6 +82,9 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
       ))}
     </div>
   );
+  const passcode = cell("passcode", `${term.asset === "Asset" ? "Device" : term.asset} passcode`, <PasscodeInput id={`${id}-passcode`} value={d.passcode} onChange={(v) => set({ passcode: v })} />, passcodeMark);
+  // The unlock code is not one of the shop's fields: it follows them.
+  const placed = layout && [...layout, { ref: "sys:passcode", kind: "system" as const, key: "passcode", label: "", visible: true, required: false }];
   // A job's item always has a number, so its box shows even in a shop whose item form hides it.
   const hidesNumber = !!layout && !layout.some((i) => i.kind === "system" && i.key === "identifiers" && i.visible);
 
@@ -96,16 +99,16 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
       </>}>
       <div ref={body} className="form-sheet space-y-3.5">
         {(d.item || hidesNumber) && numbers}
-        {!d.item && <LayoutFields layout={layout} gap="gap-x-4 gap-y-3.5" blocks={{
+        {!d.item && <LayoutFields layout={placed} gap="gap-x-4 gap-y-3.5" blocks={{
           ...(hidesNumber ? {} : { identifiers: { el: numbers } }),
           asset_type: { half: true, el: cell("asset_type", "Group", <TeklySelect id={`${id}-asset_type`} value={d.group} onChange={(e) => set(inGroup(d, term, d.group, e.target.value))} className={INPUT}>{groups.map((g) => <option key={g}>{g}</option>)}</TeklySelect>) },
           condition: { half: true, el: cell("condition", "Condition", <TeklySelect id={`${id}-condition`} value={d.condition} onChange={(e) => set({ condition: e.target.value })} className={`${INPUT} ${d.condition ? "" : "is-empty"}`}><option value="">Not set</option>{CONDITIONS.map((c) => <option key={c}>{c}</option>)}</TeklySelect>) },
           brand: { half: true, el: cell("brand", "Brand", <NameSuggestInput id={`${id}-brand`} field="brand" group={d.group} template={term.key} value={d.brand} onChange={(v) => set({ brand: v })} className={INPUT} placeholder="Samsung" />) },
           model: { half: true, el: cell("model", "Model", <NameSuggestInput id={`${id}-model`} field="model" brand={d.brand} group={d.group} template={term.key} value={d.model} onChange={(v) => set({ model: v })} className={INPUT} placeholder="Galaxy S24 Ultra" />) },
           color: { half: true, el: cell("color", "Color", <input id={`${id}-color`} autoComplete="off" value={d.color} onChange={(e) => set({ color: e.target.value })} className={INPUT} placeholder="Titanium Black" />) },
+          passcode: { half: true, el: passcode },
         }} custom={(ids) => <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 empty:hidden sm:grid-cols-6"><CustomFields entity="device" only={ids} cells="all" value={d.custom} onChange={(v) => set({ custom: v })} creating /></div>} />}
-        <div className="grid grid-cols-2 gap-x-4"><div className="col-span-2 sm:col-span-1">
-          {cell("passcode", `${term.asset === "Asset" ? "Device" : term.asset} passcode`, <PasscodeInput id={`${id}-passcode`} value={d.passcode} onChange={(v) => set({ passcode: v })} />, passcodeMark)}</div></div>
+        {d.item && <div className="grid grid-cols-2 gap-x-4"><div className="col-span-2 sm:col-span-1">{passcode}</div></div>}
       </div>
     </Drawer>, document.body);
 }

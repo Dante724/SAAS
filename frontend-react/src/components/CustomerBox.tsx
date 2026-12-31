@@ -402,9 +402,9 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
       <form onSubmit={submitAdd} noValidate className="mt-3 flex flex-col gap-3">
         {f.name}{f.phone(f.whose)}{f.email}{f.asks}
         {error && <p role="alert" className="text-label text-rose-700">{error}</p>}
+        <button ref={moreRef} type="button" disabled={!!busy} onClick={() => setFullForm(true)} className="hit44 self-start rounded text-sm font-medium text-primary hover:underline">More details</button>
         <div className="mt-1 flex flex-wrap items-center gap-2.5">
           <Btn main type="submit" touch={touch} busy={busy === "create" || busy === "check" || busy === "attach"}>Add customer</Btn>
-          <Btn ref={moreRef} touch={touch} disabled={!!busy} onClick={() => setFullForm(true)}>More details</Btn>
           <Btn touch={touch} disabled={!!busy} onClick={back}>Back</Btn>
         </div>
         <p className="text-label text-ink-tertiary">{!job ? "Saved to Contacts." : customer ? "Saved to Contacts. You confirm the change next." : "Saved to Contacts and added to this job."}</p>

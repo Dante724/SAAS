@@ -158,7 +158,7 @@ describe("adding someone new in the card", () => {
     expect(screen.getByLabelText(/^Email/)).toHaveAttribute("placeholder", "Optional");
     expect(screen.getByText("Saved to Contacts and added to this job.")).toBeInTheDocument();
     const buttons = within(card()).getAllByRole("button").map((b) => b.textContent);
-    expect(buttons).toEqual(["Add customer", "More details", "Back"]);
+    expect(buttons).toEqual(["More details", "Add customer", "Back"]);
     await u.type(screen.getByLabelText(/^Phone/), "+91-9812345670");
     await u.click(screen.getByRole("button", { name: "Add customer" }));
     await waitFor(() => expect(job.attach).toHaveBeenCalledWith("new1", false));
