@@ -58,9 +58,9 @@ const covered = (w: Warranty, deviceId?: string | null) =>
 
 const Head = ({ children }: { children: ReactNode }) => <h4 className="border-b border-hairline pb-2.5 text-sm font-semibold leading-5 text-ink-primary">{children}</h4>;
 
-type BodyProps = { known: Known; draft: Draft | null; deviceId: string | null; onUse?: (m: ItemMatch) => void };
+type BodyProps = { known: Known; draft: Draft | null; deviceId: string | null; /** every item already on this job */ used?: string[]; onUse?: (m: ItemMatch) => void };
 
-function Body({ known, draft, deviceId, onUse }: BodyProps) {
+function Body({ known, draft, deviceId, used, onUse }: BodyProps) {
   const assets = useAssets();
   const text = "pt-5 text-sm leading-[22px] text-ink-secondary";
   if (known.state === "loading") return (
@@ -103,7 +103,7 @@ function Body({ known, draft, deviceId, onUse }: BodyProps) {
             <li key={m.id} className="flex items-start justify-between gap-3">
               <div className="min-w-0"><p className="break-words text-md font-medium text-ink-primary">{itemName(m)}</p>
                 <p className="truncate text-label text-ink-tertiary">{itemNumber(m) || "No number"}</p></div>
-              {m.id === deviceId ? <span className="mt-1.5 shrink-0 text-label font-medium text-ink-tertiary">On this job</span>
+              {m.id === deviceId || used?.includes(m.id) ? <span className="mt-1.5 shrink-0 text-label font-medium text-ink-tertiary">On this job</span>
                 : onUse && <ControlButton aria-label={`Use ${itemName(m)} ${itemNumber(m)}`.trim()} onClick={() => onUse(m)}>Use</ControlButton>}
             </li>
           ))}
