@@ -40,7 +40,8 @@ export function useJobTimer(orderId: string, enabled = true) {
   useTick(onThis);
   // jobs running together share each second
   const share = mine.length / Math.max(1, running.filter(isJob).length);
-  const since = onThis ? Math.max(0, (Date.now() - loadedAt) / 1000) * share : 0;
+  const counts = Math.max(0, ...mine.map((e) => e.left_sec ?? Infinity));      // a timer stops counting at 12 h
+  const since = onThis ? Math.min(counts, Math.max(0, (Date.now() - loadedAt) / 1000)) * share : 0;
   // tracked_sec already includes the running entry's time up to when it was loaded
   const totalSec = tracked + since;
   const runningSec = mine.reduce((n, e) => n + e.duration_sec, 0) + since;

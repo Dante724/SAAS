@@ -22,7 +22,10 @@ function boundsFor(a: HTMLElement) {
 // isn't room; follows the button when the page scrolls and closes once the
 // button scrolls out of sight. Closes on an outside click or Escape; arrow keys
 // move between choices.
-export default function FloatingMenu({ anchorSel, onClose, children, width = 224 }: { anchorSel: string; onClose: () => void; children: React.ReactNode; width?: number }) {
+export default function FloatingMenu({ anchorSel, onClose, children, width = 224, align = "start", label }: {
+  anchorSel: string; onClose: () => void; children: React.ReactNode; width?: number;
+  /** "end": its right edge meets the button's. */ align?: "start" | "end"; label?: string;
+}) {
   const popRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxH: number } | null>(null);
   const closeRef = useRef(onClose);
@@ -43,7 +46,7 @@ export default function FloatingMenu({ anchorSel, onClose, children, width = 224
       // let it spill over the box (e.g. the drawer's footer) and use the whole window.
       const fits = bBot - r.bottom - gap >= want || r.top - gap - bTop >= want;
       if (!fits) { bTop = 8; bBot = vh - 8; }
-      const left = Math.max(8, Math.min(r.left, window.innerWidth - W - 8));
+      const left = Math.max(8, Math.min(align === "end" ? r.right - W : r.left, window.innerWidth - W - 8));
       const below = bBot - r.bottom - gap, above = r.top - gap - bTop;
       setPos(below >= want || (above < want && below >= above)
         ? { left, top: r.bottom + gap, maxH: Math.min(want, below) }
@@ -74,7 +77,7 @@ export default function FloatingMenu({ anchorSel, onClose, children, width = 224
       cleanup.current = () => { document.removeEventListener("mousedown", onDown); window.removeEventListener("scroll", onScroll, true); window.removeEventListener("resize", onScroll); ro?.disconnect(); cancelAnimationFrame(frame); };
     });
     return () => { cancelAnimationFrame(raf); document.removeEventListener("keydown", onKey); cleanup.current?.(); };
-  }, [anchorSel, width]);
+  }, [anchorSel, width, align]);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
     const items = Array.from(popRef.current?.querySelectorAll<HTMLButtonElement>("button:not([disabled])") || []);
@@ -86,7 +89,7 @@ export default function FloatingMenu({ anchorSel, onClose, children, width = 224
     items[next].focus();
   };
   return createPortal(
-    <div ref={popRef} onKeyDown={onKeyDown} tabIndex={-1} role="menu"
+    <div ref={popRef} onKeyDown={onKeyDown} tabIndex={-1} role="menu" aria-label={label}
       style={{ position: "fixed", width, zIndex: 70, ...(pos ? { left: pos.left, maxHeight: pos.maxH, ...(pos.top !== undefined ? { top: pos.top } : { bottom: pos.bottom }) } : { left: 0, top: 0, visibility: "hidden" }) }}
       className="bg-white rounded-xl border border-slate-200 shadow-xl p-1.5 overflow-auto overscroll-contain text-xs outline-none">
       {children}

@@ -84,3 +84,24 @@ export function BillSection({ title, note, children }: { title: string; note?: R
     </section>
   );
 }
+
+/** A few short choices side by side in one outline. Pressing the chosen one again reports it too, so an
+ *  answer can be taken back. */
+export function Segments({ label, value, options, onChange, disabled, wide, toggle }: {
+  label: string; value: string | null; options: { v: string; t: string; on?: string }[]; onChange: (v: string) => void; disabled?: boolean;
+  /** Fills the row on a phone. */ wide?: boolean;
+  /** Each choice is a button that can be pressed again, not one of a set that always has a choice. */ toggle?: boolean;
+}) {
+  return (
+    <div role={toggle ? "group" : "radiogroup"} aria-label={label}
+      className={`flex h-[34px] w-fit divide-x divide-hairline overflow-hidden rounded-md bg-white shadow-control max-sm:h-11 ${wide ? "max-sm:w-full" : ""}`}>
+      {options.map((o) => {
+        const on = value === o.v;
+        return (
+          <button key={o.v} type="button" disabled={disabled} onClick={() => onChange(o.v)} {...(toggle ? { "aria-pressed": on } : { role: "radio", "aria-checked": on })}
+            className={`px-3 text-sm font-medium transition-colors focus-visible:z-[1] focus-visible:shadow-[inset_0_0_0_2px_rgb(var(--c-primary-text))] focus-visible:outline-none disabled:cursor-not-allowed ${wide ? "max-sm:flex-1 max-sm:px-1.5" : ""} ${on ? o.on || "bg-blue-50 text-primary" : "text-ink-primary hover:bg-slate-50"}`}>{o.t}</button>
+        );
+      })}
+    </div>
+  );
+}

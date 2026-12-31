@@ -37,3 +37,16 @@ describe("Tabs overflow fade", () => {
     expect(list.dataset.fade).toBe("start");
   });
 });
+
+it("brings the open tab fully into sight, also when its second line grows after it opens", () => {
+  const two = (mark?: { text: string; say: string }) => [{ id: "a", label: "Details", sub: "Customer" }, { id: "b", label: "Activity", sub: "Waiting for us", mark }];
+  const { rerender } = render(<Tabs label="Sections" value="a" onChange={() => {}} tabs={two()} />);
+  const list = screen.getByRole("tablist"), tab = screen.getByRole("tab", { name: /Activity/ });
+  const place = (left: number, width: number) => { Object.defineProperty(tab, "offsetLeft", { configurable: true, value: left }); Object.defineProperty(tab, "offsetWidth", { configurable: true, value: width }); };
+  size(list, 700, 300); place(560, 80);
+  rerender(<Tabs label="Sections" value="b" onChange={() => {}} tabs={two()} />);
+  expect(list.scrollLeft).toBe(340);
+  place(560, 140);
+  rerender(<Tabs label="Sections" value="b" onChange={() => {}} tabs={two({ text: "2 to know", say: "about this job" })} />);
+  expect(list.scrollLeft).toBe(400);
+});

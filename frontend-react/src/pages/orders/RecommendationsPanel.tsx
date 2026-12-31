@@ -1,7 +1,7 @@
 import { parseMoneyInput } from "../../lib/moneyInput";
 import { useEffect, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
-import { buttonClass } from "../../components/Button";
+import { LABEL, Segments } from "./jobSheet";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import AuthedImage from "../../components/AuthedImage";
@@ -11,7 +11,7 @@ import { useMe } from "../../context/Me";
 import { currencySymbol, money } from "./types";
 import { flashDelivery, type Flash } from "../../lib/delivery";
 import { DAY, fmtAt, useShopTz } from "../../lib/shopTime";
-import { sectionCard } from "../../components/Section";
+import ControlButton, { controlClass } from "../../components/ControlButton";
 import { Badge, type BadgeTone } from "../../components/Card";
 
 /* Recommendations on a job: the extra work the technician thinks the customer should do.
@@ -21,7 +21,7 @@ import { Badge, type BadgeTone } from "../../components/Card";
    someone allowed to (it's logged with their name). */
 
 export type RecRow = {
-  id: string; title: string; note?: string | null; kind?: string; qty?: number; unit_price?: number; line_total?: number;
+  id: string; title: string; note?: string | null; kind?: string; qty?: number; unit_price?: number; line_total?: number; priced?: boolean;
   status: "draft" | "sent" | "approved" | "declined" | string; urgency?: "now" | "soon" | null;
   media_data?: string | null; media_url?: string | null; order_item_id?: string | null; source?: string;
   decline_reason?: string | null; remind_after?: string | null; decided_by_name?: string | null; decided_at?: string | null;
@@ -39,29 +39,11 @@ const STATUS: Record<string, { label: string; tone: BadgeTone }> = {
 // Proof photos: the shared shrink and per-file limit (lib/media.ts, PERF-22).
 const shrinkPhoto = fileForUpload;
 
-// A small pill toggle for a few short choices (type, urgency) instead of a dropdown.
-function Segmented({ label, value, onChange, options }: {
-  label: string; value: string; onChange: (v: string) => void; options: { v: string; t: string; dot?: string }[];
-}) {
-  return (
-    <div role="radiogroup" aria-label={label}>
-      <span className="mb-1 block text-xs font-medium text-ink-tertiary">{label}</span>
-      <span className="inline-flex h-9 items-center gap-0.5 rounded-xl bg-slate-100 p-0.5">
-        {options.map((o) => (
-          <button key={o.v} type="button" role="radio" aria-checked={value === o.v} onClick={() => onChange(o.v)}
-            className={`hit44 inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 text-xs font-medium transition ${value === o.v ? "bg-white text-ink-primary shadow-sm ring-1 ring-slate-200/70" : "text-ink-secondary hover:text-ink-primary"}`}>
-            {o.dot && <span className={`h-1.5 w-1.5 rounded-full ${o.dot}`} />}{o.t}
-          </button>
-        ))}
-      </span>
-    </div>
-  );
-}
-
 export default function RecommendationsPanel({ orderId, items, locked, onFlash, onChanged }: {
   orderId: string; items: Item[]; locked?: boolean; onFlash: Flash; onChanged?: () => void;
 }) {
   const { can: allowed } = useMe();
+  const prices = allowed("can_view_item_prices");
   const tz = useShopTz();
   const can = (code: string) => !locked && allowed(code);   // a locked job reads as plain text
   const [recs, setRecs] = useState<RecRow[] | null>(null);
@@ -89,11 +71,26 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
     await call(async () => {
       await api.post(`/orders/${orderId}/recommendations`, {
         title: form.title.trim(), note: form.note.trim() || null, kind: form.kind,
-        unit_price: priceOf(form.price) ?? 0, qty: Number(form.qty) || 1,
+        ...(prices ? { unit_price: priceOf(form.price) ?? 0 } : {}), qty: Number(form.qty) || 1,
         urgency: form.urgency || null, media_data: form.photo, order_item_id: form.item || null,
       });
       setForm(null);
     }, "Recommendation saved as a draft");
+  }
+
+  const unpriced = (r: RecRow) => !(r.priced ?? !!r.unit_price);
+  // Nothing goes to the customer without a price unless the sender means it.
+  const sendAnyway = async (list: RecRow[]) => {
+    const none = list.filter(unpriced);
+    return !none.length || await confirmDialog(`${none.length === 1 ? `"${none[0].title}" has` : `${none.length} of them have`} no price yet. The customer will see it at ${money(0)}.`,
+      { title: "Send without a price?", confirmLabel: "Send anyway" });
+  };
+  async function addPrice(r: RecRow) {
+    const raw = await promptDialog(`Price for ${r.title}`, { title: "Add a price", confirmLabel: "Save" });
+    if (raw === null || !raw.trim()) return;
+    const price = parseMoneyInput(raw);
+    if (price === null) { onFlash("Type the price like 12.50"); return; }
+    await call(() => api.patch(`/orders/${orderId}/recommendations/${r.id}`, { unit_price: price }), "Price saved");
   }
 
   const drafts = (recs || []).filter((r) => r.status === "draft");
@@ -101,23 +98,17 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
   const sorted = [...(recs || [])].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
 
   return (
-    <section className={sectionCard}>
-      <div className="flex flex-wrap items-center gap-2 px-4 pt-4">
-        <div className="min-w-0 basis-full">
-          <h4 className="text-sm font-semibold text-ink-primary">Recommended to the customer</h4>
-          <p className="text-xs text-ink-tertiary">Extra work they can choose to add on their tracking page.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          {can("can_recommend") && !form && <button onClick={() => setForm({ title: "", price: "", qty: "1", kind: "service", urgency: "", note: "", photo: null, item: "" })}
-              className="hit44 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:brightness-110"><M n="add" c="text-sm" />Add</button>}
-          {drafts.length > 1 && can("can_publish_recommend") && (
-              <button disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/publish-all`, {}), (r) => flashDelivery(onFlash, r?.delivery, `${Array.isArray(r?.published) ? r.published.length : (r?.published ?? drafts.length)} shown on the customer's tracking page`))}
-                className="hit44 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50">Send all {drafts.length}</button>
-          )}
-        </div>
+    <section aria-label="Recommended to the customer" className="mt-7 border-t border-hairline pt-6">
+      <h3 className="text-base font-semibold text-ink-primary">Recommended to the customer</h3>
+      <p className="mt-1 text-label text-ink-tertiary">{recs && !recs.length && locked ? "Nothing was recommended on this job." : "Extra work the customer can choose from their phone."}</p>
+      <div className="mt-3 flex flex-wrap items-center gap-2 empty:hidden">
+        {can("can_recommend") && !form && <ControlButton className="max-sm:h-11" icon={<M n="add" c="text-base text-ink-tertiary" />} onClick={() => setForm({ title: "", price: "", qty: "1", kind: "service", urgency: "", note: "", photo: null, item: "" })}>Add</ControlButton>}
+        {drafts.length > 1 && can("can_publish_recommend") && (
+          <ControlButton className="max-sm:h-11" disabled={busy} onClick={async () => { if (await sendAnyway(drafts)) await call(() => api.post(`/orders/${orderId}/recommendations/publish-all`, {}), (r) => flashDelivery(onFlash, r?.delivery, `${Array.isArray(r?.published) ? r.published.length : (r?.published ?? drafts.length)} shown on the customer's tracking page`)); }}>Send all {drafts.length}</ControlButton>
+        )}
       </div>
       {!enabled && (
-        <div className="mx-4 mt-3 rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-800">Customers can't see recommendations: they're switched off in Settings › Public pages.</div>
+        <div className="mt-3 text-label text-amber-800">Customers can't see recommendations: they're switched off in Settings › Public pages.</div>
       )}
 
       {form && !locked && (() => {
@@ -125,7 +116,7 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
         const total = (price ?? 0) * (Math.max(1, Number(form.qty) || 1));
         const photoInput = <input type="file" accept="image/*" capture="environment" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { const photo = await shrinkPhoto(f); setForm((cur) => cur && { ...cur, photo }); } }} />;
         return (
-          <div className="mx-4 mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.12)] focus-within:border-primary/40">
+          <div className="mt-4 overflow-hidden rounded-md border border-slate-200 bg-white">
             {/* What and why read like a note to the customer, with the photo as proof beside it. */}
             <div className="flex gap-4 px-5 pt-5">
               <div className="min-w-0 flex-1">
@@ -136,120 +127,122 @@ export default function RecommendationsPanel({ orderId, items, locked, onFlash, 
               </div>
               {form.photo
                 ? <div className="relative h-20 w-20 shrink-0">
-                    <img src={form.photo} alt="Photo for the customer" className="h-20 w-20 rounded-xl object-cover ring-1 ring-slate-200" />
+                    <img src={form.photo} alt="Photo for the customer" className="h-20 w-20 rounded-md object-cover ring-1 ring-slate-200" />
                     <button type="button" aria-label="Remove photo" onClick={() => setForm({ ...form, photo: null })}
                       className="absolute -right-1.5 -top-1.5 grid h-6 w-6 place-items-center rounded-full bg-white text-ink-secondary shadow ring-1 ring-slate-200 hover:text-rose-600"><M n="close" c="text-sm" /></button>
                   </div>
-                : <label className="grid h-20 w-20 shrink-0 cursor-pointer place-content-center justify-items-center gap-1 rounded-xl border border-dashed border-slate-300 text-ink-tertiary transition hover:border-primary/40 hover:bg-slate-50 hover:text-primary">
+                : <label className="grid h-20 w-20 shrink-0 cursor-pointer place-content-center justify-items-center gap-1 rounded-md border border-dashed border-slate-300 text-ink-tertiary transition hover:border-primary/40 hover:bg-slate-50 hover:text-primary">
                     <M n="photo_camera" c="text-lg" /><span className="text-xs font-medium">Add photo</span>{photoInput}
                   </label>}
             </div>
 
-            <div className="mt-4 flex flex-wrap items-end gap-x-2.5 gap-y-3 border-t border-slate-100 px-5 py-4">
-                <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-ink-tertiary">Price</span>
-                  <span className="flex h-9 w-28 items-center rounded-xl border border-slate-200 bg-white px-3 focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15">
+            <div className="mt-4 flex flex-wrap items-end gap-x-2.5 gap-y-3 border-t border-hairline px-5 py-4">
+                {prices && <label className="block">
+                  <span className={LABEL}>Price</span>
+                  <span className="flex h-[34px] w-28 items-center rounded-md border border-slate-200 max-sm:h-11 bg-white px-3 focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15">
                     <span className="text-sm text-ink-tertiary">{currencySymbol()}</span>
                     <input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value.replace(/[^\d.,\s]/g, "") })} placeholder="0" aria-label="Price"
                       aria-invalid={price === null} aria-describedby={price === null ? "rec-price-why" : undefined}
                       className="ml-1 w-full min-w-0 bg-transparent text-sm font-medium tabular-nums text-ink-primary outline-none" />
                   </span>
-                </label>
+                </label>}
                 <div>
-                  <span className="mb-1 block text-xs font-medium text-ink-tertiary">Qty</span>
-                  <span className="flex h-9 items-center rounded-xl border border-slate-200 bg-white">
-                    <button type="button" aria-label="Decrease quantity" onClick={() => setForm({ ...form, qty: String(Math.max(1, (Number(form.qty) || 1) - 1)) })} className="grid h-9 w-8 place-items-center text-ink-tertiary hover:text-ink-primary"><M n="remove" c="text-sm" /></button>
+                  <span className={LABEL}>Qty</span>
+                  <span className="flex h-[34px] items-center rounded-md border max-sm:h-11 border-slate-200 bg-white">
+                    <button type="button" aria-label="Decrease quantity" onClick={() => setForm({ ...form, qty: String(Math.max(1, (Number(form.qty) || 1) - 1)) })} className="grid h-full w-8 place-items-center max-sm:w-11 text-ink-tertiary hover:text-ink-primary"><M n="remove" c="text-sm" /></button>
                     <input inputMode="numeric" value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value.replace(/\D/g, "") })} aria-label="Qty"
                       className="w-7 bg-transparent text-center text-sm font-medium tabular-nums text-ink-primary outline-none" />
-                    <button type="button" aria-label="Increase quantity" onClick={() => setForm({ ...form, qty: String((Number(form.qty) || 1) + 1) })} className="grid h-9 w-8 place-items-center text-ink-tertiary hover:text-ink-primary"><M n="add" c="text-sm" /></button>
+                    <button type="button" aria-label="Increase quantity" onClick={() => setForm({ ...form, qty: String((Number(form.qty) || 1) + 1) })} className="grid h-full w-8 place-items-center max-sm:w-11 text-ink-tertiary hover:text-ink-primary"><M n="add" c="text-sm" /></button>
                   </span>
                 </div>
-                <Segmented label="Type" value={form.kind} onChange={(kind) => setForm({ ...form, kind })}
-                  options={[{ v: "service", t: "Service" }, { v: "product", t: "Product" }, { v: "custom", t: "Other" }]} />
-              <div className="sm:ml-auto"><Segmented label="How urgent" value={form.urgency} onChange={(urgency) => setForm({ ...form, urgency })}
-                options={[{ v: "", t: "Not urgent" }, { v: "soon", t: "Soon", dot: "bg-amber-400" }, { v: "now", t: "Needs it now", dot: "bg-rose-500" }]} /></div>
+                <div><span className={LABEL}>Type</span><Segments label="Type" value={form.kind} onChange={(kind) => setForm({ ...form, kind })}
+                  options={[{ v: "service", t: "Service" }, { v: "product", t: "Product" }, { v: "custom", t: "Other" }]} /></div>
+              <div><span className={LABEL}>How urgent</span><Segments label="How urgent" value={form.urgency} onChange={(urgency) => setForm({ ...form, urgency })}
+                options={[{ v: "", t: "Not urgent" }, { v: "soon", t: "Soon" }, { v: "now", t: "Needs it now" }]} /></div>
               {items.length > 1 && (
-                <label className="flex basis-full items-center gap-2 text-xs font-medium text-ink-tertiary">For
+                <label className="flex basis-full items-center gap-2 text-label text-ink-secondary">For
                   <TeklySelect value={form.item} onChange={(e) => setForm({ ...form, item: e.target.value })} aria-label="Which item"
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-ink-primary outline-none focus:border-primary/50">
+                    className="glass-input text-ink-primary">
                     <option value="">The whole job</option>{items.map((it) => <option key={it.id} value={it.id}>{it.name}</option>)}
                   </TeklySelect>
                 </label>
               )}
             </div>
 
-            <div className="flex items-center gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">
-              <div className="min-w-0 text-xs text-ink-tertiary">
+            <div className="flex items-center flex-wrap gap-3 border-t border-hairline px-5 py-3.5">
+              <ControlButton variant="main" className="max-sm:h-11" disabled={busy || !form.title.trim() || price === null} onClick={save}>Save draft</ControlButton>
+              <ControlButton className="max-sm:h-11" onClick={() => setForm(null)}>Cancel</ControlButton>
+              {price === null && <span id="rec-price-why" role="status" className="text-label text-rose-600">Type the price like 12.50</span>}
+              {prices && <div className="min-w-0 text-label text-ink-tertiary">
                 Customer sees <span className="ml-0.5 text-sm font-semibold tabular-nums text-ink-primary">{money(total)}</span>
                 {(Number(form.qty) || 1) > 1 && <span className="ml-1 tabular-nums">({form.qty} × {money(price ?? 0)})</span>}
-              </div>
-              <div className="ml-auto flex gap-2">
-                <button type="button" onClick={() => setForm(null)} className="h-9 px-3.5 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100">Cancel</button>
-                {price === null && <span id="rec-price-why" role="status" className="self-center text-xs text-rose-600">Type the price like 12.50</span>}
-                <button type="button" disabled={busy || !form.title.trim() || price === null} onClick={save} className={buttonClass("primary", "md")}>Save draft</button>
-              </div>
+              </div>}
             </div>
           </div>
         );
       })()}
 
-      <div className="px-4 pb-4 pt-3">
-        {recs === null && <div className="text-xs text-ink-tertiary">Loading…</div>}
-        {recs && recs.length === 0 && !form && <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-ink-tertiary">{can("can_recommend") ? "Nothing recommended yet. Found something else that needs doing? Add it, and the customer can choose it from their phone." : "Nothing was recommended on this job."}</div>}
-        <ul className="divide-y divide-slate-100">
+      <div className="mt-3">
+        {recs === null && <div className="text-label text-ink-tertiary">Loading…</div>}
+        <ul className="divide-y divide-hairline">
           {sorted.map((r) => {
             const st = STATUS[r.status] || STATUS.draft;
             const total = r.line_total ?? (r.qty || 1) * (r.unit_price || 0);
             const itemName = r.order_item_id ? items.find((it) => it.id === r.order_item_id)?.name : null;
             return (
               <li key={r.id} className="flex gap-3 py-3">
-                {r.media_url && <AuthedImage src={r.media_url} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover border border-slate-200" />}
+                {r.media_url && <AuthedImage src={r.media_url} alt="" className="h-12 w-12 shrink-0 rounded object-cover border border-slate-200" />}
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-sm font-semibold text-ink-primary">{r.title}</span>
+                    <span className="text-sm font-medium text-ink-primary">{r.title}</span>
                     <Badge tone={st.tone} size="sm">{st.label}</Badge>
                     {r.urgency && <Badge tone={r.urgency === "now" ? "warning" : "neutral"} size="sm">{URGENCY_LABEL[r.urgency]}</Badge>}
                     {r.source === "checklist" && <Badge size="sm">From checklist</Badge>}
                   </div>
-                  {r.note && <p className="mt-0.5 text-xs text-ink-secondary">{r.note}</p>}
-                  <p className="mt-0.5 text-xs text-ink-tertiary">
+                  {r.note && <p className="mt-0.5 text-label text-ink-secondary">{r.note}</p>}
+                  <p className="mt-0.5 text-label text-ink-tertiary">
                     {[itemName ? `For ${itemName}` : null,
                       r.status === "approved" && r.decided_by_name ? `Confirmed by ${r.decided_by_name}${r.decided_at ? `, ${fmtAt(r.decided_at, tz, DAY)}` : ""}` : null,
-                      r.status === "declined" && r.remind_after ? `Raise again after ${fmtAt(r.remind_after, tz, DAY)}` : null].filter(Boolean).join(" · ")}
+                      r.status === "declined" && r.remind_after ? `Raise again after ${fmtAt(r.remind_after, tz, DAY)}` : null].filter(Boolean).join(", ")}
                   </p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     {(r.status === "draft" || r.status === "sent") && can("can_recommend") && (
                       <TeklySelect value={r.urgency || ""} disabled={busy} onChange={(e) => call(() => api.patch(`/orders/${orderId}/recommendations/${r.id}`, { urgency: e.target.value || null }))}
-                        aria-label={`How urgent ${r.title} is`} className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs text-ink-secondary">
+                        aria-label={`How urgent ${r.title} is`} className="glass-input text-ink-primary">
                         <option value="">Not urgent</option><option value="soon">Soon</option><option value="now">Needs it now</option>
                       </TeklySelect>
                     )}
+                    {r.status === "draft" && prices && unpriced(r) && can("can_recommend") && (
+                      <button disabled={busy} aria-label={`Add a price for ${r.title}`} onClick={() => void addPrice(r)} className={controlClass("plain", false, "max-sm:h-11")}>Add price</button>
+                    )}
                     {r.status === "draft" && can("can_publish_recommend") && (
-                      <button disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/publish`, {}), (res) => flashDelivery(onFlash, res?.delivery, "Shown on the customer's tracking page"))}
-                        className="hit44 h-8 rounded-lg bg-primary px-2.5 text-xs font-semibold text-white hover:brightness-110">Send to customer</button>
+                      <button disabled={busy} onClick={async () => { if (await sendAnyway([r])) await call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/publish`, {}), (res) => flashDelivery(onFlash, res?.delivery, "Shown on the customer's tracking page")); }}
+                        className={controlClass("plain", false, "max-sm:h-11")}>Send to customer</button>
                     )}
                     {r.status === "sent" && can("can_publish_recommend") && (
                       <button disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/unpublish`, {}), "Taken back to draft")}
-                        className="hit44 h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Unsend</button>
+                        className={controlClass("plain", false, "max-sm:h-11")}>Unsend</button>
                     )}
                     {(r.status === "sent" || r.status === "declined" || r.status === "draft") && can("can_approve_rec_for_customer") && can("can_edit_tickets") && (
                       <button disabled={busy} onClick={async () => {
-                        const name = await promptDialog("Who said yes? (the customer's name)", { title: "Customer said yes", confirmLabel: `Add ${money(total)} to the job` });
+                        const name = await promptDialog("Who said yes? (the customer's name)", { title: "Customer said yes", confirmLabel: prices ? `Add ${money(total)} to the job` : "Add to the job" });
                         if (name === null) return;
                         await call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/approve-for-customer`, { how: "phone", customer_name: name || null }), `${r.title} added to the job`);
-                      }} className="hit44 h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-primary hover:bg-slate-50">Customer said yes</button>
+                      }} className={controlClass("plain", false, "max-sm:h-11")}>Customer said yes</button>
                     )}
                     {r.status !== "approved" && can("can_recommend") && (
                       <button disabled={busy} aria-label={`Delete ${r.title}`} onClick={async () => {
                         if (!(await confirmDialog(`Delete "${r.title}"?`, { title: "Delete recommendation", confirmLabel: "Delete", danger: true }))) return;
                         await call(() => api.del(`/orders/${orderId}/recommendations/${r.id}`), "Deleted");
-                      }} className="h-8 rounded-lg px-2 text-xs font-semibold text-ink-tertiary hover:text-rose-600">Delete</button>
+                      }} className="hit44 h-[34px] rounded-md px-2 text-sm font-medium text-ink-tertiary hover:text-rose-600">Delete</button>
                     )}
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-sm font-semibold tabular-nums text-ink-primary">{money(total)}</div>
-                  {(r.qty || 1) > 1 && <div className="text-xs tabular-nums text-ink-tertiary">{r.qty} × {money(r.unit_price || 0)}</div>}
+                  {unpriced(r) ? <div className="text-label text-ink-tertiary">No price yet</div>
+                    : prices && <div className="text-sm font-medium tabular-nums text-ink-primary">{money(total)}</div>}
+                  {(r.qty || 1) > 1 && !prices && <div className="text-label tabular-nums text-ink-tertiary">Qty {r.qty}</div>}
+                  {(r.qty || 1) > 1 && prices && !unpriced(r) && <div className="text-label tabular-nums text-ink-tertiary">{r.qty} × {money(r.unit_price || 0)}</div>}
                 </div>
               </li>
             );

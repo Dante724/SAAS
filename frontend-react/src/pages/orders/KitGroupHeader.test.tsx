@@ -11,7 +11,8 @@ vi.mock("../../components/sense/Sense", () => ({ DeferredWork: () => null, Margi
 vi.mock("./RecommendationsPanel", () => ({ default: () => null }));
 vi.mock("../../components/CatalogPicker", () => ({ default: () => null }));
 
-import { ServicesTab, displayName } from "./WODrawer";
+import ServicesTab from "./work/ServicesTab";
+import { displayName } from "./work/line";
 
 const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 
@@ -43,7 +44,7 @@ describe("kit group on the job", () => {
     expect(within(kit).getByRole("heading", { name: "Screen replacement labour" })).toBeTruthy();
     expect(within(kit).queryByText("Screen replacement labour (Screen Replacement Kit)")).toBeNull();
     expect(within(kit).getByRole("button", { name: "Remove Screen replacement labour (Screen Replacement Kit)" })).toBeTruthy();
-    expect(within(kit).getByText(/Kit · Fixed price · 1 item · Customer sees one line/)).toBeTruthy();
+    expect(within(kit).getByText("Fixed price, 1 item, customer sees one line")).toBeTruthy();
 
     const more = within(kit).getByRole("button", { name: "Kit actions for Screen Replacement Kit" });
     expect(more.getAttribute("aria-expanded")).toBe("false");

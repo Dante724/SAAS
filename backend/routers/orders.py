@@ -3765,7 +3765,8 @@ async def order_incoming_po(
 ):
     """Parts this work order is waiting on from a supplier — POs raised for it
     (source_order_id) or whose lines are reserved for it (reserved_order_id), that
-    haven't fully arrived yet. Powers the 'Waiting on PO' badge on the WO."""
+    haven't fully arrived yet. Powers the 'Waiting on PO' badge on the WO. Which purchase order it
+    is (id and number) goes only to people who work with them, as in part-states."""
     from sqlalchemy import or_
 
     from backend.models import Part, POLine, PurchaseOrder, Supplier
@@ -3790,15 +3791,35 @@ async def order_incoming_po(
     part_names = await names_by_id(db, Part.id, Part.name,
                                    [l.part_id for ls in lines_by.values() for l in ls],
                                    org_col=Part.org_id, org_id=current.org_id)
+    named = await has_perm(db, current, "can_manage_inventory")
     out = []
     for po in pos:
         lines = lines_by.get(po.id, [])
         rel = [l for l in lines if l.reserved_order_id == order_id] or lines
-        out.append({"po_id": po.id, "po_number": po.po_number, "status": po.status,
+        out.append({**({"po_id": po.id, "po_number": po.po_number} if named else {}), "status": po.status,
                     "expected_at": po.expected_at.isoformat() if po.expected_at else None,
                     "parts": [{"part": part_names.get(l.part_id, l.part_id),
                                "outstanding": max((l.qty_ordered or 0) - (l.qty_received or 0), 0)} for l in rel]})
     return {"items": out}
+
+
+@router.get("/{order_id}/part-states")
+async def order_part_states(
+    order_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Where each part on the job is (services/part_states), for the words under a part line.
+    The purchase order is named only to people who work with purchase orders."""
+    from backend.services import part_states
+    order = (await db.execute(select(Order).where(
+        Order.id == order_id, Order.org_id == current.org_id)
+        .options(selectinload(Order.lines)))).scalar_one_or_none()
+    if not order:
+        raise HTTPException(404, "Order not found")
+    await _guard_order_access(db, current, order)
+    return {"items": await part_states.for_order(
+        db, order, see_orders=await has_perm(db, current, "can_manage_inventory"))}
 
 
 @router.get("/{order_id}/purchase-orders")
@@ -3862,7 +3883,7 @@ async def order_labor(
     line_desc = {l.id: l.description for l in (await db.execute(select(OrderLine).where(
         OrderLine.order_id == order_id))).scalars().all()}
 
-    from backend.services.labour import entry_seconds as _sec, load_live
+    from backend.services.labour import clock_people, entry_seconds as _sec, load_live
     await load_live(db, entries)      # live seconds for the still-running ones
 
     total = sum(_sec(e) for e in entries)
@@ -3887,6 +3908,7 @@ async def order_labor(
             bl["running"] = True
     return {"order_id": order_id, "total_seconds": int(total), "running": running,
             "by_employee": list(by_emp.values()), "by_line": list(by_line.values()),
+            "people": await clock_people(db, order, entries, emp_names),
             "entries": [{"id": e.id, "employee_id": e.employee_id, "employee_name": emp_names.get(e.employee_id, "—"),
                          "category": e.category, "order_line_id": getattr(e, "order_line_id", None),
                          "line_description": line_desc.get(getattr(e, "order_line_id", None)),
@@ -7496,8 +7518,11 @@ async def comeback_check(
         return {"is_comeback": False, "count": 0}
     last = priors[0]
     days = (ref - last.created_at).days if last.created_at else None
+    from backend.services import scoping
+    # The earlier job is a link only for someone who may open it; its number is said either way.
+    opens = await scoping.can_view_order(db, current, last)
     return {"is_comeback": True, "count": len(priors), "days_since": days,
-            "prior_order_id": last.id, "prior_order_number": last.order_number}
+            "prior_order_id": last.id if opens else None, "prior_order_number": last.order_number}
 
 
 class ThreadMsgIn(BaseModel):

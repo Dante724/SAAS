@@ -20,15 +20,16 @@ const order: any = {
   id: "o1", order_number: "WO-00012", status: "in_work", priority: 0, total: 7920, job_paid: 2000, job_due: 5920, checklists_pending: true,
   lines: [{ id: "l1", description: "Labour" }, { id: "l2", description: "Keyboard" }], client: { id: "c1", name: "Ananya Iyer", balance: -4500 }, device: { id: "d1", brand: "Apple", model: "MacBook" },
 };
+let incoming: object = { po_number: "PO-1" };
 let sent: { url: string; body: any }[] = [];
 beforeEach(() => {
-  sent = []; denied.codes = new Set();
+  incoming = { po_number: "PO-1" }; sent = []; denied.codes = new Set();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") { sent.push({ url, body: JSON.parse(String(init.body || "{}")) }); return reply(url.includes("/summary") ? { summary: "Keyboard replaced." } : { ok: true }); }
     if (url.includes("/activity?")) return reply({ items: [], counts: {}, unread: 0, next_cursor: null, can: { note: true, see_messages: true }, customer: { name: "Ananya Iyer", first_name: "Ananya" },
       waiting: { direction: "in", channel: "sms", text: "Yes, please", since: "2026-12-30T10:00:00Z" } });
     if (url.includes("/statuses")) return reply({ items: [{ id: "s1", key: "in_work", name: "In work", status_group: "in_progress" }] });
-    if (url.endsWith("/incoming-po")) return reply({ items: [{ po_number: "PO-1", parts: [{ part: "Keyboard", outstanding: 1 }] }] });
+    if (url.endsWith("/incoming-po")) return reply({ items: [{ ...incoming, parts: [{ part: "Keyboard", outstanding: 1 }] }] });
     if (url.endsWith("/checklists")) return reply({ items: [{ id: "k", title: "Intake", items_done: 5, items_total: 8 }] });
     if (url.endsWith("/orders/o1")) return reply(order);
     return reply({ items: [] });
@@ -98,4 +99,12 @@ describe("an open job", () => {
     await waitFor(() => expect(sent.at(-1)).toEqual({ url: "/api/feed/order/o1", body: { item_type: "comment", body: "Ready Friday", visibility: "client" } }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Share with the customer" })).toBeNull());
   });
+});
+
+it("waiting on parts: says which parts, and the order only when it was sent", async () => {
+  const first = open();
+  expect(await screen.findByRole("button", { name: "Waiting on parts" })).toHaveAttribute("title", "PO-1: Keyboard ×1");
+  first.unmount(); incoming = {};
+  open();
+  expect(await screen.findByRole("button", { name: "Waiting on parts" })).toHaveAttribute("title", "On order: Keyboard ×1");
 });

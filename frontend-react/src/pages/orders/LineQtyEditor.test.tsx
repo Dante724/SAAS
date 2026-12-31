@@ -12,7 +12,7 @@ vi.mock("../../components/CatalogPicker", () => ({
   default: ({ onPick }: any) => <button onClick={() => onPick({ kind: "product", ref_id: "p1", name: "Thermal Paste", price: 2, available: 0 })}>pick Thermal Paste</button>,
 }));
 
-import { ServicesTab } from "./WODrawer";
+import ServicesTab from "./work/ServicesTab";
 
 const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 let calls: { m: string; url: string; body?: any }[] = [];

@@ -125,14 +125,14 @@ export function DeferredWork({ orderId, onFlash, onChanged }: { orderId: string;
     } catch (e: any) { onFlash(e.message || "Couldn't add it"); }
   };
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2">
-      <div className="text-xs font-semibold text-ink-tertiary flex items-center gap-1"><Spark /> Deferred last time</div>
+    <div className="mt-6 border-t border-hairline pt-4">
+      <div className="mb-2 flex items-center gap-1 text-sm font-medium text-ink-primary"><Spark /> Deferred last time</div>
       {left.map((i) => (
-        <div key={i.id} className="flex items-center gap-2 text-xs">
-          <span className="font-semibold text-ink-primary truncate">{i.title}</span>
+        <div key={i.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-label">
+          <span className="min-w-0 font-medium text-ink-primary">{i.title}</span>
           {i.unit_price != null && <span className="tabular-nums text-ink-tertiary">{money(i.unit_price)}</span>}
-          <span className="text-xs text-ink-tertiary truncate">· said "not now" on {i.from_order_number}</span>
-          <button type="button" onClick={() => add(i)} className="hit44 ml-auto flex-shrink-0 rounded-xl border border-slate-200 px-2.5 min-h-8 py-1 text-xs font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary">Add as draft</button>
+          <span className="text-ink-tertiary">Said "not now" on {i.from_order_number}</span>
+          <button type="button" onClick={() => add(i)} className="hit44 shrink-0 rounded font-medium text-primary hover:underline">Add as draft</button>
         </div>
       ))}
     </div>
@@ -152,8 +152,8 @@ export function MarginNote({ orderId, refreshKey }: { orderId: string; refreshKe
   }, [orderId, allowed, on, refreshKey]);
   if (!allowed || !on || !m?.flag) return null;
   return (
-    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-      <span className="font-semibold">Margin {m.margin_pct}%</span> — your jobs usually make {m.usual_pct}%.{" "}
+    <div className="rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2 text-label text-amber-900">
+      <span className="font-semibold">Margin {m.margin_pct}%</span>, your jobs usually make {m.usual_pct}%.{" "}
       <button type="button" onClick={() => setWhy((v) => !v)} className="underline decoration-dotted">Why?</button>
       {why && <span className="block mt-1 text-amber-800">Compared with the median margin of your last {m.sample} closed jobs (12 months). Check the prices and part costs before sending.</span>}
     </div>
@@ -499,14 +499,14 @@ export function ServiceDue({ orderId, onFlash, onChanged }: { orderId: string; o
     } catch (e: any) { onFlash(e.message || "Couldn't add it"); }
   };
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2">
-      <div className="text-xs font-semibold text-ink-tertiary flex items-center gap-1"><Spark /> Due for service</div>
+    <div className="mt-6 border-t border-hairline pt-4">
+      <div className="mb-2 flex items-center gap-1 text-sm font-medium text-ink-primary"><Spark /> Due for service</div>
       {left.map((i) => (
-        <div key={i.description} className="flex items-center gap-2 text-xs">
-          <span className="font-semibold text-ink-primary truncate">{i.description}</span>
+        <div key={i.description} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-label">
+          <span className="min-w-0 font-medium text-ink-primary">{i.description}</span>
           {i.unit_price != null && <span className="tabular-nums text-ink-tertiary">{money(i.unit_price)}</span>}
-          <span className="text-xs text-ink-tertiary truncate">· last done {ago(i.last_done_days_ago)} ago, usually every {ago(i.every_days)}{i.due_in_days < 0 ? " — overdue" : ""}</span>
-          <button type="button" onClick={() => add(i)} className="hit44 ml-auto flex-shrink-0 rounded-xl border border-slate-200 px-2.5 min-h-8 py-1 text-xs font-semibold text-ink-secondary hover:border-primary/40 hover:text-primary">Add as draft</button>
+          <span className="text-ink-tertiary">Last done {ago(i.last_done_days_ago)} ago, usually every {ago(i.every_days)}{i.due_in_days < 0 ? ", overdue" : ""}</span>
+          <button type="button" onClick={() => add(i)} className="hit44 shrink-0 rounded font-medium text-primary hover:underline">Add as draft</button>
         </div>
       ))}
     </div>
