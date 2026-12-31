@@ -111,6 +111,65 @@ def note_draw(line, batch_id: str, location_id: str, qty: float) -> None:
     line.stock_draws = draws          # a new dict: the JSON column sees the change
 
 
+# Beside its layers a job line keeps three counts about Track inventory, each left out while it is 0:
+#   "untracked"       units put on it while the product wasn't tracked. They never left the shelf, so
+#                     nothing hands them back later, even when tracking was switched on in between;
+#   "untracked_back"  of those, how many the customer already returned (on the job as a whole: which
+#                     line holds the note doesn't matter, services/job_returns);
+#   "waiting_back"    of its pending units, how many the customer had returned before the job was
+#                     archived, so a restore doesn't make them returnable again.
+# Any other key on the line belongs to another feature: it is kept, and never read as stock.
+
+def _count(line, key: str) -> float:
+    return float((getattr(line, "stock_draws", None) or {}).get(key) or 0)
+
+
+def _set_counts(line, **counts) -> None:
+    draws = {k: v for k, v in (line.stock_draws or {}).items() if k not in counts}
+    draws.update({k: round(v, 6) for k, v in counts.items() if v > _EPS})
+    line.stock_draws = draws or None
+
+
+def untracked_qty(line) -> float:
+    return _count(line, "untracked")
+
+
+def untracked_out(line) -> float:
+    """The line's never-counted units that aren't noted as returned."""
+    return untracked_qty(line) - _count(line, "untracked_back")
+
+
+def note_untracked(line, delta: float, back: float = 0.0) -> None:
+    """`delta` never-counted units more on the line, `back` of them already returned."""
+    set_untracked(line, untracked_qty(line) + delta, _count(line, "untracked_back") + back)
+
+
+def set_untracked(line, qty: float, back: float) -> None:
+    _set_counts(line, untracked=qty, untracked_back=min(back, qty))
+
+
+def waiting_back(line) -> float:
+    return min(_count(line, "waiting_back"), float(line.pending_stock or 0))
+
+
+def settle_waiting_back(line) -> float:
+    """The count as units that waited are used while the product isn't tracked: they wait no more."""
+    n = 0.0 if line.pending_stock else _count(line, "waiting_back")
+    note_waiting_back(line)
+    return n
+
+
+def note_waiting_back(line, more: float = 0.0) -> None:
+    """Call after `pending_stock` changed: never more of them than units still pending."""
+    if more > _EPS or _count(line, "waiting_back"):
+        _set_counts(line, waiting_back=min(_count(line, "waiting_back") + more, float(line.pending_stock or 0)))
+
+
+def taken_qty(line) -> float:
+    """Units of the line that left the shelf: not what it still waits for, nor what was never counted."""
+    return float(line.qty or 0) - float(line.pending_stock or 0) - untracked_qty(line)
+
+
 async def _journal_lines(db, order_id, part_id, line=None) -> list:
     """The job's lines for this part with a journal: the named line first, then the most recently
     added. Read fresh, so a journal written by another request in this transaction is current."""
@@ -125,7 +184,13 @@ async def _journal_lines(db, order_id, part_id, line=None) -> list:
     return rows
 
 
-async def _restore_from_journal(db, org_id, part_id, location_id, qty: Decimal, lines) -> Decimal:
+async def forget_draws(db, order_id, part_id, location_id, qty) -> None:
+    """Units a job gives back while the product isn't tracked: off the journals, on no layer."""
+    await _restore_from_journal(db, None, part_id, location_id, Decimal(str(qty)),
+                                await _journal_lines(db, order_id, part_id), refill=False)
+
+
+async def _restore_from_journal(db, org_id, part_id, location_id, qty: Decimal, lines, *, refill=True) -> Decimal:
     """Put up to `qty` back on the layers the lines' journals name at `location_id`, the last
     drawn first; each journal entry shrinks by what went back. Returns the units restored."""
     from backend.models import StockItemBatch
@@ -144,7 +209,7 @@ async def _restore_from_journal(db, org_id, part_id, location_id, qty: Decimal, 
             b = (await db.execute(select(StockItemBatch).where(
                 StockItemBatch.id == d["batch_id"], StockItemBatch.org_id == org_id,
                 StockItemBatch.part_id == part_id, StockItemBatch.location_id == location_id)
-                .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+                .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none() if refill else None
             back = Decimal("0")
             if b is not None:
                 room = Decimal(str(b.qty_received or 0)) - Decimal(str(b.qty_remaining or 0))

@@ -505,7 +505,7 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
                 <td className="py-3 px-3 text-ink-tertiary font-mono">{p.mpn || "—"}</td>
                 <td className="py-3 px-3 text-right text-ink-secondary tabular-nums">{money(p.cost_price)}</td>
                 <td className="py-3 px-3 text-right font-semibold text-ink-primary tabular-nums">{money(p.sell_price)}</td>
-                <td className={`py-3 px-3 text-right tabular-nums ${(p.qty_available ?? 0) <= 0 ? "text-ink-tertiary" : p.low_stock ? "text-amber-700 font-semibold" : "text-ink-primary"}`}>{p.qty_available ?? 0}</td>
+                <td className={`py-3 px-3 text-right tabular-nums ${(p.qty_available ?? 0) <= 0 || p.track_inventory === false ? "text-ink-tertiary" : p.low_stock ? "text-amber-700 font-semibold" : "text-ink-primary"}`}>{p.track_inventory === false ? "Not tracked" : p.qty_available ?? 0}</td>
                 <td className="py-3 pr-4 text-right">{canEdit && <RowMenu label={`More actions for ${p.name}`} items={[
                   { label: "Edit", icon: "edit", onClick: () => onOpen(p) },
                   { label: "Duplicate", icon: "content_copy", onClick: () => onOpen({ ...p, id: undefined as unknown as string, name: `${p.name || ""} (copy)`, sku: undefined, code: undefined, barcode: undefined, mpn: undefined }) },

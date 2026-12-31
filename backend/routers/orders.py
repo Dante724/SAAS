@@ -1984,6 +1984,8 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
     # record the shortfall as pending_stock (Orderry's "add without deduction"). Same deduction as
     # adding a line later: reservation-aware, row-locked, cost layers + serials drawn, and
     # (ii144c) taken from the bin the line names first.
+    from backend.services import stock_rows
+    await stock_rows.tracked_ids(db, [w[0] for w in stock_writeoffs])
     # Lines whose bins somebody chose go first, so a prefilled line can't use those bins up.
     for part_id, qty, line_obj, line_picks in sorted(stock_writeoffs, key=lambda w: not bin_picks.is_chosen(w[3])):
         before = line_obj.pending_stock or 0
@@ -2143,13 +2145,16 @@ async def board(
     all_card_ids = [c["id"] for cards in cards_by_group.values() for c in cards]
     parts_blocked_ids: set = set()
     if all_card_ids:
-        from backend.models import OrderLine, StockLevel
+        from backend.models import OrderLine, Part, StockLevel
+        from backend.services.stock_rows import TRACKED
         pb = await db.execute(
             select(OrderLine.order_id).where(
                 OrderLine.order_id.in_(all_card_ids),
                 OrderLine.line_type == "part",
                 OrderLine.ref_id != None,  # noqa: E711
-            ).join(StockLevel, StockLevel.part_id == OrderLine.ref_id, isouter=True)
+            ).join(Part, Part.id == OrderLine.ref_id, isouter=True)
+            .where(TRACKED)
+            .join(StockLevel, StockLevel.part_id == OrderLine.ref_id, isouter=True)
             .group_by(OrderLine.order_id)
             .having(func.coalesce(func.sum(StockLevel.qty_available), 0) < func.sum(OrderLine.qty))
         )
@@ -2484,7 +2489,10 @@ async def _retake_parts_on_reopen(db, current, order) -> None:
     shelf and the rest stays pending, exactly like adding the line. Parts held for another job stay
     pending rather than blocking the reopen."""
     perms = {**(await _order_perms(db, current)), "can_add_without_stock": True}
-    for line in await _job_product_lines(db, order):
+    lines = await _job_product_lines(db, order)
+    from backend.services import stock_rows
+    await stock_rows.tracked_ids(db, [line.ref_id for line in lines])
+    for line in lines:
         want = line.pending_stock or 0
         if want <= 0:
             continue
@@ -3123,6 +3131,8 @@ async def _convert_estimate(db, current, estimate):
     # stock (+ this job's own holds), cost layers and serials drawn, every shortfall booked as
     # pending (a line with no stock row too, so removing it later can't conjure stock).
     src_lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == estimate.id))).scalars().all()
+    from backend.services import stock_rows
+    await stock_rows.tracked_ids(db, [l.ref_id for l in src_lines if l.kind == "product"])
     for l in src_lines:
         if l.kind == "product" and l.ref_id:
             l.pending_stock = 0
@@ -4452,6 +4462,8 @@ async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSessi
     import uuid as _uuid
     _groups: dict = {}   # each kit on the copy gets its own group id
     from backend.routers.engage import redemption_kind
+    from backend.services.stock_rows import tracked_ids
+    _tracked = await tracked_ids(db, [l.ref_id for l in src.lines if l.kind == "product"])
     for l in src.lines:
         if l.kind == "refund":
             continue            # money given back on the old job isn't a discount on the copy
@@ -4460,6 +4472,7 @@ async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSessi
             # of it, so it gets no discount, and deleting such a line there would hand back value
             # it never took
             continue
+        _owes = l.kind == "product" and l.ref_id and not src.is_estimate
         _gid = (_groups.setdefault(l.bundle_group_id, str(_uuid.uuid4())) if l.bundle_group_id else None)
         nl = OrderLine(
             bundle_group_id=_gid, bundle_name=l.bundle_name, bundle_print_mode=l.bundle_print_mode,
@@ -4473,7 +4486,8 @@ async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSessi
             tax_mode=l.tax_mode, total=l.total,
             # The copy takes no stock: its products are owed (pending) until written off, so
             # removing one later can't "return" units it never held.
-            pending_stock=float(l.qty or 0) if (l.kind == "product" and l.ref_id and not src.is_estimate) else 0.0,
+            pending_stock=float(l.qty or 0) if _owes and l.ref_id in _tracked else 0.0,
+            stock_draws={"untracked": float(l.qty or 0)} if _owes and l.ref_id not in _tracked else None,
             discount_by_id=l.discount_by_id)   # a copied discount stays with whoever gave it
         new_lines.append(nl)
         if l.line_type == "labour":
@@ -4677,6 +4691,8 @@ async def _link_part_lines(db, current, order) -> tuple[list, list]:
     """Give every part line without a catalog product one. Returns (created, linked) as [{id, name}]."""
     from backend.models import Part
     from backend.services import product_codes
+    from backend.services.stock_consume import note_untracked
+    from backend.services.stock_rows import tracked_ids
     created, linked = [], []
     todo = [ln for ln in order.lines if _is_part_line(ln) and not ln.ref_id]
     if todo and db.get_bind().dialect.name == "postgresql":
@@ -4696,8 +4712,13 @@ async def _link_part_lines(db, current, order) -> tuple[list, list]:
             await db.flush()
             created.append({"id": part.id, "name": part.name})
         ln.ref_id, ln.kind = part.id, "product"     # so arrivals and later stock moves find it
-        if not order.is_estimate:
-            ln.pending_stock = ln.qty               # nothing was taken from stock for it yet
+    counted = await tracked_ids(db, [ln.ref_id for ln in todo])
+    if not order.is_estimate:
+        for ln in todo:
+            if ln.ref_id in counted:
+                ln.pending_stock = ln.qty           # nothing was taken from stock for it yet
+            else:
+                note_untracked(ln, float(ln.qty or 0))
     return created, linked
 
 
@@ -4729,8 +4750,11 @@ async def _create_po_from_order(order_id: str, data: CreatePoIn, db: AsyncSessio
     held = await _held_for_job(db, current.org_id, order_id) if data.only_shortfall else {}
     seen: set = set()
     needed = []          # (part_id, qty, unit_cost)
+    counted = await stock_rows.tracked_ids(db, [l.ref_id for l in order.lines if _is_part_line(l)])
     for l in order.lines:
         if not _is_part_line(l) or not l.ref_id:
+            continue
+        if l.ref_id not in counted:      # never short of it
             continue
         # What a job line took from stock needs no order; an estimate has taken nothing.
         want = float((l.qty if order.is_estimate else l.pending_stock) or 0)
@@ -4889,9 +4913,9 @@ async def reserve_stock_for_order(
     # round (a job needing [X, Y] and one needing [Y, X] deadlocked)
     for part_id, qty_needed in sorted(need.items()):
         want = qty_needed - held.get(part_id, 0)      # still to hold for this job
-        if want <= 0:
-            continue
         from backend.services import stock_rows
+        if want <= 0 or not await stock_rows.tracked(db, part_id):
+            continue
         # lock the rows before counting (stock_consume.lock_rows order): two jobs reserving the
         # last unit at once both used to get it
         await stock_rows.rows(db, part_id, order.location_id, lock=True)
@@ -5179,6 +5203,8 @@ async def _archive_order(db, current, order_id, reason, do_refund):
     _holds = (await db.execute(_hold_q)).scalars().all()
     _stock_keys = {(_h.part_id, _h.location_id) for _h in _holds}
     if not order.is_estimate:
+        await stock_rows.tracked_ids(db, (await db.execute(select(OrderLine.ref_id).where(
+            OrderLine.order_id == order_id, OrderLine.kind == "product"))).scalars().all())
         _stock_keys |= {tuple(k) for k in (await db.execute(
             select(StockMovement.part_id, StockMovement.location_id).where(
                 StockMovement.ref_id == order.id, StockMovement.ref_type == "order",
@@ -5189,16 +5215,25 @@ async def _archive_order(db, current, order_id, reason, do_refund):
     # deducted (reuses the same reversal the delete-line/reopen paths use). Safe against re-run:
     # archiving an already-archived order is rejected above.
     if not order.is_estimate:
-        from backend.models import OrderLine
+        from backend.services import stock_consume
+        from backend.services.job_returns import returned_on_lines
         _lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == order_id))).scalars().all()
+        _back: dict = {}      # line id: units of it the customer had returned; they stay returned
+        for _pid in sorted({_l.ref_id for _l in _lines if _l.kind == "product" and _l.ref_id}):
+            _its = sorted((_l for _l in _lines if _l.kind == "product" and _l.ref_id == _pid), key=lambda x: x.id)
+            _left = await returned_on_lines(db, order.id, _pid, _its)
+            for _l in _its if _left else ():
+                _back[_l.id] = max(min(_left, stock_consume.taken_qty(_l)), 0.0)
+                _left -= _back[_l.id]
         for _l in _lines:
             if _l.kind == "product" and _l.ref_id:
-                _ded = (_l.qty or 0) - (_l.pending_stock or 0)
+                _ded = stock_consume.taken_qty(_l)
                 if _ded > 0:
                     await _reverse_fulfillment(db, order, _l.ref_id, _ded)
                     # The parts are back on the shelf: the line no longer holds stock. Without this,
                     # restore -> archive (or delete the line) returned the same parts again.
-                    _l.pending_stock = _l.qty or 0
+                    _l.pending_stock = (_l.qty or 0) - stock_consume.untracked_qty(_l)
+                    stock_consume.note_waiting_back(_l, _back.get(_l.id, 0.0))
     # Its stock holds go with it: an archived job must not keep its units reserved (up to 180
     # days) from every other job and transfer. Same release as the expiry sweep. Restore un-hides
     # only — reserve again by hand if the job still needs the parts.
@@ -5281,6 +5316,15 @@ async def _restore_order(db, current, order_id):
     order.archive_reason = None
     order.archived_at = None
     order.archived_by_id = None
+    if not order.is_estimate:
+        from backend.services import stock_consume, stock_rows
+        _lines = await _job_product_lines(db, order)
+        _counted = await stock_rows.tracked_ids(db, [_l.ref_id for _l in _lines])
+        for _l in _lines:   # Track inventory switched off meanwhile: owed nothing
+            if (_l.pending_stock or 0) > 0 and _l.ref_id not in _counted:
+                stock_consume.note_untracked(_l, float(_l.pending_stock), back=stock_consume.waiting_back(_l))
+                _l.pending_stock = 0
+                stock_consume.note_waiting_back(_l)
     from backend.routers.feed import log_system_event
     from backend.services.audit import record as _audit
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.restore",
@@ -6041,7 +6085,7 @@ async def receive_pending_stock(
     pend = line.pending_stock or 0
     line.pending_stock = 0
     deduct = await _maybe_deduct(db, order, line, pend, {}, current, lenient=True)
-    if deduct <= 0:
+    if deduct <= 0 and (line.pending_stock or 0) > 0:
         raise HTTPException(409, "No stock available to write off yet")
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id,
@@ -6515,6 +6559,8 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
         if locked is not None and not kit_print.price_ok(locked):
             raise HTTPException(400, "That many kits comes to more than one job can hold")
         made = []
+        from backend.services import stock_rows
+        await stock_rows.tracked_ids(db, [s[1] for s in std if s[5] == "product"])
         for c, eff_ref_id, name, price, ltype, kind in std:
             li = LineIn(line_type=ltype, kind=kind, ref_id=eff_ref_id,
                         description=f"{name} ({bundle.name})",
@@ -6658,6 +6704,13 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
     return resp
 
 
+async def _take_off(db, order, line, qty, had) -> None:
+    """`qty` of the `had` units the job took for `line` come off it (services/job_returns.take_off)."""
+    from backend.services.job_returns import take_off
+    if qty > 0:
+        await _reverse_fulfillment(db, order, line.ref_id, await take_off(db, order.id, line, float(qty), float(had)))
+
+
 async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref_id=None, units=None,
                                capped=True, to_bin=None):
     """Unwind a fulfillment: return qty to warehouse stock, release serialized
@@ -6666,9 +6719,13 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     W3-C: never more than the job still holds — units the customer already brought back on a goods
     return (services/job_returns) aren't restocked a second time. A goods return calls this with its
     own movement ref, the units it named, capped=False (it checked the cap itself) and `to_bin`, the
-    bin the person chose to put it in. Returns the qty put back."""
+    bin the person chose to put it in. `qty` are units that left a shelf (stock_consume.taken_qty).
+    Track inventory off by now: they are off the job but on no shelf, written down as a return and
+    an "untracked" movement that cancel out. Returns the qty put back."""
+    from backend.services import stock_rows
     if not part_id or qty <= 0:
         return 0.0
+    counts = await stock_rows.tracked(db, part_id)
     if capped:
         from backend.services.job_returns import returned_qty, still_held
         if await returned_qty(db, order.id, part_id) > 1e-9:
@@ -6683,7 +6740,6 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     # Goods returns against the job (ref_type "client_return") gave some back already: they count too.
     # Units a goods return names go back to their own bins; a deleted bin's stock to the default bin.
     from backend.models import ClientReturn
-    from backend.services import stock_rows
     held: dict = {}
     job_returns = select(ClientReturn.id).where(ClientReturn.order_id == order.id)
     for m_loc, m_bin, m_qty in (await db.execute(select(
@@ -6696,6 +6752,15 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     parts, left = stock_rows.pick_back(held, qty, first=[(u.location_id, u.bin_id) for u in units or ()])
     if left > 1e-9:
         parts.append(((parts[0][0][0] if parts else None, None), left))
+    if not counts:
+        from backend.services import stock_consume
+        for (m_loc, m_bin), q in parts:
+            loc_id = m_loc or order.location_id
+            for kind, n in (("return", q), ("untracked", -q)):
+                db.add(StockMovement(part_id=part_id, location_id=loc_id, bin_id=m_bin,
+                                     movement_type=kind, qty=n, ref_type=ref_type, ref_id=ref_id or order.id))
+            await stock_consume.forget_draws(db, order.id, part_id, loc_id, q)
+        return 0.0
     to_bin = await bin_picks.put_in(db, order.org_id, to_bin)
     plan = []         # (location, the bin it left, the bin it goes back to, qty)
     for (m_loc, m_bin), q in parts:
@@ -6782,7 +6847,8 @@ async def _resolve_variant_part(db, org_id, configured, device):
         return configured
     # prefer a fitting part that has stock, else the first fitting one (stable by name)
     fits.sort(key=lambda p: p.name or "")
-    with_stock = [p for p in fits if sum((sl.qty_available or 0) for sl in (p.stock_levels or [])) > 0]
+    from backend.services.stock_rows import is_tracked
+    with_stock = [p for p in fits if not is_tracked(p) or sum((sl.qty_available or 0) for sl in (p.stock_levels or [])) > 0]
     return (with_stock or fits)[0]
 
 
@@ -6798,10 +6864,17 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, ser
     job's hold and never refuse; whatever can't be taken freely stays pending.
     ii144c — `picks` ([(bin, qty), …], services/bin_picks) are the bins the person chose: exactly those,
     or 409. Only what the location doesn't hold at all may stay pending. `serial_number` is the exact
-    unit used, from its own bin. Each bin drawn gets its own "use" movement."""
+    unit used, from its own bin. Each bin drawn gets its own "use" movement.
+    A product with Track inventory off is only noted on the line (stock_consume.note_untracked)."""
     if order.is_estimate or not line.ref_id or qty <= 0:
         return 0.0
     from backend.services import stock_rows
+    if not await stock_rows.tracked(db, line.ref_id):     # used freely: no shelf, no pending, no bins
+        from backend.services.stock_consume import note_untracked, settle_waiting_back
+        note_untracked(line, qty, back=settle_waiting_back(line))
+        if not line.cost_price:      # no deliveries to cost it from: the product's own cost price
+            line.cost_price = await _catalog_cost(db, order.org_id, "product", line.ref_id)
+        return 0.0
     bin_id = None
     if picks:
         from backend.models import Part
@@ -6868,6 +6941,7 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, ser
                                      bin_id=bin_id, serial_number=serial_number, picks=picks)
     shortfall += g["take"] - taken          # lost the last unit to a concurrent job → pending
     line.pending_stock = (line.pending_stock or 0) + shortfall
+    stock_consume.note_waiting_back(line)
     return taken
 
 
@@ -7243,9 +7317,9 @@ async def update_line(
             dec = -delta
             from_pending = min(dec, line.pending_stock or 0)
             line.pending_stock = (line.pending_stock or 0) - from_pending
-            physical = dec - from_pending
-            if physical > 0:
-                await _reverse_fulfillment(db, order, line.ref_id, physical)
+            from backend.services import stock_consume
+            stock_consume.note_waiting_back(line)
+            await _take_off(db, order, line, dec - from_pending, old_qty - from_pending - (line.pending_stock or 0))
     # 144hd — discount-approval gate on edit
     await _guard_discount_approval(db, current.org_id, await _order_perms(db, current),
                                    line.discount, line.discount_type, is_owner=await _no_role_limits(db, current),
@@ -7317,9 +7391,8 @@ async def delete_line(
         await _guard_kit_change(db, current, order_id, line.bundle_group_id, adds_value=False)
     # return previously-deducted stock for product lines (incl. serials + cost layers)
     if line.kind == "product" and line.ref_id and not order.is_estimate:
-        deducted = (line.qty or 0) - (line.pending_stock or 0)
-        if deducted > 0:
-            await _reverse_fulfillment(db, order, line.ref_id, deducted)
+        had = (line.qty or 0) - (line.pending_stock or 0)
+        await _take_off(db, order, line, had, had)
     _prev_total = float(order.total or 0)
     _kit = line.bundle_group_id
     from backend.services.invoice_money import release_line
@@ -7379,11 +7452,12 @@ async def delete_kit(
             raise HTTPException(403, "You don't have permission to remove this kit from the job")
     await _guard_kit_change(db, current, order_id, group_id, adds_value=False)
     _prev_total = float(order.total or 0)
+    from backend.services import stock_rows
+    await stock_rows.tracked_ids(db, [ln.ref_id for ln in lines if ln.kind == "product"])
     for line in lines:
         if line.kind == "product" and line.ref_id and not order.is_estimate:
-            deducted = (line.qty or 0) - (line.pending_stock or 0)
-            if deducted > 0:
-                await _reverse_fulfillment(db, order, line.ref_id, deducted)
+            had = (line.qty or 0) - (line.pending_stock or 0)
+            await _take_off(db, order, line, had, had)
         await _audit_line(db, current, order_id, line, "order.line_delete")     # INV-10
     # H2: as delete_line, free the time billed onto these lines before they go.
     from sqlalchemy import update as _update

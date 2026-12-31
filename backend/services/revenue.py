@@ -64,6 +64,7 @@ from backend.models import (
 )
 from backend.services.invoicing import VOID_STATUSES
 from backend.services.money import q2
+from backend.services.stock_rows import TRACKED
 
 MONEY_IN = ("payment", "prepayment")
 # Some refund paths post the money going back as an `expense` against the document it repays.
@@ -222,7 +223,8 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
             .join(unit, (unit.c.order_id == ClientReturn.order_id) & (unit.c.ref_id == ClientReturnLine.part_id))
             .where(ClientReturnLine.restock == True)  # noqa: E712
             .group_by(ClientReturn.order_id))).all():
-        fig(oid)["parts_cost"] -= float(back or 0)
+        f = fig(oid)       # never below nothing: lines removed after their goods came back cost no more
+        f["parts_cost"] = max(0.0, f["parts_cost"] - float(back or 0))
     # What a dropped job never took (still pending, or given back when jobs returned their parts on a
     # drop) isn't a cost of the job either. The parts it did take are.
     if dropped and any(f["status"] in dropped for f in out.values()):
@@ -760,7 +762,7 @@ def low_stock_query(org_id: str):
     qty = func.coalesce(on_hand.c.qty, 0)
     return (select(Part.id, Part.name, Part.min_stock, qty.label("qty"))
             .outerjoin(on_hand, on_hand.c.part_id == Part.id)
-            .where(Part.org_id == org_id, Part.active == True,  # noqa: E712
+            .where(Part.org_id == org_id, Part.active == True, TRACKED,  # noqa: E712
                    func.coalesce(Part.min_stock, 0) > 0, qty <= Part.min_stock))
 
 

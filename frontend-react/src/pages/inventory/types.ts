@@ -6,7 +6,7 @@ export type Product = {
   cost_price?: number; avg_cost?: number;
   /** The valuation basis (moving average, else list cost) and on-hand × it, from the server: the Stock tab's figures. */
   unit_cost?: number; stock_value?: number; sell_price?: number; min_stock?: number;
-  serialized?: boolean; expiry_tracking?: boolean; weight?: number; dimensions?: string;
+  serialized?: boolean; expiry_tracking?: boolean; /** false: no quantity is kept for it (sold and used freely). */ track_inventory?: boolean; weight?: number; dimensions?: string;
   image_data?: string | null; warranty_days?: number; supplier_warranty_days?: number;
   parent_id?: string | null; variant_attrs?: Record<string, string>; variant_count?: number;
   margin_pct?: number | null; qty_available?: number; qty_reserved?: number; low_stock?: boolean; active?: boolean;

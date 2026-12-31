@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.models import Employee, Order, OrderLine, OrderStatus, Organisation, Part, Role, StockLevel
 from backend.services import push
 from backend.services.permissions import role_allows
+from backend.services.stock_rows import is_tracked
 
 ALERT_PERM = "can_receive_inventory_alerts"
 BASE_PERM = "can_manage_inventory"
@@ -115,7 +116,7 @@ async def maybe_low_stock(db: AsyncSession, org_id: str, part: Part) -> bool:
     """Call right after a consume (use) movement. Fires a one-shot low-stock alert when the
     part's global on-hand is at/below min_stock and it hasn't already been flagged. Returns
     True if an alert was raised. No-op (returns False) when not tracked or already alerted."""
-    if not part or (part.min_stock or 0) <= 0 or part.low_stock_alerted:
+    if not part or not is_tracked(part) or (part.min_stock or 0) <= 0 or part.low_stock_alerted:
         return False
     on_hand = await global_on_hand(db, part.id)
     if on_hand > (part.min_stock or 0):

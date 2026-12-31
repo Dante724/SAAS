@@ -117,7 +117,7 @@ def _ser_part(p: Part, stock: list[StockLevel], image=_FULL_PHOTO) -> dict:
         "image_data": getattr(p, "image_data", None) if image is _FULL_PHOTO else image,
         "min_order_qty": getattr(p, "min_order_qty", 0) or 0,
         "qty_available": total_qty, "qty_reserved": total_res,
-        "low_stock": total_qty <= p.min_stock,
+        "low_stock": stock_rows.is_tracked(p) and total_qty <= p.min_stock,
         "track_inventory": getattr(p, "track_inventory", True),
         "created_at": p.created_at.isoformat(),
     }
@@ -149,6 +149,8 @@ async def list_parts(
     if not (low_stock or compatible_only):       # those two filter in Python, below
         total = (await db.execute(select(func.count()).select_from(
             q.with_only_columns(Part.id).order_by(None).subquery()))).scalar_one()
+    if low_stock:
+        q = q.where(stock_rows.TRACKED)
     result = await db.execute(q.options(defer(Part.image_data))
                               .order_by(Part.name, Part.id).offset(skip).limit(limit))
     parts = result.scalars().all()
@@ -301,6 +303,8 @@ async def update_part(
     await product_codes.ensure_identity_free(
         db, current.org_id, exclude_part_id=part.id, fields=checks, **{
             k: payload.get(k, getattr(part, k)) for k in ("name", "sku", "barcode", "code")})
+    from backend.services import stock_tracking
+    await stock_tracking.apply(db, part, payload.pop("track_inventory", None), fields=payload)
     for k, v in payload.items():
         setattr(part, k, v)
     await db.commit()
@@ -333,6 +337,7 @@ async def _do_adjust(part_id: str, data: StockAdjust, db: AsyncSession, current:
     part = result.scalar_one_or_none()
     if not part:
         raise HTTPException(404, "Part not found")
+    await stock_rows.require_tracked(db, part)
     stock_rows.check_whole(part, data.qty)
     # Build 89: the warehouse must permit this action, and this employee must be
     # allowed to perform it here (per-employee access beats the role-level scope).
@@ -523,6 +528,7 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
             Part.id == pid, Part.org_id == org_id))).scalar_one_or_none()
         if not part:
             raise HTTPException(404, f"Part {pid} not found")
+        await stock_rows.require_tracked(db, part, doing="no stock can be added")
         stock_rows.check_whole(part, qty)
         # Blocker B-01: a blank cost must never book stock as free. Fall back to the product's last
         # known cost (with a warning); refuse the line when there's nothing to fall back on. A real
@@ -751,6 +757,7 @@ async def preview_posting(
                     close.append(n)
             cands = [{"id": names[n].id, "name": names[n].name, "sku": names[n].sku,
                       "serialized": bool(names[n].serialized),
+                      "track_inventory": stock_rows.is_tracked(names[n]),
                       "expiry_tracking": bool(names[n].expiry_tracking),
                       # B-01 follow-up: each candidate's own last cost, so a blank row shows the cost of
                       # the product actually chosen. has_last_cost is a yes/no (not an amount), so it
@@ -773,6 +780,7 @@ async def preview_posting(
             "index": i, "match_status": status,
             "product_type": "serialized" if serialized else "expiry" if expiry else "standard",
             "serialized": serialized, "expiry_tracking": expiry,
+            "track_inventory": stock_rows.is_tracked(part),
             "serials": row_serials,
             "needs_serials": need,
             # ii144b: what a GS1 label says about this delivery (batch, expiry)
@@ -1117,6 +1125,7 @@ async def bulk_adjust(
         # "Set to" resolves against what it will actually be, not a stale read: the same product listed
         # twice (set 9, then set 9) ends at 9, not 13, and a set-then-delta on one product composes.
         parts: dict[str, Part] = {}
+        skipped: list[str] = []
         running: dict[str, float] = {}
         start: dict[str, float] = {}
         for pid in part_ids:
@@ -1124,6 +1133,9 @@ async def bulk_adjust(
                 Part.id == pid, Part.org_id == current.org_id))).scalar_one_or_none()
             if not part:
                 raise HTTPException(404, f"Part {pid} not found")
+            if not stock_rows.is_tracked(part):      # no quantity to set: left out, and counted in the answer
+                skipped.append(part.name)
+                continue
             parts[pid] = part
             sum_q = select(func.coalesce(func.sum(StockLevel.qty_available), 0)).where(
                 StockLevel.part_id == pid, StockLevel.location_id == data.location_id)
@@ -1137,6 +1149,8 @@ async def bulk_adjust(
         for r in data.rows:
             if r.set_qty is None and r.delta is None:
                 raise HTTPException(422, "Each row needs set_qty or delta")
+            if r.part_id not in parts:
+                continue
             if r.delta is not None:
                 running[r.part_id] = running[r.part_id] + float(r.delta)
             else:
@@ -1149,7 +1163,7 @@ async def bulk_adjust(
         # saved, and a re-press can't double-count (that path is also guarded by the Idempotency-Key).
         plan: list[tuple] = []           # (part, net_delta, note) per changed product
         need_cost: list[str] = []        # products counted up with no cost to fall back on
-        for pid in part_ids:             # id order = lock order, so the writes keep it too
+        for pid in parts:                # id order = lock order, so the writes keep it too
             # Round the net to 4 places so tiny float residue (0.1 + 0.2 − 0.3) nets to exactly nothing
             # instead of a 1e-17 "change" that the scale step then rejects with a 500.
             delta = round(running[pid] - start[pid], 4)
@@ -1182,7 +1196,8 @@ async def bulk_adjust(
                 movement_type="adjust" if delta > 0 else "writeoff",
                 note=note or "Bulk adjust"), db, current, commit=False)
         await db.commit()
-        return {"ok": True, "adjusted": len(plan)}
+        return {"ok": True, "adjusted": len(plan), **({"skipped": len(skipped), "skipped_names": skipped[:20]}
+                                                      if skipped else {})}
 
     # Idempotency-Key (when the client sends one): a lost reply that the person retries replays the
     # first answer instead of applying the batch twice. Without the header this just runs _apply once.
@@ -1254,8 +1269,9 @@ async def parts_to_order(
 
     need: dict = defaultdict(float)
     jobs: dict = defaultdict(set)
+    from backend.services.stock_consume import untracked_qty
     for l in lines:
-        need[l.ref_id] += l.qty or 0
+        need[l.ref_id] += max(float(l.qty or 0) - untracked_qty(l), 0)     # those were never short
         jobs[l.ref_id].add(l.order_id)
     pids = list(need.keys())
 
@@ -1280,7 +1296,7 @@ async def parts_to_order(
     items = []
     for pid, qty_need in need.items():
         p = parts.get(pid)
-        if not p:
+        if not p or not stock_rows.is_tracked(p):
             continue
         short = round(qty_need - onhand.get(pid, 0) - onorder.get(pid, 0), 3)
         if short <= 0:
@@ -1439,6 +1455,7 @@ async def part_stock(
                      "value": q2(avail * unit_cost)})   # 144jv: Amount column (Orderry parity)
     total = sum(r["available"] for r in rows)
     out = {"total_available": total, "serialized": bool(part.serialized),
+           "track_inventory": stock_rows.is_tracked(part),
            "total_reserved": sum(r["reserved"] for r in rows),
            "total_value": q2(sum(r["value"] for r in rows)),
            "unit_cost": q2(unit_cost), "items": rows}
@@ -1513,7 +1530,7 @@ async def reserve_stock(
     from backend.models import Location
     # council M7: holds past their date used to block until someone opened the reservations list
     await _release_expired(db, current.org_id)
-    part = (await db.execute(select(Part.id).where(
+    part = (await db.execute(select(Part).where(
         Part.id == data.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
     loc = (await db.execute(select(Location.id).where(
         Location.id == data.location_id, Location.org_id == current.org_id))).scalar_one_or_none()
@@ -1524,6 +1541,7 @@ async def reserve_stock(
         if not (await db.execute(select(Order.id).where(
                 Order.id == data.order_id, Order.org_id == current.org_id))).scalar_one_or_none():
             raise HTTPException(404, "Order not found")
+    await stock_rows.require_tracked(db, part, doing="there is nothing to reserve")
     hold_days = max(1, min(int(data.hold_days or 7), 180))       # same clamp as the work-order hold
     # Lock the stock rows before counting (same order as stock_consume.lock_rows): two reserves of
     # the last unit used to both read "1 free" and both get it.
@@ -1816,6 +1834,7 @@ async def create_po(
                        ordered_at=None if data.draft else now_utc())
     db.add(po)
     await db.flush()
+    await stock_rows.tracked_ids(db, req_ids)
     for l in data.lines:
         db.add(POLine(po_id=po.id, part_id=l.part_id, qty_ordered=l.qty_ordered, unit_cost=l.unit_cost))
     await db.commit()
@@ -2143,6 +2162,7 @@ async def group_pos(
                           status="ordered", workflow_status="po_ordered", total=total, ordered_at=now_utc())
     db.add(newpo)
     await db.flush()
+    await stock_rows.tracked_ids(db, [pid for pid, _ck in merged])
     for (pid, _ck), (q, c) in merged.items():
         db.add(POLine(po_id=newpo.id, part_id=pid, qty_ordered=q, unit_cost=c))
     for p in pos:
@@ -2804,6 +2824,10 @@ async def receive_po(
             spu = ship_pu.get(pl.id, 0.0)
             unit_cost = q4(unit_cost + spu)
             ship_freight_now += spu * recv
+        received_cost_now += recv * unit_cost
+        received_any = True
+        if not stock_rows.is_tracked(part):      # received and paid for, but it has no quantity to add to
+            continue
         # Single source of truth: global WAC + StockMovement + FIFO batch + serials.
         from backend.services import inventory_alerts as _alerts
         before_oh = await _alerts.global_on_hand(db, part.id)
@@ -2830,8 +2854,6 @@ async def receive_po(
             db.add(StockReservation(org_id=current.org_id, part_id=pl.part_id,
                                     location_id=po.location_id, order_id=pl.reserved_order_id,
                                     qty=to_reserve, released=False))
-        received_cost_now += recv * unit_cost
-        received_any = True
     if received_any:
         fully = all((pl.qty_received or 0) >= pl.qty_ordered for pl in po_lines)
         po.status = "received" if fully else "partial"
@@ -2994,7 +3016,7 @@ async def reorder_list(
     sup_names = {s.id: s.name for s in (await db.execute(
         select(Supplier).where(Supplier.org_id == current.org_id))).scalars().all()}
     parts = (await db.execute(
-        select(Part).where(Part.org_id == current.org_id, Part.active == True)  # noqa: E712
+        select(Part).where(Part.org_id == current.org_id, Part.active == True, stock_rows.TRACKED)  # noqa: E712
         .options(selectinload(Part.stock_levels), defer(Part.image_data))   # PERF-03: no photos
     )).scalars().all()
     out = []
@@ -3122,6 +3144,8 @@ async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
             continue
         seen.add(i.part_id)
         p = parts[i.part_id]
+        if not stock_rows.is_tracked(p):        # switched off since the list was opened: never low
+            continue
         stock_rows.check_whole(p, i.qty)        # no 0.5 of a product counted in whole items
         if drafts.get(p.id):
             already.append({"part_id": p.id, "name": p.name, "po_number": drafts[p.id][0]["po_number"],
@@ -3134,6 +3158,7 @@ async def _make_reorder_drafts(data: ReorderDraftIn, db, current) -> dict:
         by_sup.setdefault(sup_id, []).append((p, float(i.qty)))
 
     created = []
+    await stock_rows.tracked_ids(db, [p.id for items in by_sup.values() for p, _q in items])
     for sup_id, items in by_sup.items():
         po = PurchaseOrder(supplier_id=sup_id, location_id=loc_id, org_id=current.org_id,
                            po_number=await next_number(db, current.org_id, "po"),
@@ -3230,7 +3255,8 @@ async def purchasing_cockpit(
     on_order_parts = {l.part_id for po in pos if (po.status or "").lower() in OPEN for l in lines_by_po.get(po.id, [])
                       if (l.qty_ordered or 0) > (l.qty_received or 0)}
     parts = (await db.execute(select(Part).where(
-        Part.org_id == current.org_id, Part.active == True).options(selectinload(Part.stock_levels)))).scalars().all()  # noqa: E712
+        Part.org_id == current.org_id, Part.active == True, stock_rows.TRACKED)  # noqa: E712
+        .options(selectinload(Part.stock_levels)))).scalars().all()
     below_min = []
     for p in parts:
         avail = sum(s.qty_available for s in p.stock_levels)
@@ -3288,7 +3314,7 @@ async def _forecast_suggestions(db, org_id: str, reach=None):
     sup_lead = {s.id: (s.lead_days or 0) for s in (await db.execute(
         select(Supplier).where(Supplier.org_id == org_id))).scalars().all()}
     parts = (await db.execute(select(Part).where(
-        Part.org_id == org_id, Part.active == True)  # noqa: E712
+        Part.org_id == org_id, Part.active == True, stock_rows.TRACKED)  # noqa: E712
         .options(selectinload(Part.stock_levels)))).scalars().all()
     out = []
     for p in parts:
@@ -3383,6 +3409,7 @@ async def create_pos_from_forecast(
             continue
         by_sup.setdefault(s["supplier_id"], []).append((pid, qty, s["unit_cost"]))
     created = []
+    await stock_rows.tracked_ids(db, [pid for lines in by_sup.values() for pid, _q, _c in lines])
     for sup_id, lines in by_sup.items():
         total = sum(q * (c or 0) for _, q, c in lines)
         po = PurchaseOrder(supplier_id=sup_id, location_id=loc_id,
@@ -3569,6 +3596,8 @@ def _merge_blocking(target, sources) -> list:
         if (s.uom or "pcs") != (target.uom or "pcs"):
             out.append(f"{s.name}: counted in a different unit ({s.uom or 'pcs'}, the target uses "
                        f"{target.uom or 'pcs'}), so its stock can't be added up.")
+        if stock_rows.is_tracked(s) != stock_rows.is_tracked(target):
+            out.append(f"{s.name}: only one of the two has Track inventory on. Make them the same first.")
     return out
 
 
@@ -3746,6 +3775,9 @@ async def merge_parts(
     await stock_posting.lock_parts(db, all_ids, alone=True)
     for p in [target, *sources]:
         await db.refresh(p)
+    blocking = _merge_blocking(target, sources)      # one of them may have been changed meanwhile
+    if blocking:
+        raise HTTPException(409, " ".join(blocking))
     await db.execute(select(StockLevel.id).where(StockLevel.part_id.in_(all_ids))
                      .order_by(StockLevel.id).with_for_update())
     # P2-05: what moves, read under the locks (the log records it; the price-list moves come from it)
@@ -3973,6 +4005,9 @@ async def bulk_update_parts(
         if data.number is None or data.number < 0:
             raise HTTPException(422, "min stock must be zero or more")
         for p in parts:
+            if not stock_rows.is_tracked(p):
+                blocked.append({"id": p.id, "name": p.name, "reason": "isn't tracked in stock"})
+                continue
             p.min_stock = data.number
             changed += 1
     elif data.action == "adjust_price_pct":

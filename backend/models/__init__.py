@@ -3409,6 +3409,8 @@ class ClientReturnLine(OrgScoped, Base):
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
     qty: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
     restock: Mapped[bool] = mapped_column(Boolean, default=True)
+    # of a job's `qty`: units put on it while the product wasn't tracked, so on no shelf (ut02; empty = none)
+    uncounted: Mapped[Optional[float]] = mapped_column(Money(14, 4))
 
 
 class Refund(OrgScoped, Base):

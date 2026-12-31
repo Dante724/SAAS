@@ -220,4 +220,5 @@ async def parse_scan(data: ScanIn, db: AsyncSession = Depends(get_db),
         Part.org_id == current.org_id, Part.active == True,  # noqa: E712
         product_codes.matches_code(current.org_id, data.code)))).scalars().first()
     return {**scan.as_dict(), "product": {"id": p.id, "name": p.name, "serialized": bool(p.serialized),
-                                          "expiry_tracking": bool(p.expiry_tracking)} if p else None}
+                                          "expiry_tracking": bool(p.expiry_tracking),
+                                          "track_inventory": p.track_inventory is not False} if p else None}

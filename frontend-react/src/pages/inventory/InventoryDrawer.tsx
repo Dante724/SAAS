@@ -142,6 +142,7 @@ function KitPrintChoice({ value, onChange }: { value: string; onChange: (v: stri
 
 export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }: Props) {
   const { can, me } = useMe();
+  const [loose, setLoose] = useState(false);        // saved with Track inventory off: no stock to show
   const stockTabs = hasFeature(me, "inventory");   // stock, batches, movements, purchasing: Shop plan
   const [p, setP] = useState<any>(initial || {});
   const [compKind, setCompKind] = useState<"service" | "product">("service");  // 144cz — job-kit component picker tab
@@ -233,7 +234,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
 
   useEffect(() => {
     setPtab("details"); setMoves(null); setPos(null); setResv(null); setStock(null); setBatches(null); setUnits(null); setUnitSel(new Set()); setMvFilter("all"); setAdjOpen(false);
-    if (kind === "product" && id) api.get<{ product: Product }>(`/catalog/products/${id}`).then((r) => setP(r.product)).catch(loadFailed("the product"));
+    if (kind === "product" && id) api.get<{ product: Product }>(`/catalog/products/${id}`).then((r) => { setP(r.product); setLoose(r.product.track_inventory === false); }).catch(loadFailed("the product"));
     else if (initial) setP(initial);
   }, [kind, id]);
 
@@ -291,6 +292,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
     } finally { setAdjBusy(false); }
   }
 
+  const tracked = p.track_inventory !== false;
   const set = (k: string, v: any) => setP((s: any) => ({ ...s, [k]: v }));
   // As the prices are typed: the average cost while there is one (what the stock cost), else the cost price.
   const margin = unitMarginPct(p.sell_price ?? p.price, p.avg_cost, p.cost_price);
@@ -337,7 +339,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
         const body: Record<string, any> = { name: (p.name || "").trim(), code: p.code, sku: p.sku, mpn: (p.mpn || "").trim() || null, barcode: p.barcode, barcode_type: p.barcode_type || "code128", brand: p.brand, description: p.description,
           category_id: p.category_id || null, uom: p.uom || "pcs", sell_price: Number(p.sell_price) || 0,
           repair_price: num(p.repair_price) || null,
-          min_stock: p.min_stock ?? 0, serialized: !!p.serialized, expiry_tracking: !!p.expiry_tracking, track_inventory: p.track_inventory !== false, warranty_days: p.warranty_days ?? 0,
+          min_stock: p.min_stock ?? 0, serialized: !!p.serialized, expiry_tracking: tracked && !!p.expiry_tracking, track_inventory: tracked, warranty_days: p.warranty_days ?? 0,
           compatibility_json: p.compatibility_json || {}, custom_data: p.custom_data || {} };
         if (seeCost) body.cost_price = Number(p.cost_price) || 0;     // a cost-blind role never sends one
         if (photoDirty) body.image_data = p.image_data || null;
@@ -385,7 +387,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
 
         {kind === "product" && editing && (
           <Tabs look="underline" label="Product sections" className="px-6 bg-slate-50/70" value={ptab} onChange={setPtab}
-            tabs={(([["details", "Details"], ["stock", "Stock"], ...(p.serialized ? [["units", "Units"]] : []), ["batches", "Batches"], ["movements", "Movements"], ["purchasing", "Purchasing"]] as [ProdTab, string][]).filter(([t]) => stockTabs || t === "details")).map(([id, label]) => ({ id, label }))} />
+            tabs={(([["details", "Details"], ["stock", "Stock"], ...(p.serialized ? [["units", "Units"]] : []), ["batches", "Batches"], ["movements", "Movements"], ["purchasing", "Purchasing"]] as [ProdTab, string][]).filter(([t]) => (stockTabs || t === "details") && !(loose && ["stock", "units", "batches"].includes(t)))).map(([id, label]) => ({ id, label }))} />
         )}
       </>}
       footer={readOnly ? <button onClick={onClose} className={buttonClass("secondary", "md")}>Close</button> : <>
@@ -395,8 +397,8 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
         <div className="p-6 space-y-5 text-xs">
           <ReadOnly on={readOnly && kind === "product" && ptab === "details"}>
           {kind === "product" && editing && ptab === "details" && (
-            <div className={`grid ${seeCost ? "grid-cols-4" : "grid-cols-2"} gap-2.5`}>
-              {([["Available", (p.qty_available ?? 0), p.low_stock ? "text-rose-600" : "text-ink-primary"],
+            <div className={`grid ${seeCost && !loose ? "grid-cols-4" : "grid-cols-2"} gap-2.5`}>
+              {(loose ? [["Stock", "Not tracked", "text-ink-secondary"], ...(seeCost ? [["Cost", money(p.unit_cost ?? 0), "text-ink-primary"]] : [])] as [string, any, string][] : [["Available", (p.qty_available ?? 0), p.low_stock ? "text-rose-600" : "text-ink-primary"],
                 ["Reserved", (p.qty_reserved ?? 0), "text-ink-primary"],
                 // The server sends the one valuation basis the Stock tab and stock reports use
                 // (services/valuation: moving average, else list cost) as unit_cost / stock_value.
@@ -503,12 +505,14 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               stock_policy: { el: <>
                 <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-3">
                   <div className="text-xs font-semibold text-ink-primary ">Stock tracking & policies</div>
-                  <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Track inventory</span>{readOnly ? onOff(p.track_inventory !== false) : <Switch size="sm" label="Track inventory" on={p.track_inventory !== false} onChange={(v) => set("track_inventory", v)} />}</div>
+                  <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Track inventory</span>{readOnly ? onOff(tracked) : <Switch size="sm" label="Track inventory" on={tracked} onChange={(v) => set("track_inventory", v)} />}</div>
+                  {!tracked ? <p className="text-ink-tertiary">No quantity is kept. It's sold and used freely at its price and cost, like screws or cleaning fluid.</p> : <>
                   <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Expiration tracking</span>{readOnly ? onOff(p.expiry_tracking) : <Switch size="sm" label="Expiration tracking" on={!!p.expiry_tracking} onChange={(v) => set("expiry_tracking", v)} />}</div>
                   {/* Turning serials on needs "Track serial numbers"; without it the switch is left out (like Orderry) */}
                   {(p.serialized || can("can_track_serials")) && <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Serial-number tracking{!readOnly && <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-100 text-ink-secondary">can't be turned off</span>}</span>{readOnly ? onOff(p.serialized) : <Switch size="sm" label="Serial-number tracking" on={!!p.serialized} onChange={(v) => set("serialized", v)} />}</div>}
 
                   <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Min stock (reorder at)</span><input type="number" min={0} aria-label="Min stock" value={p.min_stock ?? 0} onChange={(e) => set("min_stock", Number(e.target.value))} className="glass-input h-9 w-20 px-3 rounded-xl text-xs text-right tabular-nums" /></div>
+                  </>}
                 </div>
               </> },
               pricing: { el: <>

@@ -30,6 +30,7 @@ from backend.models import (
     SerializedItem,
 )
 from backend.services.money import q2
+from backend.services.stock_rows import TRACKED
 from backend.services.wording import humanize
 
 OPEN_UNIT_STATUSES = ("allocated_to_order",)
@@ -179,7 +180,7 @@ async def prefill_asset_to_product(db: AsyncSession, org_id: str, device_id: str
 
     matches = []
     if device.brand or device.model:
-        q = select(Part).where(Part.org_id == org_id, Part.active == True)  # noqa: E712
+        q = select(Part).where(Part.org_id == org_id, Part.active == True, TRACKED)  # noqa: E712
         for p in (await db.execute(q)).scalars().all():
             hay = f"{p.name} {p.brand or ''} {p.asset_brand or ''} {p.asset_model or ''}".lower()
             if device.model and device.model.lower() in hay:
