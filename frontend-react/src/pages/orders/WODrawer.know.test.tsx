@@ -133,10 +133,29 @@ describe("what to know about a job", () => {
     expect(localStorage.getItem("tekly:activity-folded:e1")).toBe("1");        // their own choice is kept
   });
 
-  it("behind a tab, the tab says so; adding from the menu opens the tab", async () => {
+  it.each([390, 800])("at %ipx it is said after the tags and not again on the tab; pressing it opens the Activity", async (px) => {
+    const { u } = open(px);
+    const mark = await screen.findByRole("button", { name: "2 to know about this job. Open activity" });
+    expect(mark).toHaveTextContent(/^2 to know$/);
+    expect(screen.getByRole("tab", { name: /Activity/ })).not.toHaveTextContent("to know");
+    await u.click(mark);
+    expect(await screen.findByText(COMEBACK)).toBeInTheDocument();
+    const tab = screen.getByRole("tab", { name: /Activity.*2 to know about this job/ });
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(tab).toHaveFocus());
+    expect(screen.queryByRole("button", { name: /to know about this job/ })).toBeNull();
+  });
+
+  it("beside the job there is no mark after the tags", async () => {
+    open();
+    await known();
+    expect(screen.queryByRole("button", { name: /to know about this job/ })).toBeNull();
+  });
+
+  it("behind a tab, adding from the menu opens the tab", async () => {
     comeback = { is_comeback: false };
     const { u } = open(390);
-    expect(await screen.findByRole("tab", { name: /Activity.*1 to know about this job/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /1 to know about this job/ })).toBeInTheDocument();
     await u.click(screen.getByRole("button", { name: "More actions" }));
     await u.click(screen.getByRole("menuitem", { name: /Edit watch-outs/ }));
     expect(await screen.findByLabelText("About the customer")).toHaveFocus();
@@ -159,5 +178,6 @@ describe("what to know about a job", () => {
     const tab = await screen.findByRole("tab", { name: /Activity/ });
     await act(async () => { await Promise.resolve(); });
     expect(tab).not.toHaveTextContent("to know");
+    expect(screen.queryByRole("button", { name: /to know/ })).toBeNull();
   });
 });

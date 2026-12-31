@@ -29,13 +29,22 @@ export default function Tabs<T extends string>({ tabs, value, onChange, look = "
   const ref = useRef<HTMLDivElement>(null);
   const [fade, setFade] = useState<Fade>("none");
   const measure = useCallback(() => { const el = ref.current; if (el && isTabs) setFade(fadeOf(el)); }, [isTabs]);
+  const words = tabs.map((t) => `${t.sub}${t.mark?.text}`).join();
   useEffect(() => {
     measure();
     const el = ref.current;
     if (!el || !isTabs || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(measure); ro.observe(el);
     return () => ro.disconnect();
-  }, [measure, isTabs, tabs.length, tabs.map((t) => `${t.sub}${t.mark?.text}`).join()]);
+  }, [measure, isTabs, tabs.length, words]);
+  // The open tab is never left half out of sight, also when its second line grows once it is open.
+  useEffect(() => {
+    const el = ref.current, on = isTabs && el?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!el || !on) return;
+    const right = on.offsetLeft + on.offsetWidth;
+    if (on.offsetLeft < el.scrollLeft) el.scrollLeft = on.offsetLeft;
+    else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
+  }, [isTabs, value, words]);
   // Arrow keys (and Home, End) move along a row of tabs and open the one they land on.
   const onKeyDown = (e: KeyboardEvent) => {
     const step = { ArrowRight: 1, ArrowLeft: -1, Home: 0, End: 0 }[e.key];

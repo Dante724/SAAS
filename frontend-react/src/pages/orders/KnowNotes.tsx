@@ -23,6 +23,14 @@ function backAfter(days?: number | null) {
   return days === 0 ? "Back the same day." : `Back after ${days} ${days === 1 ? "day" : "days"}.`;
 }
 
+/** "2 to know" beside the job's tags, where the Activity is behind a tab that may be scrolled out of sight. */
+export function KnowMark({ text, onOpen }: { text: string; onOpen: () => void }) {
+  return (
+    <button type="button" onClick={onOpen} aria-label={`${text} about this job. Open activity`}
+      className="hit44 inline-flex h-6 items-center whitespace-nowrap rounded text-label font-medium text-amber-800 hover:underline">{text}</button>
+  );
+}
+
 const LINK = "hit44 rounded font-medium text-primary hover:underline";
 function Pinned({ icon, about, action, children }: { icon: string; about?: string; action?: ReactNode; children: ReactNode }) {
   return (

@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Section, { sectionCard } from "../../components/Section";
 import ActivityPanel, { newActivityDraft, unsavedActivity } from "./ActivityPanel";
-import KnowNotes, { closeKnow, knowCount, knowText, newKnowDraft, type Comeback } from "./KnowNotes";
+import KnowNotes, { KnowMark, closeKnow, knowCount, knowText, newKnowDraft, type Comeback } from "./KnowNotes";
 import { newDraft, useDraft, type Draft } from "../../lib/draft";
 import BillingTab from "./BillingTab";
 import { JobSummary, ShareWithCustomer } from "./JobExtras";
@@ -592,16 +592,19 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       .catch(() => { /* the tab shows no line */ });
     return () => { live = false; };
   }, [order.id, wide, activityKey, tz]);
+  const shown: Tab = tab === "activity" && wide ? "general" : tab;   // beside the job there is no Activity tab
+  const markInTags = !wide && toKnow > 0 && shown !== "activity";    // "2 to know" after the tags, which never scroll away; said once, so the tab says it only while open
+  // The button goes once Activity is open, so the keyboard carries on from the tab.
+  const openKnow = () => { setTab("activity"); requestAnimationFrame(() => document.getElementById("tab-activity")?.focus()); };
   const ALL_TABS: { id: Tab; label: string; sub?: string; warn?: string; mark?: { text: string; say: string } }[] = [
     { id: "general", label: "Details", sub: !c.id ? "No customer yet" : wide ? "Customer, asset, notes" : "Customer, asset" },
     { id: "services", label: "Work & parts", sub: lineCount ? `${plural(lineCount, "item")}${onOrder ? `, ${onOrder} on order` : ""}` : "Nothing yet" },
     { id: "checklists", label: "Checklists", sub: checks === null ? undefined : checkTotal ? `${checkDone} of ${checkTotal} done` : checks.length ? plural(checks.length, "checklist") : "None yet", warn: d.checklists_pending ? "a required check isn't done" : undefined },
     { id: "invoices", label: "Billing", warn: owedNow ? "still to pay" : undefined, sub: owedNow && Number(d.job_due) > 0.004 ? `${money(d.job_due || 0)} due`
       : paidHere === null ? (owedNow ? "Still to pay" : undefined) : paidHere > 0.004 ? `${money(paidHere)} paid` : "Nothing paid yet" },
-    ...(wide ? [] : [{ id: "activity" as Tab, label: "Activity", sub: turn, mark: toKnow ? { text: knowText(toKnow), say: "about this job" } : undefined }]),
+    ...(wide ? [] : [{ id: "activity" as Tab, label: "Activity", sub: turn, mark: toKnow && !markInTags ? { text: knowText(toKnow), say: "about this job" } : undefined }]),
   ];
   const TABS = ALL_TABS.filter((t) => t.id !== "invoices" || can("can_view_invoices_tab"));
-  const shown: Tab = tab === "activity" && wide ? "general" : tab;   // beside the job there is no Activity tab
 
   // Another tab starts at its top. On a phone that is just under the tabs, not back up at the facts.
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -752,6 +755,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                   className={`hit44 ${TAG} bg-amber-50 text-amber-800 hover:bg-amber-100`}>Waiting on parts</button>
               )}
               {viewOnly ? <ReadOnlyTags orderId={order.id} /> : <TagChips look="tag" entityType="order" entityId={order.id} />}
+              {markInTags && <KnowMark text={knowText(toKnow)} onOpen={openKnow} />}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2.5 max-sm:ml-auto">
