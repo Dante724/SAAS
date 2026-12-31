@@ -180,8 +180,11 @@ function Loading() {
 }
 
 type Mode = "note" | "message" | null;
+type Person = { id?: string; name: string; first: string };
 type Writing = {
+  /** Set when the box opens and fixed until it closes: a message never turns into a note, or back. */
   mode: Mode; text: string; files: File[];
+  /** Who a message is being written to. It stays theirs if the job gets another customer. */ to: Person | null;
   /** Text or email, once staff chose one. Otherwise the shop's own order decides. */ channel: string | null;
   busy: boolean; problem: string; result: string;
   /** Goes up each time something was written, so the list loads again. */ saved: number;
@@ -189,7 +192,7 @@ type Writing = {
 };
 export type ActivityDraft = Draft<Writing>;
 export const newActivityDraft = (): ActivityDraft =>
-  newDraft<Writing>({ mode: null, text: "", files: [], channel: null, busy: false, problem: "", result: "", saved: 0, keys: new Map() });
+  newDraft<Writing>({ mode: null, text: "", files: [], to: null, channel: null, busy: false, problem: "", result: "", saved: 0, keys: new Map() });
 /** What would be lost if the job closed now. */
 export const unsavedActivity = (draft: ActivityDraft): "message" | "note" | null => {
   const { mode, text, files } = draft.get();
@@ -198,7 +201,7 @@ export const unsavedActivity = (draft: ActivityDraft): "message" | "note" | null
 };
 
 function Composer({ orderId, data, touch, aside, draft, onSaved }: { orderId: string; data: Activity; touch: boolean; aside?: ReactNode; draft: ActivityDraft; onSaved: () => void }) {
-  const { mode, text, files, channel, busy, problem, result, keys } = useDraft(draft);
+  const { mode, text, files, to, channel, busy, problem, result, keys } = useDraft(draft);
   const area = useRef<HTMLTextAreaElement>(null);
   const opened = useRef(false);
   const noteBtn = useRef<HTMLButtonElement>(null);
@@ -208,7 +211,9 @@ function Composer({ orderId, data, touch, aside, draft, onSaved }: { orderId: st
   const target = person ? messageTarget(person) : null;
   // Staff can pick the other way to reach the customer; only ways this customer has are offered.
   const chosen = person?.channels?.find((c) => c.channel === channel);
-  const message = mode === "message" && person ? messageTarget(chosen ? { ...person, ...chosen } : person) : null;
+  const messaging = mode === "message";
+  const sendable = messaging && !!person && person.id === to?.id;      // still the customer it was written for
+  const message = sendable ? messageTarget(chosen ? { ...person, ...chosen } : person) : null;
   const other = message && person!.channels?.find((c) => c.channel !== (chosen?.channel ?? person!.channel));
 
   // The box takes the focus when it was just opened, not when a tab brings it back.
@@ -218,26 +223,27 @@ function Composer({ orderId, data, touch, aside, draft, onSaved }: { orderId: st
     return keys.get(what)!;
   };
 
-  const start = (m: Mode) => { opened.current = true; draft.set({ mode: m, channel: null, problem: "", result: "" }); };
+  const nowFor = (): Person | null => (person ? { id: person.id, name: person.name, first: person.first_name || person.name } : null);
+  const start = (m: Mode) => { opened.current = true; draft.set({ mode: m, to: m === "message" ? nowFor() : null, channel: null, problem: "", result: "" }); };
   const close = () => {
     const back = draft.get().mode === "message" ? messageBtn : noteBtn;
     keys.clear();
-    draft.set({ mode: null, text: "", files: [], channel: null, problem: "" });
+    draft.set({ mode: null, text: "", files: [], to: null, channel: null, problem: "" });
     requestAnimationFrame(() => back.current?.focus());
   };
   const written = () => { draft.set({ saved: draft.get().saved + 1 }); onSaved(); };
 
   async function save() {
     const body = text.trim();
-    if (busy || (!body && (message || !files.length))) return;
+    if (busy || (messaging && !message) || (!body && (messaging || !files.length))) return;
     draft.set({ busy: true, problem: "" });
     let noteSaved = false;
     try {
       if (message) {
         const by = chosen?.channel ?? "auto";
-        const r = await api.postOnce<{ delivery?: { status?: string; message?: string } }>(`/orders/${orderId}/thread`, { body, channel: by }, keyFor(`message:${by}:${body}`));
+        const r = await api.postOnce<{ delivery?: { status?: string; message?: string } }>(`/orders/${orderId}/thread`, { body, channel: by, client_id: to?.id }, keyFor(`message:${to?.id}:${by}:${body}`));
         draft.set({ result: r?.delivery?.status && r.delivery.status !== "sent" ? r.delivery.message || "Saved on the job, but not sent to the customer."
-          : data.can.see_messages ? "" : `Sent to ${data.customer?.first_name || "the customer"}.` });
+          : data.can.see_messages ? "" : `Sent to ${to?.first || "the customer"}.` });
       } else {
         if (body) {
           await api.postOnce(`/feed/order/${orderId}`, { item_type: "comment", body, visibility: "private" }, keyFor(`note:${body}`));
@@ -254,7 +260,9 @@ function Composer({ orderId, data, touch, aside, draft, onSaved }: { orderId: st
     } catch (err: any) {
       const why = err?.message || (message ? "The message wasn't sent. Try again." : noteSaved ? "Try again." : "The note wasn't saved. Try again.");
       draft.set({ problem: noteSaved ? `Your note is saved, but not every file. ${why}` : why });
-      if (!message) written();      // part of it may have been saved before the failure
+      // Part of a note may have been saved before the failure. A refused message (409) may mean the
+      // job has another customer now: load who it is for.
+      if (!messaging || err?.status === 409) written();
     } finally { draft.set({ busy: false }); }
   }
 
@@ -286,11 +294,19 @@ function Composer({ orderId, data, touch, aside, draft, onSaved }: { orderId: st
               )}
             </div>
           </div>
+        ) : messaging ? (
+          <div id={labelId} className="border-b border-amber-200 bg-amber-50 px-3.5 py-2.5 text-amber-900">
+            <div className="text-md font-semibold">Written for {to?.name || "another customer"}</div>
+            <div role="status" className="text-label">
+              {person ? `This job is for ${person.name} now. Nothing is sent until you choose.`
+                : data.customer ? `This job is for ${data.customer.name}, and you can't message them.` : "This job has no customer now, so it can't be sent."}
+            </div>
+          </div>
         ) : <div id={labelId} className="px-3.5 pt-3 text-label font-medium text-ink-secondary">Only your team sees this</div>}
-        <textarea ref={area} value={text} onChange={(e) => draft.set({ text: e.target.value })} aria-labelledby={message ? `${labelId} ${labelId}-to` : labelId} maxLength={message ? 2000 : 4000}
-          className={`block h-[100px] w-full resize-none border-0 bg-transparent px-3.5 text-md text-ink-primary outline-none focus:ring-0 ${message ? "py-3" : "pt-1.5"}`} />
+        <textarea ref={area} value={text} onChange={(e) => draft.set({ text: e.target.value })} aria-labelledby={message ? `${labelId} ${labelId}-to` : labelId} maxLength={messaging ? 2000 : 4000}
+          className={`block h-[100px] w-full resize-none border-0 bg-transparent px-3.5 text-md text-ink-primary outline-none focus:ring-0 ${messaging ? "py-3" : "pt-1.5"}`} />
       </div>
-      {!message && files.length > 0 && (
+      {!messaging && files.length > 0 && (
         <ul className="mt-2 flex flex-col gap-1">
           {files.map((f, i) => (
             <li key={`${f.name}-${i}`} className="flex items-center justify-between gap-2 text-label text-ink-secondary">
@@ -301,9 +317,12 @@ function Composer({ orderId, data, touch, aside, draft, onSaved }: { orderId: st
         </ul>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2.5">
-        <ControlButton type="submit" variant="main" touch={touch} busy={busy} disabled={!text.trim() && (!!message || !files.length)}>{message ? message.send : "Add note"}</ControlButton>
+        {(message || !messaging) && <ControlButton type="submit" variant="main" touch={touch} busy={busy} disabled={!text.trim() && (messaging || !files.length)}>{message ? message.send : "Add note"}</ControlButton>}
+        {messaging && !message && person && (
+          <ControlButton touch={touch} disabled={busy} onClick={() => { draft.set({ to: nowFor(), channel: null, problem: "" }); area.current?.focus(); }}>Write to {person.first_name || person.name} instead</ControlButton>
+        )}
         <ControlButton touch={touch} onClick={close} disabled={busy}>Cancel</ControlButton>
-        {!message && (
+        {!messaging && (
           <label className={`hit44 ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded text-label font-medium text-ink-secondary hover:text-ink-primary focus-within:ring-2 focus-within:ring-primary ${touch ? "min-h-11" : ""}`}>
             <input type="file" multiple className="sr-only" aria-label="Attach photo or file"
               onChange={(e) => { draft.set({ files: [...files, ...Array.from(e.target.files || [])] }); e.currentTarget.value = ""; }} />
@@ -311,7 +330,7 @@ function Composer({ orderId, data, touch, aside, draft, onSaved }: { orderId: st
           </label>
         )}
       </div>
-      {problem && <p role="alert" className="mt-3 text-label text-rose-700">{problem}</p>}
+      {problem && (message || !messaging) && <p role="alert" className="mt-3 text-label text-rose-700">{problem}</p>}
       {message && message.replyHint && <p className="mt-3 text-label text-ink-tertiary">{message.replyHint}</p>}
     </form>
   );

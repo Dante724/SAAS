@@ -31,7 +31,8 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const sent = (path: string) => calls.filter((c) => c.method !== "GET" && c.url === `/api${path}`);
-const today = (h: number, m: number) => { const d = new Date(); d.setHours(h, m, 0, 0); return d.toISOString().replace(/\.\d+Z$/, "Z"); };
+// The shop's day: with no zone set the shop is on UTC, whatever clock the machine running this has.
+const today = (h: number, m: number) => { const d = new Date(); d.setUTCHours(h, m, 0, 0); return d.toISOString().replace(/\.\d+Z$/, "Z"); };
 const e = (id: string, kind: ActivityEntry["kind"], at: string, more: Partial<ActivityEntry> = {}): ActivityEntry =>
   ({ id, kind, at, who: "Priya Patel", by: "staff", text: null, ...more });
 
@@ -46,7 +47,7 @@ function activity(more: Partial<Activity> = {}): Activity {
     items: [REPLY, TEXT, NOTE, STATUS], next_cursor: null, total: 4,
     counts: { messages: 2, notes: 1, status: 1, payments: 0, files: 1 },
     waiting: { on: "us", since: REPLY.at, text: REPLY.text, who: "Ananya Iyer", direction: "in", channel: "online", delivered: null },
-    unread: 0, customer: { name: "Ananya Iyer", first_name: "Ananya", channel: "sms", address: "+91-9777888999" },
+    unread: 0, customer: { id: "c1", name: "Ananya Iyer", first_name: "Ananya", channel: "sms", address: "+91-9777888999" },
     can: { see_messages: true, message: true, note: true, mark_read: true }, ...more,
   };
 }
@@ -218,14 +219,14 @@ describe("ActivityPanel", () => {
     await u.type(screen.getByRole("textbox"), "On it");
     await u.click(screen.getByRole("button", { name: "Send text to Ananya" }));
     await waitFor(() => expect(sent("/orders/o1/thread")).toHaveLength(1));
-    expect(sent("/orders/o1/thread")[0].body).toEqual({ body: "On it", channel: "auto" });
+    expect(sent("/orders/o1/thread")[0].body).toEqual({ body: "On it", channel: "auto", client_id: "c1" });
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
     expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("lets staff choose email or text, only when the customer has both", async () => {
     const u = userEvent.setup();
-    const person = { name: "Ananya Iyer", first_name: "Ananya", channel: "sms", address: "+91-9777888999" };
+    const person = { id: "c1", name: "Ananya Iyer", first_name: "Ananya", channel: "sms", address: "+91-9777888999" };
     const text = { channel: "sms", address: "+91-9777888999" }, email = { channel: "email", address: "ananya@example.com" };
     routes["POST /api/orders/o1/thread"] = () => ({ id: "m1", delivery: { status: "sent" } });
     const one = show(activity({ customer: { ...person, channels: [text] } }));
@@ -242,7 +243,7 @@ describe("ActivityPanel", () => {
     await u.click(screen.getByRole("button", { name: "Email instead" }));
     await u.click(screen.getByRole("button", { name: "Send email to Ananya" }));
     await waitFor(() => expect(sent("/orders/o1/thread")).toHaveLength(1));
-    expect(sent("/orders/o1/thread")[0].body).toEqual({ body: "Your invoice", channel: "email" });
+    expect(sent("/orders/o1/thread")[0].body).toEqual({ body: "Your invoice", channel: "email", client_id: "c1" });
   });
 
   it("attaches any file to a team note, seen by the team only", async () => {
@@ -395,5 +396,76 @@ describe("marking the customer's messages as read", () => {
     show(activity({ unread: 2, can: { see_messages: true, message: false, note: true, mark_read: false } }));
     await settle(READ_AFTER_MS * 2);
     expect(sent("/orders/o1/activity/read")).toHaveLength(0);
+  });
+});
+
+describe("a message belongs to the customer it was written for", () => {
+  const bina = { id: "c2", name: "Bina Shah", first_name: "Bina", channel: "sms", address: "+1 202 555 0199" };
+  const begin = async () => {
+    const u = userEvent.setup();
+    const view = show(activity());
+    await u.click(await screen.findByRole("button", { name: "Text Ananya" }));
+    await u.type(screen.getByRole("textbox"), "Hi Ananya");
+    let n = 0;
+    return { u, change: (a: Activity) => { routes[LIST] = () => a; view.rerender(<ActivityPanel orderId="o1" layout="rail" refreshKey={++n} />); } };
+  };
+
+  it("keeps the words when the job gets another customer, and sends only after a deliberate choice", async () => {
+    routes["POST /api/orders/o1/thread"] = () => ({ id: "m1", delivery: { status: "sent" } });
+    const { u, change } = await begin();
+    change(activity({ customer: bina }));
+    expect(await screen.findByText("Written for Ananya Iyer")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("Hi Ananya");
+    expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
+    expect(screen.queryByText(/will see this|Only your team/)).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Write to Bina instead" }));
+    expect(screen.getByText("Bina Shah will see this")).toBeInTheDocument();
+    expect(sent("/orders/o1/thread")).toHaveLength(0);
+    await u.click(screen.getByRole("button", { name: "Send text to Bina" }));
+    await waitFor(() => expect(sent("/orders/o1/thread")).toHaveLength(1));
+    expect(sent("/orders/o1/thread")[0].body).toEqual({ body: "Hi Ananya", channel: "auto", client_id: "c2" });
+  });
+
+  it("a refused send loads who the job is for now and keeps the words", async () => {
+    const { u } = await begin();
+    routes["POST /api/orders/o1/thread"] = () => ({ __status: 409, body: { detail: "This job is for a different customer now, so your message wasn't sent." } });
+    routes[LIST] = () => activity({ customer: bina });
+    await u.click(screen.getByRole("button", { name: "Send text to Ananya" }));
+    expect(await screen.findByText("Written for Ananya Iyer")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("Hi Ananya");
+  });
+
+  it("stays a message when the job loses its customer, and never becomes a team note", async () => {
+    const { u, change } = await begin();
+    change(activity({ customer: null, can: { see_messages: true, message: false, note: true, mark_read: true } }));
+    expect(await screen.findByText("Written for Ananya Iyer")).toBeInTheDocument();
+    expect(screen.queryByText("Only your team sees this")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add note" })).toBeNull();
+    expect(screen.queryByLabelText("Attach photo or file")).toBeNull();
+    await u.type(screen.getByRole("textbox"), "!");
+    expect(calls.filter((c) => c.method === "POST" && !c.url.includes("/activity/read"))).toEqual([]);
+    change(activity());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send text to Ananya" })).toBeEnabled());
+    expect(screen.getByRole("textbox")).toHaveValue("Hi Ananya!");
+  });
+
+  it("a team note stays a team note whoever the job is for", async () => {
+    const u = userEvent.setup();
+    const view = show(activity({ customer: null, can: { see_messages: true, message: false, note: true, mark_read: true } }));
+    await u.click(await screen.findByRole("button", { name: "Add note" }));
+    await u.type(screen.getByRole("textbox"), "Hinge is loose");
+    routes[LIST] = () => activity({ customer: bina });
+    view.rerender(<ActivityPanel orderId="o1" layout="rail" refreshKey={2} />);
+    await waitFor(() => expect(calls.filter((c) => c.url.includes("/activity?"))).toHaveLength(2));
+    expect(screen.getByText("Only your team sees this")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("Hinge is loose");
+  });
+
+  it("someone who wants no texts or emails is only offered the job page", async () => {
+    const u = userEvent.setup();
+    show(activity({ customer: { ...bina, channel: null, address: null, channels: [], opted_out: true } }));
+    await u.click(await screen.findByRole("button", { name: "Message Bina" }));
+    expect(screen.getByText(/^Shown on their job page/)).toHaveTextContent("Shown on their job page. They asked not to get texts or emails.");
+    expect(screen.queryByText(/Text to|Email to|on file/)).toBeNull();
   });
 });

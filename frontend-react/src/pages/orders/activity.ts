@@ -25,8 +25,9 @@ export type Waiting = { on: "us" | "customer"; since: string; text: string | nul
 export type Activity = {
   items: ActivityEntry[]; next_cursor: string | null; total: number; counts: Record<Group, number>;
   waiting: Waiting | null; unread: number;
-  customer: { name: string; first_name: string | null; channel: string | null; address: string | null;
-    /** Each way this customer can be written to. */ channels?: { channel: string; address: string | null }[] } | null;
+  customer: { id?: string; name: string; first_name: string | null; channel: string | null; address: string | null;
+    /** Each way this customer can be written to. */ channels?: { channel: string; address: string | null }[];
+    /** They have a phone or an email, and asked for no messages on either. */ opted_out?: boolean } | null;
   can: { see_messages: boolean; message: boolean; note: boolean; mark_read: boolean };
 };
 
@@ -214,5 +215,5 @@ export function messageTarget(c: NonNullable<Activity["customer"]>): { button: s
     return { button: `${w} ${name}`, send: `Send ${w === "Text" ? "text" : w} to ${name}`, where: `${w} to ${c.address || "their mobile number"}`,
       replyHint: c.channel === "sms" ? "If they text back, the reply goes to Chats." : "If they reply, it goes to Chats." };
   }
-  return { button: `Message ${name}`, send: `Send to ${name}`, where: "Shown on their job page. No mobile number or email on file.", replyHint: null };
+  return { button: `Message ${name}`, send: `Send to ${name}`, where: `Shown on their job page. ${c.opted_out ? "They asked not to get texts or emails." : "No mobile number or email on file."}`, replyHint: null };
 }

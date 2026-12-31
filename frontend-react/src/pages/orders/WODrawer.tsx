@@ -170,6 +170,13 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const setPending = (key: string, save: (() => Promise<boolean>) | null) => { if (save) pending.current.set(key, save); else pending.current.delete(key); };
   // What is being typed on this job, kept here so a tab change, a fold or a narrower window never loses it.
   const [drafts] = useState(() => ({ activity: newActivityDraft(), team: newDraft({ text: "" }), bench: newDraft<BenchDraft>({}) }));
+  // Bench notes saved while another tab is open: once the job holds the typed words, nothing is unsaved.
+  useEffect(() => {
+    const typed = drafts.bench.get();
+    const left = { tech: typed.tech === (d.tech_notes || "") ? undefined : typed.tech, concl: typed.concl === (d.conclusion || "") ? undefined : typed.concl };
+    if (left.tech !== typed.tech || left.concl !== typed.concl) drafts.bench.set(left);
+    if (left.tech === undefined && left.concl === undefined) setPending("notes", null);
+  }, [drafts, d.tech_notes, d.conclusion]);
   const [saving, setSaving] = useState(false);
   const [emps, setEmps] = useState<Emp[]>([]);
   const [timing, setTiming] = useState<Timing | null>(null);
@@ -372,9 +379,14 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // A half-written note or message is never saved or sent by closing: only its own button does that.
   async function leaveDrafts(alsoChanges = false) {
     const wrote = unsavedActivity(drafts.activity);
-    const note = wrote === "note" || !!drafts.team.get().text.trim();
-    if (wrote !== "message" && !note && !alsoChanges) return true;
-    const [title, text, confirmLabel] = wrote === "message"
+    const team = !!drafts.team.get().text.trim();
+    const note = wrote === "note" || team, unsaved = team || alsoChanges;
+    if (!wrote && !note && !alsoChanges) return true;
+    const [title, text, confirmLabel] = wrote && drafts.activity.get().busy
+      ? wrote === "message"
+        ? ["Message still sending", `Your message to the customer is still being sent${unsaved ? ", and you have changes that aren't saved yet" : ""}. If you close now, you won't see whether it reached them.`, "Close now"]
+        : ["Note still saving", `Your note is still being saved${unsaved ? ", and you have other changes that aren't saved yet" : ""}. If you close now, you won't see whether it was saved.`, "Close now"]
+      : wrote === "message"
       ? ["Message not sent", `Your message to the customer hasn't been sent${note || alsoChanges ? ", and you have changes that aren't saved yet" : ""}. Close without sending it?`, "Close without sending"]
       : ["Unsaved changes", alsoChanges ? "You have changes that aren't saved yet. Close without saving them?" : "Your note isn't saved yet. Close without saving it?", "Close without saving"];
     return confirmDialog(text, { title, confirmLabel });

@@ -32,7 +32,7 @@ beforeEach(() => {
       return reply({ ok: true, delivery: { status: "sent" } });
     }
     if (url.includes("/activity?")) return reply({ items: [], counts: {}, unread: 0, next_cursor: null, waiting: null, can: { note: true, message: true, see_messages: true },
-      customer: { name: "Ananya Iyer", first_name: "Ananya", channel: "sms", address: "+91 97778", channels: [{ channel: "sms", address: "+91 97778" }, { channel: "email", address: "a@b.co" }] } });
+      customer: { id: "c1", name: "Ananya Iyer", first_name: "Ananya", channel: "sms", address: "+91 97778", channels: [{ channel: "sms", address: "+91 97778" }, { channel: "email", address: "a@b.co" }] } });
     if (url.endsWith("/orders/o1")) return reply(order);
     return reply({ items: [] });
   }));
@@ -134,6 +134,39 @@ describe("what is typed on an open job", () => {
     await act(async () => { arrive(); await hold; });
     expect(await screen.findByRole("button", { name: "Text Ananya" })).toBeInTheDocument();
     expect(sent.filter((s) => s.url.endsWith("/thread"))).toHaveLength(1);
+  });
+
+  it.each([["message", "Close"], ["message", "Save and close"], ["note", "Close"]])("a %s still on its way is said to be on its way (%s)", async (what, name) => {
+    const { u, onClose } = open(1440);
+    let arrive!: () => void;
+    if (what === "message") await write(u, "Text Ananya", MESSAGE, "Ready at 5"); else await write(u, "Add note", NOTE, "Hinge is loose");
+    hold = new Promise((r) => { arrive = r; });
+    await u.click(screen.getByRole("button", { name: what === "message" ? "Send text to Ananya" : "Add note" }));
+    await u.click(screen.getAllByRole("button", { name }).at(-1)!);
+    expect(await screen.findByText(what === "message" ? /is still being sent/ : /is still being saved/)).toBeInTheDocument();
+    expect(screen.queryByText(/hasn't been sent|isn't saved yet/)).toBeNull();
+    await u.click(screen.getAllByRole("button", { name: "Cancel" }).at(-1)!);
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => { arrive(); await hold; });
+    await screen.findByRole("button", { name: "Text Ananya" });
+    await u.click(screen.getAllByRole("button", { name }).at(-1)!);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("bench notes saved while another tab is open leave nothing to ask about", async () => {
+    const { u, onClose } = open(1440);
+    let arrive!: () => void;
+    await u.type(await screen.findByLabelText("Technician working notes"), "Reflowed");
+    hold = new Promise((r) => { arrive = r; });
+    await u.click(screen.getByRole("button", { name: "Save notes" }));
+    await u.click(await tab(/Checklists/));
+    await act(async () => { arrive(); await hold; });
+    hold = null;
+    await screen.findByText("Notes saved");
+    await u.click(screen.getAllByRole("button", { name: "Close" }).at(-1)!);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(screen.queryByText(/aren't saved yet/)).toBeNull();
+    expect(sent.filter((s) => s.url.endsWith("/notes"))).toHaveLength(1);
   });
 
   it("names its two note buttons apart, and the booked time", async () => {
