@@ -394,12 +394,34 @@ async def catalog_search(
             })
 
     if type in ("all", "product"):
+        from backend.services import cross_refs, product_codes
+        xref_on = await cross_refs.enabled(db, current.org_id)
         pq = select(Part).where(Part.org_id == current.org_id, Part.active == True).options(selectinload(Part.stock_levels))  # noqa: E712
         if q:
-            from backend.services import product_codes
-            pq = pq.where(or_(_contains(Part.name, q), _contains(Part.sku, q), Part.barcode == q,
-                              _contains(Part.mpn, q), Part.id.in_(product_codes.barcode_part_ids(current.org_id, q))))
+            conds = [_contains(Part.name, q), _contains(Part.sku, q), Part.barcode == q,
+                     _contains(Part.mpn, q), Part.id.in_(product_codes.barcode_part_ids(current.org_id, q))]
+            xsub = cross_refs.cross_ref_part_ids(current.org_id, q) if xref_on else None
+            if xsub is not None:                       # find a product by a cross-reference too
+                conds.append(Part.id.in_(xsub))
+            pq = pq.where(or_(*conds))
         parts = (await db.execute(pq.order_by(Part.name).limit(max(1, min(limit, 200))))).scalars().all()
+        # Which of these matched on a cross-reference, and its value — one grouped query, not N+1.
+        from backend.models import PartCrossRef
+        xref_value: dict = {}
+        if q and xref_on and parts:
+            n = cross_refs.normalize(q)
+            if n:
+                for pid_, val in (await db.execute(select(PartCrossRef.part_id, PartCrossRef.value).where(
+                        PartCrossRef.org_id == current.org_id, PartCrossRef.norm == n,
+                        PartCrossRef.part_id.in_([p.id for p in parts])))).all():
+                    xref_value.setdefault(pid_, val)
+
+        def _direct(p):
+            ql = (q or "").lower()
+            return bool(ql and (ql in (p.name or "").lower() or ql in (p.sku or "").lower()
+                                or ql in (p.mpn or "").lower() or (p.barcode or "") == q))
+        # Exact sku/barcode/code/name hits rank above products found only through a cross-reference.
+        parts = sorted(parts, key=lambda p: (0 if _direct(p) else 1, p.name or ""))
         for p in parts:
             avail = sum(sl.qty_available for sl in p.stock_levels)
             item = {
@@ -408,6 +430,8 @@ async def catalog_search(
                 "repair_price": (p.repair_price or 0) or p.sell_price,  # 144bk: WO price
                 "available": avail, "sku": p.sku, "mpn": p.mpn,
             }
+            if p.id in xref_value:
+                item["matched_cross_ref"] = xref_value[p.id]   # the "matches: …" hint
             if dev_brand:
                 from backend.services.compatibility import part_fits
                 item["fits"] = part_fits(p.compatibility_json, dev_brand, dev_model)

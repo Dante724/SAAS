@@ -22,12 +22,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
 from backend.models import (
-    Part, StockLevel, SerializedItem,
+    Part, PartCrossRef, StockLevel, SerializedItem,
     Category, Employee,
 )
 from backend.services.auth import assert_perm, get_current_employee, require_perm
 from backend.routers.forms import resolve_custom_data
-from backend.services import product_codes
+from backend.services import audit, cross_refs, product_codes
 from backend.services.money import MAX_MONEY, q2
 from backend.services.owned import get_owned_or_404, require_unique_name
 from backend.services.redact import can_see_costs, drop_cost_fields
@@ -284,7 +284,8 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
     if not include_variants:
         q = q.where(Part.parent_id.is_(None))  # base products only
     if search and search.strip():
-        q = q.where(product_codes.list_search(current.org_id, search))   # + extra barcodes (ii144a)
+        xref = await cross_refs.enabled(db, current.org_id)
+        q = q.where(product_codes.list_search(current.org_id, search, xref=xref))   # + extra barcodes (ii144a), cross-refs
     if category_id:
         q = q.where(Part.category_id == category_id)
     wh_location_id = None
@@ -383,6 +384,21 @@ async def commit_mpn_safe(db) -> None:
         raise
 
 
+async def _apply_cross_refs(db, current, part, raw) -> tuple[list[str], list[str]]:
+    """Parse, store (replace semantics) and audit a product's cross-references. Returns
+    (stored_display_values, warnings). Raises 422 on a hard error (over the 100 cap)."""
+    try:
+        entries, warnings = cross_refs.parse_and_validate(raw)
+    except cross_refs.CrossRefError as e:
+        raise HTTPException(422, str(e))
+    old, new = await cross_refs.set_cross_refs(db, part, entries)
+    if old != new:          # a no-op save writes no audit row (no activity-log spam)
+        await audit.record(db, org_id=current.org_id, actor_id=current.id,
+                           action="product.cross_refs.updated", entity_type="product",
+                           entity_id=part.id, diff={"cross_refs": [old, new]})
+    return new, warnings
+
+
 class ProductIn(BaseModel):
     name: str = Field(min_length=1, max_length=300)
     code: Optional[str] = Field(None, max_length=100)
@@ -408,6 +424,8 @@ class ProductIn(BaseModel):
     supplier_warranty_days: int = Field(0, ge=0)
     custom_data: Optional[dict] = None
     compatibility_json: Optional[dict] = None   # 144jt: {"fits": [{brand, model?}]}
+    # Cross-references (part equivalents). None = not sent (leave alone); [] = clear. Parsed server-side.
+    cross_refs: Optional[list[str]] = None
 
     # Identity fields are trimmed before they're checked or saved: " abc-1 " and "abc-1" are one
     # SKU, and a name of spaces is no name (min_length then refuses it).
@@ -531,6 +549,7 @@ async def _create_product(data: ProductIn, db: AsyncSession, current: Employee):
     if data.category_id:
         await get_owned_or_404(db, Category, data.category_id, current.org_id, "category")
     payload = data.model_dump()
+    xref_raw = payload.pop("cross_refs", None)       # a relationship, not a column: handled after the id exists
     payload["mpn"] = await _checked_mpn(db, current.org_id, data.mpn)
     payload["image_data"] = _checked_image(data.image_data)
     payload["repair_price"] = q2(data.repair_price or 0)
@@ -542,8 +561,16 @@ async def _create_product(data: ProductIn, db: AsyncSession, current: Employee):
     p = Part(org_id=current.org_id, **payload)
     await _sync_part_category_name(db, current.org_id, p)
     await product_codes.fill_new_product(db, p)
-    db.add(p); await commit_mpn_safe(db); await db.refresh(p)
-    return _with_barcode_warning(_ser_product(p), p.barcode)
+    db.add(p)
+    xref_values = None
+    if xref_raw is not None:
+        await db.flush()        # the before-flush hook assigns p.id, which the refs need
+        xref_values, _warn = await _apply_cross_refs(db, current, p, xref_raw)
+    await commit_mpn_safe(db); await db.refresh(p)
+    out = _with_barcode_warning(_ser_product(p), p.barcode)
+    if xref_values is not None:
+        out["cross_refs"] = xref_values
+    return out
 
 
 class BulkProductsIn(BaseModel):
@@ -670,10 +697,21 @@ async def _export_products(db: AsyncSession, current: Employee, ids: Optional[li
             names.append(cats[cid].name); cid = cats[cid].parent_id
         return " > ".join(reversed(names))
     show_cost = await can_see_costs(db, current)     # the cost column stays empty otherwise
-    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Products"; ws.append(_COLS)
+    xref_on = await cross_refs.enabled(db, current.org_id)
+    xrefs: dict = {}
+    if xref_on and rows:                              # one grouped query, joined "; " per product
+        for r in (await db.execute(select(PartCrossRef).where(
+                PartCrossRef.part_id.in_([p.id for p in rows]))
+                .order_by(PartCrossRef.created_at, PartCrossRef.id))).scalars().all():
+            xrefs.setdefault(r.part_id, []).append(r.value)
+    cols = _COLS + (["Cross-references"] if xref_on else [])   # off = no cross-ref wording, header included
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Products"; ws.append(cols)
     for p in rows:
-        ws.append(safe_row([p.code, p.sku, p.barcode, p.name, path(p.category_id), p.uom, p.cost_price if show_cost else None,
-                            p.sell_price, p.min_stock, p.warranty_days, "yes" if p.serialized else "no", p.mpn]))
+        cells = [p.code, p.sku, p.barcode, p.name, path(p.category_id), p.uom, p.cost_price if show_cost else None,
+                 p.sell_price, p.min_stock, p.warranty_days, "yes" if p.serialized else "no", p.mpn]
+        if xref_on:
+            cells.append("; ".join(xrefs.get(p.id, [])))
+        ws.append(safe_row(cells))
     buf = io.BytesIO(); await asyncio.to_thread(wb.save, buf); buf.seek(0)
     await logged_export(db, current, action="product.export", entity_type="product",
                         what="selected products" if ids is not None else "products",
@@ -736,6 +774,10 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
             idx[new] = header.index(old)
     if "Name" not in idx:
         raise HTTPException(400, "Import file must have a 'Name' column")
+    # Cross-references: read the column only when the shop's toggle is on (off = feature dark).
+    xref_on = await cross_refs.enabled(db, current.org_id)
+    if xref_on and "Cross-references" in header:
+        idx["Cross-references"] = header.index("Cross-references")
     created = updated = 0
     errors: list[dict] = []
     # Pass 1 — read + check every row on its own (no writes yet).
@@ -778,8 +820,10 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
         except _RowError as e:
             errors.append({"row": rownum, "message": str(e)})
             continue
+        xref_cell = g("Cross-references") if "Cross-references" in idx else None
         rows.append({"row": rownum, "name": name, "fields": fields, "bc_type": bc_type, "mpn": mpn,
-                     "category": str(g("Category") or "").strip()})
+                     "category": str(g("Category") or "").strip(),
+                     "xref": str(xref_cell).strip() if xref_cell is not None else ""})
 
     # Codes repeated inside the sheet: neither row can be right, so both are reported.
     def _dupes(key):
@@ -859,6 +903,7 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
             target = Part(org_id=current.org_id, name=name, barcode_type=r["bc_type"] or "code128", **fields)
             await product_codes.fill_new_product(db, target)
             db.add(target); created += 1
+        r["target"] = target
         if r["mpn"] is not None:
             mpn_rows.append((target, r["mpn"] or None))
     if mpn_rows:
@@ -867,13 +912,32 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
         await db.flush()
         for part, v in mpn_rows:
             part.mpn = v
+    # Cross-references (replace semantics): a non-blank cell is the product's whole new set; a blank
+    # cell leaves it alone. A bad entry is dropped as a warning — the row's other fields still saved.
+    warnings: list[dict] = []
+    if xref_on:
+        await db.flush()        # new parts now have ids, which the refs need
+        for r in ok_rows:
+            if not r.get("xref"):
+                continue
+            try:
+                entries, warns = cross_refs.parse_and_validate(r["xref"])
+            except cross_refs.CrossRefError as e:
+                warnings.append({"row": r["row"], "message": str(e)})
+                continue        # over cap: leave the existing set alone, don't partially write
+            old, new = await cross_refs.set_cross_refs(db, r["target"], entries)
+            if old != new:
+                await audit.record(db, org_id=current.org_id, actor_id=current.id,
+                                   action="product.cross_refs.updated", entity_type="product",
+                                   entity_id=r["target"].id, diff={"cross_refs": [old, new]})
+            warnings.extend({"row": r["row"], "message": w} for w in warns)
     errors.sort(key=lambda e: e["row"])
     if errors and not (created or updated):
         await db.rollback()
         raise HTTPException(409, "Nothing was imported. " + "; ".join(
             f"Row {e['row']}: {e['message']}" for e in errors[:20]))
     await commit_mpn_safe(db)
-    return {"ok": True, "created": created, "updated": updated, "errors": errors}
+    return {"ok": True, "created": created, "updated": updated, "errors": errors, "warnings": warnings}
 
 
 @router.get("/products/{pid}")
@@ -895,7 +959,36 @@ async def get_product(pid: str, db: AsyncSession = Depends(get_db), current: Emp
             SerializedItem.part_id == pid, SerializedItem.status == "in_stock"))).scalars().all()
         serials = [{"id": s.id, "serial_number": s.serial_number, "location_id": s.location_id,
                     "bin_id": s.bin_id, "status": s.status} for s in srows]
-    return {"product": _ser_product(p, qty, res, len(variants)), "variants": var_out, "serials_in_stock": serials}
+    prod = _ser_product(p, qty, res, len(variants))
+    # Cross-references: one grouped query for the product + its variants (no N+1), and only when
+    # the shop's toggle is on — off means no cross-ref wording anywhere, this payload included.
+    if await cross_refs.enabled(db, current.org_id):
+        ids = [pid] + [v.id for v in variants]
+        refs: dict = {}
+        for r in (await db.execute(select(PartCrossRef).where(PartCrossRef.part_id.in_(ids))
+                                   .order_by(PartCrossRef.created_at, PartCrossRef.id))).scalars().all():
+            refs.setdefault(r.part_id, []).append(r.value)
+        prod["cross_refs"] = refs.get(pid, [])
+        for vo in var_out:
+            vo["cross_refs"] = refs.get(vo["id"], [])
+    return {"product": prod, "variants": var_out, "serials_in_stock": serials}
+
+
+class CrossRefsIn(BaseModel):
+    entries: list[str] = Field(default_factory=list)
+
+
+@router.put("/products/{pid}/cross-refs")
+async def update_cross_refs(pid: str, data: CrossRefsIn, db: AsyncSession = Depends(get_db),
+                            current: Employee = Depends(require_perm("can_edit_products"))):
+    """Save-per-section endpoint for the Cross-references field on the product card. Replace
+    semantics: `entries` becomes the product/variant's whole set. Same gate as editing the product."""
+    p = (await db.execute(select(Part).where(Part.id == pid, Part.org_id == current.org_id))).scalar_one_or_none()
+    if not p:
+        raise HTTPException(404, "Product not found")
+    new, warnings = await _apply_cross_refs(db, current, p, data.entries)
+    await db.commit()
+    return {"cross_refs": new, "warnings": warnings}
 
 
 @router.put("/products/{pid}")
@@ -908,6 +1001,8 @@ async def update_product(pid: str, data: ProductIn, db: AsyncSession = Depends(g
     # barcode type must not reset them to the defaults (a QR product silently becoming Code128,
     # a product photo vanishing). The same goes for cost when it isn't sent.
     payload = data.model_dump(exclude_unset=True)
+    xref_sent = "cross_refs" in data.model_fields_set
+    xref_raw = payload.pop("cross_refs", None)      # a relationship, handled after the column writes
     payload["name"] = data.name
     if payload.get("category_id"):
         await get_owned_or_404(db, Category, payload["category_id"], current.org_id, "category")
@@ -945,8 +1040,14 @@ async def update_product(pid: str, data: ProductIn, db: AsyncSession = Depends(g
         setattr(p, k, v)
     if "category_id" in payload:
         await _sync_part_category_name(db, current.org_id, p)
+    xref_values = None
+    if xref_sent:
+        xref_values, _warn = await _apply_cross_refs(db, current, p, xref_raw if xref_raw is not None else [])
     await commit_mpn_safe(db); await db.refresh(p)
-    return _with_barcode_warning(_ser_product(p), p.barcode if "barcode" in payload else None)
+    out = _with_barcode_warning(_ser_product(p), p.barcode if "barcode" in payload else None)
+    if xref_values is not None:
+        out["cross_refs"] = xref_values
+    return out
 
 
 # ── Variants ─────────────────────────────────────────────────────────────────

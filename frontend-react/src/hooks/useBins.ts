@@ -17,6 +17,21 @@ export function useBinsEnabled(): boolean {
   return on;
 }
 
+/** The shop's "Cross-reference search" setting: on (the default) lets a product be found by the
+ *  other part numbers it answers to. Off (or not loaded yet) hides the cross-reference field. */
+export function useCrossRefsEnabled(): boolean {
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try { const r = await api.get<{ enable_cross_refs?: boolean }>("/staff/inventory-settings"); if (live) setOn(r?.enable_cross_refs !== false); }
+      catch { /* silent: the field just stays as it loaded */ }
+    })();
+    return () => { live = false; };
+  }, []);
+  return on;
+}
+
 /** The bins of a location (or one of its warehouses). Empty while loading, or when `on` is false. */
 export function useLocationBins(locationId: string | null | undefined, on: boolean, warehouseId?: string | null): Bin[] {
   const [bins, setBins] = useState<Bin[]>([]);
