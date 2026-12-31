@@ -10,7 +10,7 @@ import TeklySelect from "../../../components/TeklySelect";
 import { M } from "../../../components/Shell";
 import { LayoutFields, reqStar, type LayoutItem } from "../../../lib/formLayout";
 import { useTerminology } from "../../../lib/useTerminology";
-import { inGroup, numberFields, numberProblem, shopNeeds, type ItemDraft } from "./items";
+import { inGroup, numberFields, numberProblem, NUMBERS, shopNeeds, type ItemDraft } from "./items";
 
 const LABEL = "mb-1.5 block text-label font-medium text-ink-secondary";
 const INPUT = "glass-input block w-full text-ink-primary";
@@ -34,7 +34,8 @@ export function PasscodeInput({ id, value, onChange }: { id: string; value: stri
 /** Every field of the shop's item form, over the job. It works on its own copy of the item: the form
  *  behind gets it with Add or Save. Cancel hands back what was typed, unchecked. Nothing is sent from here. */
 export default function ItemPanel({ start, group: startGroup, groups, layout, client, passcodeMark, check, onSave, onClose }: {
-  start: ItemDraft; group: string; groups: string[];
+  start: ItemDraft;      // as the short form has it now
+  group: string; groups: string[];
   layout: LayoutItem[] | null;                             // the shop's item form
   client: { id: string; name?: string } | null;            // who it is for, when known
   passcodeMark?: ReactNode;
@@ -52,6 +53,11 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
   const [err, setErr] = useState<string | null>(null);
   const head = useRef<HTMLSpanElement>(null), body = useRef<HTMLDivElement>(null);
   useEffect(() => { head.current?.focus({ preventScroll: true }); }, []);
+  // A number asked for on the short form arrives here while this is open, unless one was typed or taken here.
+  useEffect(() => {
+    if (start.taken === began.taken) return;
+    setD((was) => (was.item || NUMBERS.some((k) => was[k] !== began[k]) ? was : { ...was, ...Object.fromEntries(NUMBERS.map((k) => [k, start[k]])) }));
+  }, [start.taken]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [main, ...others] = numberFields(term, d.group);
 
   const ownGroup = d.group === startGroup ? start.group : d.group;
@@ -73,7 +79,7 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
   const numbers = (
     <div className="grid grid-cols-2 gap-x-4 gap-y-3.5">
       <div data-part="identifiers" className="col-span-2">
-        <ItemNumberBox id={`${id}-number`} label={main.label} kind={main.kind} placeholder={main.placeholder} value={d[main.kind]} onChange={(v) => set({ [main.kind]: v })}
+        <ItemNumberBox offer id={`${id}-number`} label={main.label} kind={main.kind} placeholder={main.placeholder} value={d[main.kind]} onChange={(v) => set({ [main.kind]: v })}
           client={client} picked={d.item} onPick={(m: ItemMatch) => set({ item: m, newOwner: false })} onClear={() => set({ item: null, newOwner: false })}
           given={d.serial.trim() ? "" : d.taken} onGiven={(n) => set({ taken: n })} type={d.group} newOwner={d.newOwner} onNewOwner={(on) => set({ newOwner: on })} />
       </div>

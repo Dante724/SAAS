@@ -6,12 +6,13 @@ import { ApiError } from "../api/client";
 import CustomerBox from "./CustomerBox";
 import type { ChangeCheck, ContactsServer, Customer, JobLink } from "./customerBox/server";
 
-vi.mock("./NewClientDrawer", () => ({ default: ({ prefillName, prefillPhone, onClose, onCreated, already, draft }: any) => <div>
-  <div data-testid="full-form">{prefillName}|{prefillPhone}|{already?.id || ""}</div>
+vi.mock("./NewClientDrawer", () => ({ default: ({ prefillName, prefillPhone, onClose, onCreated, person, draft }: any) => <div>
+  <div data-testid="full-form">{prefillName}|{prefillPhone}|</div>
+  <div data-testid="full-key">{person.key}</div>
   <button onClick={() => onClose({ name: "Rohan M", phone: "555", email: "r@x.in" })}>Cancel panel</button>
   <div data-testid="full-draft">{draft?.form.notes || ""}</div>
   <button onClick={() => onClose({ name: "Rohan M", phone: "5550199", email: "" }, { form: { notes: "Gate 4" }, auto: null, typed: ["Notes"], has: ["Notes"] })}>Cancel with notes</button>
-  <button onClick={() => onCreated({ id: "big1", name: prefillName, phone: prefillPhone, email: null })}>Save panel</button></div> }));
+  <button onClick={() => onCreated({ id: "big1", name: prefillName, phone: prefillPhone, email: null }, { name: prefillName, phone: prefillPhone, email: "" }, null)}>Save panel</button></div> }));
 
 const ANANYA: Customer = { id: "c1", name: "Ananya Iyer", phone: "+91-9777888999", email: null };
 const ROHAN = { id: "c2", name: "Rohan Mehta", phone: "+91-9812345670", order_count: 0 };
@@ -166,7 +167,7 @@ describe("adding someone new in the card", () => {
     await waitFor(() => expect(job.attach).toHaveBeenCalledWith("new1", false));
     expect(server.create).toHaveBeenCalledTimes(1);
     expect(server.create.mock.calls[0][0]).toEqual({ name: "Rohan Mehta", phone: "+91-9812345670", email: "" });
-    expect(server.create.mock.calls[0][1]).toMatch(/^web-/);
+    expect(server.create.mock.calls[0][1].key).toMatch(/^web-/);
     expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ id: "new1", name: "Rohan Mehta" }), { added: true });
   });
 
@@ -299,25 +300,39 @@ describe("adding someone new in the card", () => {
     expect(screen.getByLabelText(/^Email/)).toHaveValue("r@x.in");
   });
 
-  it("someone the full form saved is never added again from the quick fields", async () => {
+  it("the full form and the small one send the same person, so a retry through the other is never someone else", async () => {
     noCustomer(); job.attach.mockRejectedValueOnce(new ApiError(500, JSON.stringify({ detail: "Down." })));
     const u = userEvent.setup(); show(null); await openAdd(u);
     await u.type(screen.getByLabelText(/^Phone/), "9812345670");
-    await u.click(screen.getByRole("button", { name: "More details" }));
+    await u.click(screen.getByRole("button", { name: "More details" })); const key = screen.getByTestId("full-key").textContent;
     await u.click(screen.getByRole("button", { name: "Save panel" }));
-    await screen.findByText("Down.");
-    await u.click(screen.getByRole("button", { name: "Back" }));
-    await u.click(await screen.findByRole("option", { name: /Add a customer/ }));
-    await u.type(screen.getByLabelText(/^Phone/), "9812345670");
-    await u.click(screen.getByRole("button", { name: "More details" }));
-    expect(screen.getByTestId("full-form")).toHaveTextContent("Rohan Mehta|9812345670|big1");
-    await u.click(screen.getByRole("button", { name: "Cancel panel" }));
-    await u.clear(screen.getByLabelText(/^Name/)); await u.type(screen.getByLabelText(/^Name/), "Rohan Mehta");
-    await u.clear(screen.getByLabelText(/^Phone/)); await u.type(screen.getByLabelText(/^Phone/), "9812345670");
-    await u.clear(screen.getByLabelText(/^Email/));
+    await screen.findByText("Down."); await u.click(screen.getByRole("button", { name: "Back" }));
+    await u.click(screen.getByRole("button", { name: "Go on" }));
+    expect(screen.getByLabelText(/^Phone/)).toHaveValue("9812345670");
     await u.click(screen.getByRole("button", { name: "Add customer" }));
-    await waitFor(() => expect(job.attach).toHaveBeenLastCalledWith("big1", false));
-    expect(server.create).not.toHaveBeenCalled();
+    await waitFor(() => expect(server.create).toHaveBeenCalledTimes(1)); expect(server.create.mock.calls[0][1].key).toBe(key);
+  });
+
+  it.each(["Back", "Escape"])("%s keeps what was typed for the next + Customer; Discard and picking someone drop it", async (how) => {
+    noCustomer(); const pending = vi.fn(), u = userEvent.setup(); show(null, { onPending: pending }); await openAdd(u);
+    await u.type(screen.getByLabelText(/^Phone/), "98123"); expect(pending).toHaveBeenLastCalledWith(expect.any(Function));
+    const away = () => (how === "Back" ? u.click(screen.getByRole("button", { name: "Back" })) : u.keyboard("{Escape}"));
+    await away(); expect(screen.getByText("Not added yet: Rohan Mehta")).toBeInTheDocument(); expect(pending).toHaveBeenLastCalledWith(expect.any(Function));
+    await u.click(screen.getByRole("button", { name: "Customer" }));
+    expect(screen.getByLabelText(/^Name/)).toHaveValue("Rohan Mehta"); expect(screen.getByLabelText(/^Phone/)).toHaveValue("98123");
+    await away(); await u.click(screen.getByRole("button", { name: "Discard" })); expect(pending).toHaveBeenLastCalledWith(null);
+    await u.click(screen.getByRole("button", { name: "Customer" })); expect(screen.getByLabelText(/^Name/)).toHaveValue("");
+    await u.type(screen.getByLabelText(/^Name/), "Zed"); await away();
+    await u.type(find(), "Rohan"); await u.click(await screen.findByRole("option", { name: /Rohan Das/ }));
+    await waitFor(() => expect(job.attach).toHaveBeenCalledWith("c3", false)); expect(pending).toHaveBeenLastCalledWith(null);
+  });
+
+  it("a reply after the job was closed chooses nobody", async () => {
+    noCustomer(); let done!: (c: Customer) => void; server.create.mockImplementation(() => new Promise<Customer>((r) => { done = r; }));
+    const u = userEvent.setup(), { unmount } = show(null); await openAdd(u);
+    await u.type(screen.getByLabelText(/^Phone/), "9812345670"); await u.click(screen.getByRole("button", { name: "Add customer" }));
+    unmount(); done({ id: "new1", name: "Rohan Mehta" }); await new Promise((r) => setTimeout(r, 20));
+    expect(job.attach).not.toHaveBeenCalled(); expect(onChanged).not.toHaveBeenCalled();
   });
 
   it("says what else the shop requires before saving, and leads to More details", async () => {
@@ -577,13 +592,15 @@ describe("details left in the full form", () => {
     await u.click(screen.getByRole("button", { name: "Cancel with notes" }));
     await u.click(screen.getByRole("button", { name: "Add customer" }));
     await waitFor(() => expect(job.attach).toHaveBeenCalledWith("new1", false));
-    expect(server.create).toHaveBeenCalledWith({ name: "Rohan M", phone: "5550199", email: "" }, expect.any(String), { notes: "Gate 4" });
+    expect(server.create).toHaveBeenCalledWith({ name: "Rohan M", phone: "5550199", email: "" }, expect.objectContaining({ key: expect.any(String) }), { notes: "Gate 4" });
   });
-  it("are dropped by Back and by Discard", async () => {
+  it("wait through Back, and go with Discard", async () => {
     const u = await type();
     await u.click(screen.getByRole("button", { name: "Discard" })); expect(screen.getByRole("button", { name: "More details" })).toHaveFocus(); expect(screen.getByText(/also asks for Notes/)).toBeInTheDocument();
     await u.click(screen.getByRole("button", { name: "More details" })); expect(screen.getByTestId("full-draft")).toBeEmptyDOMElement();
     await u.click(screen.getByRole("button", { name: "Cancel with notes" })); await u.click(screen.getByRole("button", { name: "Back" })); await u.click(screen.getByRole("button", { name: "Customer" }));
-    expect(screen.queryByText(/Also saved/)).toBeNull();
+    expect(screen.getByText("Also saved: Notes")).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "Back" })); await u.click(screen.getByRole("button", { name: "Discard" })); await u.click(screen.getByRole("button", { name: "Customer" }));
+    expect(screen.queryByText(/Also saved/)).toBeNull(); expect(screen.getByLabelText(/^Name/)).toHaveValue("");
   });
 });

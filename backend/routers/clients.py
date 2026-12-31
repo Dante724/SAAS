@@ -1,4 +1,5 @@
 from datetime import datetime
+import hashlib
 import re
 from typing import Optional
 
@@ -57,6 +58,11 @@ class ClientIn(BaseModel):
     addr_region: Optional[str] = None
     addr_postcode: Optional[str] = None
     addr_country: Optional[str] = None
+
+class NewClientIn(ClientIn):
+    # One per person being typed in, whichever form or button sends them: see add_client.
+    add_key: Optional[str] = Field(None, max_length=80)
+
 
 class DeviceIn(BaseModel):
     brand: Optional[str] = None
@@ -279,7 +285,7 @@ async def _guard_edit(db: AsyncSession, current: Employee, client: Client, *, ph
 
 @router.post("", status_code=201)
 async def create_client(
-    data: ClientIn,
+    data: NewClientIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_clients")),
@@ -291,7 +297,8 @@ async def create_client(
         return claim.replay
     try:
         await _guard_standing_discount(db, current, None, data.model_dump())
-        result = await _create_client(data, db, current)
+        result = await _create_client(ClientIn(**data.model_dump(exclude_unset=True, exclude={"add_key"})), db, current,
+                                      add_key=data.add_key)
     except BaseException:
         await claim.release(db)
         raise
@@ -299,10 +306,12 @@ async def create_client(
     return result
 
 
-async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
-    client = await add_client(data, db, current)
+async def _create_client(data: ClientIn, db: AsyncSession, current: Employee, add_key: Optional[str] = None):
+    client, added = await add_client(data, db, current, add_key=add_key)
     await db.commit()
     await db.refresh(client)
+    if not added:
+        return {"id": client.id, "name": client.name}
     from backend.services.audit import record as _audit
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="client.create",
                  entity_type="client", entity_id=client.id, diff={"name": client.name})
@@ -310,12 +319,64 @@ async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
     return {"id": client.id, "name": client.name}
 
 
-async def add_client(data: ClientIn, db: AsyncSession, current: Employee) -> Client:
+async def _claim_add(db: AsyncSession, current: Employee, add_key: str):
+    """The row that remembers which contact this person's key made, and whether it is ours to fill in.
+    It is saved with the contact, so a key whose add was refused or lost its connection midway is free
+    again, and a second request with the key waits here for the first to finish."""
+    from sqlalchemy.exc import IntegrityError
+    from backend.models import IdempotencyRecord
+    key = "person:" + hashlib.sha256(f"{current.id}:{add_key}".encode()).hexdigest()
+    row = IdempotencyRecord(org_id=current.org_id, key=key, endpoint="clients.person")
+    try:
+        async with db.begin_nested():
+            db.add(row)
+        return row, True
+    except IntegrityError:
+        return (await db.execute(select(IdempotencyRecord).where(
+            IdempotencyRecord.org_id == current.org_id, IdempotencyRecord.key == key))).scalar_one(), False
+
+
+def _same_person(client: Client, data: ClientIn, country: Optional[str]) -> bool:
+    from backend.services.call_contacts import phone_key
+    return (client.name or "").strip().casefold() == data.name.strip().casefold() or bool(
+        client.phone and data.phone and phone_key(client.phone, country) == phone_key(data.phone, country))
+
+
+async def _add_details(db: AsyncSession, org, client: Client, data: ClientIn) -> None:
+    """The same person sent again: what was typed since is added to the contact made the first time.
+    Nothing it has is emptied, and every rule of adding one still holds."""
+    from backend.routers.forms import check_entity_required, resolve_custom_data
+    await _guard_duplicates(db, org, data.client_type, phone=data.phone, email=data.email, exclude_id=client.id)
+    await check_entity_required(db, org.id, "client", data)
+    for k in ("name", "phone", "email", "client_type", "source", "loyalty_tier", "discount_card", "notes", "currency_code"):
+        v = getattr(data, k)
+        if v not in (None, "", ClientIn.model_fields[k].default) and v != getattr(client, k):
+            setattr(client, k, v)
+    typed = {k: v for k, v in (data.custom_data or {}).items() if v not in (None, "", [])}
+    client.custom_data = await resolve_custom_data(db, org.id, "client", {**(client.custom_data or {}), **typed}, creating=True)
+    parts = {k: getattr(data, k) for k in _addr.PARTS if (getattr(data, k) or "").strip()}
+    if parts:
+        _addr.apply(client, parts)
+    await db.flush()
+
+
+async def add_client(data: ClientIn, db: AsyncSession, current: Employee, add_key: Optional[str] = None) -> tuple[Client, bool]:
     """A new contact in the caller's transaction: every rule of adding one, and no commit, so a job
-    and its new customer are saved together or not at all."""
+    and its new customer are saved together or not at all. With `add_key`, someone already added with
+    that key (the reply was lost, and another form or button sent them again) is that contact, not a
+    second one. Returns the contact, and whether it is new."""
     from backend.models import Organisation
     org = (await db.execute(select(Organisation).where(
         Organisation.id == current.org_id))).scalar_one()
+    row = None
+    if add_key:
+        row, ours = await _claim_add(db, current, add_key)
+        if not ours and (cid := (row.response or {}).get("client_id")):
+            had = (await db.execute(select(Client).where(
+                Client.id == cid, Client.org_id == current.org_id))).scalar_one_or_none()
+            if had is not None and _same_person(had, data, org.country):
+                await _add_details(db, org, had, data)
+                return had, False
     await _guard_duplicates(db, org, data.client_type, phone=data.phone, email=data.email)
     payload = data.model_dump()
     # drop None consent so org-policy setdefault applies
@@ -336,7 +397,10 @@ async def add_client(data: ClientIn, db: AsyncSession, current: Employee) -> Cli
     db.add(client)
     await db.flush()
     await _sync_supplier(db, current.org_id, client)   # Build 114: mirror to PO-facing Supplier
-    return client
+    if row is not None:
+        row.response = {"client_id": client.id}
+        await db.flush()
+    return client, True
 
 
 @router.get("/by-phone")

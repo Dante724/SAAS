@@ -35,6 +35,8 @@ export const withDefaults = (r: ItemDraft, v: Record<string, any>): ItemDraft =>
   (!r.item && r.filled === "{}" && !Object.keys(r.custom).length ? { ...r, custom: { ...v }, filled: JSON.stringify(v) } : r);
 
 const PARTS = ["group", "brand", "model", "serial", "imei", "vin", "hin", "color", "condition", "passcode", "taken"] as const;
+/** What an item is known by: its own numbers, or the one Tekly gave. */
+export const NUMBERS = ["serial", "imei", "vin", "hin", "taken"] as const;
 const differs = (a: any, b: any) => JSON.stringify(a || "") !== JSON.stringify(b || "");
 /** The full form was closed without Add or Save: what was typed there still goes on the item. `began` is how
  *  the form started, so a field it didn't touch stays as the short form has it now. */
@@ -46,8 +48,9 @@ export function closed(r: ItemDraft, began: ItemDraft, d: ItemDraft): ItemDraft 
   const before: ItemDraft = r.before || { ...out, custom: { ...out.custom } };
   let changed = false;
   // An item found there and not used is let go, and so is the number it was looked up by.
-  for (const k of PARTS) if (differs(d[k], began[k]) && !(d.item && ["serial", "imei", "vin", "hin", "taken"].includes(k))) { out[k] = d[k]; changed = true; }
+  for (const k of PARTS) if (differs(d[k], began[k]) && !(d.item && (NUMBERS as readonly string[]).includes(k))) { out[k] = d[k]; changed = true; }
   for (const k of new Set([...Object.keys(d.custom), ...Object.keys(from)])) if (differs(d.custom[k], from[k])) { out.custom[k] = d.custom[k]; changed = true; }
+  if (!d.item && r.taken !== began.taken) for (const k of NUMBERS) out[k] = d[k];     // a generated number came while it was open: the form took it, or has its own
   return changed ? { ...out, before, full: r.full + 1 } : out;
 }
 /** What `closed` put on the item that the short form has no box for, by name. */

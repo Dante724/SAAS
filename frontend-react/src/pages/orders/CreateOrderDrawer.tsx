@@ -104,7 +104,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const customerBox = useRef<CustomerBoxHandle>(null);
   const [draft, setDraft] = useState<Draft | null>(null);      // someone new being typed in
   // Someone being typed in is who the job is for, even with a customer already chosen before them.
-  const typedNew = !!draft && (!!(draft.name + draft.phone + draft.email).trim() || !!draft.more.length);
+  const halfTyped = !!draft && (!!(draft.name + draft.phone + draft.email).trim() || !!draft.more.length);
+  const typedNew = halfTyped && draft.open;      // with the fields closed, they wait for + Customer
   const chosen = typedNew ? null : client;
   const known = useCustomerHistory(chosen?.id || null);
   const [folded, setFolded] = useState(readFold);
@@ -164,6 +165,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     if (!keep && m.client) { setClient({ id: m.client.id, name: m.client.name, phone: m.client.phone || undefined }); setItemsClient(true); }
   }
   function clearItem() {
+    setPanelFor(null);
     letGo(others(cur.id));
     const { id, group: _g, passcode: _p, full: _f, wrong: _w, ...details } = newItem();
     set(details);
@@ -290,7 +292,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
 
   // ---- Leaving with something typed ----
   const start = useRef({ client: prefillClient?.id || null, assignee: prefillAssignee || "", scheduled: prefillScheduledFor || "" });
-  const dirty = (client?.id || null) !== start.current.client || typedNew
+  const dirty = (client?.id || null) !== start.current.client || halfTyped
     || !!complaint.trim() || many || !isBlank(cur)
     || prepay.amount !== "" || prepay.bad || lines.length > 0 || checks.length > 0 || intakePhotos.length > 0 || priority !== 0 || !!managerId
     || assigneeId !== start.current.assignee || scheduled !== start.current.scheduled
@@ -344,12 +346,19 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     // Someone new is saved by the server together with the job, so a refused job leaves nobody behind.
     const fresh = typedNew ? customerBox.current?.readDraft() || null : null;
     if (typedNew && !fresh) { setTab("details"); return; }    // the box says what to fix
+    if (halfTyped && !typedNew) {      // closed again before they were added: nobody goes missing unasked
+      const who = draft?.name.trim() || "the new customer";
+      sending.current = true;
+      const go = await confirmDialog(`${draft?.name.trim() || "The new customer"} isn't on this ${noun}, and what you typed about them will be lost.`, { title: `Create without ${who}?`, confirmLabel: "Create without them", cancelLabel: "Keep editing" });
+      sending.current = false;
+      if (!go) return;
+    }
     sending.current = true;
     setBusy(true); setErr(null);
     try {
       const created = await api.postOnce<any>("/orders", {
         client_id: fresh ? null : client?.id || null,
-        ...(fresh ? { new_client: contactBody(fresh, fresh.full) } : {}),
+        ...(fresh ? { new_client: contactBody(fresh, fresh.full, fresh.person) } : {}),
         type_id: typeId,
         custom_data: woCustom,
         complaint: reported,
@@ -395,6 +404,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
       if (fresh && refusalOf(e).about === "customer") { setTab("details"); customerBox.current?.refused(e); return; }
       const about = sent.length > 1 ? sent[refusalOf(e).item ?? -1] : undefined;
       if (about) { openItem(about.id); showField("asset"); }
+      if (/Idempotency-Key was already used/.test(e.message || "")) { setErr(`This ${noun} may be saved already: the last answer was lost and something here has changed since. Check the ${noun} list before making it again.`); return; }
       setErr(about ? `Item ${sent.indexOf(about) + 1}: ${refusalOf(e).message}` : e.message || "Couldn't create it. Check the fields and try again."); } finally { sending.current = false; setBusy(false); }
   }
 
@@ -520,7 +530,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const itemBlock = (ids?: string[]) => (
     <Grid>
       <div data-field="asset" className={FULL}>
-        <ItemNumberBox key={cur.id} label={primaryId.label} kind={primaryId.kind} placeholder={primaryId.placeholder}
+        <ItemNumberBox key={cur.id} offer={panelFor === cur.id} label={primaryId.label} kind={primaryId.kind} placeholder={primaryId.placeholder}
           value={cur[primaryId.kind]} onChange={(v) => set({ [primaryId.kind]: v })} client={itemFor}
           picked={item} onPick={(m) => pickExisting(m)} onClear={clearItem} given={given} onGiven={(n) => set({ taken: n })} onWaiting={(on) => set({ waiting: on })} type={group}
           newOwner={newOwner} onNewOwner={(on) => set({ newOwner: on })} more={{ label: `Open the full ${term.asset.toLowerCase()} form`, open: () => setPanelFor(cur.id) }} />
@@ -646,7 +656,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   return (
     <>
     <Drawer label={`New ${noun}`} onClose={leave} size="form" z={45} flush
-      aside={<HistoryPanel known={known} draft={chosen ? null : draft} name={chosen?.name} deviceId={deviceId} used={onJob} onUse={isShown("asset") ? useDevice : undefined} folded={folded} onFold={fold} />}
+      aside={<HistoryPanel known={known} draft={chosen || !draft?.open ? null : draft} name={chosen?.name} deviceId={deviceId} used={onJob} onUse={isShown("asset") ? useDevice : undefined} folded={folded} onFold={fold} />}
       header={
         <header className="shrink-0 px-7 pt-5 max-sm:px-4">
           <div className="mb-5 flex items-center justify-between gap-3">

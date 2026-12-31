@@ -401,7 +401,7 @@ export default function ClientsHub() {
       </div>
 
       {openClient && <ClientDrawer clientId={openClient} onClose={() => { setOpenClient(null); loadClients(); if (tab === "suppliers") loadSuppliers(); }} onOpenAsset={() => {}} />}
-      {newClient && <NewClientDrawer noun="contact" onClose={() => setNewClient(false)} onCreated={() => { setNewClient(false); loadClients(); }} />}
+      {newClient && <NewClientDrawer asks noun="contact" onClose={() => setNewClient(false)} onCreated={() => { setNewClient(false); loadClients(); }} />}
       {newSupplier && <NewSupplierDrawer onClose={() => setNewSupplier(false)} onCreated={() => { setNewSupplier(false); loadSuppliers(); }} />}
       {openSupplier && <SupplierDrawer supplier={openSupplier} onClose={() => setOpenSupplier(null)} onSaved={loadSuppliers} />}
       <BulkPrintDialog open={printDlg} onClose={() => { setPrintDlg(false); setPrintIds(null); }} ids={printIds ?? [...sel]} noun="contact"

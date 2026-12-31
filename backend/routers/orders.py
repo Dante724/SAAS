@@ -203,6 +203,7 @@ class NewCustomerIn(BaseModel):
     notes: Optional[str] = None
     custom_data: Optional[dict] = None
     currency_code: Optional[str] = None
+    add_key: Optional[str] = Field(None, max_length=80)     # NewClientIn
 
     @field_validator("name")
     @classmethod
@@ -1853,9 +1854,9 @@ async def _add_new_customer(data: OrderIn, db: AsyncSession, current: Employee) 
     from backend.routers.clients import ClientIn, _guard_standing_discount, add_client
     await assert_perm(db, current, "can_create_clients")
     try:
-        who = ClientIn(**data.new_client.model_dump(exclude_unset=True))
+        who = ClientIn(**data.new_client.model_dump(exclude_unset=True, exclude={"add_key"}))
         await _guard_standing_discount(db, current, None, who.model_dump())
-        client = await add_client(who, db, current)
+        client, _ = await add_client(who, db, current, add_key=data.new_client.add_key)
     except HTTPException as e:
         detail = e.detail if isinstance(e.detail, dict) else {"message": str(e.detail)}
         raise HTTPException(e.status_code, {**detail, "about": "customer"})

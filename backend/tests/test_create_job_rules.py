@@ -221,6 +221,59 @@ async def test_the_full_contact_form_keeps_the_shops_rules_and_is_all_or_nothing
     assert r.status_code == 201, r.text
 
 
+PERSON = {"name": "Rohan Mehta", "phone": "+14165550123", "add_key": "web-1"}
+
+
+@pytest.mark.parametrize("no_twice", [False, True])
+@pytest.mark.parametrize("first,then", [("contact", "contact"), ("contact", "job"), ("job", "contact"), ("job", "job")])
+async def test_someone_sent_again_after_a_lost_reply_is_one_contact_with_the_new_details(client, tenant, db, no_twice, first, then):
+    tid = await _type(client, tenant)
+    if no_twice:
+        assert (await client.put("/api/staff/company", json={"prohibit_dup_phone": True}, headers=tenant)).status_code == 200
+
+    async def send(how, who, n):
+        H = {**tenant, "Idempotency-Key": f"try-{n}"}       # another form, or changed since: another request
+        r = await (client.post("/api/clients", json=who, headers=H) if how == "contact"
+                   else client.post("/api/orders", json={"type_id": tid, "new_client": who, "asset_serial": f"N{n}"}, headers=H))
+        assert r.status_code == 201, r.text
+        return r.json()["id"] if how == "contact" else r.json()["client"]["id"]
+    a = await send(first, {**PERSON, "notes": "Gate 4"}, 1)
+    b = await send(then, {**PERSON, "email": "r@example.com", "addr_city": "Pune", "notes": ""}, 2)
+    assert a == b and await _names(client, tenant) == ["Rohan Mehta"]
+    db.expire_all()
+    c = (await db.execute(select(Client).where(Client.id == a))).scalar_one()
+    assert (c.email, c.addr_city, c.notes) == ("r@example.com", "Pune", "Gate 4") and "Pune" in c.address
+
+
+async def test_the_key_of_someone_added_never_reaches_anyone_else(client, tenant, db):
+    a = await client.post("/api/clients", json=PERSON, headers=tenant)
+    other = await client.post("/api/clients", json={**PERSON, "name": "Zoe Hart", "phone": "+14165550888"}, headers=tenant)
+    from backend.tests.test_sec_e_scope import _person as _staff
+    from backend.tests.test_sec_e_scope import _role
+    from backend.tests.test_wo_visibility_campaign_right import _shop
+    org, loc = await _shop(client, tenant)
+    _, kim, _ = await _staff(client, db, org, loc, await _role(db, org, "Desk", permissions={"can_create_clients": True}), "Kim")
+    theirs = await client.post("/api/clients", json={**PERSON, "notes": "Mine"}, headers=kim)
+    assert len({r.json()["id"] for r in (a, other, theirs)}) == 3
+    refused = await client.post("/api/clients", json={"name": "Lee", "phone": "+14165550999", "add_key": "web-2", "addr_country": "Nowhere"}, headers=tenant)
+    assert refused.status_code == 422
+    assert (await client.post("/api/clients", json={"name": "Lee", "phone": "+14165550999", "add_key": "web-2"}, headers=tenant)).status_code == 201
+
+
+async def test_a_required_address_is_filled_in_by_any_of_its_parts(client, tenant):
+    tid = await _type(client, tenant)
+    lay = (await client.get("/api/forms/layout?form=client", headers=tenant)).json()["items"]
+    items = [{"ref": i["ref"], "visible": True, "required": "intake" if i["ref"] == "sys:address" else i["require"]} for i in lay]
+    assert (await client.put("/api/forms/layout", json={"form": "client", "items": items}, headers=tenant)).status_code == 200
+    for n, (part, ok) in enumerate([({}, False), ({"addr_city": "  "}, False), ({"addr_street": "12 High St"}, True), ({"addr_city": "Pune"}, True), ({"address": "12 High St"}, True)]):
+        who = {"name": f"P{n}", "phone": f"+1416555020{n}", **part}
+        r = await client.post("/api/clients", json=who, headers=tenant)
+        assert r.status_code == (201 if ok else 422), (part, r.text)
+        if "address" not in part:
+            r = await client.post("/api/orders", json={"type_id": tid, "new_client": {**who, "phone": f"+1416555030{n}"}, "asset_serial": f"N{n}"}, headers=tenant)
+            assert r.status_code == (201 if ok else 422), (part, r.text)
+
+
 async def test_the_public_api_takes_no_new_customer_on_a_job():
     from backend.routers import v1
     assert set(v1.OrderIn.model_fields) == {"client_id", "location_id", "complaint", "assigned_to_id", "duration_min"}

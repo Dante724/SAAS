@@ -197,15 +197,51 @@ describe("the full customer form", () => {
     await u.click(region().getByRole("button", { name: "More details" })); await u.type(await form().findByLabelText(/^Notes/), "Gate 4"); await u.keyboard("{Escape}");
     await save(u); expect(screen.getAllByRole("alert")).toHaveLength(1); expect(screen.getByRole("alert")).toHaveTextContent("Fill in Lead source under More details."); expect(bodies).toHaveLength(0);
   });
-  it("Search instead drops it, and Discard saves the job with the short fields", async () => {
+  it("Search instead keeps it, and Discard saves the job with the short fields", async () => {
     const { u } = start(null), region = () => within(screen.getAllByRole("region", { name: "Customer" })[0]);
     const form = () => within(screen.getByRole("dialog", { name: "New customer" }));
     const note = async () => { await u.click(region().getByRole("button", { name: "More details" })); await u.type(await form().findByLabelText("Notes"), "Gate 4"); await u.click(form().getByRole("button", { name: "Cancel" })); };
     await u.type(box(), "S-5"); await u.tab(); await u.click(region().getByRole("button", { name: "Customer" })); await note();
     await u.click(region().getByRole("button", { name: "Search instead" })); await u.click(region().getByRole("button", { name: "Customer" }));
-    expect(region().queryByText(/Also saved/)).toBeNull();
+    expect(region().getByText("Also saved: Notes")).toBeInTheDocument(); await u.click(region().getByRole("button", { name: "Discard" }));
     await u.type(region().getByLabelText(/^Name/), "Ro"); await u.type(region().getByLabelText(/^Phone/), "5550199"); await note();
     await u.click(region().getByRole("button", { name: "Discard" }));
-    await save(u); await waitFor(() => expect(bodies[0].new_client).toEqual({ name: "Ro", phone: "5550199", email: null, client_type: "person" })); expect(people).toHaveLength(0);
+    await save(u); await waitFor(() => expect(bodies[0].new_client).toEqual({ add_key: expect.any(String), name: "Ro", phone: "5550199", email: null, client_type: "person" })); expect(people).toHaveLength(0);
+  });
+  it("someone half typed in and closed again: leaving asks, and so does saving the job without them", async () => {
+    const { u, onClose } = start(), region = () => within(screen.getAllByRole("region", { name: "Customer" })[0]);
+    await u.click(region().getByRole("button", { name: "Change" })); await u.click(region().getByRole("button", { name: "Customer" })); await u.type(region().getByLabelText(/^Name/), "Ro"); await u.keyboard("{Escape}");
+    await u.click(screen.getByRole("button", { name: "Cancel" })); await u.click(await screen.findByRole("button", { name: "Keep editing" })); expect(onClose).not.toHaveBeenCalled();
+    await u.type(box(), "S-5"); await u.tab(); await save(u);
+    expect(await screen.findByText("Create without Ro?")).toBeInTheDocument(); expect(bodies).toHaveLength(0);
+    await u.click(screen.getByRole("button", { name: "Keep editing" })); await u.click(region().getByRole("button", { name: "Go on" }));
+    await u.type(region().getByLabelText(/^Phone/), "5550199"); await save(u); await waitFor(() => expect(bodies[0]?.new_client).toMatchObject({ name: "Ro", phone: "5550199" }));
+  });
+});
+
+describe("late answers while the item form is open", () => {
+  it("an item on file is offered, never put in over what is typed", async () => {
+    const { u } = start(); await u.type(box(), "N-1"); await u.click(plus());      // before the search has answered
+    await u.type(panel().getByLabelText("Color"), "Blue");
+    expect(await panel().findByText(/Nokia 3310 is on file with this number/)).toBeInTheDocument(); expect(panel().getByLabelText("Color")).toHaveValue("Blue");
+    await u.click(panel().getByRole("button", { name: "Use it" })); await u.click(panel().getByRole("button", { name: "Clear" })); expect(panel().getByLabelText("Color")).toHaveValue("Blue");
+    await u.click(panel().getByRole("button", { name: "Cancel" })); await u.click(await screen.findByRole("button", { name: "Use it" }));
+    await u.click(screen.getByRole("button", { name: "Clear" })); expect(screen.queryByRole("dialog", { name: "Asset details" })).toBeNull();
+  });
+  it("a generated number lands in it, and Cancel keeps it", async () => {
+    for (const end of ["Add asset", "Cancel"]) {
+      bodies = []; given = 0; let go!: () => void; hold = new Promise<void>((r) => { go = r; });
+      const { u } = start(); await u.click(screen.getByRole("button", { name: "Generate" })); await u.click(plus()); await u.type(panel().getByLabelText("Color"), "Blue");
+      go(); await waitFor(() => expect(panel().getByLabelText(/^Serial number/)).toHaveValue("PHO-1"));
+      await u.click(panel().getByRole("button", { name: end })); expect(box()).toHaveValue("PHO-1");
+      await save(u); await waitFor(() => expect(bodies[0]).toMatchObject({ asset_serial: "PHO-1", asset_generate: true, asset_color: "Blue" })); cleanup();
+    }
+  });
+  it("a number typed in it wins over a generated one that comes later, on Cancel too", async () => {
+    let go!: () => void; hold = new Promise<void>((r) => { go = r; });
+    const { u } = start(); await u.click(screen.getByRole("button", { name: "Generate" })); await u.click(plus());
+    await u.type(panel().getByLabelText(/^Serial number/), "S-9"); go(); await new Promise((r) => setTimeout(r, 30));
+    expect(panel().getByLabelText(/^Serial number/)).toHaveValue("S-9"); await u.click(panel().getByRole("button", { name: "Cancel" }));
+    await save(u); await waitFor(() => expect(bodies[0]).toMatchObject({ asset_serial: "S-9" })); expect(bodies[0]).not.toHaveProperty("asset_generate");
   });
 });

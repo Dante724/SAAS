@@ -7,8 +7,8 @@ import ControlButton from "./ControlButton";
 import CustomFields from "./CustomFields";
 import AddressFields, { hasParts } from "./AddressFields";
 import { M } from "./Shell";
-import { api, idempotencyKey } from "../api/client";
-import { contactBody, contactsServer, refusalOf, type Customer, type FullDraft, type NewCustomer, type PhoneOwner } from "./customerBox/server";
+import { confirmDialog } from "../lib/dialog";
+import { addContact, contactsServer, newPerson, refusalOf, type Customer, type FullDraft, type NewCustomer, type Person, type PhoneOwner } from "./customerBox/server";
 import { digits, EMAIL_OK } from "./customerBox/parts";
 import { useCurrencies } from "../hooks/useCurrencies";
 import { useFormLayout, LayoutFields, reqStar, missingRequired, has } from "../lib/formLayout";
@@ -22,17 +22,19 @@ const GAP = "gap-x-4 gap-y-3.5";
 // The whole contact form in a panel: from Contacts, from a sale, and over a job behind the three quick
 // fields. Name, phone and email come first; the rest keeps the shop's order (Settings, Forms, Customize).
 /* noun: "customer" when adding the person a job or sale is for; "contact" from the Contacts list. */
-export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmail, draft, onClose, onCreated, onUse, already, byPhone = contactsServer.byPhone, noun = "customer" }: {
+export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmail, draft, onClose, onCreated, onUse, person, asks, byPhone = contactsServer.byPhone, noun = "customer" }: {
   prefillName?: string; prefillPhone?: string; prefillEmail?: string;
   /** What was typed here before it was last closed. The first three come from the prefill, which may be newer. */
   draft?: FullDraft | null;
   /** Closed without adding: what was typed goes back to who opened it, the first three and the rest (null: nothing). */
   onClose: (typed: NewCustomer, rest: FullDraft | null) => void;
-  onCreated: (c: NewClient) => void;
+  onCreated: (c: NewClient, typed: NewCustomer, rest: FullDraft | null) => void;
   /** The number belongs to someone on file, and this place can take them instead. */
   onUse?: (c: Customer) => void;
-  /** Someone this place added a moment ago: the same details must not add them twice. */
-  already?: Customer | null;
+  /** Who is being added, shared with the other form that can send them. */
+  person?: Person;
+  /** Nothing behind it keeps what was typed, so closing asks first. */
+  asks?: boolean;
   byPhone?: (phone: string) => Promise<PhoneOwner>;
   noun?: "customer" | "contact";
 }) {
@@ -40,7 +42,10 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
   const auto = useRef(draft?.auto || null);      // what the shop's rules filled in, so it isn't taken for typing
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);      // state lags a fast second press; this doesn't
-  const sent = useRef<{ sig: string; key: string } | null>(null);     // the same details again are the same contact
+  const own = useRef<Person | null>(null);
+  const shown = useRef(true);      // a reply that comes after it is gone chooses nobody
+  useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
+  const body = useRef<HTMLDivElement>(null);
   const [err, setErr] = useState<string | null>(null);
   const [bad, setBad] = useState<{ name?: string; phone?: string; email?: string }>({});
   const [owner, setOwner] = useState<{ id?: string; name?: string; refused?: string } | null>(null);
@@ -70,7 +75,18 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
     const typed = [...new Set(rows.filter((r) => r[1]).map((r) => r[0]))];
     return typed.length || cleared ? { form: f, auto: auto.current, typed, has: rows.filter((r) => r[2]).map((r) => r[0]) } : null;
   }
-  const leave = () => onClose(typed(), rest());
+  const asking = useRef(false);
+  async function leave() {
+    if (lock.current || asking.current) return;       // being saved: the reply is on its way
+    const v = typed(), more = rest();
+    if (asks && (more || v.name !== (prefillName || "").trim() || v.phone !== (prefillPhone || "").trim() || v.email !== (prefillEmail || "").trim())) {
+      asking.current = true;
+      const go = await confirmDialog("What you typed will be lost.", { title: `Leave without adding the ${noun}?`, confirmLabel: "Discard", cancelLabel: "Keep editing", danger: true });
+      asking.current = false;
+      if (!go) return;
+    }
+    onClose(v, more);
+  }
 
   // Whose number this is, asked while it is typed, so the person on file is offered before a second contact is made.
   const number = digits(f.phone);
@@ -94,20 +110,19 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
     setBad(wrong);
     const first = (["name", "phone", "email"] as const).find((k) => wrong[k]);
     if (first) { boxes[first].current?.focus(); return; }
-    const m = missingRequired(layout, { phone: has(f.phone), email: has(f.email), address: has(f.address) || hasParts(f), source: has(f.source),
-      discount_card: has(f.discount_card), notes: has(f.notes) }, f.custom_data);
-    if (m) { setErr(m); return; }
-    if (already && already.name === v.name && digits(already.phone || "") === number) {
-      setOwner({ id: already.id, name: already.name, refused: `${already.name} is in Contacts already, added a moment ago.` }); boxes.phone.current?.focus(); return;
+    const filled = { phone: has(f.phone), email: has(f.email), address: has(f.address) || hasParts(f), source: has(f.source), discount_card: has(f.discount_card), notes: has(f.notes) };
+    const m = missingRequired(layout, filled, f.custom_data);
+    if (m) {
+      setErr(m);
+      const gone = (layout || []).filter((i) => missingRequired([i], filled, f.custom_data)).map((i) => (i.kind === "system" ? i.key : i.ref));
+      const at = ["phone", "email"].find((k) => gone.includes(k)) || gone[0];       // those two are at the top, whatever the shop's order
+      body.current?.querySelector(`[data-part="${at}"], [data-field="${at}"]`)?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
+      return;
     }
-    const body = contactBody(v, f);
-    const sig = JSON.stringify(body);
-    if (sent.current?.sig !== sig) sent.current = { sig, key: idempotencyKey() };
     lock.current = true; setBusy(true); setErr(null);
     try {
-      const c = await api.postOnce<NewClient>("/clients", body, sent.current.key);
-      // The reply names only the contact; the rest is what was just typed.
-      onCreated({ id: c.id, name: c.name || v.name, phone: c.phone ?? (v.phone || null), email: c.email ?? (v.email || null) });
+      const c = await addContact(v, f, person || (own.current ||= newPerson()));
+      if (shown.current) onCreated(c, v, rest());
     } catch (e) {
       const r = refusalOf(e);
       if (r.status === 409 && r.existingId) { setOwner({ id: r.existingId, name: r.existingName, refused: r.message }); boxes.phone.current?.focus(); }
@@ -118,14 +133,14 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
   const shows = (k: "phone" | "email") => !layout || !!f[k] || layout.some((i) => i.kind === "system" && i.key === k && i.visible);
   const enter = (e: KeyboardEvent) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void save(); } };
   const basic = (k: "name" | "phone" | "email", label: string, mark: ReactNode, rest: Record<string, unknown>) => (
-    <div className={`min-w-0 ${k === "email" ? "max-sm:col-span-2" : ""}`}>
+    <div data-part={k} className={`min-w-0 ${k === "email" ? "max-sm:col-span-2" : ""}`}>
       <label htmlFor={`${id}-${k}`} className={LABEL}>{label}{mark}</label>
       <input ref={boxes[k]} id={`${id}-${k}`} value={f[k]} autoComplete="off" aria-invalid={bad[k] ? true : undefined} aria-describedby={bad[k] ? `${id}-${k}-err` : undefined}
         onChange={(e) => { set(k, e.target.value); if (bad[k]) setBad({ ...bad, [k]: undefined }); }} onKeyDown={enter} className={INPUT} {...rest} />
       {bad[k] && <p id={`${id}-${k}-err`} role="alert" className="mt-1.5 text-label text-rose-700">{bad[k]}</p>}
     </div>
   );
-  const cell = (k: string, label: string, el: ReactNode, forId?: string) => <div className="min-w-0"><label htmlFor={forId || `${id}-${k}`} className={LABEL}>{label}{star(k)}</label>{el}</div>;
+  const cell = (k: string, label: string, el: ReactNode, forId?: string) => <div data-part={k} className="min-w-0"><label htmlFor={forId || `${id}-${k}`} className={LABEL}>{label}{star(k)}</label>{el}</div>;
 
   // In the page itself, not inside the panel that opened it: a moving or scrolling parent can't clip it.
   return createPortal(
@@ -135,7 +150,7 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
         <ControlButton variant="main" className="max-sm:h-11 max-sm:px-4" busy={busy} onClick={save}>{busy ? "Adding…" : `Add ${noun}`}</ControlButton>
         <ControlButton className="max-sm:h-11" disabled={busy} onClick={leave}>Cancel</ControlButton>
       </>}>
-      <div className="form-sheet">
+      <div ref={body} className="form-sheet">
         <div className={`grid grid-cols-2 ${GAP} sm:grid-cols-3`}>
           {basic("name", f.client_type === "company" ? "Company name" : "Name", <span className="text-rose-600" aria-hidden> *</span>, { autoFocus: true, autoCapitalize: "words", "aria-required": true })}
           {shows("phone") && basic("phone", "Phone", star("phone"), { type: "tel", inputMode: "tel" })}
@@ -155,7 +170,7 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
           ))}
         </fieldset>
         <LayoutFields layout={layout} gap={GAP} blocks={{
-          address: { el: <AddressFields value={f} onChange={(a) => { setF((s: any) => ({ ...s, ...a })); setErr(null); }} idPrefix={`${id}-addr`} required={!!star("address")} sheet /> },
+          address: { el: <div data-part="address"><AddressFields value={f} onChange={(a) => { setF((s: any) => ({ ...s, ...a })); setErr(null); }} idPrefix={`${id}-addr`} required={!!star("address")} sheet /></div> },
           source: { half: true, el: cell("source", "Lead source", <DirectorySelect id={`${id}-source`} dirKey="lead_source" value={f.source || ""} onChange={(v) => set("source", v)} placeholder="None chosen" className={`${INPUT} ${f.source ? "" : "is-empty"}`} />) },
           loyalty_tier: { half: true, el: cell("loyalty_tier", "Loyalty tier",
             <TeklySelect id={`${id}-loyalty_tier`} value={f.loyalty_tier} onChange={(e) => set("loyalty_tier", e.target.value)} className={INPUT}><option value="standard">Standard</option><option value="silver">Silver</option><option value="gold">Gold</option><option value="vip">VIP</option></TeklySelect>) },

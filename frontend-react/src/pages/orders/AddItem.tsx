@@ -47,7 +47,7 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
     itemDefaults().then((v) => { if (live) { defaults.current = v; setD((was) => withDefaults(was, v)); } }).catch(() => { /* silent: a filled-in value is only a suggestion */ });
     return () => { live = false; };
   }, []);
-  const clear = () => setD((was) => ({ ...withDefaults(blankItem(), defaults.current), id: was.id, full: was.full, group: was.group, wrong: was.wrong, passcode: was.passcode }));
+  const clear = () => { setFull(false); setD((was) => ({ ...withDefaults(blankItem(), defaults.current), id: was.id, full: was.full, group: was.group, wrong: was.wrong, passcode: was.passcode })); };
   const pick = (m: ItemMatch, p?: ItemDraft) => { clear(); set({ item: m, brand: m.brand || "", model: m.model || "", ...(p ? { newOwner: p.newOwner, passcode: p.passcode, full: p.full } : {}) }); };
   const extra = extras(d, box.kind), also = item ? [] : alsoSaved(d, numberFields(term, group), layout);
 
@@ -81,7 +81,7 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
         {nameOnly ? <div className="col-span-full"><label htmlFor="add-name" className={LABEL}>What it is</label>
           <input id="add-name" autoFocus value={name} maxLength={100} onChange={(e) => setName(e.target.value)} className={INPUT} placeholder="Charger" /></div>
           : <>
-            <div className="col-span-full"><ItemNumberBox label={box.label} kind={box.kind} placeholder={box.placeholder} value={d[box.kind]} onChange={(v) => set({ [box.kind]: v })} client={client}
+            <div className="col-span-full"><ItemNumberBox offer={full} label={box.label} kind={box.kind} placeholder={box.placeholder} value={d[box.kind]} onChange={(v) => set({ [box.kind]: v })} client={client}
               picked={item} onPick={(m) => pick(m)} onClear={clear} given={d.serial.trim() ? "" : d.taken} onGiven={(n) => set({ taken: n })} type={group} newOwner={d.newOwner} onNewOwner={(on) => set({ newOwner: on })}
               more={{ label: `Open the full ${term.asset.toLowerCase()} form`, open: () => setFull(true) }} /></div>
             <div className="col-span-full sm:col-span-2"><label htmlFor="add-group" className={LABEL}>Group</label>
@@ -108,7 +108,7 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
         <ControlButton variant="main" className="max-sm:h-11" busy={busy} onClick={() => { void add(); }}>Add item</ControlButton>
         <ControlButton className="max-sm:h-11" onClick={onClose}>Cancel</ControlButton>
       </div>
-      {full && <ItemPanel start={d} group={group} groups={groups} layout={layout} client={client} onClose={(began, left) => { setFull(false); setErr(null); setD((now) => closed(now, began, left)); }}
+      {full && !item && <ItemPanel start={d} group={group} groups={groups} layout={layout} client={client} onClose={(began, left) => { setFull(false); setErr(null); setD((now) => closed(now, began, left)); }}
         onSave={(next) => { setFull(false); setErr(null); if (next.item) pick(next.item, next); else setD(next); }} />}
     </div>
   );

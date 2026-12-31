@@ -81,6 +81,8 @@ type FinderProps = {
   active: number; onActive: (i: number) => void;
   onPick: (h: Hit) => void;
   onAdd?: () => void;          // absent for a role that can't create contacts
+  /** Someone half typed in: the add row goes on with them. */
+  resume?: string;
   busy?: string;            // what is happening to the pick, said in the list
   touch?: boolean;
   /** In a form: the list floats over the fields below, as wide as the row, with each person's devices. */
@@ -91,7 +93,7 @@ const deviceNames = (h: Hit) => (h.devices || []).map((d) => d.model || d.brand)
 
 /** The search box and its list. The list sits in the card, under the box, so it can't be clipped. */
 export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
-  { q, onQ, hits, state, open, onOpen, active, onActive, onPick, onAdd, busy, touch, floating }, ref) {
+  { q, onQ, hits, state, open, onOpen, active, onActive, onPick, onAdd, resume, busy, touch, floating }, ref) {
   const id = useId();
   const assets = useAssets();
   const typed = q.trim();
@@ -156,7 +158,7 @@ export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
               {adds && (
                 <li id={`${id}-${hits.length}`} role="option" aria-selected={active >= hits.length} onMouseMove={() => active < hits.length && onActive(hits.length)} onClick={() => choose(hits.length)}
                   className={`flex min-h-[44px] cursor-pointer items-center gap-2 px-3.5 py-2 text-sm font-medium text-primary ${hits.length || status ? "mt-1.5 border-t border-slate-200" : ""} ${active >= hits.length ? on : ""}`}>
-                  <Plus size={16} className="shrink-0" aria-hidden /><span className="min-w-0 break-words">{addLabel(q)}</span>
+                  <Plus size={16} className="shrink-0" aria-hidden /><span className="min-w-0 break-words">{resume ? `Go on adding ${resume}` : addLabel(q)}</span>
                 </li>
               )}
             </ul>

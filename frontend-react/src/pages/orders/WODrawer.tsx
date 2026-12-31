@@ -45,7 +45,7 @@ import { dataUrlMime, fileForUpload } from "../../lib/media";
 import { confirmDialog, promptDialog } from "../../lib/dialog";
 import AuthedImage from "../../components/AuthedImage";
 import ClientDrawer from "./ClientDrawer";
-import CustomerBox from "../../components/CustomerBox";
+import CustomerBox, { type Kept } from "../../components/CustomerBox";
 import { contactsServer, refusalOf } from "../../components/customerBox/server";
 import { jobLabels, type ItemLabel } from "../../lib/itemSticker";
 import { jobCustomer } from "./jobCustomer";
@@ -158,6 +158,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const [statuses, setStatuses] = useState<FullStatus[]>([]);
   // Edits that only save on an explicit button (notes, watch-outs) register here while
   // unsaved, so "Save and close" can save them and a plain close can warn first.
+  const customerDraft = useRef<Kept | null>(null);     // a new customer half typed in, while another tab is open
   const pending = useRef(new Map<string, () => Promise<boolean>>());
   const setPending = (key: string, save: (() => Promise<boolean>) | null) => { if (save) pending.current.set(key, save); else pending.current.delete(key); };
   // What is being typed on this job, kept here so a tab change, a fold or a narrower window never loses it.
@@ -868,6 +869,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 onChanged={async (_c, how) => { await reload(); onChanged?.(); flash(how.added ? "Customer added" : "Customer changed"); }}
                 onStale={async () => { await reload(); }} onOpenContact={canOpenClient ? () => setSub("client") : undefined}
                 onOpen={{ billing: can("can_view_invoices_tab") ? () => setTab("invoices") : undefined, work: () => setTab("services") }}
+                store={customerDraft} onPending={(f) => setPending("customer", f && (async () => { const ok = await f(); if (!ok) { setTab("general"); flash("The new customer isn't added yet. Check their details."); } return ok; }))}
                 money={moneyLine} onWide={setCustomerWide} focusSignal={customerFocus} />
               {!customerWide && itemCard && (
                 <section aria-label="Asset" className="min-w-0 rounded-lg bg-white p-4 shadow-control">

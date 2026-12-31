@@ -745,7 +745,7 @@ export default function SalesPOS() {
       {receiptFor && <ReceiptSheet saleId={receiptFor.id} change={receiptFor.change} paid={receiptFor.paid} onClose={() => setReceiptFor(null)} onFlash={flash} />}
       {returnFor && <ReturnSheet saleId={returnFor} accounts={allAccounts} onClose={() => setReturnFor(null)}
         onDone={(m) => { flash(m); setReturnFor(null); setRecentKey((k) => k + 1); loadProducts(); }} />}
-      {newClient && <NewClientDrawer prefillName={clientQ.trim()} onClose={() => setNewClient(false)} onUse={(c) => { setClient(c); setNewClient(false); setClientQ(""); }} onCreated={(c) => { setClient(c); setNewClient(false); setClientQ(""); flash(`Customer "${c.name}" added to the sale`); }} />}
+      {newClient && <NewClientDrawer asks prefillName={clientQ.trim()} onClose={() => setNewClient(false)} onUse={(c) => { setClient(c); setNewClient(false); setClientQ(""); }} onCreated={(c) => { setClient(c); setNewClient(false); setClientQ(""); flash(`Customer "${c.name}" added to the sale`); }} />}
     </Shell>
   );
 }

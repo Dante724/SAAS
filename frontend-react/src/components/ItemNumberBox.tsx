@@ -34,13 +34,15 @@ function Photo({ m, size }: { m: ItemMatch; size: string }) {
     : <span className={`${size} grid shrink-0 place-items-center rounded-lg bg-slate-100 text-ink-tertiary`}><M n="devices" c="text-base" /></span>;
 }
 
-export default function ItemNumberBox({ label, kind, placeholder, value, onChange, client, picked, onPick, onClear, given, onGiven, onWaiting, type, newOwner, onNewOwner, id = "item-number", more }: {
+export default function ItemNumberBox({ label, kind, placeholder, value, onChange, client, picked, onPick, onClear, given, onGiven, onWaiting, type, newOwner, onNewOwner, offer = false, id = "item-number", more }: {
   label: string; kind: string; placeholder?: string; value: string; onChange: (v: string) => void;
   client: { id: string; name?: string } | null;
   picked: ItemMatch | null; onPick: (m: ItemMatch) => void; onClear: () => void;
   given: string; onGiven: (n: string) => void; type?: string;     // the number Tekly gave, or ""
   onWaiting?: (on: boolean) => void;     // Generate was tapped and the number is on its way
   newOwner: boolean; onNewOwner: (on: boolean) => void;
+  /** An item with this number is offered, never put in by itself: a form is open that its details would replace. */
+  offer?: boolean;
   id?: string;
   more?: { label: string; open: () => void };     // "+": the whole item form
 }) {
@@ -70,6 +72,7 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
   const items = found?.items || [];
   const exact = items.filter((m) => m.exact);
   const latest = useRef(onPick); latest.current = onPick;
+  const offers = useRef(offer); offers.current = offer;
 
   useEffect(() => {
     const n = ++seq.current;      // whatever was asked before no longer matters
@@ -81,7 +84,7 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
         if (n !== seq.current) return;
         const got = r.items || [], hits = got.filter((m) => m.exact);
         setReply({ key, found: { ...r, items: got } }); setActive(-1);
-        if (settle.current && hits.length === 1) { settle.current = false; setOpen(false); latest.current(hits[0]); }
+        if (settle.current && hits.length === 1) { settle.current = false; setOpen(false); if (!offers.current) latest.current(hits[0]); }
       }).catch(() => { if (n === seq.current) setReply({ key, found: null }); });
     }, text ? 250 : 0);
     return () => clearTimeout(t);
@@ -103,7 +106,7 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
   const typed = (v: string) => { stopTaking(); if (picked) onClear(); onGiven(""); onChange(v); };
   const pick = (m: ItemMatch) => { stopTaking(); setOpen(false); onPick(m); };
   // Leaving the box with a number that is on file uses that item, now or when the answer arrives.
-  const close = () => { setOpen(false); settle.current = !!text; if (exact.length === 1) { settle.current = false; onPick(exact[0]); } };
+  const close = () => { setOpen(false); settle.current = !!text; if (exact.length === 1) { settle.current = false; if (!offer) onPick(exact[0]); } };
   const closeRef = useRef(close); closeRef.current = close;
   useEffect(() => {
     if (!open) return;
@@ -180,6 +183,12 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
       {!open && text && found && (exact.length > 1
         ? <p role="status" className="mt-2 text-label text-amber-800">{status}</p>
         : !exact.length && <p role="status" className="mt-2 text-label text-ink-tertiary">New item. Number: {text.toUpperCase()}</p>)}
+      {!open && text && exact.length === 1 && (
+        <div className="mt-2 flex items-baseline justify-between gap-3 text-label text-ink-secondary">
+          <span role="status" className="min-w-0">{itemName(exact[0])} is on file with this number. Owner: {ownerName(exact[0])}.</span>
+          <button type="button" onClick={() => pick(exact[0])} className="hit44 shrink-0 rounded font-medium text-primary hover:underline">Use it</button>
+        </div>
+      )}
       {!open && text && found?.problem && !exact.length && (
         <p className={`${note} text-amber-800`}><M n="warning" c="text-base" />{found.problem} You can still save it.</p>
       )}
