@@ -9,7 +9,15 @@ import pytest
 from sqlalchemy import func, select
 
 from backend.models import (
-    AuditLog, OrderLine, Part, Sale, SaleLine, StockItemBatch, StockLevel, StockMovement, StockTransfer,
+    AuditLog,
+    OrderLine,
+    Part,
+    Sale,
+    SaleLine,
+    StockItemBatch,
+    StockLevel,
+    StockMovement,
+    StockTransfer,
 )
 from backend.tests import kit_helpers as K
 from backend.tests import secfix_c_helpers as C
