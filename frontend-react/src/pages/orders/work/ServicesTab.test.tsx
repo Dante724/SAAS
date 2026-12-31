@@ -163,8 +163,8 @@ describe("where a part is", () => {
   it("is green only when all of it is here", () => {
     const p = (from: any[], short: number, qty = 3) => partWords({ missing: 3, from, short }, qty, false);
     const held = { state: "held", qty: 1 }, late = "2020-01-02T12:00:00";
-    expect(p([held, { state: "ordered", qty: 1, expected_at: null }], 1)).toEqual({ tone: "warn", text: "1 of 3 in stock, held for this job. 1 ordered, no date yet. 1 not in stock" });
-    expect(p([held, { state: "ordered", qty: 2, expected_at: null }], 0)).toEqual({ tone: "plain", text: "1 of 3 in stock, held for this job. 2 ordered, no date yet" });
+    expect(p([held, { state: "ordered", qty: 1, expected_at: null }], 1)).toEqual({ tone: "warn", text: "1 of 3 in stock, held for this job. 1\u00a0ordered, no date yet. 1\u00a0not in stock" });
+    expect(p([held, { state: "ordered", qty: 2, expected_at: null }], 0)).toEqual({ tone: "plain", text: "1 of 3 in stock, held for this job. 2\u00a0ordered, no date yet" });
     expect(p([{ state: "arrived", qty: 1 }, { ...held, qty: 2 }], 0).tone).toBe("good");
     expect(p([{ state: "ordered", qty: 1, expected_at: late }, { state: "ordered", qty: 2, expected_at: null }], 0).text).toBe("Ordered, first was due Jan 2, 2020");
   });

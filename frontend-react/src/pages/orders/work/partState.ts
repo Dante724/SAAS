@@ -62,7 +62,7 @@ export function partWords(s: PartState, qty: number, closed: boolean): { text: s
   const num = (n: number) => +n.toFixed(3);
   const text = said.length === 1 && said[0][0] >= qty
     ? said[0][2] || said[0][1][0].toUpperCase() + said[0][1].slice(1)
-    : said.map(([n, words], i) => `${num(n)} ${i ? "" : `of ${num(qty)} `}${words}`).join(". ");
+    : said.map(([n, words], i) => `${num(n)}${i ? "\u00a0" : ` of ${num(qty)} `}${words}`).join(". ");      // a count never ends a line apart from its word
   const tone = short > 0 || sum("draft") > 0 || (sum("ordered") > 0 && ordered.late) ? "warn"
     : sum("ordered") > 0 || sum("shelf") > 0 ? "plain" : "good";      // green only when all of it is here for the job
   return { text, tone };
