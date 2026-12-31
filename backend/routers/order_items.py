@@ -294,10 +294,9 @@ async def split_item(order_id: str, item_id: str, db: AsyncSession = Depends(get
         raise HTTPException(409, "That item was already collected")
     if await ma.count(db, current.org_id, order.id) < 2:
         raise HTTPException(409, "It's the only item on this job")
-    in_job = select(OrderLine).where(OrderLine.order_id == order.id).order_by(OrderLine.id)
-    await job_split.lock(db, order, [ln.ref_id for ln in (await db.execute(in_job)).scalars().all()
-                                     if ln.order_item_id == it.id and ln.kind == "product"])
-    lines = (await db.execute(in_job.execution_options(populate_existing=True))).scalars().all()
+    in_job = (select(OrderLine).where(OrderLine.order_id == order.id).order_by(OrderLine.id)
+              .execution_options(populate_existing=True))
+    lines = (await db.execute(in_job)).scalars().all()
     line_ids = [ln.id for ln in lines if ln.order_item_id == it.id]
     if set(line_ids) & await ma.invoiced_line_ids(db, current.org_id, order.id):
         raise HTTPException(409, "That item's work is already on an invoice")
@@ -307,7 +306,10 @@ async def split_item(order_id: str, item_id: str, db: AsyncSession = Depends(get
         await assert_can_add_job(db, current.org_id)                # Solo: new jobs a month
         await assert_asset_free(db, current.org_id, it.asset_id, exclude_order_id=order.id)   # Q27
 
+    # The number before the stock, as when a job is created: the other way round the two can deadlock.
     number = await job_number(db, current.org_id, bool(order.is_estimate))
+    await job_split.lock(db, order, [ln.ref_id for ln in lines if ln.order_item_id == it.id and ln.kind == "product"])
+    lines = (await db.execute(in_job)).scalars().all()      # a delivery may have come in meanwhile
     status = await initial_job_status(db, current.org_id, is_estimate=bool(order.is_estimate),
                                       type_id=order.type_id)        # WO-06: one of the shop's statuses
     name = (await ma.item_names(db, current.org_id, [it.id])).get(it.id, ("Item", 0))[0]

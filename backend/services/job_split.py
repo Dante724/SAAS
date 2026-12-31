@@ -8,7 +8,8 @@ date stay as they were.
 A job's records name the product, not the line, so when a product is on both jobs:
 
 - the units taken for a line are the ones taken since it was added, before the next line of that
-  product; what that doesn't settle is shared by count, newest first;
+  product; what that doesn't settle is shared by count, newest first. Units still with the customer
+  are placed first, returned ones on what the lines then lack: a unit taken after a return replaces it;
 - goods the customer brought back stay with the old job as far as its lines can account for them. Only
   what is left goes along, never more than the lines that leave took. A unit with a serial number is
   known, so its return follows the line it was used on, within the same limits. Counted and never
@@ -87,10 +88,10 @@ def _hand_over(db, row, qty: float, **owner) -> None:
     row.qty = round(have - part, 4)
 
 
-def _share(uses: list, leaving: list, staying: list) -> list:
+def _share(uses: list, room: dict, leaving: list, staying: list) -> list:
     """How much of each use ([(when, units), …], oldest first) belongs to the lines that leave: a use is
-    for the last line added before it that still lacks units; the rest is made up newest first."""
-    room = {ln.id: taken_qty(ln) for ln in leaving + staying}
+    for the last line added before it that still lacks units; the rest is made up newest first.
+    `room` ({line id: units it lacks}) is reduced."""
     newest = sorted(leaving + staying, key=lambda ln: (ln.created_at or datetime.min, ln.id), reverse=True)
     going, out, spare = {ln.id for ln in leaving}, [], []
     for when, n in uses:
@@ -102,25 +103,28 @@ def _share(uses: list, leaving: list, staying: list) -> list:
             mine += k if ln.id in going else 0.0
         out.append(mine)
         spare.append(n)
-    short = sum(room[i] for i in going)
     for i in reversed(range(len(out))):
-        k = min(spare[i], short)
-        out[i] += k
-        short -= k
+        for ln in leaving:
+            k = min(spare[i], room[ln.id])
+            room[ln.id] -= k
+            spare[i] -= k
+            out[i] += k
     return out
 
 
-async def _uses(db, order_id: str, part_id: str) -> list:
-    """The job's draws of the product, oldest first, less what the job itself put back: [[row, units]]."""
+async def _uses(db, order_id: str, part_id: str, return_ids) -> tuple[list, list]:
+    """The job's draws of the product, oldest first, less what the job itself put back:
+    [[row, units still out, {customer's return movement: units}]]; and those return movements."""
     rows = (await db.execute(select(StockMovement).where(
-        StockMovement.ref_type == "order", StockMovement.ref_id == order_id, StockMovement.part_id == part_id,
-        StockMovement.movement_type.in_(("use", "return")))
+        or_(and_(StockMovement.ref_type == "order", StockMovement.ref_id == order_id),
+            and_(StockMovement.ref_type == "client_return", StockMovement.ref_id.in_(return_ids))),
+        StockMovement.part_id == part_id, StockMovement.movement_type.in_(("use", "return")))
         .order_by(StockMovement.created_at, StockMovement.id))).scalars().all()
     uses: list = []
     for r in rows:
         q = float(r.qty or 0)
         if r.movement_type == "use":
-            uses.append([r, -q])
+            uses.append([r, -q, {}])
             continue
         # from the bin it went back to, else the last one drawn
         same = [u for u in uses if (u[0].location_id, u[0].bin_id) == (r.location_id, r.bin_id)]
@@ -128,7 +132,9 @@ async def _uses(db, order_id: str, part_id: str) -> list:
             k = min(u[1], q)
             u[1] -= k
             q -= k
-    return uses
+            if k > _EPS and r.ref_type == "client_return":
+                u[2][r.id] = u[2].get(r.id, 0.0) + k
+    return uses, [r for r in rows if r.ref_type == "client_return"]
 
 
 async def _units(db, order, part_id: str, return_ids) -> tuple[list, list]:
@@ -163,13 +169,14 @@ async def _move_units(db, old, new, part_id: str, leaving: list, staying: list) 
     # of the units on the lines, those the customer already brought back
     back = min(max(leave + stay - await job_returns.still_held(db, old.id, part_id), 0.0), sum(counted.values()))
 
-    uses = await _uses(db, old.id, part_id)
-    for (row, _n), k in zip(uses, _share([(r.created_at, n) for r, n in uses], leaving, staying)):
-        if k > _EPS:
-            _hand_over(db, row, k, ref_id=new.id)
+    def lacks():
+        return {ln.id: taken_qty(ln) for ln in leaving + staying}
 
     units, used = await _units(db, old, part_id, {d.return_id for d in docs})
-    known = [p for p, k in zip(used, _share([(u.created_at, 1.0) for u, _r in used], leaving, staying)) if k > _EPS]
+    room, known = lacks(), []
+    for some in ([p for p in used if p[1] is None], [p for p in used if p[1] is not None]):
+        known += [p for p, k in zip(some, _share([(u.created_at, 1.0) for u, _r in some], room, leaving, staying))
+                  if k > _EPS]
     came = [p for p in known if p[1] is not None]
     want = min(max(back - stay, float(len(came))), back, leave)
     came = came[:int(want + _EPS)]
@@ -195,6 +202,32 @@ async def _move_units(db, old, new, part_id: str, leaving: list, staying: list) 
     for d in docs:
         take[d.id][1] = min(loose, float(d.uncounted or 0))
         loose -= take[d.id][1]
+
+    # the draws: those the returns that go came from, then units still out
+    uses, backs = await _uses(db, old.id, part_id, {d.return_id for d in docs})
+    going = [0.0] * len(uses)
+    unsent = {m.id: float(m.qty or 0) for m in backs}
+    for d in docs:
+        left = take[d.id][0] if d.restock else 0.0
+        for m in [m for m in reversed(backs) if m.ref_id == d.return_id]:      # as _move_returns picks them
+            k = min(left, unsent[m.id])
+            unsent[m.id] -= k
+            left -= k
+            for i, u in reversed(list(enumerate(uses))):
+                n = min(k, u[2].get(m.id, 0.0))
+                u[2][m.id] = u[2].get(m.id, 0.0) - n
+                going[i] += n
+                k -= n
+    short = leave - sum(going)
+    own = _share([(u[0].created_at, u[1]) for u in uses], lacks(), leaving, staying)
+    for part in (own, [u[1] - k for u, k in zip(uses, own)]):       # the lines' own, then any
+        for i in reversed(range(len(uses))):
+            k = min(part[i], short)
+            going[i] += k
+            short -= k
+    for u, k in zip(uses, going):
+        if k > _EPS:
+            _hand_over(db, u[0], k, ref_id=new.id)
 
     # serial units: a scrapped return leaves its unit on the job, a restocked one doesn't. After the ones
     # known to be on these lines, those used before units had a history.
@@ -243,7 +276,7 @@ async def _move_returns(db, old, new, lines: dict, events: list) -> None:
                 for m in (await db.execute(select(StockMovement).where(
                         StockMovement.ref_type == "client_return", StockMovement.ref_id == ret.id,
                         StockMovement.part_id == d.part_id, StockMovement.movement_type == kind)
-                        .order_by(StockMovement.created_at.desc(), StockMovement.id))).scalars().all():
+                        .order_by(StockMovement.created_at.desc(), StockMovement.id.desc()))).scalars().all():
                     k = min(left, abs(float(m.qty or 0)))
                     if k > _EPS:
                         _hand_over(db, m, k, ref_id=twin.id)

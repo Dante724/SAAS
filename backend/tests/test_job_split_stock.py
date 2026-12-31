@@ -9,12 +9,14 @@ from sqlalchemy import func, select
 from backend.models import (
     ClientReturn,
     ClientReturnLine,
+    NumberSequence,
     Order,
     OrderLine,
     POLine,
     SerialEvent,
     SerializedItem,
     StockItemBatch,
+    StockLevel,
     StockMovement,
     StockReservation,
 )
@@ -271,29 +273,87 @@ async def test_a_returned_unit_used_again_for_the_other_item(client, db):
     assert await _out(db, oid, pid) == (1, 0) and await _out(db, new, pid) == (0, 0)
 
 
-async def test_units_go_back_to_the_bins_they_left(client, db):
-    H, loc, pid, oid, it = await _setup(client)
+async def _two_bins(client, H, pid, loc):
+    """Bins A and B with five units of the product each."""
     assert (await client.put("/api/staff/inventory-settings", json={"enable_bins": True}, headers=H)).status_code == 200
     bins = [(await client.post("/api/bins", json={"location_id": loc, "name": n}, headers=H)).json()["id"] for n in "AB"]
     for b in bins:
         r = await client.post(f"/api/inventory/parts/{pid}/adjust", headers=H, json={
             "location_id": loc, "qty": 5, "movement_type": "receive", "unit_cost": 4, "bin_id": b})
         assert r.status_code == 200, r.text
+    return bins
+
+
+async def _in_bins(db, pid, bins):
+    db.expire_all()
+    have = dict((await db.execute(select(StockLevel.bin_id, StockLevel.qty_available).where(StockLevel.part_id == pid))).all())
+    return [float(have[b]) for b in bins]
+
+
+async def test_units_go_back_to_the_bins_they_left(client, db):
+    H, loc, pid, oid, it = await _setup(client)
+    bins = await _two_bins(client, H, pid, loc)
     keeps = await _add(client, H, oid, pid, 2, it["drill"], "one", bin_id=bins[1])
     goes = await _add(client, H, oid, pid, 3, it["saw"], "two", bin_id=bins[0])
     new = await _split(client, H, oid, it["saw"])
-
-    async def shelf():
-        db.expire_all()
-        from backend.models import StockLevel
-        have = dict((await db.execute(select(StockLevel.bin_id, StockLevel.qty_available).where(StockLevel.part_id == pid))).all())
-        return [float(have[b]) for b in bins]
-
-    assert await shelf() == [2, 3]
+    assert await _in_bins(db, pid, bins) == [2, 3]
     await _remove(client, H, oid, keeps)
-    assert await shelf() == [2, 5]
+    assert await _in_bins(db, pid, bins) == [2, 5]
     await _qty(client, H, new, goes, 1)
-    assert await shelf() == [4, 5]
+    assert await _in_bins(db, pid, bins) == [4, 5]
+
+
+async def test_a_replacement_from_another_bin_goes_back_there(client, db):
+    H, loc, pid, oid, it = await _setup(client)
+    bins = await _two_bins(client, H, pid, loc)
+    lid = await _add(client, H, oid, pid, 2, it["saw"], bin_id=bins[0])
+    assert await _back(client, H, oid, pid, 2) == 201
+    await _qty(client, H, oid, lid, 1)
+    assert await _add(client, H, oid, pid, 1, it["saw"], bin_id=bins[1]) == lid
+    assert await _in_bins(db, pid, bins) == [5, 4]
+    new = await _split(client, H, oid, it["saw"])
+    await _remove(client, H, new, lid)
+    assert await _in_bins(db, pid, bins) == [5, 5]
+
+
+async def test_a_return_that_stays_leaves_each_job_its_own_bins(client, db):
+    """The new item's unit came back but its return stays with the old job: the bins still add up."""
+    H, loc, pid, oid, it = await _setup(client)
+    bins = await _two_bins(client, H, pid, loc)
+    keeps = await _add(client, H, oid, pid, 2, it["drill"], "one", bin_id=bins[0])
+    goes = await _add(client, H, oid, pid, 2, it["saw"], "two", bin_id=bins[1])
+    assert await _back(client, H, oid, pid, 1) == 201
+    assert await _in_bins(db, pid, bins) == [3, 4]
+    new = await _split(client, H, oid, it["saw"])
+    await _remove(client, H, oid, keeps)
+    await _remove(client, H, new, goes)
+    assert await _in_bins(db, pid, bins) == [5, 5]
+
+
+@pytest.mark.parametrize("how", ["raised", "restored"])
+async def test_a_replacement_unit_goes_with_its_item(client, db, how):
+    """A unit taken after another one came back is the one with the customer, so it is the item's."""
+    H, loc, pid, oid, it = await _setup(client)
+    await _serialized(client, H, pid, loc, "A", "B", "C")
+    n = 2 if how == "raised" else 1
+    lid = await _add(client, H, oid, pid, n, it["saw"])
+    on = [s for s, o in (await _where(db, pid)).items() if o]
+    assert await _back(client, H, oid, pid, n, serials=on) == 201
+    if how == "raised":
+        await _qty(client, H, oid, lid, 1)
+        await _qty(client, H, oid, lid, 2)
+    else:
+        await _step(client, H, oid, "archive")
+        await _step(client, H, oid, "restore")
+        r = await client.post(f"/api/orders/{oid}/lines/{lid}/receive-stock", headers=H, json={})
+        assert r.status_code == 200, r.text
+    has = [s for s, o in (await _where(db, pid)).items() if o]
+    assert len(has) == 1
+    new = await _split(client, H, oid, it["saw"])
+    assert (await _where(db, pid))[has[0]] == new
+    assert await _out(db, oid, pid) == (0, 0) and await _out(db, new, pid) == (1, 0)
+    await _remove(client, H, new, lid)
+    assert set((await _where(db, pid)).values()) == {None} and await C.on_hand(db, pid, loc) == 3
 
 
 # ── never counted units ──────────────────────────────────────────────────────
@@ -459,6 +519,28 @@ async def test_a_split_beside_another_change(client, db, other):
         for ln in lines:
             await _remove(client, H, o, ln.id)
     assert await C.on_hand(db, pid, loc) == came
+
+
+@pg_only
+async def test_a_split_beside_a_new_job(client, db):
+    """Both need the next job number and the same stock row, in the same order: neither waits for ever."""
+    H, loc, pid, oid, it = await _setup(client)
+    await _add(client, H, oid, pid, 3, it["saw"])
+    await _receive(client, H, pid, loc, 20)
+    r = await client.post(f"/api/orders/{oid}/reserve-stock", headers=H, json={})
+    assert r.status_code == 201, r.text
+    await db.commit()
+    await db.execute(select(NumberSequence.id).where(NumberSequence.doc_type == "order").with_for_update())
+    calls = []
+    for url, body in (("/api/orders", {"location_id": loc, "complaint": "n", "lines": [_line(pid, 1)]}),
+                      (f"/api/orders/{oid}/items/{it['saw']}/split", {})):
+        calls.append(asyncio.create_task(client.post(url, headers=H, json=body)))
+        await asyncio.sleep(0.7)
+    assert not any(c.done() for c in calls)
+    await db.rollback()
+    done = await asyncio.wait_for(asyncio.gather(*calls), 30)
+    assert [r.status_code for r in done] == [201, 201], [r.text for r in done]
+    assert await C.on_hand(db, pid, loc) == 19
 
 
 # ── any order of changes ─────────────────────────────────────────────────────
