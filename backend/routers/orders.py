@@ -14,7 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.core import paging as _paging
 from backend.db.database import get_db
-from backend.services import bin_picks, locked_codes
+from backend.services import bin_picks, locked_codes, multi_asset
 from backend.services.currency import group_amount
 from backend.services.dates import parse_dt, parse_wall_dt
 from backend.models import (
@@ -265,7 +265,7 @@ class MoreItemIn(ItemFields):
 class NewOrderIn(OrderIn):
     """The app's own create form. The public API's create takes no money, so it keeps OrderIn."""
     prepayment: Optional[PrepaidIn] = None
-    item_complaint: Optional[str] = Field(None, max_length=4000)    # what's wrong with the first item, when there are several
+    item_complaint: Optional[str] = Field(None, max_length=4000)    # what's wrong with the first item
     more_items: List[MoreItemIn] = Field(default_factory=list, max_length=200)     # the items after the first
 
 
@@ -1465,18 +1465,31 @@ async def assert_asset_free(db, org_id: str, device_id: Optional[str], *,
         Organisation.id == org_id, Organisation.enable_asset_tracking.is_not(False)))).scalar_one_or_none()
     if not on:
         return
+    from backend.models import OrderItem
     q = (select(Order.id).join(
             OrderStatus,
             (OrderStatus.key == Order.status) & (OrderStatus.org_id == Order.org_id)
             & (OrderStatus.record_type == "work_order"),
             isouter=True)
-         .where(Order.org_id == org_id, Order.device_id == device_id,
+         .where(Order.org_id == org_id,
+                or_(Order.device_id == device_id, Order.id.in_(select(OrderItem.order_id).where(      # any of its items
+                    OrderItem.org_id == org_id, OrderItem.asset_id == device_id))),
                 Order.is_estimate == False, Order.archived_at.is_(None),  # noqa: E712
                 ((OrderStatus.is_terminal == False) | (OrderStatus.id.is_(None)))))  # noqa: E712
     if exclude_order_id:
         q = q.where(Order.id != exclude_order_id)
     if (await db.execute(q.limit(1))).first():
         raise HTTPException(409, "This asset is already used in an open work order")
+
+
+async def assert_items_free(db, order: Order) -> None:
+    """Q27 for every item of an estimate that is about to become a job."""
+    from backend.models import OrderItem
+    others = (await db.execute(select(OrderItem.asset_id).where(
+        OrderItem.org_id == order.org_id, OrderItem.order_id == order.id, OrderItem.asset_id.isnot(None))
+        .order_by(OrderItem.sort_order))).scalars().all()
+    for item_id in dict.fromkeys([order.device_id, *others]):
+        await assert_asset_free(db, order.org_id, item_id, exclude_order_id=order.id)
 
 
 async def active_employee_id(db, org_id: str, employee_id: Optional[str]) -> Optional[str]:
@@ -1625,7 +1638,8 @@ async def create_order(
     if claim.replay is not None:
         return claim.replay
     try:
-        result = await _create_order(data, db, current)
+        with multi_asset.one_at_a_time():
+            result = await _create_order(data, db, current)
     except BaseException:
         await claim.release(db)
         raise
@@ -1796,8 +1810,8 @@ async def _more_items(data: NewOrderIn, db: AsyncSession, current: Employee) -> 
 
 
 async def _several_on_file(data: NewOrderIn, more: list[OrderIn], db: AsyncSession, current: Employee) -> None:
-    """Every item that is on file is that item, and they all belong to the job's one customer."""
-    from backend.models import Device
+    """Every item that is on file is that item, each by the first one's rule: another customer's item
+    picked on purpose may come in for this customer, and its owner stays the same."""
     every, on = [data, *more], {}
     for n, x in enumerate(every):
         x.client_id = data.client_id
@@ -1808,10 +1822,6 @@ async def _several_on_file(data: NewOrderIn, more: list[OrderIn], db: AsyncSessi
                                           "message": f"This is the same item as item {on[x.device_id] + 1} on this job."})
             if x.device_id:
                 on[x.device_id] = n
-                owner = (await db.execute(select(Device.client_id).where(
-                    Device.id == x.device_id, Device.org_id == current.org_id))).scalar_one_or_none()
-                if n and owner and owner != x.client_id:
-                    raise HTTPException(422, "That item belongs to a different customer")
         if x.client_id and not data.client_id:      # this item brought the customer: the earlier ones are theirs too
             data.client_id = x.client_id
             for e in every[:n]:
@@ -1857,6 +1867,8 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
                 data.asset_hin, data.asset_color, data.asset_condition)
         asset_tracking.without_item(data)      # no item is made; one picked by id is still the job's
     more = await _more_items(data, db, current) if data.more_items else []
+    from backend.db import asset_numbers
+    await asset_numbers.take_turns(db, current.org_id, [data, *more])
     if more:
         await _several_on_file(data, more, db, current)
     else:
@@ -1902,6 +1914,9 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
         if lacks:
             with _about_item(n):
                 raise HTTPException(422, f"Fill in {', '.join(lacks)} first.")
+    if (data.item_complaint or "").strip() and not more:     # one item: kept on it, or on the job when it can't be
+        if not multi_asset.enabled(await multi_asset.org_of(db, current.org_id)):
+            data.complaint, data.item_complaint = "\n".join(x for x in (data.complaint, data.item_complaint.strip()) if x), None
     if item_text:
         data.complaint = "\n".join(x for x in (data.complaint, item_text) if x)
 
@@ -2004,6 +2019,10 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
             with _about_item(0 if more else None):
                 _custom = locked_codes.lock_new(_dev, _custom, _codes, typed_passcode(data.device_passcode))
 
+    said = (data.item_complaint or "").strip()
+    if said and not more and not device_id:      # there is no item to keep it on
+        data.complaint, said = "\n".join(x for x in (data.complaint, said) if x), ""
+
     for n, x in enumerate(more, 1):
         with _about_item(n):
             x.client_id = data.client_id
@@ -2079,11 +2098,11 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
     )
     db.add(order)
     await db.flush()
-    if more:
+    if more or said:
         from backend.models import OrderItem
-        rows = [(device_id, data.item_complaint), *((x.device_id, m.complaint) for x, m in zip(more, data.more_items))]
+        rows = [(device_id, said), *((x.device_id, m.complaint) for x, m in zip(more, data.more_items))]
         db.add_all([OrderItem(org_id=current.org_id, order_id=order.id, asset_id=item_id, sort_order=n,
-                              complaint=(said or "").strip() or None) for n, (item_id, said) in enumerate(rows)])
+                              complaint=(text or "").strip() or None) for n, (item_id, text) in enumerate(rows)])
     await record_job_created(db, current.org_id, current.id, order)
     log = OrderStatusLog(order_id=order.id, from_status=None, to_status=initial_status, changed_by_id=current.id)
     db.add(log)
@@ -2786,7 +2805,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     # the one-open-ticket rule is a gate here, before anything is saved.
     if order.is_estimate and target and getattr(target, "converts_to_order", False) \
             and not order.converted_order_id:
-        await assert_asset_free(db, current.org_id, order.device_id, exclude_order_id=order.id)
+        await assert_items_free(db, order)
     is_closing = target.is_terminal if target else (data.status in ("done", "closed", "delivered"))
     # Reopening a closed job counts as editing it. Moving it on between closed statuses
     # (done -> delivered) doesn't: the desk hands the device over without "Edit the closed ticket".
@@ -3225,7 +3244,7 @@ async def _convert_estimate(db, current, estimate):
 
     from backend.models import OrderLine
     # Q27: the new job takes the asset; refuse before anything changes.
-    await assert_asset_free(db, current.org_id, estimate.device_id, exclude_order_id=estimate.id)
+    await assert_items_free(db, estimate)
     won = await db.execute(_update(Order).where(
         Order.id == estimate.id, Order.is_estimate == True)  # noqa: E712
         .values(is_estimate=False).execution_options(synchronize_session=False))
