@@ -11,7 +11,7 @@ export type PartFrom = {
 };
 /** Where a part on the job is (services/part_states): what it still waits for, where that comes from,
  *  and what nothing answers for yet. */
-export type PartState = { missing: number; /** With the job, off an order placed for it. */ arrived?: boolean; from?: PartFrom[]; short?: number };
+export type PartState = { missing: number; /** With the job, off an order placed for it. */ arrived?: boolean; /** No quantity is kept for the product, so there is nothing to wait for. */ untracked?: boolean; from?: PartFrom[]; short?: number };
 export type PartTone = "good" | "warn" | "plain";
 
 /** The states of the job's parts by line, read again whenever the lines are. */
@@ -45,6 +45,7 @@ function orderedWords(rows: PartFrom[]): { text: string; late: boolean } {
 /** What to say about a part, and how it reads. When its units come from several places, or only some
  *  are missing, each amount is said: "1 of 3 ordered, due 2 Jan. 2 not in stock". */
 export function partWords(s: PartState, qty: number, closed: boolean): { text: string; tone: PartTone } {
+  if (s.untracked) return { tone: "plain", text: "Not tracked in stock" };
   if (!s.missing) return { tone: "good", text: closed ? "Taken from stock" : s.arrived ? "Part arrived, kept for this job" : "In stock, kept for this job" };
   const rows = s.from || [], of = (state: PartFrom["state"]) => rows.filter((r) => r.state === state);
   const sum = (state: PartFrom["state"]) => of(state).reduce((n, r) => n + r.qty, 0);

@@ -24,6 +24,7 @@ import { NOT_DRAFT_REASON, isDraftPO, poMergeBlock } from "./poMerge";
 import BinsPanel from "./BinsPanel";
 import BinScanField, { ScannedBin } from "../../components/BinScanField";
 import StocktakeDrawer from "./StocktakeDrawer";
+import LeftOut from "./LeftOut";
 import SupplierReturnModal from "./SupplierReturnModal";
 import ConversionModal from "./ConversionModal";
 import PostingDrawer from "./PostingDrawer";
@@ -472,8 +473,13 @@ export default function InventoryHub() {
     return `${p.name} ${p.sku || ""} ${p.code || ""} ${p.barcode || ""} ${(p.extra_barcodes || []).join(" ")} ${p.mpn || ""}`.toLowerCase().includes(q);
   };
   const searchMatches = (products || []).filter(matchesSearch);
+  // Stock documents take only products with a quantity (Track inventory on).
+  const loose = new Set((products || []).filter((p) => p.track_inventory === false).map((p) => p.id));
+  const stocked = (products || []).filter((p) => !loose.has(p.id));
+  const pselStocked = [...psel].filter((id) => !loose.has(id));
   const shownProducts = searchMatches.filter((p) => {
     const qa = p.qty_available ?? 0;
+    if (loose.has(p.id)) return avail === "all" || avail === "in";      // no quantity: always there to use, never low or out
     if (avail === "in") return qa > 0;
     if (avail === "low") return !!p.low_stock;
     if (avail === "out") return qa <= 0;
@@ -522,6 +528,7 @@ export default function InventoryHub() {
     { key: "sell", label: "Sell price", sortField: "sell_price", num: true, width: 120, render: (p) => <span className="font-semibold text-ink-primary">{money(p.sell_price)}</span> },
     { key: "margin", label: "Margin", sortField: "margin", num: true, width: 90, render: (p) => { const m = marginOf(p); return <span data-testid="margin" className={m == null ? "text-ink-tertiary" : m < 0 ? "text-rose-600 font-semibold" : "text-ink-secondary"}>{m != null ? `${m < 0 ? "−" : ""}${Math.abs(m)}%` : ""}</span>; } },
     { key: "stock", label: "In stock", sortField: "qty_available", num: true, width: 120, render: (p) => {
+      if (p.track_inventory === false) return <span className="text-ink-tertiary">Not tracked</span>;
       const pill = stockPill(p);
       const shown = pill ? <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${pill.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${pill.dot}`} />{pill.label}</span> : <span className="font-semibold text-ink-primary">{p.qty_available ?? 0}</span>;
       return cfg.enable_bins && p.bins?.some((b) => b.bin_id) ? <StockBinsPeek name={p.name} bins={p.bins} locName={placeOf} locationId={whLoc}>{shown}</StockBinsPeek> : shown;
@@ -529,7 +536,7 @@ export default function InventoryHub() {
     ...(cfg.enable_reservations ? [{ key: "reserved", label: "Reserved", sortField: "qty_reserved", num: true, width: 100, render: (p: Product) => p.qty_reserved ? <span className="font-semibold text-amber-700">{p.qty_reserved}</span> : <span className="text-ink-tertiary">—</span> }] : []),
     { key: "actions", label: <span className="sr-only">Actions</span>, width: 56, resizable: false, draggable: false, render: (p) => <span onClick={(e) => e.stopPropagation()}><RowMenu label={`More actions for ${p.name}`} items={[
       { label: "Open", icon: "edit", onClick: () => setDrawer({ kind: "product", id: p.id }) },
-      ...(canManageInventory ? [{ label: "Adjust quantity", icon: "tune", onClick: () => { setPsel(new Set([p.id])); setBulkAdj(true); } }] : []),
+      ...(canManageInventory && p.track_inventory !== false ? [{ label: "Adjust quantity", icon: "tune", onClick: () => { setPsel(new Set([p.id])); setBulkAdj(true); } }] : []),
       { label: "Print label", icon: "print", onClick: () => { setPsel(new Set([p.id])); openLabelDlg("product"); } },
     ]} /></span> },
   ];
@@ -892,9 +899,9 @@ export default function InventoryHub() {
       {drawer && <InventoryDrawer kind={drawer.kind} id={drawer.id} initial={drawer.initial} onClose={() => setDrawer(null)} onSaved={() => { if (drawer.kind === "product") loadProducts(); if (drawer.kind === "service") loadServices(); }} />}
       {assetOpen && <AssetDrawer assetId={assetOpen} onClose={() => { setAssetOpen(null); ap.reload(); }} />}
       {assetCreate && <AssetDrawer onClose={() => setAssetCreate(false)} onSaved={() => ap.reload()} />}
-      {action?.kind === "return" && <SupplierReturnModal products={products || []} preselected={[...psel]} onClose={() => setAction(null)}
+      {action?.kind === "return" && <SupplierReturnModal products={stocked} preselected={pselStocked} leftOut={psel.size - pselStocked.length} onClose={() => setAction(null)}
         onDone={() => { setAction(null); pClear(); loadProducts(); api.get<any>("/stock-docs/returns").then((r) => setAuditRows((s) => ({ ...s, returns: r.items || [] }))).catch(() => setAuditRows((s) => ({ ...s, returns: undefined as any }))); setTab("returns"); }} />}
-      {action && action.kind !== "return" && <ActionModal kind={action.kind} products={products || []} preselected={[...psel]}
+      {action && action.kind !== "return" && <ActionModal kind={action.kind} products={stocked} preselected={pselStocked} leftOut={psel.size - pselStocked.length}
         onClose={() => setAction(null)}
         onDone={() => {
           const next: Tab = action.kind === "transfer" ? "transfers" : action.kind === "return" ? "returns" : "write-offs";
@@ -918,7 +925,7 @@ export default function InventoryHub() {
       {reorderOpen && <ReorderModal onClose={() => setReorderOpen(false)} onCreated={() => { setReorderOpen(false); setPos(null); setTab("purchase-orders"); }} />}
       {cockpitOpen && <PurchasingCockpit onClose={() => setCockpitOpen(false)} onOpenPO={(id) => { setCockpitOpen(false); setPoOpen(id); }} onReorder={canManageInventory ? () => { setCockpitOpen(false); setReorderOpen(true); } : undefined} />}
       {postingOpen && <PostingModal products={products || []} onClose={() => setPostingOpen(false)} onDone={() => { setPostingOpen(false); loadProducts(); setAuditRows((s) => ({ ...s, postings: undefined as any })); setTab("postings"); }} />}
-      {bulkAdj && <BulkAdjustModal items={(products || []).filter((p) => psel.has(p.id))} onClose={() => setBulkAdj(false)} onDone={() => { setBulkAdj(false); pClear(); loadProducts(); }} />}
+      {bulkAdj && <BulkAdjustModal items={stocked.filter((p) => psel.has(p.id))} leftOut={psel.size - pselStocked.length} onClose={() => setBulkAdj(false)} onDone={() => { setBulkAdj(false); pClear(); loadProducts(); }} />}
       {toOrderOpen && <PartsToOrderModal onClose={() => setToOrderOpen(false)} onCreated={() => { setToOrderOpen(false); setPos(null); setTab("purchase-orders"); }} />}
       {scanStock && <ScanStockPanel onClose={() => setScanStock(false)} onPosted={loadProducts} />}
     </Shell>
@@ -930,8 +937,8 @@ let lineKey = 0;      // a line keeps its key when one above it goes, so its bin
 const blankLine = (part_id = ""): StockLine => ({ key: ++lineKey, part_id, qty: 1 });
 
 /* ── Stock action modal: Transfer + Write-off with a line builder ─────────── */
-function ActionModal({ kind, products, preselected, onClose, onDone }:
-  { kind: "transfer" | "stocktake" | "write-off" | "return" | "conversion"; products: Product[]; preselected: string[]; onClose: () => void; onDone: () => void }) {
+function ActionModal({ kind, products, preselected, leftOut = 0, onClose, onDone }:
+  { kind: "transfer" | "stocktake" | "write-off" | "return" | "conversion"; products: Product[]; preselected: string[]; leftOut?: number; onClose: () => void; onDone: () => void }) {
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [fromLoc, setFromLoc] = useState(""); const [toLoc, setToLoc] = useState("");
   const [reason, setReason] = useState(""); const [note, setNote] = useState("");
@@ -1027,6 +1034,7 @@ function ActionModal({ kind, products, preselected, onClose, onDone }:
           <div>
             <div className="flex items-center justify-between mb-1"><label className="text-xs font-semibold text-ink-tertiary ">Lines</label>
               <button onClick={addLine} className="text-primary text-xs font-semibold flex items-center gap-1"><M n="add" c="text-sm" />Add line</button></div>
+            <LeftOut n={leftOut} />
             <div className="space-y-2">
               {lines.map((l, i) => (
                 <div key={l.key}>
@@ -1254,7 +1262,8 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
 type PType = "standard" | "serialized" | "expiry";
 type ReviewRow = Omit<PostRow, "serials"> & {
   match_status: "matched" | "unsure" | "new"; part_id: string | null; part_name?: string | null; sku?: string | null;
-  candidates?: { id: string; name: string; sku?: string; serialized?: boolean; expiry_tracking?: boolean; last_cost?: number | null; has_last_cost?: boolean }[]; chosen: string;
+  track_inventory?: boolean;
+  candidates?: { id: string; name: string; sku?: string; track_inventory?: boolean; serialized?: boolean; expiry_tracking?: boolean; last_cost?: number | null; has_last_cost?: boolean }[]; chosen: string;
   serialized?: boolean; expiry_tracking?: boolean; ptype: PType;          // 16a: type for a new product
   serials: string[]; serialState?: { blocked: number; checking: boolean }; expiry_date?: string;
   bin_id?: string;                                  // this row's own bin; none = the posting's
@@ -1266,6 +1275,7 @@ const rowSerialized = (r: ReviewRow) => !r.chosen || r.chosen === "__new__" ? r.
   : r.chosen === r.part_id ? !!r.serialized : !!r.candidates?.find((c) => c.id === r.chosen)?.serialized;
 const rowExpiry = (r: ReviewRow) => !r.chosen || r.chosen === "__new__" ? r.ptype === "expiry"
   : r.chosen === r.part_id ? !!r.expiry_tracking : !!r.candidates?.find((c) => c.id === r.chosen)?.expiry_tracking;
+const rowLoose = (r: ReviewRow) => r.chosen !== "" && (r.chosen === r.part_id ? r : r.candidates?.find((c) => c.id === r.chosen))?.track_inventory === false;
 const unitsOf = (r: ReviewRow) => Math.ceil(Number(r.qty) || 0);
 function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () => void; onDone: () => void }) {
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
@@ -1517,6 +1527,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                       ) : (
                         <div className="text-xs text-ink-tertiary">{r.part_id ? (r.sku ? `SKU ${r.sku}` : "") : `New product${r.code ? ` · SKU ${r.code}` : ""}${r.mpn ? ` · MPN ${r.mpn}` : ""}`}</div>
                       )}
+                      {rowLoose(r) && <div className="text-xs text-amber-700">Not tracked in stock. Go back and remove this row, or turn on Track inventory on the product.</div>}
                     </div>
                     {isNew ? (
                       <TeklySelect value={r.ptype} onChange={(e) => setReviewRow(i, { ptype: e.target.value as PType })} aria-label="Product type" className="glass-input h-9 rounded-xl text-xs px-2">
@@ -1569,7 +1580,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
 }
 
 /* ── Bulk quantity adjust across selected parts (ShopMonkey-style) ─────────── */
-export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; onClose: () => void; onDone: () => void }) {
+export function BulkAdjustModal({ items, leftOut = 0, onClose, onDone }: { items: Product[]; leftOut?: number; onClose: () => void; onDone: () => void }) {
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [locId, setLocId] = useState("");
   const [mode, setMode] = useState<"set" | "delta">("set");
@@ -1691,6 +1702,7 @@ export function BulkAdjustModal({ items, onClose, onDone }: { items: Product[]; 
               </div>
             </Field>
           </div>
+          <LeftOut n={leftOut} />
           <div className="space-y-2">
             <div className="flex items-center gap-3 text-xs font-semibold text-ink-secondary"><span className="flex-1">Product</span><span className="w-14 text-right">On hand</span><span className="w-20 sm:w-24 pr-3 text-right">{mode === "set" ? "New qty" : "± Delta"}</span></div>
             {items.map((p) => (

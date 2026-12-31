@@ -8,7 +8,7 @@ import { M } from "./Shell";
 // carry a real ref_id + price instead of hand-typed text.
 export type CatalogItem = {
   kind: "service" | "product" | "bundle"; ref_id: string; name: string; price?: number; category?: string; fits?: boolean;
-  available?: number | null; sku?: string | null; components?: number;
+  available?: number | null; /** false: no quantity is kept for it. */ track_inventory?: boolean; sku?: string | null; components?: number;
 };
 
 const KIND = { service: "Service", product: "Product", bundle: "Kit" } as const;
@@ -125,7 +125,7 @@ export default function CatalogPicker({ type = "all", placeholder = "Search serv
                       </span>
                       <span className="shrink-0 text-right leading-tight">
                         {i.price != null && <span className="block text-sm font-medium tabular-nums text-ink-primary">{money(i.price)}</span>}
-                        {i.kind === "product" && i.available != null && <Stock n={i.available} />}
+                        {i.kind === "product" && (i.track_inventory === false ? <span className="text-xs text-ink-tertiary">Not tracked</span> : i.available != null && <Stock n={i.available} />)}
                       </span>
                     </button>
                   );
