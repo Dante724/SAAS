@@ -1,10 +1,10 @@
 """Builds the main marketing pages from website/src/:
 
     /            home        hero, every trade, product tour teasers, what's coming, pricing teaser
-    /product/    product     the full tour: job flow, approvals, inventory, money, Tekly Go, AI, Sense,
+    /product/    product     the full tour: job flow, approvals, inventory, money, Teckli Go, AI, Sense,
                              security and every feature
     /pricing/    pricing     plans (from site.config.js), two-location example, promises, FAQ
-    /about/      about       why we build Tekly, what we believe
+    /about/      about       why we build Teckli, what we believe
     /changelog/  changelog   what's coming soon and what shipped
 
 Every page shares assets/site.css, assets/site.js, one header, one footer, the fullscreen menu
@@ -45,13 +45,13 @@ assert len(HOME_FAQ["mainEntity"]) == 5
 
 def crumbs_ld(name, path):
     return {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
-        {"@type": "ListItem", "position": 1, "name": "Tekly", "item": DOMAIN + "/"},
+        {"@type": "ListItem", "position": 1, "name": "Teckli", "item": DOMAIN + "/"},
         {"@type": "ListItem", "position": 2, "name": name, "item": DOMAIN + path}]}
 
 
 def phero(crumb, h1, lede, extra="", crumbs_html=None):
     """The navy title card at the top of every page except home."""
-    crumbs_html = crumbs_html or f'<a href="/">Tekly</a><span aria-hidden="true">/</span><span aria-current="page">{crumb}</span>'
+    crumbs_html = crumbs_html or f'<a href="/">Teckli</a><span aria-hidden="true">/</span><span aria-current="page">{crumb}</span>'
     return f'''<!-- ════════ PAGE TITLE ════════ -->
 <section class="phero" id="top" aria-labelledby="pageTitle">
   <div class="phero-body">
@@ -66,7 +66,7 @@ def phero(crumb, h1, lede, extra="", crumbs_html=None):
 
 
 SUBNAV = '''<nav class="subnav" aria-label="On this page" data-subnav>
-  <a href="#flow">How a job moves</a><a href="#approvals">Approvals</a><a href="#inventory">Inventory</a><a href="#money">Money</a><a href="#go">Tekly Go app</a><a href="#ai">AI &amp; Sense</a><a href="#security">Security</a><a href="#features">All features</a>
+  <a href="#flow">How a job moves</a><a href="#approvals">Approvals</a><a href="#inventory">Inventory</a><a href="#money">Money</a><a href="#go">Teckli Go app</a><a href="#ai">AI &amp; Sense</a><a href="#security">Security</a><a href="#features">All features</a>
 </nav>
 
 '''
@@ -114,14 +114,14 @@ def compare_band():
 <section class="card-sec tint compare-band" aria-labelledby="cmpTitle">
   <div>
     <p class="eyebrow">Comparing tools?</p>
-    <h2 class="h3" id="cmpTitle" data-reveal>See Tekly side by side with the software you use today.</h2>
+    <h2 class="h3" id="cmpTitle" data-reveal>See Teckli side by side with the software you use today.</h2>
   </div>
   <ul class="cmp-links">
-    <li><a href="/compare/tekly-vs-repairdesk/" data-spring="nudge">Tekly vs RepairDesk <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
-    <li><a href="/compare/tekly-vs-shopmonkey/" data-spring="nudge">Tekly vs Shopmonkey <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
-    <li><a href="/compare/tekly-vs-repairshopr/" data-spring="nudge">Tekly vs RepairShopr <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
-    <li><a href="/compare/tekly-vs-tekmetric/" data-spring="nudge">Tekly vs Tekmetric <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
-    <li><a href="/compare/tekly-vs-orderry/" data-spring="nudge">Tekly vs Orderry <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
+    <li><a href="/compare/teckli-vs-repairdesk/" data-spring="nudge">Teckli vs RepairDesk <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
+    <li><a href="/compare/teckli-vs-shopmonkey/" data-spring="nudge">Teckli vs Shopmonkey <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
+    <li><a href="/compare/teckli-vs-repairshopr/" data-spring="nudge">Teckli vs RepairShopr <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
+    <li><a href="/compare/teckli-vs-tekmetric/" data-spring="nudge">Teckli vs Tekmetric <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
+    <li><a href="/compare/teckli-vs-orderry/" data-spring="nudge">Teckli vs Orderry <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
   </ul>
 </section>
 
@@ -162,9 +162,9 @@ def changelog_body():
 PAGES = [
     {
         "path": "/", "out": "index.html", "nav": "/",
-        "title": "Repair Shop Software for Every Trade & Location | Tekly",
+        "title": "Repair Shop Software for Every Trade & Location | Teckli",
         "desc": "Repair shop software for electronics, auto, small engine and marine shops. Estimates, approvals on the customer's phone, parts and POS. From $29/mo.",
-        "og_title": "Tekly — Repair shop software. Diagnose, approve, get paid.",
+        "og_title": "Teckli — Repair shop software. Diagnose, approve, get paid.",
         "og_desc": "Estimates, line-by-line approval on the customer's phone, parts and POS for electronics, auto, small engine and marine shops. Every trade and location in one account. From $29 a month.",
         "hero_preload": True,
         "ld": [ORG, WEBSITE, APP, HOME_FAQ],
@@ -172,9 +172,9 @@ PAGES = [
     },
     {
         "path": "/product/", "out": "product/index.html", "nav": "/product/",
-        "title": "Repair Shop Software Features: Approvals, Parts & POS | Tekly",
-        "desc": "Every Tekly feature: IMEI, VIN or HIN intake, line-by-line approvals on the customer's phone, parts booked to the job, POS, payroll and AI.",
-        "ld": [{"@context": "https://schema.org", "@type": "WebPage", "name": "Tekly features", "url": DOMAIN + "/product/", "about": {"@id": DOMAIN + "/#software"}},
+        "title": "Repair Shop Software Features: Approvals, Parts & POS | Teckli",
+        "desc": "Every Teckli feature: IMEI, VIN or HIN intake, line-by-line approvals on the customer's phone, parts booked to the job, POS, payroll and AI.",
+        "ld": [{"@context": "https://schema.org", "@type": "WebPage", "name": "Teckli features", "url": DOMAIN + "/product/", "about": {"@id": DOMAIN + "/#software"}},
                crumbs_ld("Product", "/product/")],
         "body": lambda: phero("Product", "Everything a repair shop runs on, in one place.",
                               "From check-in to payout: approvals on the customer's phone, parts that know their job, payroll from closed jobs, and a phone app for every technician.")
@@ -182,8 +182,8 @@ PAGES = [
     },
     {
         "path": "/pricing/", "out": "pricing/index.html", "nav": "/pricing/",
-        "title": "Repair Shop Software Pricing: Plans from $29 a Month | Tekly",
-        "desc": "Tekly pricing: Solo $29, Shop $69 and Pro $129 a month. Add locations from $49. 14-day free trial of every Pro feature, no card, no contract.",
+        "title": "Repair Shop Software Pricing: Plans from $29 a Month | Teckli",
+        "desc": "Teckli pricing: Solo $29, Shop $69 and Pro $129 a month. Add locations from $49. 14-day free trial of every Pro feature, no card, no contract.",
         "ld": [APP, FAQ, crumbs_ld("Pricing", "/pricing/")],
         "body": lambda: phero("Pricing", "Repair shop software pricing, from $29 a month.",
                               'Try everything free for <span data-trial>14</span> days, no card. Then pick the plan that fits — free onboarding and data migration, no setup fee, no contract.')
@@ -191,21 +191,21 @@ PAGES = [
     },
     {
         "path": "/about/", "out": "about/index.html", "nav": "/about/",
-        "title": "About Tekly | Repair Shop Software Built for the Bench",
-        "desc": "Why we build Tekly: repair shop software that earns the trust customers give a repair shop. No contracts, prices on the page, your data always yours.",
-        "ld": [{"@context": "https://schema.org", "@type": "AboutPage", "name": "About Tekly", "url": DOMAIN + "/about/", "about": {"@id": DOMAIN + "/#org"}},
+        "title": "About Teckli | Repair Shop Software Built for the Bench",
+        "desc": "Why we build Teckli: repair shop software that earns the trust customers give a repair shop. No contracts, prices on the page, your data always yours.",
+        "ld": [{"@context": "https://schema.org", "@type": "AboutPage", "name": "About Teckli", "url": DOMAIN + "/about/", "about": {"@id": DOMAIN + "/#org"}},
                crumbs_ld("About", "/about/")],
-        "body": lambda: phero("About", "We build Tekly for the people at the bench.",
+        "body": lambda: phero("About", "We build Teckli for the people at the bench.",
                               "A small team making software for repair shops: prices on the page, no contracts, and your data always yours.")
         + section("about"),
     },
     {
         "path": "/changelog/", "out": "changelog/index.html", "nav": "/changelog/",
-        "title": "What's New in Tekly | Repair Shop Software Updates",
-        "desc": "What's new and coming soon in Tekly: missed calls become inquiries, a total profit report, IMEI and barcode scanning, plus October's phone-app updates.",
-        "ld": [{"@context": "https://schema.org", "@type": "WebPage", "name": "What's New in Tekly", "url": DOMAIN + "/changelog/"},
+        "title": "What's New in Teckli | Repair Shop Software Updates",
+        "desc": "What's new and coming soon in Teckli: missed calls become inquiries, a total profit report, IMEI and barcode scanning, plus October's phone-app updates.",
+        "ld": [{"@context": "https://schema.org", "@type": "WebPage", "name": "What's New in Teckli", "url": DOMAIN + "/changelog/"},
                crumbs_ld("What's new", "/changelog/")],
-        "body": lambda: phero("What's new", "What's new in Tekly.",
+        "body": lambda: phero("What's new", "What's new in Teckli.",
                               "We ship in small, careful steps and say exactly what's changing. “Coming soon” features are built and in final testing; product screens on this site show sample data.")
         + changelog_body(),
     },
@@ -235,14 +235,14 @@ def head(p):
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="theme-color" content="#071633">
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Tekly">
+  <meta property="og:site_name" content="Teckli">
   <meta property="og:url" content="{url}">
   <meta property="og:title" content="{e(og_title)}">
   <meta property="og:description" content="{e(og_desc)}">
   <meta property="og:image" content="{DOMAIN}/assets/og.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Tekly — repair shop software for every trade: electronics, vehicles, small engine and marine. From $29 a month.">
+  <meta property="og:image:alt" content="Teckli — repair shop software for every trade: electronics, vehicles, small engine and marine. From $29 a month.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="{e(og_title)}">
   <meta name="twitter:description" content="{e(og_desc)}">

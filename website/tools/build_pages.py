@@ -33,7 +33,7 @@ PAGES = [
     {
         "slug": "phone-repair-software", "vs": [("repairdesk", "RepairDesk"), ("repairshopr", "RepairShopr"), ("orderry", "Orderry")], "noun": "Phone and computer repair",
         "template": "Electronics",
-        "title": "Phone & Computer Repair Software | Tekly",
+        "title": "Phone & Computer Repair Software | Teckli",
         "desc": "Cell phone, tablet and computer repair shop software. IMEI or serial at check-in, customer approvals by phone and POS from $29/mo. AI estimates on Pro.",
         "h1": "Phone and computer repair software",
         "lead": "For shops that fix phones, tablets, laptops and desktops. Record the IMEI or serial number at check-in, send the estimate and get each line approved on the customer's phone.",
@@ -48,20 +48,20 @@ PAGES = [
         ],
         "who": ["Cell phone repair stores", "Computer and laptop repair shops", "Tablet and console repair benches", "Refurbishers that sell devices too", "Repair chains with several stores", "Shops with a counter and a separate workshop"],
         "steps": [
-            ("Check in", "Pick Phone, Tablet, Laptop or Desktop. Tekly asks for the IMEI or serial, stores the passcode encrypted and takes condition photos at the counter."),
-            ("Estimate", "On Pro, Tekly AI turns “dropped in the pool, won't charge” into draft labor and parts lines. You check the prices, then send."),
+            ("Check in", "Pick Phone, Tablet, Laptop or Desktop. Teckli asks for the IMEI or serial, stores the passcode encrypted and takes condition photos at the counter."),
+            ("Estimate", "On Pro, Teckli AI turns “dropped in the pool, won't charge” into draft labor and parts lines. You check the prices, then send."),
             ("Approval", "The customer approves each line on their phone and signs. A cracked back glass found mid-repair waits for their tick."),
             ("Parts", "On Pro, order the screen from the ticket. Scan the box when it arrives and it's charged to that repair, with the cost in the margin."),
             ("Pickup and pay", "The tracking link says it's ready. They pay at the counter, and the technician's commission posts when the job closes."),
         ],
         "photo": ("iphone-mat", "An iPhone opened up for repair on a blue work mat", 'Photo: Unsplash (<a href="https://unsplash.com/license" rel="noopener license">Unsplash License</a>)'),
         "more_faq": [
-            ("How much does phone repair software cost?", "Tekly starts at $29 a month for up to 2 people. Shop is $69 a month for 4 people and adds inventory and barcode scanning; Pro is $129 and adds purchase orders, payroll and AI estimate drafting. Every trial includes all Pro features for 14 days with no card."),
+            ("How much does phone repair software cost?", "Teckli starts at $29 a month for up to 2 people. Shop is $69 a month for 4 people and adds inventory and barcode scanning; Pro is $129 and adds purchase orders, payroll and AI estimate drafting. Every trial includes all Pro features for 14 days with no card."),
             ("Can I move my customers and devices from my current system?", "Yes. Send an export from your current system or spreadsheets and we bring customers, devices and stock across, free on every plan. You can take your first job the day you sign up."),
             ("Do customers get updates without calling the shop?", "Yes. Each repair has a tracking link with status, photos and the ready time, and updates go out by SMS, WhatsApp or email."),
         ],
         "faq": [
-            ("Does Tekly record IMEI numbers?", "Yes. The electronics template asks for the IMEI on phones and tablets and the serial number on computers, and keeps it on the device's history."),
+            ("Does Teckli record IMEI numbers?", "Yes. The electronics template asks for the IMEI on phones and tablets and the serial number on computers, and keeps it on the device's history."),
             ("Are customer passcodes stored safely?", "Passcodes are encrypted at rest and only visible to staff whose role allows it."),
             ("Can I sell accessories and refurbished devices?", "Yes. The built-in POS handles retail sales alongside repairs, with stock tracked by location and serial number."),
         ],
@@ -69,7 +69,7 @@ PAGES = [
     {
         "slug": "auto-repair-shop-software", "vs": [("shopmonkey", "Shopmonkey"), ("tekmetric", "Tekmetric"), ("orderry", "Orderry")], "noun": "Vehicle repair",
         "template": "Vehicles",
-        "title": "Auto Repair Shop Software for Cars, Trucks & RVs | Tekly",
+        "title": "Auto Repair Shop Software for Cars, Trucks & RVs | Teckli",
         "desc": "Auto repair shop software for cars, trucks, RVs and bikes. VIN check-in and digital approvals by text from $29/mo. AI estimates and payroll on Pro.",
         "h1": "Auto repair shop software for cars, trucks, RVs and bikes",
         "lead": "From a family hatchback to a fleet truck or an RV. Check vehicles in by VIN or plate, send the estimate, and let customers approve each line from their phone.",
@@ -85,19 +85,19 @@ PAGES = [
         "who": ["Independent auto repair shops", "Truck and fleet service shops", "RV service centers", "Motorcycle and e-bike workshops", "Tire, brake and quick-service shops", "Multi-bay and multi-location garages"],
         "steps": [
             ("Check in", "Find the vehicle by VIN or plate, log the mileage and take condition photos at the counter. Every visit stays on the vehicle's history."),
-            ("Estimate", "On Pro, Tekly AI turns “grinding when braking, pulls left” into an inspection, pads, rotors and labor, priced from your own services and parts. You price anything else, then send."),
+            ("Estimate", "On Pro, Teckli AI turns “grinding when braking, pulls left” into an inspection, pads, rotors and labor, priced from your own services and parts. You price anything else, then send."),
             ("Approval", "The customer approves each line on their phone and signs. Declined work is saved for the next visit."),
             ("Parts", "On Pro, order from the repair order. Received parts are charged to the right vehicle and their cost lands in the job's margin."),
             ("Pickup and pay", "Record the payment at the counter. Technician commission and hours post when the job closes, ready for the pay run."),
         ],
         "photo": ("mechanic-stool", "A mechanic on a low wooden stool working on the front brake of a raised pickup truck", 'Photo: <a href="https://commons.wikimedia.org/wiki/File:DSC_6745_A_mechanic_sitting_on_a_small_wooden_stool_working_on_the_front_suspension_of_a_raised_pickup_truck_in_a_garage.jpg" rel="noopener">PattayaPatrol</a>, CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0" rel="noopener license">license</a>)'),
         "more_faq": [
-            ("How much does auto repair shop software cost with Tekly?", "Plans start at $29 a month for up to 2 people. Shop is $69 a month for 4 people across your locations and adds inventory, scanning, the time clock and reports; Pro is $129 and adds purchase orders, payroll and commissions, AI estimate drafting and sending invoices to QuickBooks Online. Prices are published and month to month."),
+            ("How much does auto repair shop software cost with Teckli?", "Plans start at $29 a month for up to 2 people. Shop is $69 a month for 4 people across your locations and adds inventory, scanning, the time clock and reports; Pro is $129 and adds purchase orders, payroll and commissions, AI estimate drafting and sending invoices to QuickBooks Online. Prices are published and month to month."),
             ("Can I switch from Shopmonkey or another shop system?", "Yes. Send an export from your current system or spreadsheets and we bring customers, vehicles and stock across, free on every plan."),
-            ("Does Tekly work with QuickBooks?", "Yes. On Pro, Tekly sends invoices and payments to QuickBooks Online. It doesn't bring changes made in QuickBooks back into Tekly."),
+            ("Does Teckli work with QuickBooks?", "Yes. On Pro, Teckli sends invoices and payments to QuickBooks Online. It doesn't bring changes made in QuickBooks back into Teckli."),
         ],
         "faq": [
-            ("Does Tekly work for truck, fleet and RV repair?", "Yes. The vehicle template covers cars, trucks, RVs and bikes, with unit numbers and account billing for fleets."),
+            ("Does Teckli work for truck, fleet and RV repair?", "Yes. The vehicle template covers cars, trucks, RVs and bikes, with unit numbers and account billing for fleets."),
             ("Can customers approve repairs by text?", "Yes. They get a link by SMS or WhatsApp, approve each line and sign on their phone."),
             ("Does it keep each vehicle's service history?", "Every job stays on the vehicle's record, found by VIN or plate."),
         ],
@@ -105,7 +105,7 @@ PAGES = [
     {
         "slug": "small-engine-repair-software", "vs": [("repairshopr", "RepairShopr"), ("repairdesk", "RepairDesk"), ("orderry", "Orderry")], "noun": "Small engine repair",
         "template": "Tools & small engine",
-        "title": "Small Engine & Power Tool Repair Software | Tekly",
+        "title": "Small Engine & Power Tool Repair Software | Teckli",
         "desc": "Repair shop software for small engines and power tools: mowers, saws, generators and cordless tools. Intake, estimates, approvals, parts and POS.",
         "h1": "Small engine and power tool repair software",
         "lead": "For outdoor power equipment and workshop tools. Capture engine hours or voltage at intake, separate warranty from paid work, and keep the seasonal rush moving.",
@@ -121,14 +121,14 @@ PAGES = [
         "who": ["Lawn mower and outdoor power equipment shops", "Chainsaw and trimmer dealers with a service bench", "Generator repair and service", "Power tool repair centers", "Rental yards that service their own fleet", "Seasonal repair shops"],
         "steps": [
             ("Check in", "Record the item, serial and engine hours for small engines, or voltage for cordless tools, and mark the job warranty or paid."),
-            ("Estimate", "On Pro, Tekly AI turns “won't start after winter” into draft lines for a tune-up, carburetor clean and parts. You check the prices, then send."),
+            ("Estimate", "On Pro, Teckli AI turns “won't start after winter” into draft lines for a tune-up, carburetor clean and parts. You check the prices, then send."),
             ("Approval", "The customer approves extra work line by line on their phone. Nothing is added unless they choose it."),
             ("Parts", "On Pro, order from the ticket. Received parts are booked to the right repair automatically, and low stock drafts the reorder."),
             ("Pickup and pay", "The tracking link says it's ready. Sell blades, oil and filters at the same counter with the quick POS."),
         ],
         "photo": ("generator-yard", "A small-engine portable generator in a tubular frame, outdoors on gravel", 'Photo: <a href="https://commons.wikimedia.org/wiki/File:Let%27s_Generate!_(29004208321).jpg" rel="noopener">Alan Levine</a>, CC BY 2.0 (<a href="https://creativecommons.org/licenses/by/2.0" rel="noopener license">license</a>)'),
         "more_faq": [
-            ("How much does small engine repair software cost?", "Tekly starts at $29 a month for up to 2 people. Shop is $69 a month and adds inventory, barcode scanning and reports; Pro is $129 and adds purchase orders, payroll and AI estimate drafting. Every trial includes all Pro features for 14 days, no card."),
+            ("How much does small engine repair software cost?", "Teckli starts at $29 a month for up to 2 people. Shop is $69 a month and adds inventory, barcode scanning and reports; Pro is $129 and adds purchase orders, payroll and AI estimate drafting. Every trial includes all Pro features for 14 days, no card."),
             ("Can I track engine hours and serial numbers?", "Yes. The template records the serial and engine hours for small engines, or the voltage for power tools, and keeps them on the item's history."),
             ("Can I move my customer list across?", "Yes. Send an export or spreadsheet and we bring customers, items and stock across, free on every plan."),
         ],
@@ -141,7 +141,7 @@ PAGES = [
     {
         "slug": "marine-repair-software", "vs": [("shopmonkey", "Shopmonkey"), ("orderry", "Orderry")], "noun": "Marine repair",
         "template": "Marine",
-        "title": "Marine Service & Boat Repair Software | Tekly",
+        "title": "Marine Service & Boat Repair Software | Teckli",
         "desc": "Marine service software for boatyards and outboard shops. Hull ID and engine serial at check-in, customer approvals by phone, parts and payroll.",
         "h1": "Marine service and boat repair software",
         "lead": "Marine service software built for boatyards and outboard shops, from winterizing to a full repower. Record the hull ID and engine serial, send estimates and get approvals before the boat comes out of the water.",
@@ -157,19 +157,19 @@ PAGES = [
         "who": ["Boatyards and marinas with a service department", "Outboard and inboard engine shops", "Fiberglass and gelcoat repair shops", "Trailer service and repair", "Dealers with a service bench"],
         "steps": [
             ("Check in", "Record the HIN, the engine serial and the boat's length, with condition photos at haul-out."),
-            ("Estimate", "On Pro, Tekly AI turns “won't idle, stalls in gear” into a diagnostic, fuel service and parts, priced from your own services and parts. You price anything else, then send."),
+            ("Estimate", "On Pro, Teckli AI turns “won't idle, stalls in gear” into a diagnostic, fuel service and parts, priced from your own services and parts. You price anything else, then send."),
             ("Approval", "Owners approve each line from their phone, wherever they are, and sign before you start."),
             ("Parts", "Impellers, filters and lower-unit parts are charged to the right boat when they arrive."),
             ("Pickup and pay", "Record the payment at the dock office. Technician hours and commission post when the job closes."),
         ],
         "photo": ("boat-engine", "A mechanic working on an inflatable boat's outboard engine on the water", 'Photo: <a href="https://commons.wikimedia.org/wiki/File:Engineer_person_working_on_boat_engine.jpg" rel="noopener">Steve Hillebrand, U.S. Fish and Wildlife Service</a>, public domain'),
         "more_faq": [
-            ("How much does marine service software cost?", "Tekly starts at $29 a month for up to 2 people. Shop is $69 a month and adds inventory, scanning and reports; Pro is $129 and adds purchase orders, payroll and AI estimate drafting. Extra locations are $49 on Shop and $79 on Pro."),
+            ("How much does marine service software cost?", "Teckli starts at $29 a month for up to 2 people. Shop is $69 a month and adds inventory, scanning and reports; Pro is $129 and adds purchase orders, payroll and AI estimate drafting. Extra locations are $49 on Shop and $79 on Pro."),
             ("Can I change my trade later?", "Yes. Change what you repair in Settings at any time. Existing jobs keep their own details."),
             ("Can I move my existing customer and boat records?", "Yes. Send an export or spreadsheet and we bring customers, vessels and stock across, free on every plan."),
         ],
         "faq": [
-            ("Can I track more than one engine per boat?", "Tekly records the hull ID and one engine serial on the boat. For twin engines, add each engine as its own item."),
+            ("Can I track more than one engine per boat?", "Teckli records the hull ID and one engine serial on the boat. For twin engines, add each engine as its own item."),
             ("Can owners approve work remotely?", "Yes. They approve each line and sign from a link on their phone."),
             ("Does it handle winterizing bookings?", "Yes. Online booking and reminders cover seasonal work like winterizing and commissioning."),
         ],
@@ -190,14 +190,14 @@ def footer(current=""):
     return f'''<footer class="foot">
   <div class="wrap">
     <div class="foot-grid">
-      <div><a href="/" class="logo"><svg aria-hidden="true"><use href="#mark"/></svg>tekly</a><p class="foot-about">Repair shop software, from the first complaint to the final payment.</p></div>
+      <div><a href="/" class="logo"><svg aria-hidden="true"><use href="#mark"/></svg>teckli</a><p class="foot-about">Repair shop software, from the first complaint to the final payment.</p></div>
       <div><h2 class="foot-h">Product</h2><ul><li><a href="/product/">Product tour</a></li><li><a href="/pricing/">Pricing</a></li><li><a href="/product/#features">All features</a></li></ul></div>
       <div><h2 class="foot-h">Software for</h2><ul>{nav_links(current)}</ul></div>
-      <div><h2 class="foot-h">Compare</h2><ul>{"".join(f'<li><a href="/compare/tekly-vs-{c["slug"]}/">Tekly vs {e(c["name"])}</a></li>' for c in COMPETITORS)}<li><a href="/compare/">All comparisons</a></li><li><a href="/guides/choose-repair-shop-software/">How to choose</a></li></ul></div>
+      <div><h2 class="foot-h">Compare</h2><ul>{"".join(f'<li><a href="/compare/teckli-vs-{c["slug"]}/">Teckli vs {e(c["name"])}</a></li>' for c in COMPETITORS)}<li><a href="/compare/">All comparisons</a></li><li><a href="/guides/choose-repair-shop-software/">How to choose</a></li></ul></div>
       <div><h2 class="foot-h">Company</h2><ul><li><a href="/about/">About us</a></li><li><a href="/changelog/">What's new</a></li><li><a href="/#start">Book a demo</a></li><li><a data-mail href="/#start">Contact</a></li><li><a href="/pricing/#faq">FAQ</a></li></ul></div>
       <div><h2 class="foot-h">Account</h2><ul><li><a data-app="signin" href="/#start">Sign in</a></li><li><a data-app="signup" href="/#start">Start free trial</a></li></ul></div>
     </div>
-    <div class="legal"><span>© <span id="yr">{date.today().year}</span> Tekly</span><span class="legal-links">{LEGAL_LINKS}</span><span>Product screens show sample data.</span></div>
+    <div class="legal"><span>© <span id="yr">{date.today().year}</span> Teckli</span><span class="legal-links">{LEGAL_LINKS}</span><span>Product screens show sample data.</span></div>
   </div>
 </footer>'''
 
@@ -216,7 +216,7 @@ def page(p):
         {"@context": "https://schema.org", "@type": "WebPage", "name": p["title"], "url": url, "description": p["desc"],
          "isPartOf": {"@id": DOMAIN + "/#website"}},
         {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
-            {"@type": "ListItem", "position": 1, "name": "Tekly", "item": DOMAIN + "/"},
+            {"@type": "ListItem", "position": 1, "name": "Teckli", "item": DOMAIN + "/"},
             {"@type": "ListItem", "position": 2, "name": p["h1"], "item": url}]},
         {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
             {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in all_faq]},
@@ -235,7 +235,7 @@ def page(p):
     main = f'''
 <section class="hero sub-hero">
   <div class="wrap">
-    <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Tekly</a><span aria-hidden="true">/</span><span>{e(p["h1"])}</span></nav>
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Teckli</a><span aria-hidden="true">/</span><span>{e(p["h1"])}</span></nav>
     <h1 class="h-display">{e(p["h1"])}</h1>
     <p class="hero-sub">{e(p["lead"])}</p>
     <div class="hero-ctas"><a class="btn btn-brand btn-lg" data-app="signup" data-cta="hero_trial" href="/#start">Start free trial</a><a class="btn btn-ghost btn-lg" href="/#start" data-cta="hero_demo">Book a demo</a></div>
@@ -261,7 +261,7 @@ def page(p):
       <h2 class="h-section">Built for {e(p["noun"].lower())} shops of every size.</h2>
       <p class="lede">From a one-person bench to several locations, on one {e(p["template"])} template.</p>
       <ul class="who">{who}</ul>
-      <p class="fine-print">Switching from another system? {" · ".join(f'<a class="link" href="/compare/tekly-vs-{x}/">Tekly vs {e(n)}</a>' for x, n in p["vs"])}</p>
+      <p class="fine-print">Switching from another system? {" · ".join(f'<a class="link" href="/compare/teckli-vs-{x}/">Teckli vs {e(n)}</a>' for x, n in p["vs"])}</p>
     </div>
     {photo}
   </div>
@@ -317,7 +317,7 @@ def shell(p, url, main, ld):
         t = re.search(r'<p class="eyebrow">[^<]*</p><h1 class="h-section">(.*?)</h1>', main)
         h1, lead, fine = t.group(1), "", ""
         main = main.replace(t.group(0), "")
-        crumbs = f'<a href="/">Tekly</a><span aria-hidden="true">/</span><span>{h1}</span>'
+        crumbs = f'<a href="/">Teckli</a><span aria-hidden="true">/</span><span>{h1}</span>'
     crumbs = re.sub(r'<span>([^<]*)</span>$', r'<span aria-current="page">\1</span>', crumbs.strip())
     ctas = ('<div class="hero-ctas phero-ctas"><a class="btn btn-solid" data-app="signup" href="#start" data-spring="nudge">Start free trial '
             '<svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a><button class="btn btn-outline" type="button" data-open-demo>Book a demo</button></div>'
@@ -454,42 +454,42 @@ def sub_hero(crumb, h1, lead, fine):
 
 
 def compare_page(c):
-    url = f"{DOMAIN}/compare/tekly-vs-{c['slug']}/"
+    url = f"{DOMAIN}/compare/teckli-vs-{c['slug']}/"
     name = c["name"]
     faq = [
-        (f"Is Tekly cheaper than {name}?", f"Going by published prices as of {CHECKED}: Tekly starts at $29 a month (Solo, up to 2 people), or $69 for 4 people on Shop. {name}'s published starting price is {c['rows'][0][2]}. Compare what your whole team would pay, including extra people and locations."),
-        (f"What is a good alternative to {name}?", f"It depends on your trade and team. Tekly is an alternative to {name} for {c['alt_for']}: published prices from $29 a month, a 14-day free trial with no card, and free data migration. The comparison above lists where {name} may suit you better."),
-        (f"Can I switch from {name} to Tekly?", f"Yes. Send an export from {name} or your spreadsheets and Tekly brings customers, devices or vehicles and stock across, free on every plan. You can take your first job the day you sign up."),
+        (f"Is Teckli cheaper than {name}?", f"Going by published prices as of {CHECKED}: Teckli starts at $29 a month (Solo, up to 2 people), or $69 for 4 people on Shop. {name}'s published starting price is {c['rows'][0][2]}. Compare what your whole team would pay, including extra people and locations."),
+        (f"What is a good alternative to {name}?", f"It depends on your trade and team. Teckli is an alternative to {name} for {c['alt_for']}: published prices from $29 a month, a 14-day free trial with no card, and free data migration. The comparison above lists where {name} may suit you better."),
+        (f"Can I switch from {name} to Teckli?", f"Yes. Send an export from {name} or your spreadsheets and Teckli brings customers, devices or vehicles and stock across, free on every plan. You can take your first job the day you sign up."),
         (f"Where do these {name} details come from?", f"From {name}'s own public website, checked on {CHECKED}. Prices and features change, so check their site for current terms."),
     ]
     ld = [{"@context": "https://schema.org", "@type": "WebPage", "name": c["title"], "url": url, "description": c["desc"],
            "isPartOf": {"@id": DOMAIN + "/#website"}, "dateModified": TODAY},
-          crumbs_ld([("Tekly", DOMAIN + "/"), ("Compare", DOMAIN + "/compare/"), (f"Tekly vs {name}", url)]),
+          crumbs_ld([("Teckli", DOMAIN + "/"), ("Compare", DOMAIN + "/compare/"), (f"Teckli vs {name}", url)]),
           faq_ld(faq)]
-    rows = "".join(f'<tr><th scope="row">{e(k)}</th><td data-col="Tekly">{e(t)}</td><td data-col="{e(name)}">{e(o)} <a class="src" href="{src}" rel="nofollow noopener" target="_blank">source</a></td></tr>'
+    rows = "".join(f'<tr><th scope="row">{e(k)}</th><td data-col="Teckli">{e(t)}</td><td data-col="{e(name)}">{e(o)} <a class="src" href="{src}" rel="nofollow noopener" target="_blank">source</a></td></tr>'
                    for k, t, o, src in c["rows"])
     them = "".join(f"<li>{e(x)}</li>" for x in c["them_fits"])
     us = "".join(f"<li>{e(x)}</li>" for x in c["tekly_fits"])
-    others = "".join(f'<li><a class="link" href="/compare/tekly-vs-{o["slug"]}/">Tekly vs {e(o["name"])}</a></li>' for o in COMPETITORS if o is not c)
-    main = sub_hero(f'<a href="/">Tekly</a><span aria-hidden="true">/</span><a href="/compare/">Compare</a><span aria-hidden="true">/</span><span>Tekly vs {e(name)}</span>',
-                    f"Tekly vs {name}", c["lead"], f"{name} details from their public website, checked {CHECKED}") + f'''
+    others = "".join(f'<li><a class="link" href="/compare/teckli-vs-{o["slug"]}/">Teckli vs {e(o["name"])}</a></li>' for o in COMPETITORS if o is not c)
+    main = sub_hero(f'<a href="/">Teckli</a><span aria-hidden="true">/</span><a href="/compare/">Compare</a><span aria-hidden="true">/</span><span>Teckli vs {e(name)}</span>',
+                    f"Teckli vs {name}", c["lead"], f"{name} details from their public website, checked {CHECKED}") + f'''
 <section class="sec">
   <div class="wrap">
-    <div class="sec-head"><p class="eyebrow rv">Looking for a {e(name)} alternative?</p><h2 class="h-section rv">Tekly and {e(name)}, by the published facts.</h2>
+    <div class="sec-head"><p class="eyebrow rv">Looking for a {e(name)} alternative?</p><h2 class="h-section rv">Teckli and {e(name)}, by the published facts.</h2>
       <p class="lede rv">{e(c["about"])} Everything in the {e(name)} column comes from their own website on {CHECKED}; follow each source link for current terms.</p></div>
     <div class="cmp-wrap rv"><table class="cmp-table">
-      <caption class="sr">Tekly compared with {e(name)}</caption>
-      <thead><tr><th scope="col">What to compare</th><th scope="col">Tekly</th><th scope="col">{e(name)}</th></tr></thead>
+      <caption class="sr">Teckli compared with {e(name)}</caption>
+      <thead><tr><th scope="col">What to compare</th><th scope="col">Teckli</th><th scope="col">{e(name)}</th></tr></thead>
       <tbody>{rows}</tbody>
     </table></div>
-    <p class="fine-print">Tekly plans: {e(TEKLY_PRICES)}</p>
+    <p class="fine-print">Teckli plans: {e(TEKLY_PRICES)}</p>
   </div>
 </section>
 
 <section class="sec sec-cream">
   <div class="wrap fit-grid">
     <div class="fit rv"><h2 class="h-sub">{e(name)} may suit you better if…</h2><ul>{them}</ul></div>
-    <div class="fit fit-us rv"><h2 class="h-sub">Tekly may suit you better if…</h2><ul>{us}</ul></div>
+    <div class="fit fit-us rv"><h2 class="h-sub">Teckli may suit you better if…</h2><ul>{us}</ul></div>
   </div>
 </section>
 
@@ -510,17 +510,17 @@ def compare_page(c):
 
 def compare_hub():
     url = f"{DOMAIN}/compare/"
-    p = {"title": "Repair Shop Software Alternatives, Compared | Tekly", "slug": "",
-         "desc": "Tekly compared with RepairDesk, RepairShopr, Shopmonkey, Tekmetric and Orderry: published prices, approvals, trades and trials, with sources."}
+    p = {"title": "Repair Shop Software Alternatives, Compared | Teckli", "slug": "",
+         "desc": "Teckli compared with RepairDesk, RepairShopr, Shopmonkey, Tekmetric and Orderry: published prices, approvals, trades and trials, with sources."}
     ld = [{"@context": "https://schema.org", "@type": "CollectionPage", "name": p["title"], "url": url, "description": p["desc"],
            "isPartOf": {"@id": DOMAIN + "/#website"}},
-          crumbs_ld([("Tekly", DOMAIN + "/"), ("Compare", url)]),
+          crumbs_ld([("Teckli", DOMAIN + "/"), ("Compare", url)]),
           {"@context": "https://schema.org", "@type": "ItemList", "itemListElement": [
-              {"@type": "ListItem", "position": i, "url": f"{DOMAIN}/compare/tekly-vs-{c['slug']}/", "name": f"Tekly vs {c['name']}"}
+              {"@type": "ListItem", "position": i, "url": f"{DOMAIN}/compare/teckli-vs-{c['slug']}/", "name": f"Teckli vs {c['name']}"}
               for i, c in enumerate(COMPETITORS, 1)]}]
-    cards = "".join(f'''<a class="card rv cmp-card" href="/compare/tekly-vs-{c["slug"]}/"><h3>Tekly vs {e(c["name"])}</h3><p>{e(c["about"])}</p><p class="fine-print"><b>{e(c["name"])}:</b> {e(c["rows"][0][2])}<br><b>Tekly:</b> {e(c["rows"][0][1])}</p><span class="link">Read the comparison</span></a>''' for c in COMPETITORS)
-    main = sub_hero('<a href="/">Tekly</a><span aria-hidden="true">/</span><span>Compare</span>', "Repair shop software alternatives, compared",
-                    "How Tekly compares with the repair shop software shops most often ask us about — prices, approvals, trades and trials, taken from each vendor's own website.",
+    cards = "".join(f'''<a class="card rv cmp-card" href="/compare/teckli-vs-{c["slug"]}/"><h3>Teckli vs {e(c["name"])}</h3><p>{e(c["about"])}</p><p class="fine-print"><b>{e(c["name"])}:</b> {e(c["rows"][0][2])}<br><b>Teckli:</b> {e(c["rows"][0][1])}</p><span class="link">Read the comparison</span></a>''' for c in COMPETITORS)
+    main = sub_hero('<a href="/">Teckli</a><span aria-hidden="true">/</span><span>Compare</span>', "Repair shop software alternatives, compared",
+                    "How Teckli compares with the repair shop software shops most often ask us about — prices, approvals, trades and trials, taken from each vendor's own website.",
                     f"Vendor details checked {CHECKED}") + f'''
 <section class="sec"><div class="wrap"><div class="ai-grid">{cards}</div>
 <p class="fine-print">Each comparison links to the vendor's own pages. Prices and features change; check the vendor's site for current terms.</p></div></section>'''
@@ -532,18 +532,18 @@ def guide_page():
     url = f"{DOMAIN}/{g['slug']}/"
     ld = [{"@context": "https://schema.org", "@type": "Article", "headline": g["h1"], "description": g["desc"], "url": url,
            "datePublished": "2026-10-23", "dateModified": TODAY, "image": DOMAIN + "/assets/og.jpg",
-           "author": {"@type": "Organization", "name": "Tekly", "url": DOMAIN + "/"},
+           "author": {"@type": "Organization", "name": "Teckli", "url": DOMAIN + "/"},
            "publisher": {"@id": DOMAIN + "/#org"}, "isPartOf": {"@id": DOMAIN + "/#website"}},
-          crumbs_ld([("Tekly", DOMAIN + "/"), (g["h1"], url)]), faq_ld(g["faq"])]
+          crumbs_ld([("Teckli", DOMAIN + "/"), (g["h1"], url)]), faq_ld(g["faq"])]
     secs = "".join(f'<section class="guide-sec rv" id="s{i}"><h2 class="h-sub"><span class="mono step-n">{i:02d}</span> {e(t)}</h2><p>{e(body)}</p></section>'
                    for i, (t, body, _) in enumerate(g["sections"], 1))
     toc = "".join(f'<li><a href="#s{i}">{e(t)}</a></li>' for i, (t, _, _) in enumerate(g["sections"], 1)) + '<li><a href="#compare">Comparing specific products</a></li>'
-    main = sub_hero('<a href="/">Tekly</a><span aria-hidden="true">/</span><span>Guides</span>', g["h1"], g["lead"],
+    main = sub_hero('<a href="/">Teckli</a><span aria-hidden="true">/</span><span>Guides</span>', g["h1"], g["lead"],
                     f"Updated {CHECKED} · about 5 minutes to read") + f'''
 <section class="sec"><div class="wrap guide">
   <aside class="guide-toc"><p class="eyebrow">The checklist</p><ol>{toc}</ol></aside>
   <div class="guide-body">{secs}
-    <section class="guide-sec rv" id="compare"><h2 class="h-sub">Comparing specific products</h2><p>We've put the published facts side by side for the systems shops ask us about most: {", ".join(f'<a class="link" href="/compare/tekly-vs-{c["slug"]}/">Tekly vs {e(c["name"])}</a>' for c in COMPETITORS)}.</p></section>
+    <section class="guide-sec rv" id="compare"><h2 class="h-sub">Comparing specific products</h2><p>We've put the published facts side by side for the systems shops ask us about most: {", ".join(f'<a class="link" href="/compare/teckli-vs-{c["slug"]}/">Teckli vs {e(c["name"])}</a>' for c in COMPETITORS)}.</p></section>
   </div>
 </div></section>
 
@@ -569,19 +569,19 @@ def legal_page(doc):
     return shell(doc, url, main, ld)
 
 LEGAL = [
-    {"slug": "privacy", "title": "Privacy Policy | Tekly", "h1": "Privacy policy", "updated": "19 October 2026",
-     "desc": "What Tekly collects on this website and in the app, why, who processes it for us, and your rights."},
-    {"slug": "terms", "title": "Terms of Service | Tekly", "h1": "Terms of service", "updated": "19 October 2026",
-     "desc": "The terms for using Tekly: accounts, trials, billing, cancellation and refunds, your data, and acceptable use."},
+    {"slug": "privacy", "title": "Privacy Policy | Teckli", "h1": "Privacy policy", "updated": "19 October 2026",
+     "desc": "What Teckli collects on this website and in the app, why, who processes it for us, and your rights."},
+    {"slug": "terms", "title": "Terms of Service | Teckli", "h1": "Terms of service", "updated": "19 October 2026",
+     "desc": "The terms for using Teckli: accounts, trials, billing, cancellation and refunds, your data, and acceptable use."},
 ]
 
 
 MULTI = {
     "slug": "multi-location-repair-shop-software",
-    "title": "Multi-Location Repair Shop Software | Tekly",
+    "title": "Multi-Location Repair Shop Software | Teckli",
     "desc": "Run every repair shop location in one account: shared team seats, stock across sites, numbers for each location. Extra locations from $49/mo.",
     "h1": "Multi-location repair shop software",
-    "lead": "Two counters across town, or a depot and a storefront: Tekly runs every location in one account, with one login.",
+    "lead": "Two counters across town, or a depot and a storefront: Teckli runs every location in one account, with one login.",
     "faq": [
         ("How is multi-location pricing worked out?", "You pay for the first location on your plan, then a flat price for each extra one: Shop is $69 a month plus $49 per extra location, Pro is $129 a month plus $79 per extra location. Solo covers one location."),
         ("Can my team work at more than one location?", "Yes. Team members are shared across all your locations: 4 on Shop and 8 on Pro, and each extra person is $6 a month."),
@@ -603,9 +603,9 @@ def multi_location_page():
                    f'<td>${cost(pro, n):,}/mo <span class="dim">· 8 people shared</span></td></tr>' for n in (1, 2, 3, 5))
     ld = [{"@context": "https://schema.org", "@type": "WebPage", "name": p["h1"], "url": url, "description": p["desc"],
            "isPartOf": {"@id": DOMAIN + "/#website"}, "about": {"@id": DOMAIN + "/#software"}},
-          crumbs_ld([("Tekly", DOMAIN + "/"), (p["h1"], url)]), faq_ld(p["faq"])]
+          crumbs_ld([("Teckli", DOMAIN + "/"), (p["h1"], url)]), faq_ld(p["faq"])]
     trades = "".join(f'<li><a class="link" href="/{o["slug"]}/">{e(o["h1"])}</a></li>' for o in PAGES)
-    main = sub_hero(f'<a href="/">Tekly</a><span aria-hidden="true">/</span><span>{e(p["h1"])}</span>', p["h1"], p["lead"],
+    main = sub_hero(f'<a href="/">Teckli</a><span aria-hidden="true">/</span><span>{e(p["h1"])}</span>', p["h1"], p["lead"],
                     f'<span data-trial>14</span>-day trial · no card · extra locations from ${shop["extraLocation"]}/mo') + f'''
 <section class="sec">
   <div class="wrap">
@@ -659,7 +659,7 @@ def main():
     d.mkdir(exist_ok=True)
     (d / "index.html").write_text(multi_location_page(), encoding="utf-8")
     for c in COMPETITORS:
-        d = ROOT / "compare" / f"tekly-vs-{c['slug']}"
+        d = ROOT / "compare" / f"teckli-vs-{c['slug']}"
         d.mkdir(parents=True, exist_ok=True)
         (d / "index.html").write_text(compare_page(c), encoding="utf-8")
     (ROOT / "compare").mkdir(exist_ok=True)
@@ -675,7 +675,7 @@ def main():
         (d / "index.html").write_text(out, encoding="utf-8")
         placeholders += [(doc["slug"], t) for t in legal_placeholders(out)]
     urls = ([("/", "1.0"), ("/product/", "0.9"), ("/pricing/", "0.9"), ("/about/", "0.5"), ("/changelog/", "0.6")] + [(f"/{p['slug']}/", "0.8") for p in PAGES] + [(f"/{MULTI['slug']}/", "0.8")]
-            + [("/compare/", "0.6")] + [(f"/compare/tekly-vs-{c['slug']}/", "0.7") for c in COMPETITORS]
+            + [("/compare/", "0.6")] + [(f"/compare/teckli-vs-{c['slug']}/", "0.7") for c in COMPETITORS]
             + [(f"/{GUIDE['slug']}/", "0.7")]
             + [(f"/{d['slug']}/", "0.3") for d in LEGAL])
     (ROOT / "sitemap.xml").write_text(
@@ -684,7 +684,7 @@ def main():
         + "</urlset>\n", encoding="utf-8")
     (ROOT / "robots.txt").write_text(f"User-agent: *\nAllow: /\nDisallow: /tools/\nDisallow: /v2/\n\nSitemap: {DOMAIN}/sitemap.xml\n", encoding="utf-8")
     (ROOT / "site.webmanifest").write_text(json.dumps({
-        "name": "Tekly", "short_name": "Tekly", "start_url": "/", "display": "standalone",
+        "name": "Teckli", "short_name": "Teckli", "start_url": "/", "display": "standalone",
         "background_color": "#ffffff", "theme_color": "#003dff",
         "icons": [{"src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png"},
                   {"src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png"}]}, indent=2), encoding="utf-8")

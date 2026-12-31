@@ -1,6 +1,6 @@
-/* Tekly marketing site — shared styles for the pages built by tools/build_site.py. */
+/* Teckli marketing site — shared styles for the pages built by tools/build_site.py. */
 /* ════════════════════════════════════════════════════════════════════════════
-   Tekly — "Daylight": a white page, full-width sections in a 1200px column, one sticky
+   Teckli — "Daylight": a white page, full-width sections in a 1200px column, one sticky
    header, Geist and midnight sapphire. Navy only for the closing call to action and
    footer. Nothing moves on its own; content fades in once as it scrolls into view.
    ════════════════════════════════════════════════════════════════════════════ */
@@ -253,7 +253,7 @@ main { display: block; }
 @media (max-width: 1024px) { .feat { grid-template-columns: 1fr; gap: 2.5rem; padding: 2.5rem; } .feat.flip .feat-media { order: 0; } }
 @media (max-width: 639px) { .feat { padding: 1.5rem 1rem; border-radius: var(--r); } .phone { width: 17rem; } .tbl th, .tbl td { padding: .625rem .75rem; } .tbl .hide-s { display: none; } }
 
-/* ── Tekly Go: two tilted screenshot cards ── */
+/* ── Teckli Go: two tilted screenshot cards ── */
 .go-grid { display: grid; grid-template-columns: 1fr 1.15fr; gap: 4rem; align-items: center; }
 .go-stage { position: relative; height: 44rem; }
 .tilt { position: absolute; width: 19rem; aspect-ratio: 390 / 844; }
@@ -559,7 +559,7 @@ select.in { appearance: none; background-image: url("data:image/svg+xml,%3Csvg x
 /* ── Assistant (shared with the live site) ── */
 @keyframes fade { from { opacity: 0; transform: translateY(6px); } }
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
-/* ══ Tekly Assistant ══ */
+/* ══ Teckli Assistant ══ */
 .ta { position: fixed; right: 20px; bottom: 20px; z-index: 80; font-family: var(--text); }
 .ta-launch { display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 18px 0 14px; border: 0; border-radius: 9999px; background: var(--ink); color: #fff; font-family: var(--display); font-size: 15px; cursor: pointer; box-shadow: 0 10px 30px -8px rgba(0,0,51,.45); transition: transform .2s var(--ease), background .2s; }
 .ta-launch:hover { background: var(--navy-2); transform: translateY(-1px); }
@@ -965,7 +965,7 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .stats-band .stat b { color: #fff; }
 .stats-band .stat span, .stats-band .lede { color: var(--on-navy); }
 
-/* ── Product screen: looks and behaves like a Tekly job (sample data) ── */
+/* ── Product screen: looks and behaves like a Teckli job (sample data) ── */
 .ui.app { color: var(--ink); text-align: left; }
 .ui.app .k { font: 500 .6875rem/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
 .ui.app .v { font-size: .9375rem; color: var(--ink); display: inline-flex; align-items: center; gap: .4rem; }
@@ -1162,7 +1162,7 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .hero-4 .hero-body { flex: 0 0 41%; margin: 0; display: flex; align-items: center; padding: 3rem 2.5rem; }
 /* The brand navy stays as it is; a faint sapphire wash tints it toward the photos */
 .hero-4 { background: linear-gradient(100deg, rgba(28,95,214,0) 0%, rgba(28,95,214,.16) 46%) var(--navy); }
-.hero-4 .hero-words { font-size: clamp(3.25rem, 6.4vw, 7.25rem); }
+.hero-4 .hero-words { font-size: clamp(3.25rem, 5.4vw, 7rem); }
 .hero-4 .hero-foot { flex-direction: column; align-items: flex-start; gap: 2rem; }
 /* The bars are laid out once at full open width and overlap like cards. Opening one only slides
    layers (transform and opacity), so the browser never re-measures or re-crops anything mid-move.
@@ -1207,7 +1207,7 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .sl-pause[aria-pressed="true"] .play { display: block; }
 .reduced .sl-pause { display: none; }
 @media (min-width: 1025px) {
-  /* The Ask Tekly button sits over the last bar's corner: keep its card and plus sign clear of it */
+  /* The Ask Teckli button sits over the last bar's corner: keep its card and plus sign clear of it */
   .hero .tp:last-child .gest { bottom: 5.25rem; }
   .tp:last-child .tp-btn { padding-bottom: 5.5rem; }
 }
@@ -1216,7 +1216,7 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 @media (max-width: 1024px) {
   .hero-4 { flex-direction: column; min-height: 0; }
   .hero-4 .hero-body { flex: none; padding: 3.5rem 2rem 2.5rem; }
-  .hero-4 .hero-words { font-size: clamp(3.25rem, 11vw, 6rem); }
+  .hero-4 .hero-words { font-size: clamp(min(14.4vw, 3.25rem), 11vw, 6rem); }
   .tps { flex: none; height: 46rem; }
   .tp { --c: 4rem; --o: 30rem; bottom: auto; width: 100%; height: var(--o); transform: translate3d(0, calc(var(--i) * var(--c)), 0); }
   .tp.is-on ~ .tp { transform: translate3d(0, calc((var(--i) - 1) * var(--c) + var(--o)), 0); }

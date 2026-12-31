@@ -1,4 +1,4 @@
-/* Tekly — marketing site, built on algolia.design.md
+/* Teckli — marketing site, built on algolia.design.md
    Near-black gradient hero (violet → cobalt), white editorial body, deep-navy product band.
    Sora for display, headings and big numerals; Inter for everything you read. Two voices only.
    Electric blue #003dff is held for pill CTAs and inline links. Hairline #e5e7eb does the elevation. */
@@ -653,7 +653,7 @@ select.in { appearance: none; background: var(--canvas) url("data:image/svg+xml,
 @media (max-width: 767px) { .sub-hero { padding: 56px 0 64px; } .sub-hero .h-display { font-size: 38px; letter-spacing: -1.3px; } .sub-dl { grid-template-columns: minmax(0, 1fr); } .sub-dl div { border-left: 0 !important; border-top: 1px solid var(--line) !important; } .sub-dl div:first-child { border-top: 0 !important; } .sub-price { padding: 24px 20px; } }
 .foot-grid { grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr; } @media (max-width: 1023px) { .foot-grid { grid-template-columns: 1fr 1fr; } } .sub .foot-grid { grid-template-columns: 1.4fr repeat(5, 1fr); } @media (max-width: 1023px) { .sub .foot-grid { grid-template-columns: 1fr 1fr; } }
 
-/* ══ Tekly Assistant ══ */
+/* ══ Teckli Assistant ══ */
 .ta { position: fixed; right: 20px; bottom: 20px; z-index: 80; font-family: var(--text); }
 .ta-launch { display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 18px 0 14px; border: 0; border-radius: 9999px; background: var(--ink); color: #fff; font-family: var(--display); font-size: 15px; cursor: pointer; box-shadow: 0 10px 30px -8px rgba(0,0,51,.45); transition: transform .2s var(--ease), background .2s; }
 .ta-launch:hover { background: #0b0d2a; transform: translateY(-1px); }
@@ -771,7 +771,7 @@ select.in { appearance: none; background: var(--canvas) url("data:image/svg+xml,
 @media (max-width: 1023px) { .plans { grid-template-columns: minmax(0, 1fr); max-width: 560px; } }
 .fx-pro.biz { background: #f3ecff; color: #6b2fd6; }
 
-/* ══ Tekly Sense ══ */
+/* ══ Teckli Sense ══ */
 .sense { background: var(--surface); border-top: 1px solid var(--line); }
 .sense-grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 56px; align-items: start; }
 .sense-list { display: grid; grid-template-columns: 1fr 1fr; gap: 22px 28px; margin-top: 32px; }

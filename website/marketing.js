@@ -4,7 +4,7 @@
    2. Pushes CTA clicks and demo requests to window.dataLayer (GTM/GA4-compatible).
    3. Loads Google Tag Manager only if TEKLY_SITE.analytics.gtmId is set.
    4. window.TeklyLead.send(): delivers a demo request to the first destination that's set up —
-      demoEndpoint, else Tekly's own Inquiries board (the "Tekly Demos" shop's booking slug),
+      demoEndpoint, else Teckli's own Inquiries board (the "Teckli Demos" shop's booking slug),
       else the visitor's email app. Returns "sent" or "mailto". */
 (() => {
   const C = window.TEKLY_SITE || {};
@@ -56,7 +56,7 @@
       const inbox = (C.assistant && C.assistant.booking) || {};
       const routes = [];
       if (C.demoEndpoint) routes.push(() => post(C.demoEndpoint, { ...d, source, ...attr }));
-      if (inbox.slug) {   // lands as a web lead in Tekly → Inquiries, with the reply-time clock running
+      if (inbox.slug) {   // lands as a web lead in Teckli → Inquiries, with the reply-time clock running
         const base = (inbox.apiBase || (C.appUrl || "").replace(/\/$/, "") + "/api/public").replace(/\/$/, "");
         routes.push(() => post(`${base}/appointment/${encodeURIComponent(inbox.slug)}/request`, {
           name: d.name, email: d.email, phone: d.phone || null,
@@ -68,7 +68,7 @@
       }
       const body = [`Name: ${d.name}`, `Email: ${d.email}`, d.phone && `Phone: ${d.phone}`, ...lines(d)].filter(Boolean).join("\n");
       push("generate_lead", { form: source, delivery: "mailto", industry: d.industry || "", locations: d.locations || "", ...attr });
-      location.href = `mailto:${C.demoEmail}?subject=${encodeURIComponent("Tekly demo request — " + (d.shop || d.name))}&body=${encodeURIComponent(body)}`;
+      location.href = `mailto:${C.demoEmail}?subject=${encodeURIComponent("Teckli demo request — " + (d.shop || d.name))}&body=${encodeURIComponent(body)}`;
       return "mailto";
     },
   };

@@ -1,5 +1,5 @@
 /* ══════════════════════════════════════════════════════════════════════════
-   Tekly marketing site — shared script for every page (built by tools/build_site.py
+   Teckli marketing site — shared script for every page (built by tools/build_site.py
    and tools/build_pages.py). Each block runs only when its markup is on the page.
 
    Motion (Baseline): headings slide up word by word from behind a clip mask, blocks rise
@@ -488,7 +488,7 @@ if (modal) {
     const btn = $("#demoForm button[type=submit]"); if (btn) btn.textContent = "Continue in my email app";
   }
 
-  /* Demo form → TeklyLead.send (marketing.js): demoEndpoint, else Tekly's Inquiries board, else email. */
+  /* Demo form → TeklyLead.send (marketing.js): demoEndpoint, else Teckli's Inquiries board, else email. */
   const form = $("#demoForm");
   const emailOk = v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
   let tried = false;

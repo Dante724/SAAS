@@ -17,9 +17,9 @@ TEKLY_PRICES = ("Solo $29/mo (up to 2 people, 150 jobs a month) · Shop $69/mo f
 COMPETITORS = [
     {
         "slug": "repairdesk", "alt_for": "phone, computer and electronics repair shops", "name": "RepairDesk",
-        "title": "Tekly vs RepairDesk: Repair Shop Software Compared",
+        "title": "Teckli vs RepairDesk: Repair Shop Software Compared",
         "desc": "A RepairDesk alternative for phone and electronics repair shops: published prices, estimate approvals, trades covered, AI and payroll, side by side.",
-        "lead": "Both are cloud repair shop software with POS, inventory and customer notifications. RepairDesk is built around phone, computer and specialty retail repair; Tekly covers electronics, vehicles, small engine and marine in one account, with line-by-line approvals on the customer's phone.",
+        "lead": "Both are cloud repair shop software with POS, inventory and customer notifications. RepairDesk is built around phone, computer and specialty retail repair; Teckli covers electronics, vehicles, small engine and marine in one account, with line-by-line approvals on the customer's phone.",
         "about": "RepairDesk describes itself as cloud-based point-of-sale software for small and medium-sized repair shops, and lists cell phone, computer, small engine, power tool, jewelry, watch, bicycle, drone, camera, heavy-duty and mail-in repair.",
         "rows": [
             ("Published starting price", "$29/mo (Solo, up to 2 people), billed monthly", "From $79/mo billed annually or $99/mo billed quarterly (Essential, 5 users, per store)", "https://www.repairdesk.co/pricing/"),
@@ -31,21 +31,21 @@ COMPETITORS = [
             ("Trades", "Electronics, vehicles, small engine & tools, marine — several in one account", "Phones, computers and specialty retail repair, plus small engine and power tools", "https://www.repairdesk.co/"),
         ],
         "them_fits": [
-            "You want check-in fields made for jewelry, watches, drones or cameras. RepairDesk lists those trades by name; Tekly handles them with its general template.",
+            "You want check-in fields made for jewelry, watches, drones or cameras. RepairDesk lists those trades by name; Teckli handles them with its general template.",
             "You want an AI assistant that answers missed calls (RepairDesk's ARIA).",
         ],
         "tekly_fits": [
-            "You want month-to-month billing: Tekly is $29 a month billed monthly for up to 2 people, against RepairDesk Essential from $79/mo billed annually or $99/mo quarterly for 5 users.",
+            "You want month-to-month billing: Teckli is $29 a month billed monthly for up to 2 people, against RepairDesk Essential from $79/mo billed annually or $99/mo quarterly for 5 users.",
             "Customers should approve or decline each line of an estimate on their phone and sign, including extra work found mid-repair.",
             "You fix vehicles or boats as well as devices, and want VIN and HIN intake fields in the same account.",
-            "Tekly AI drafts the estimate from the customer's words on Pro. If that matters to you, ask RepairDesk how its AI handles estimates.",
+            "Teckli AI drafts the estimate from the customer's words on Pro. If that matters to you, ask RepairDesk how its AI handles estimates.",
         ],
     },
     {
         "slug": "repairshopr", "alt_for": "phone, computer and electronics repair shops", "name": "RepairShopr",
-        "title": "Tekly vs RepairShopr: Repair Shop Software Compared",
+        "title": "Teckli vs RepairShopr: Repair Shop Software Compared",
         "desc": "A RepairShopr alternative: published plan prices, user and ticket limits, trial length, estimates, POS and inventory for repair shops, side by side.",
-        "lead": "RepairShopr and Tekly both run tickets, estimates, POS and inventory for repair shops. RepairShopr also serves IT and managed-service providers; Tekly focuses on bench repair across electronics, vehicles, small engine and marine.",
+        "lead": "RepairShopr and Teckli both run tickets, estimates, POS and inventory for repair shops. RepairShopr also serves IT and managed-service providers; Teckli focuses on bench repair across electronics, vehicles, small engine and marine.",
         "about": "RepairShopr lists computer, cell phone, electronics, IT/MSP, general repair, watch, scuba, musical instrument, small engine and lawn care shops among the businesses it serves.",
         "rows": [
             ("Published starting price", "$29/mo (Solo, up to 2 people, 150 jobs a month)", "$69.99/mo monthly or $59.99/mo annual (Starter: 1 user, 1 location, 75 tickets and invoices a month)", "https://www.repairshopr.com/pricing"),
@@ -60,7 +60,7 @@ COMPETITORS = [
             "You'd like a longer trial: RepairShopr offers 30 days.",
         ],
         "tekly_fits": [
-            "You're a small shop: Tekly's Solo plan is $29 a month for 2 people, and Shop is $69 for 4.",
+            "You're a small shop: Teckli's Solo plan is $29 a month for 2 people, and Shop is $69 for 4.",
             "Customers should approve or decline each line of an estimate on their phone and sign.",
             "You fix boats as well as devices or vehicles, with intake fields for each trade (VIN, engine hours, HIN) in one account.",
             "Payroll and technician commissions come straight from closed jobs on Pro. If that matters, ask RepairShopr how they handle it.",
@@ -68,9 +68,9 @@ COMPETITORS = [
     },
     {
         "slug": "shopmonkey", "alt_for": "auto repair shops", "name": "Shopmonkey",
-        "title": "Tekly vs Shopmonkey: Auto Repair Shop Software Compared",
+        "title": "Teckli vs Shopmonkey: Auto Repair Shop Software Compared",
         "desc": "A Shopmonkey alternative for auto repair shops: published prices, users included, trial, approvals, inventory, payroll and migration fees compared.",
-        "lead": "Shopmonkey is auto repair shop software with estimates, digital authorizations, payments and parts ordering. Tekly covers auto repair alongside electronics, small engine and marine, at a lower published price, with payroll on Pro.",
+        "lead": "Shopmonkey is auto repair shop software with estimates, digital authorizations, payments and parts ordering. Teckli covers auto repair alongside electronics, small engine and marine, at a lower published price, with payroll on Pro.",
         "about": "Shopmonkey lists auto repair, tire, quick lube, heavy-duty and wrap-and-detail shops, and has a page for boat repair shops.",
         "rows": [
             ("Published starting price", "$29/mo (Solo, 2 people); $69/mo (Shop, 4 people)", "$239/mo monthly or $215/mo annual (Basic, 3 user licenses)", "https://www.shopmonkey.io/pricing"),
@@ -87,7 +87,7 @@ COMPETITORS = [
             "You want buy-now-pay-later and Apple Pay / Google Pay listed on every plan.",
         ],
         "tekly_fits": [
-            "Price matters: Tekly's Shop plan is $69 a month for 4 people, against Shopmonkey's published $239 for 3.",
+            "Price matters: Teckli's Shop plan is $69 a month for 4 people, against Shopmonkey's published $239 for 3.",
             "You want a free trial before talking to sales, and free data migration.",
             "Declined work should be saved and brought back at the customer's next visit.",
             "You also fix bikes, small engines or electronics in the same business, with intake fields for each (IMEI, engine hours, HIN).",
@@ -95,9 +95,9 @@ COMPETITORS = [
     },
     {
         "slug": "tekmetric", "alt_for": "auto repair shops", "name": "Tekmetric",
-        "title": "Tekly vs Tekmetric: Auto Repair Shop Software Compared",
+        "title": "Teckli vs Tekmetric: Auto Repair Shop Software Compared",
         "desc": "A Tekmetric alternative for auto repair shops: published per-shop prices, trial, digital approvals, time clock and multi-location costs compared.",
-        "lead": "Tekmetric is auto repair shop software priced per shop, not per user. Tekly is priced per plan with people included, covers other trades too, and has a free trial.",
+        "lead": "Tekmetric is auto repair shop software priced per shop, not per user. Teckli is priced per plan with people included, covers other trades too, and has a free trial.",
         "about": "Tekmetric serves auto repair and tire shops and says more than 16,000 shops use it.",
         "rows": [
             ("Published starting price", "$29/mo (Solo); $69/mo (Shop, 4 people); $129/mo (Pro, 8 people)", "$199/mo monthly or $179/mo annual (Start), per shop", "https://www.tekmetric.com/pricing"),
@@ -114,7 +114,7 @@ COMPETITORS = [
             "You want auto-only software from a vendor that says more than 16,000 shops use it.",
         ],
         "tekly_fits": [
-            "You want to try it first: Tekly has a 14-day free trial; Tekmetric offers free demos and self-guided tours, not free trials.",
+            "You want to try it first: Teckli has a 14-day free trial; Tekmetric offers free demos and self-guided tours, not free trials.",
             "You're a small or mid-size shop: Shop is $69 a month for 4 people, Pro $129 for 8.",
             "Payroll and technician commissions come straight from closed jobs on Pro. If that matters, ask Tekmetric how they handle it.",
             "You also fix bikes, small engines, boats or electronics.",
@@ -122,9 +122,9 @@ COMPETITORS = [
     },
     {
         "slug": "orderry", "alt_for": "electronics, vehicle, small engine and marine repair shops", "name": "Orderry",
-        "title": "Tekly vs Orderry: Repair Shop Software Compared",
+        "title": "Teckli vs Orderry: Repair Shop Software Compared",
         "desc": "An Orderry alternative: published prices, employees included, trial length, estimate approvals, payroll and AI for repair shops, side by side.",
-        "lead": "Orderry and Tekly are both all-in-one systems for repair businesses with estimates, inventory, payroll and AI features. Orderry also covers field service and HVAC; Tekly focuses on bench repair with more people included in the price.",
+        "lead": "Orderry and Teckli are both all-in-one systems for repair businesses with estimates, inventory, payroll and AI features. Orderry also covers field service and HVAC; Teckli focuses on bench repair with more people included in the price.",
         "about": "Orderry describes itself as an all-in-one platform for small businesses, covering electronics and phone repair, auto and truck, small engines and power tools, marine, bicycle, jewelry, HVAC and contractors, field services and retail.",
         "rows": [
             ("Published starting price", "$29/mo (Solo, 2 people, 150 jobs a month)", "$39/mo (Hobby: 2 employees, 1 location, 100 work orders or sales per 30 days)", "https://orderry.com/pricing/"),
@@ -136,22 +136,22 @@ COMPETITORS = [
             ("AI", "Estimate drafting (Pro), job summaries, reply suggestions", "Call and voicemail transcription, sentiment, suggested chat replies, products from photos", "https://orderry.com/pricing/"),
         ],
         "them_fits": [
-            "You run field service, HVAC or contracting work — Orderry lists these and Tekly doesn't.",
+            "You run field service, HVAC or contracting work — Orderry lists these and Teckli doesn't.",
             "You need a very large team on one plan (Orderry's Enterprise plan goes up to 1,500 employees).",
-            "You want payroll and commissions on every plan — Orderry lists them on all plans; Tekly has payroll on Pro.",
+            "You want payroll and commissions on every plan — Orderry lists them on all plans; Teckli has payroll on Pro.",
         ],
         "tekly_fits": [
             "You want more people included: Shop includes 4 people for $69 a month, against 3 on Orderry's Startup.",
             "You'd like a longer trial: 14 days of every Pro feature, against Orderry's 7.",
             "Customers should approve or decline each line of an estimate on their phone and sign, including extra work found mid-repair.",
-            "On Pro, Tekly AI drafts estimate lines from the customer's words, and you set the prices.",
+            "On Pro, Teckli AI drafts estimate lines from the customer's words, and you set the prices.",
         ],
     },
 ]
 
 GUIDE = {
     "slug": "guides/choose-repair-shop-software",
-    "title": "How to Choose Repair Shop Software: A 2026 Checklist | Tekly",
+    "title": "How to Choose Repair Shop Software: A 2026 Checklist | Teckli",
     "desc": "A practical checklist for choosing repair shop software: intake fields, estimate approvals, parts, POS, payroll, pricing traps, data export and switching.",
     "h1": "How to choose repair shop software",
     "lead": "Repair shop software runs the whole job: check-in, the estimate, the customer's approval, parts, payment and the technician's pay. Here's what to check before you pick one — whichever vendor you choose.",
@@ -167,8 +167,8 @@ GUIDE = {
     ],
     "faq": [
         ("What is repair shop software?", "One system for everything a repair shop does: checking jobs in, estimates and customer approvals, ordering parts, the point of sale, invoices, inventory and payroll."),
-        ("How much does repair shop software cost?", "Published prices range widely. As of October 2026, Tekly starts at $29 a month, Orderry at $39, RepairShopr at $59.99–$69.99, RepairDesk from $79 (billed annually), Tekmetric at $179–$199 per shop and Shopmonkey at $215–$239. Compare what your whole team would pay, including extra people and locations."),
-        ("Do I need special hardware?", "Usually not. Most current systems, Tekly included, run in a web browser on a computer, tablet or phone and work with standard barcode scanners, label printers and receipt printers."),
+        ("How much does repair shop software cost?", "Published prices range widely. As of October 2026, Teckli starts at $29 a month, Orderry at $39, RepairShopr at $59.99–$69.99, RepairDesk from $79 (billed annually), Tekmetric at $179–$199 per shop and Shopmonkey at $215–$239. Compare what your whole team would pay, including extra people and locations."),
+        ("Do I need special hardware?", "Usually not. Most current systems, Teckli included, run in a web browser on a computer, tablet or phone and work with standard barcode scanners, label printers and receipt printers."),
         ("How long does it take to switch?", "For a single-location shop, typically a day or two once your data is exported. Ask whether the vendor moves the data for you and whether they charge for it."),
     ],
 }
