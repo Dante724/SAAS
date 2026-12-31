@@ -23,7 +23,7 @@ const statuses = [
   { id: "s3", key: "frozen", name: "Frozen", status_group: "in_progress", sort_order: 3, locks_edits: true },
 ];
 let status: string; let items: any[]; let simple: any[]; let sent: { url: string; body: any; method?: string }[];
-let templates: any[]; let lists: any[]; let broken: string; let refuse: boolean; let estimate: boolean;
+let templates: any[]; let lists: any[]; let broken: string; let refuse: boolean; let hold: Promise<void> | null; let estimate: boolean;
 const listChanged = vi.fn();
 
 beforeEach(() => {
@@ -32,7 +32,7 @@ beforeEach(() => {
     { id: "i1", label: "Screen", field_kind: "check_result", value: "pass", done: true },
     { id: "i2", label: "Part used", field_kind: "catalog_pick", required: true, value: null, done: false },
   ];
-  simple = []; templates = [{ id: "t1", name: "Pickup check" }]; lists = [{ id: "cl1", title: "Intake check" }]; broken = ""; refuse = false; estimate = false;
+  simple = []; templates = [{ id: "t1", name: "Pickup check" }]; lists = [{ id: "cl1", title: "Intake check" }]; broken = ""; refuse = false; hold = null; estimate = false;
   resetShopTz("UTC", "US");
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (broken && url.includes(broken)) return reply({ detail: "Down" }, 500);
@@ -44,17 +44,22 @@ beforeEach(() => {
     }
     if (init?.method === "PATCH") {
       const body = JSON.parse(String(init.body)); sent.push({ url, body });
-      if (refuse) return reply({ detail: "Not now" }, 422);
+      const refused = refuse;
+      if (hold) await hold;
+      if (refused) return reply({ detail: "Not now" }, 422);
       const id = url.split("/").pop();
+      const held = items.find((x) => x.id === id);
+      if ("was" in body && JSON.stringify(held.value ?? null) !== JSON.stringify(body.was)) return reply({ detail: { code: "answer_changed",
+        message: `${held.done_by_name} has changed this answer since you opened it. Yours wasn't saved.` } }, 409);
       if ("done" in body) simple = simple.map((x) => (x.id === id ? { ...x, done: body.done } : x));
       else items = items.map((x) => {
         if (x.id !== id) return x;
         const value = "value" in body ? (body.value?.ref_id ? { ...body.value, name: "Glass back" } : body.value) : x.value;
-        const file_ids = body.file_ids ?? x.file_ids ?? [];
+        const file_ids = [...(x.file_ids || []), ...(body.add_file_ids || [])].filter((f) => !body.remove_file_ids?.includes(f));
         const done = !["", null, undefined].includes(value) && !(Array.isArray(value) && !value.length) || (x.field_kind === "file" && file_ids.length > 0);
         return { ...x, value, file_ids, done, done_by_name: done ? "Priya Patel" : null, done_at: done ? "2025-12-28T09:18:00" : null };
       });
-      return reply("done" in body ? {} : { item: items.find((x) => x.id === id) });
+      return reply({ item: ("done" in body ? simple : items).find((x) => x.id === id) });
     }
     if (url.includes("/statuses")) return reply({ items: statuses });
     if (url.includes("/catalog/search")) return reply({ items: [
@@ -77,6 +82,11 @@ async function openTab(heading = "Intake check") {
 }
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const row = (label: string) => within(screen.getByText(label).closest("li")!);
+const ok = async () => {
+  const notice = await screen.findByRole("alertdialog");
+  await userEvent.click(within(notice).getByText("OK"));
+  await waitFor(() => expect(notice).not.toBeInTheDocument());
+};
 const dot = () => screen.queryByText(/required check isn't done/);
 
 describe("Checklists tab", () => {
@@ -85,14 +95,14 @@ describe("Checklists tab", () => {
     await waitFor(() => expect(dot()).toBeInTheDocument());
     await userEvent.type(screen.getByRole("combobox", { name: "Part used" }), "back");
     await userEvent.click(await screen.findByRole("option", { name: /Glass back/ }));
-    expect(sent[0].body).toEqual({ value: { kind: "product", ref_id: "p1" } });
+    expect(sent[0].body).toEqual({ value: { kind: "product", ref_id: "p1" }, was: null });
     expect(await screen.findByText("Glass back")).toBeInTheDocument();
     await waitFor(() => expect(dot()).not.toBeInTheDocument());
     expect(listChanged).toHaveBeenCalledTimes(1);
 
     await userEvent.click(button("Glass back, change Part used"));
     await userEvent.click(button("Clear Part used"));
-    expect(sent[1].body).toEqual({ value: null });
+    expect(sent[1].body).toEqual({ value: null, was: { kind: "product", ref_id: "p1", name: "Glass back" } });
     await waitFor(() => expect(dot()).toBeInTheDocument());
   });
 
@@ -109,7 +119,7 @@ describe("Checklists tab", () => {
     expect(button("Pass")).toHaveAttribute("aria-pressed", "true");
     expect(button("Pass")).toHaveFocus();
     await userEvent.click(button("Fail"));
-    expect(sent[0].body).toEqual({ value: "fail" });
+    expect(sent[0].body).toEqual({ value: "fail", was: "pass" });
     expect(await screen.findByRole("button", { name: "Fail, change Screen" })).toHaveClass("text-rose-700");
     expect(button("Fail, change Screen")).toHaveFocus();   // the keyboard keeps its place
     expect(row("Screen").getByText(/^Priya Patel, Dec 28.*9:18/)).toBeInTheDocument();
@@ -131,7 +141,7 @@ describe("Checklists tab", () => {
     await openTab();
     await userEvent.click(await screen.findByRole("button", { name: "Pass, change Screen" }));
     await userEvent.click(button("Clear Screen"));
-    expect(sent[0].body).toEqual({ value: null });
+    expect(sent[0].body).toEqual({ value: null, was: "pass" });
     await waitFor(() => expect(screen.queryByRole("button", { name: "Clear Screen" })).not.toBeInTheDocument());
     expect(button("Pass")).toHaveAttribute("aria-pressed", "false");
   });
@@ -143,7 +153,7 @@ describe("Checklists tab", () => {
     expect(names("Speakers answer")).toEqual(["Pass", "Caution", "Fail", "Unknown"]);
     expect(names("Signs of liquid answer")).toEqual(["Yes", "No"]);
     await userEvent.click(button("Yes"));
-    expect(sent[0].body).toEqual({ value: "yes" });
+    expect(sent[0].body).toEqual({ value: "yes", was: null });
     expect(await screen.findByRole("button", { name: "Yes, change Signs of liquid" })).toBeInTheDocument();
   });
 
@@ -171,6 +181,7 @@ describe("Checklists tab", () => {
     await openTab();
     await userEvent.type(screen.getByRole("textbox", { name: "Battery health" }), "87%{Enter}");
     expect(await screen.findByText("Not now")).toBeInTheDocument();
+    await ok();
     expect(screen.getByLabelText("Battery health")).toHaveValue("87%");
   });
 
@@ -197,7 +208,7 @@ describe("Checklists tab", () => {
     await openTab();
     expect(row("Photos of the outside").getByText("At least one photo")).toBeInTheDocument();
     await userEvent.upload(screen.getByLabelText("Photo, Photos of the outside"), new File(["x"], "a.pdf", { type: "application/pdf" }));
-    await waitFor(() => expect(sent.at(-1)!.body).toEqual({ file_ids: ["f9"] }));
+    await waitFor(() => expect(sent.at(-1)!.body).toEqual({ add_file_ids: ["f9"] }));
     expect(await screen.findByRole("button", { name: "1 photo, Photos of the outside" })).toBeInTheDocument();
     expect(screen.getByLabelText("Attach, Trackpad")).toBeInTheDocument();
     expect(screen.queryByLabelText("Attach, Keyboard")).not.toBeInTheDocument();   // "2 photos" stands in its place
@@ -205,7 +216,7 @@ describe("Checklists tab", () => {
     await userEvent.click(button("2 photos, Keyboard"));
     expect(screen.getByLabelText("Attach, Keyboard")).toBeInTheDocument();
     await userEvent.click(button("Remove photo 1, Keyboard"));
-    await waitFor(() => expect(sent.at(-1)!.body).toEqual({ file_ids: ["b"] }));
+    await waitFor(() => expect(sent.at(-1)!.body).toEqual({ remove_file_ids: ["a"] }));
     expect(await screen.findByRole("button", { name: "1 photo, Keyboard" })).toBeInTheDocument();
   });
 
@@ -312,4 +323,119 @@ describe("Checklists tab", () => {
       expect(screen.queryByRole("button", { name: /^Remove/ })).not.toBeInTheDocument();
       noControls();
     });
+
+  describe("two people on one job, and saves that fail", () => {
+    const gate = () => { let open = () => {}; hold = new Promise<void>((ok) => { open = () => { hold = null; ok(); }; }); return () => open(); };
+    const battery = (more = {}) => ({ id: "i1", label: "Battery health", field_kind: "text", value: null, done: false, ...more });
+    const box = () => screen.getByLabelText("Battery health");
+    const theirs = (id: string, value: unknown) => { items = items.map((x) => (x.id === id ? { ...x, value, done: true, done_by_name: "Sam Lee" } : x)); };
+
+    it("shows a colleague's answers after a save, and leaves the box being typed in alone", async () => {
+      items = [{ id: "i1", label: "Screen", field_kind: "yes_no", done: false }, { id: "i2", label: "Battery health", field_kind: "text", done: false },
+        { id: "i3", label: "Speakers", field_kind: "check_result", done: false }];
+      await openTab();
+      const release = gate();
+      await userEvent.click(button("Yes"));
+      await userEvent.type(box(), "87");
+      theirs("i3", "fail");
+      release();
+      expect(await screen.findByRole("button", { name: "Fail, change Speakers" })).toBeInTheDocument();
+      expect(box()).toHaveValue("87");
+      expect(box()).toHaveFocus();
+    });
+
+    it("doesn't overwrite an answer given meanwhile: it shows that one and says whose it is", async () => {
+      await openTab();
+      await userEvent.click(await screen.findByRole("button", { name: "Pass, change Screen" }));
+      theirs("i1", "fail");
+      await userEvent.click(button("Caution"));
+      expect(await screen.findByText(/Sam Lee has changed this answer/)).toBeInTheDocument();
+      expect(items[0].value).toBe("fail");
+      await ok();
+      expect(await screen.findByRole("button", { name: "Fail, change Screen" })).toBeInTheDocument();
+    });
+
+    it("gives back the words that lost to a colleague's answer", async () => {
+      items = [battery()];
+      await openTab();
+      await userEvent.type(box(), "87%");
+      theirs("i1", "90%");
+      await userEvent.keyboard("{Enter}");
+      expect(await screen.findByText(/You typed: “87%”/)).toBeInTheDocument();
+      await ok();
+      expect(await screen.findByRole("button", { name: "90%, change Battery health" })).toBeInTheDocument();
+    });
+
+    it("keeps showing the saved picks after a refused press, so the next one doesn't wipe them", async () => {
+      items = [{ id: "i1", label: "Came with", field_kind: "multiselect", options: ["Case", "Charger", "Box"], value: ["Case"], done: true }];
+      await openTab();
+      await userEvent.click(await screen.findByRole("button", { name: "Case, change Came with" }));
+      const release = gate();
+      refuse = true;
+      await userEvent.click(button("Charger"));
+      refuse = false;
+      await userEvent.click(button("Box"));
+      release();
+      await ok();
+      await waitFor(() => expect(items[0].value).toEqual(["Case", "Charger", "Box"]));
+      await waitFor(() => expect(row("Came with").getByText("Done").closest("li")).not.toHaveAttribute("aria-busy"));
+      for (const o of ["Case", "Charger", "Box"]) expect(button(o)).toHaveAttribute("aria-pressed", "true");
+      refuse = true;
+      await userEvent.click(button("Box"));
+      await ok();
+      await waitFor(() => expect(button("Box")).toHaveAttribute("aria-pressed", "true"));
+      refuse = false;
+      await userEvent.click(button("Charger"));
+      await waitFor(() => expect(items[0].value).toEqual(["Case", "Box"]));
+    });
+
+    it("keeps a refused answer through a tab change, warns before closing, and saves it with Save and close", async () => {
+      items = [battery()];
+      refuse = true;
+      await openTab();
+      await userEvent.type(box(), "87%{Enter}");
+      await ok();
+      await userEvent.click(screen.getByRole("tab", { name: /Details/ }));
+      expect(screen.queryByLabelText("Battery health")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("tab", { name: /Checklists/ }));
+      expect(await screen.findByLabelText("Battery health")).toHaveValue("87%");
+      await userEvent.click(screen.getAllByRole("button", { name: /^Close/ })[0]);
+      expect(await screen.findByText(/changes that aren't saved yet/)).toBeInTheDocument();
+      await userEvent.click(button("Cancel"));
+      refuse = false;
+      await userEvent.click(button(/^Save and close/i));
+      await waitFor(() => expect(items[0].value).toBe("87%"));
+    });
+
+    it("doesn't save a text answer again for its trailing space", async () => {
+      items = [battery({ value: "87% ", done: true })];
+      await openTab();
+      await userEvent.click(await screen.findByRole("button", { name: /change Battery health/ }));
+      await userEvent.click(box());
+      await userEvent.tab();
+      expect(await screen.findByRole("button", { name: /change Battery health/ })).toBeInTheDocument();
+      expect(sent).toEqual([]);
+    });
+
+    it("ignores a second press on a simple check while the first is saving", async () => {
+      simple = [{ id: "f1", label: "Charger returned", done: false }];
+      await openTab();
+      const tick = await screen.findByRole("checkbox", { name: /Charger returned/ }), release = gate();
+      await userEvent.click(tick);
+      await userEvent.click(tick);
+      release();
+      await waitFor(() => expect(tick).toBeChecked());
+      expect(sent).toHaveLength(1);
+    });
+
+    it("calls a PDF a file, with an icon, and a picture a photo", async () => {
+      items = [{ id: "i1", label: "Keyboard", field_kind: "check_result", value: "fail", done: true, file_ids: ["a", "b"], file_types: { a: "image/png", b: "application/pdf" } },
+        { id: "i2", label: "Receipt", field_kind: "file", done: true, file_ids: ["c"], file_types: { c: "application/pdf" } }];
+      await openTab();
+      expect(await screen.findByRole("button", { name: "1 file, Receipt" })).toBeInTheDocument();
+      await userEvent.click(button("2 files, Keyboard"));
+      expect(button("Open file 2, Keyboard").querySelector("[data-icon=description]")).toBeInTheDocument();
+      expect(button("Remove photo 1, Keyboard")).toBeInTheDocument();
+    });
+  });
 });

@@ -7,10 +7,11 @@ import ControlButton, { controlClass } from "../../components/ControlButton";
 import DateField from "../../components/DateField";
 import { M } from "../../components/Shell";
 import TeklySelect from "../../components/TeklySelect";
-import { api, openAuthedDoc } from "../../api/client";
+import { api, ApiError, openAuthedDoc } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { useMedia } from "../../hooks/useMedia";
 import { alertDialog, confirmDialog } from "../../lib/dialog";
+import { newDraft, useDraft, type Draft } from "../../lib/draft";
 import { dataUrlMime, fileForUpload } from "../../lib/media";
 import { fmtAt, fmtWall, useShopTz } from "../../lib/shopTime";
 import { sectionLock } from "../settings/settingsRegistry";
@@ -18,13 +19,28 @@ import { SheetLine } from "./jobSheet";
 
 type Check = {
   id: string; label: string; field_kind: string; options?: string[]; required?: boolean;
-  value?: any; file_ids?: string[]; done: boolean; done_at?: string | null; done_by_name?: string | null;
+  value?: any; file_ids?: string[]; /** What each file is ("image/png"), by id. */ file_types?: Record<string, string>; done: boolean; done_at?: string | null; done_by_name?: string | null;
 };
 type Checklist = { id: string; title?: string | null; items: Check[] };
 type SimpleCheck = Pick<Check, "id" | "label" | "required" | "done" | "done_at" | "done_by_name">;
 type Template = { id: string; name: string };
-type Body = { value?: unknown; file_ids?: string[] };
-type Save = (body: Body) => Promise<boolean>;
+/** was: the answer this screen was showing, so one given meanwhile by someone else isn't overwritten. */
+type Body = { value: unknown; was: unknown } | { add_file_ids: string[] } | { remove_file_ids: string[] };
+/** changed: someone else answered first. The screen now shows theirs. */
+type Saved = { state: "saved" | "refused" | "changed"; value?: unknown };
+type Save = (body: Body) => Promise<Saved>;
+
+/* ---- Typed answers that aren't saved yet ---- */
+type TypedAnswer = { text: string; /** The answer when the typing began. */ was: unknown };
+/** Kept by the job, so an answer the server refused is still in its box after a tab change. */
+export type CheckDrafts = { typed: Draft<Record<string, TypedAnswer | undefined>>; /** Saves on their way, by check. */ sending: Map<string, Promise<boolean>> };
+export const newCheckDrafts = (): CheckDrafts => ({ typed: newDraft<Record<string, TypedAnswer | undefined>>({}), sending: new Map() });
+const words = (v: unknown) => String(v ?? "");
+/** Someone else changed this answer since the screen read it. */
+function answeredMeanwhile(e: unknown): boolean {
+  if (!(e instanceof ApiError) || e.status !== 409) return false;
+  try { return JSON.parse(e.body || "null")?.detail?.code === "answer_changed"; } catch { return false; }
+}
 
 const SIMPLE_LIST = "Checklist";
 const TOUCH = "max-sm:h-11";
@@ -104,15 +120,18 @@ function Segments({ item, choices, onPick }: { item: Check; choices: readonly Ch
 }
 
 /** A typed answer. It saves when you leave the box or press Enter; Escape puts back what was there. */
-function Typed({ item, onSave, onLeave }: { item: Check; onSave: (v: string) => void; onLeave: () => void }) {
-  const was = String(item.value ?? "");
+function Typed({ item, draft, onType, onSave, onLeave }: { item: Check; draft?: TypedAnswer; /** null: nothing is typed any more. */ onType: (text: string | null) => void; onSave: () => void; onLeave: () => void }) {
   const box = {
-    defaultValue: was, "aria-label": item.label, placeholder: item.field_kind === "number" ? "Number" : "Type the answer",
-    onBlur: (e: { currentTarget: { value: string } }) => { const v = e.currentTarget.value.trim(); if (v !== was) onSave(v); else onLeave(); },
+    value: draft?.text ?? words(item.value), "aria-label": item.label, placeholder: item.field_kind === "number" ? "Number" : "Type the answer",
+    onChange: (e: { target: { value: string } }) => onType(e.target.value),
+    onBlur: () => {
+      if (draft && draft.text.trim() !== words(draft.was).trim()) return onSave();
+      if (draft) onType(null);
+      onLeave();
+    },
     onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      const el = e.currentTarget;
-      if (e.key === "Enter" && item.field_kind !== "textarea") { e.preventDefault(); el.blur(); }
-      if (e.key === "Escape" && (item.done || el.value !== was)) { e.stopPropagation(); el.value = was; onLeave(); }
+      if (e.key === "Enter" && item.field_kind !== "textarea") { e.preventDefault(); e.currentTarget.blur(); }
+      if (e.key === "Escape" && (item.done || draft)) { e.stopPropagation(); onType(null); onLeave(); }
     },
   };
   if (item.field_kind === "textarea") return <textarea rows={2} {...box} className="glass-input block w-full text-ink-primary" />;
@@ -120,15 +139,16 @@ function Typed({ item, onSave, onLeave }: { item: Check; onSave: (v: string) => 
     className={`glass-input block w-full text-ink-primary ${item.field_kind === "number" ? "sm:w-[132px]" : "sm:w-[260px]"}`} />;
 }
 
-/** Pick several. Every press saves the whole pick; a refused one goes back to what was saved. */
-function PickSeveral({ item, onSave }: { item: Check; onSave: (v: string[]) => Promise<boolean> }) {
-  const saved: string[] = Array.isArray(item.value) ? item.value : [];
-  const [picked, setPicked] = useState(saved);
-  const good = useRef(saved);
+/** Pick several. Every press saves the whole pick. It shows what the job holds, or the latest press while that is on its way. */
+function PickSeveral({ item, onSave }: { item: Check; onSave: (v: string[]) => Promise<unknown> }) {
+  const [waiting, setWaiting] = useState<string[] | null>(null);
+  const latest = useRef(0);
+  const picked: string[] = waiting ?? (Array.isArray(item.value) ? item.value : []);
   const press = async (o: string) => {
-    const next = picked.includes(o) ? picked.filter((x) => x !== o) : [...picked, o];
-    setPicked(next);
-    if (await onSave(next)) good.current = next; else setPicked(good.current);
+    const next = picked.includes(o) ? picked.filter((x) => x !== o) : [...picked, o], mine = ++latest.current;
+    setWaiting(next);
+    await onSave(next);
+    if (mine === latest.current) setWaiting(null);
   };
   return (
     <div role="group" aria-label={`${item.label} options`} className="flex flex-wrap gap-2">
@@ -167,7 +187,10 @@ function PickPart({ item, deviceId, onPick }: { item: Check; deviceId?: string; 
 }
 
 /* ---- One check ---- */
-function CheckRow({ item, readOnly, deviceId, save }: { item: Check; readOnly: boolean; deviceId?: string; save: Save }) {
+function CheckRow({ item, readOnly, deviceId, save, typed, onType, saveTyped }: {
+  item: Check; readOnly: boolean; deviceId?: string; save: Save;
+  typed: CheckDrafts["typed"]; onType: (text: string | null) => void; saveTyped: () => Promise<boolean>;
+}) {
   const tz = useShopTz();   // the shop's clock, as in the Activity beside it
   const phone = useMedia("(max-width: 639px)");
   const [open, setOpen] = useState(false);       // an answered check being changed
@@ -176,8 +199,10 @@ function CheckRow({ item, readOnly, deviceId, save }: { item: Check; readOnly: b
   const row = useRef<HTMLLIElement>(null);
   const refocus = useRef(false);
   const kind = item.field_kind, files = item.file_ids || [], text = answerText(item);
-  const isFile = kind === "file";
-  const editing = !readOnly && !isFile && (open || !item.done);
+  const isFile = kind === "file", draft = useDraft(typed, (d) => d[item.id]);
+  const isPhoto = (id: string) => (item.file_types?.[id] ?? "image/").startsWith("image/");
+  const fileCount = plural(files.length, files.every(isPhoto) ? "photo" : "file");
+  const editing = !readOnly && !isFile && (open || !item.done || !!draft);
   const changing = editing && item.done;
   const long = kind === "textarea" || kind === "multiselect" || (kind === "text" && text.length > 40);
 
@@ -201,19 +226,32 @@ function CheckRow({ item, readOnly, deviceId, save }: { item: Check; readOnly: b
     queue.current = mine;
     return mine;
   };
-  const put = (value: unknown, stay = false) => inTurn("answer", async () => {
-    refocus.current = !stay;
-    const ok = await save({ value });
-    if (ok && !stay) setOpen(false);
+  // Each press goes with the answer the screen was showing then, or with this row's own save if one
+  // landed in between. Once someone else's answer has come first, presses still waiting are dropped.
+  const own = useRef({ saves: 0, value: null as unknown, round: 0 });
+  const put = (value: unknown, stay = false) => {
+    const was = item.value ?? null, { saves, round } = own.current;
+    return inTurn("answer", async () => {
+      const mine = own.current;
+      if (round !== mine.round) return false;
+      refocus.current = !stay;
+      const r = await save({ value, was: mine.saves > saves ? mine.value : was });
+      if (r.state === "saved") { mine.saves++; mine.value = r.value ?? null; }
+      if (r.state === "changed") mine.round++;
+      if (r.state === "changed" || (r.state === "saved" && !stay)) setOpen(false);
+      return r.state === "saved";
+    });
+  };
+  const putTyped = () => inTurn("answer", async () => {
+    refocus.current = true;
+    const ok = await saveTyped();
+    if (!typed.get()[item.id]) setOpen(false);
     return ok;
   });
   // The answer that is already chosen just closes the row; Clear takes it away.
   const answer = (v: unknown) => { if (item.done && v === item.value) toggle(false); else void put(v); };
 
-  const fileIds = useRef(files);
-  useEffect(() => { fileIds.current = item.file_ids || []; }, [item.file_ids]);
-  const putFiles = async (next: string[]) => { const ok = await save({ file_ids: next }); if (ok) fileIds.current = next; return ok; };
-  const detach = (id: string) => inTurn("files", () => putFiles(fileIds.current.filter((x) => x !== id)));
+  const detach = (id: string) => inTurn("files", async () => (await save({ remove_file_ids: [id] })).state === "saved");
   const attach = (list: File[]) => inTurn("files", async () => {
     try {
       const ids: string[] = [];
@@ -221,7 +259,7 @@ function CheckRow({ item, readOnly, deviceId, save }: { item: Check; readOnly: b
         const data = await fileForUpload(f);
         ids.push((await api.post<{ id: string }>("/media", { data, name: f.name, mime: dataUrlMime(data, f.type) })).id);
       }
-      return await putFiles([...fileIds.current, ...ids]);
+      return (await save({ add_file_ids: ids })).state === "saved";
     } catch (e: any) { await alertDialog(e.message || "Upload failed (file may be too large)"); return false; }
   });
   const upload = (name: string, className: string, children: ReactNode) => (
@@ -237,7 +275,7 @@ function CheckRow({ item, readOnly, deviceId, save }: { item: Check; readOnly: b
   let control: ReactNode = null, wide = false;   // wide: it takes its own line under the name
   if (editing) {
     if (CHOICES[kind]) control = <Segments item={item} choices={CHOICES[kind]} onPick={answer} />;
-    else if (TYPED.includes(kind)) { wide = kind === "textarea"; control = <Typed item={item} onSave={(v) => void put(v)} onLeave={() => toggle(false)} />; }
+    else if (TYPED.includes(kind)) { wide = kind === "textarea"; control = <Typed item={item} draft={draft} onType={onType} onSave={() => void putTyped()} onLeave={() => toggle(false)} />; }
     else if (kind === "date") control = <DateField shopStyle className="w-full sm:w-[180px]" value={String(item.value ?? "")} onChange={(d) => { if (d !== (item.value ?? "")) void put(d); }} label={item.label} />;
     else if (PICK_ONE.includes(kind)) control = (
       <TeklySelect aria-label={item.label} value={item.value ?? ""} onChange={(e) => void put(e.target.value)} className={`glass-input block w-full sm:w-[220px] ${item.value ? "text-ink-primary" : "is-empty"}`}>
@@ -262,7 +300,7 @@ function CheckRow({ item, readOnly, deviceId, save }: { item: Check; readOnly: b
   const quiet = `${TEXT_LINK} text-primary hover:underline`;
   const meta = [
     byline && <span key="by">{byline}</span>,
-    files.length > 0 && <button key="files" type="button" aria-expanded={showFiles} aria-label={`${plural(files.length, "photo")}, ${item.label}`} onClick={() => setShowFiles((s) => !s)} className={`${quiet} tabular-nums`}>{plural(files.length, "photo")}</button>,
+    files.length > 0 && <button key="files" type="button" aria-expanded={showFiles} aria-label={`${fileCount}, ${item.label}`} onClick={() => setShowFiles((s) => !s)} className={`${quiet} tabular-nums`}>{fileCount}</button>,
     !files.length && !readOnly && !isFile && <span key="attach" className="inline-flex">{attachLink}</span>,
     changing && kind === "multiselect" && <button key="done" type="button" onClick={() => toggle(false)} className={quiet}>Done</button>,
     changing && kind !== "multiselect" && !TYPED.includes(kind) && <button key="cancel" type="button" onClick={() => toggle(false)} className={quiet}>Cancel</button>,
@@ -281,14 +319,19 @@ function CheckRow({ item, readOnly, deviceId, save }: { item: Check; readOnly: b
       {wide && <div data-answer className="mt-2">{control}</div>}
       {showFiles && files.length > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          {files.map((id, n) => (
-            <span key={id} className="relative">
-              <AuthedImage src={`/api/media/${id}`} alt={`Photo ${n + 1}, ${item.label}`} onClick={() => { openAuthedDoc(`/api/media/${id}`).catch((e) => void alertDialog(e.message || "Could not open the file")); }}
-                className="block h-16 w-16 cursor-pointer rounded-md border border-hairline bg-slate-100 object-cover" />
-              {!readOnly && <button type="button" onClick={() => void detach(id)} aria-label={`Remove photo ${n + 1}, ${item.label}`} title="Remove"
-                className="absolute -right-2 -top-2 grid h-6 w-6 place-items-center rounded-full border border-hairline bg-white text-ink-secondary hover:text-rose-700"><M n="close" c="text-sm" /></button>}
-            </span>
-          ))}
+          {files.map((id, n) => {
+            const name = `${isPhoto(id) ? "photo" : "file"} ${n + 1}, ${item.label}`;
+            const show = () => { openAuthedDoc(`/api/media/${id}`).catch((e) => void alertDialog(e.message || "Could not open the file")); };
+            return (
+              <span key={id} className="relative">
+                {isPhoto(id)
+                  ? <AuthedImage src={`/api/media/${id}`} alt={`Open ${name}`} onClick={show} className="block h-16 w-16 cursor-pointer rounded-md border border-hairline bg-slate-100 object-cover" />
+                  : <button type="button" onClick={show} aria-label={`Open ${name}`} title="Open" className="grid h-16 w-16 place-items-center rounded-md border border-hairline bg-slate-50 text-ink-secondary hover:text-ink-primary"><M n="description" c="text-xl" /></button>}
+                {!readOnly && <button type="button" onClick={() => void detach(id)} aria-label={`Remove ${name}`} title="Remove"
+                  className="absolute -right-2 -top-2 grid h-6 w-6 place-items-center rounded-full border border-hairline bg-white text-ink-secondary hover:text-rose-700"><M n="close" c="text-sm" /></button>}
+              </span>
+            );
+          })}
           {!readOnly && !isFile && attachLink}
         </div>
       )}
@@ -317,9 +360,13 @@ function List({ title, items, holds, onRemove, children }: { title: string; item
 /* ---- The tab ---- */
 /** lock: why nobody with this role can change the checklists now. holds: "job" or "estimate" while a
  *  required check left undone stops it closing; left out once it is closed. */
-export default function ChecklistsTab({ orderId, typeId, deviceId, status, viewOnly = false, lock, holds, onChanged }: {
-  orderId: string; typeId?: string; deviceId?: string; status?: string; viewOnly?: boolean; lock?: string; holds?: "job" | "estimate"; onChanged?: () => void;
+export default function ChecklistsTab({ orderId, typeId, deviceId, status, viewOnly = false, lock, holds, drafts: kept, onPending, onChanged }: {
+  orderId: string; typeId?: string; deviceId?: string; status?: string; viewOnly?: boolean; lock?: string; holds?: "job" | "estimate";
+  /** Typed answers, kept by the job; onPending tells it which still have to be saved before it closes. */
+  drafts?: CheckDrafts; onPending?: (key: string, save: (() => Promise<boolean>) | null) => void; onChanged?: () => void;
 }) {
+  const [ownDrafts] = useState(newCheckDrafts);
+  const drafts = kept ?? ownDrafts;
   const { can } = useMe();
   // Hide what the role can't do. Each action matches the right the server enforces. Filling in needs
   // only its own right, not "Edit work orders".
@@ -333,17 +380,25 @@ export default function ChecklistsTab({ orderId, typeId, deviceId, status, viewO
   const [pick, setPick] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const turn = useRef(0), loading = useRef(false);
+  // What was read while something was being saved may be from before it: that save reads again when it ends.
+  const turn = useRef(0), writes = useRef({ count: 0, open: 0 });
+  const writing = async <T,>(work: () => Promise<T>): Promise<T> => {
+    const w = writes.current;
+    w.count++; w.open++;
+    try { return await work(); } finally { w.open--; }
+  };
+  const setTyped = (iid: string, next: TypedAnswer | undefined, save: (() => Promise<boolean>) | null) => { drafts.typed.set({ [iid]: next }); onPending?.(`check:${iid}`, save); };
   const load = async () => {
-    const mine = ++turn.current; loading.current = true;
+    const mine = ++turn.current, before = writes.current.count;
     try {
       const [r, flat] = await Promise.all([api.get<any>(`/orders/${orderId}/checklists`), api.get<any>(`/orders/${orderId}/checklist`)]);
       // The list sends a summary only; each checklist's checks come on their own.
       const full = await Promise.all((r?.items || []).map((h: any) => api.get<any>(`/orders/${orderId}/checklists/${h.id}`).then((d) => ({ ...h, ...d, items: d?.items || [] }))));
-      if (mine !== turn.current) return;
+      if (mine !== turn.current || writes.current.open || writes.current.count !== before) return;
+      const there = new Set(full.flatMap((c: Checklist) => c.items.map((i) => i.id)));
+      for (const [iid, t] of Object.entries(drafts.typed.get())) if (t && !there.has(iid)) setTyped(iid, undefined, null);   // its checklist is gone
       setLists(full); setSimple(flat?.items || []); setFailed(false);
     } catch { if (mine === turn.current) setFailed(true); }
-    finally { if (mine === turn.current) loading.current = false; }
   };
   // A new status can bring a checklist with it.
   useEffect(() => { void load(); }, [orderId, status]);
@@ -364,19 +419,53 @@ export default function ChecklistsTab({ orderId, typeId, deviceId, status, viewO
     catch (e: any) { await alertDialog(e.message || "Could not apply checklist"); }
     finally { setBusy(false); }
   }
-  const saveCheck = (cid: string, iid: string): Save => async (body) => {
+  /** Save one check, then quietly read the job's checklists again: someone else may be answering too. */
+  const saveCheck = (cid: string, iid: string, typed?: string): Save => async (body) => {
     try {
-      const r = await api.patch<{ item?: Check }>(`/orders/${orderId}/checklists/${cid}/items/${iid}`, body);
-      const item = r?.item;
-      if (item) setLists((all) => all && all.map((c) => (c.id !== cid ? c : { ...c, items: c.items.map((x) => (x.id === iid ? item : x)) })));
-      if (!item || loading.current) await load();
+      const { item } = await writing(() => api.patch<{ item: Check }>(`/orders/${orderId}/checklists/${cid}/items/${iid}`, body));
+      setLists((all) => all && all.map((c) => (c.id !== cid ? c : { ...c, items: c.items.map((x) => (x.id === iid ? item : x)) })));
+      void load();
       onChanged?.();
-      return true;
-    } catch (e: any) { await alertDialog(e.message || "Could not save"); return false; }
+      return { state: "saved", value: item.value };
+    } catch (e: any) {
+      const changed = answeredMeanwhile(e);
+      const again = load();
+      if (changed) { await again; onChanged?.(); }
+      await alertDialog((e.message || "Could not save") + (changed && typed ? `\n\nYou typed: “${typed}”` : ""), changed ? "Already answered" : undefined);
+      return { state: changed ? "changed" : "refused" };
+    }
   };
+  /** Save what is typed for a check. True once nothing typed is left to save. */
+  const saveTyped = async (cid: string, iid: string): Promise<boolean> => {
+    const running = drafts.sending.get(iid);
+    if (running) return (await running) ? saveTyped(cid, iid) : false;
+    const typed = drafts.typed.get()[iid];
+    if (!typed) return true;
+    const work = (async () => {
+      const r = await saveCheck(cid, iid, typed.text)({ value: typed.text.trim(), was: typed.was });
+      const now = drafts.typed.get()[iid];
+      if (r.state === "changed" || (r.state === "saved" && now === typed)) setTyped(iid, undefined, null);
+      else if (r.state === "saved" && now) setTyped(iid, { text: now.text, was: r.value ?? null }, () => saveTyped(cid, iid));   // typed on meanwhile
+      return r.state === "saved";
+    })().finally(() => { drafts.sending.delete(iid); });
+    drafts.sending.set(iid, work);
+    return work;
+  };
+  const type = (cid: string, item: Check, text: string | null) => {
+    const was = drafts.typed.get()[item.id] ? drafts.typed.get()[item.id]!.was : item.value ?? null;
+    if (text === null || text === words(was)) setTyped(item.id, undefined, null);
+    else setTyped(item.id, { text, was }, () => saveTyped(cid, item.id));
+  };
+  const ticking = useRef(new Set<string>());
   async function tick(i: SimpleCheck) {
-    try { await api.patch(`/orders/${orderId}/checklist/${i.id}`, { done: !i.done }); await load(); onChanged?.(); }
-    catch (e: any) { await alertDialog(e.message || "Could not save"); }
+    if (ticking.current.has(i.id)) return;
+    ticking.current.add(i.id);
+    try {
+      const { item } = await writing(() => api.patch<{ item: SimpleCheck }>(`/orders/${orderId}/checklist/${i.id}`, { done: !i.done }));
+      setSimple((all) => all.map((x) => (x.id === i.id ? item : x)));
+      onChanged?.();
+    } catch (e: any) { await alertDialog(e.message || "Could not save"); }
+    finally { ticking.current.delete(i.id); void load(); }
   }
   async function remove(cid: string) {
     if (!(await confirmDialog("Remove this checklist from the job? Its answers are lost.", { title: "Remove checklist?", danger: true, confirmLabel: "Remove checklist" }))) return;
@@ -431,7 +520,8 @@ export default function ChecklistsTab({ orderId, typeId, deviceId, status, viewO
 
       {lists?.map((c) => (
         <List key={c.id} title={c.title || "Checklist"} items={c.items} holds={holds} onRemove={mayRemove ? () => void remove(c.id) : undefined}>
-          {c.items.map((i) => <CheckRow key={i.id} item={i} readOnly={readOnly} deviceId={deviceId} save={saveCheck(c.id, i.id)} />)}
+          {c.items.map((i) => <CheckRow key={i.id} item={i} readOnly={readOnly} deviceId={deviceId} save={saveCheck(c.id, i.id)}
+            typed={drafts.typed} onType={(text) => type(c.id, i, text)} saveTyped={() => saveTyped(c.id, i.id)} />)}
         </List>
       ))}
       {/* The older simple list, still filled by the phone apps: its required checks hold up closing too. */}

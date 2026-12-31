@@ -16,7 +16,7 @@ import Section, { sectionCard } from "../../components/Section";
 import ActivityPanel, { newActivityDraft, unsavedActivity } from "./ActivityPanel";
 import { newDraft, useDraft, type Draft } from "../../lib/draft";
 import BillingTab from "./BillingTab";
-import ChecklistsTab, { ChecklistLine, useChecklists } from "./ChecklistsTab";
+import ChecklistsTab, { ChecklistLine, newCheckDrafts, useChecklists } from "./ChecklistsTab";
 import { JobSummary, ShareWithCustomer } from "./JobExtras";
 import { Choice, Fact, SheetLine, SheetSection, TAG, Value } from "./jobSheet";
 import { standing, type Activity } from "./activity";
@@ -169,7 +169,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const pending = useRef(new Map<string, () => Promise<boolean>>());
   const setPending = (key: string, save: (() => Promise<boolean>) | null) => { if (save) pending.current.set(key, save); else pending.current.delete(key); };
   // What is being typed on this job, kept here so a tab change, a fold or a narrower window never loses it.
-  const [drafts] = useState(() => ({ activity: newActivityDraft(), team: newDraft({ text: "" }), bench: newDraft<BenchDraft>({}) }));
+  const [drafts] = useState(() => ({ activity: newActivityDraft(), team: newDraft({ text: "" }), bench: newDraft<BenchDraft>({}), checks: newCheckDrafts() }));
   // Bench notes saved while another tab is open: once the job holds the typed words, nothing is unsaved.
   useEffect(() => {
     const typed = drafts.bench.get();
@@ -401,6 +401,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     } finally { setSaving(false); }
   }
   async function tryClose() {
+    await Promise.all(drafts.checks.sending.values());   // a checklist answer saves as its box is left: wait and see
     if (await leaveDrafts(pending.current.size > 0)) onClose();
   }
   async function del() {
@@ -963,7 +964,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             </div>
           )}
           {shown === "checklists" && <ChecklistsTab key={order.id} orderId={order.id} typeId={(d as any).type_id} deviceId={d.device?.id} status={d.status} viewOnly={viewOnly} lock={checklistLock}
-            holds={statuses.length && !isClosed && !closedForEdit ? (isEst ? "estimate" : "job") : undefined} onChanged={checklistsChanged} />}
+            holds={statuses.length && !isClosed && !closedForEdit ? (isEst ? "estimate" : "job") : undefined} drafts={drafts.checks} onPending={setPending} onChanged={checklistsChanged} />}
           {shown === "invoices" && can("can_view_invoices_tab") && <BillingTab takesAdvance={!isEst && !isClosed} isEstimate={isEst} askPay={askPay} onAsked={() => setAskPay(false)} onChanged={reload}
             orderId={order.id} customer={c.name} lines={d.lines} total={d.total} paid={d.job_paid} writtenOff={(d as any).written_off || 0} nothingDone={!!(d as any).nothing_done}
             deposit={(d as any).deposit_amount} currencyCode={(d as any).currency_code} fxRate={(d as any).fx_rate} currencySymbol={(d as any).currency_symbol}

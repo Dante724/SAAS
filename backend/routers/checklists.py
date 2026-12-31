@@ -14,7 +14,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -24,11 +24,12 @@ from backend.models import (
     ChecklistTemplate,
     ChecklistTemplateItem,
     Employee,
+    MediaBlob,
     Order,
     OrderChecklist,
     OrderChecklistItem,
 )
-from backend.services.auth import get_current_employee, require_perm, record_scope
+from backend.services.auth import get_current_employee, has_perm, require_perm, record_scope
 from backend.services.dates import now_utc
 
 router = APIRouter(prefix="/api", tags=["checklists"],
@@ -82,16 +83,25 @@ async def _steps_tree(db: AsyncSession, template_id: str) -> list[dict]:
     return out
 
 
-async def _tpl(db: AsyncSession, t: ChecklistTemplate) -> dict:
+async def _sees_prices(db: AsyncSession, current: Employee) -> bool:
+    return await has_perm(db, current, "can_view_item_prices")
+
+
+async def _tpl(db: AsyncSession, t: ChecklistTemplate, prices: bool) -> dict:
+    """prices: may this person see prices? Without it the upsell price is left out."""
     # legacy flat items = items with no section (kept for the mobile PWA)
     flat = (await db.execute(select(ChecklistTemplateItem).where(
         ChecklistTemplateItem.template_id == t.id,
         ChecklistTemplateItem.section_id.is_(None)).order_by(ChecklistTemplateItem.sort_order))).scalars().all()
+    steps = await _steps_tree(db, t.id)
+    if not prices:
+        for it in (i for st in steps for sec in st["sections"] for i in sec["items"]):
+            it.pop("upsell_price", None)
     return {
         "id": t.id, "name": t.name, "type_id": t.type_id, "active": t.active,
         "scope": t.scope, "type_ids": _loads(t.type_ids, []),
         "auto_status_keys": _auto_keys(t),
-        "steps": await _steps_tree(db, t.id),
+        "steps": steps,
         "items": [{"id": i.id, "label": i.label, "required": i.required,
                    "sort_order": i.sort_order} for i in flat],
     }
@@ -99,6 +109,7 @@ async def _tpl(db: AsyncSession, t: ChecklistTemplate) -> dict:
 
 # ── Template pydantic ─────────────────────────────────────────────────────────
 class ItemIn(BaseModel):
+    id: Optional[str] = None    # the check as the editor read it (saving writes new rows)
     label: str
     description: Optional[str] = None
     field_kind: str = "check_result"
@@ -192,7 +203,7 @@ async def _stale_upsell_refs(db: AsyncSession, org_id: str, pairs) -> set:
     return stale
 
 
-async def _write_structure(db: AsyncSession, org_id: str, t: ChecklistTemplate, data: TemplateIn):
+async def _write_structure(db: AsyncSession, org_id: str, t: ChecklistTemplate, data: TemplateIn, prices: bool = True):
     """(Re)write a template's steps/sections/items from the payload."""
     # Re-review N2: an upsell id the template already held that no longer resolves comes back from
     # the editor unchanged; it is cleared on save rather than refused, so the template can still be
@@ -201,6 +212,23 @@ async def _write_structure(db: AsyncSession, org_id: str, t: ChecklistTemplate, 
         ChecklistTemplateItem.template_id == t.id, ChecklistTemplateItem.upsell_ref_id.isnot(None)))).all() \
         if t.id else []
     stale_held = await _stale_upsell_refs(db, org_id, held) if held else set()
+    # Someone who can't see prices saves (or copies) a template without them: each check keeps its price.
+    held_price: dict = {}
+    if not prices:
+        T = ChecklistTemplateItem
+        ids = [it.id for step in data.steps for sec in step.sections for it in sec.items if it.id]
+        for iid, tid, label, price in (await db.execute(select(T.id, T.template_id, T.label, T.upsell_price).where(
+                T.org_id == org_id, T.upsell_price.isnot(None),
+                or_(T.template_id == t.id, T.id.in_(ids))))).all():
+            held_price[iid] = price
+            if tid == t.id:
+                held_price.setdefault(("label", label), price)
+
+    def _price(it: ItemIn):
+        if prices:
+            return it.upsell_price
+        return held_price.get(it.id, held_price.get(("label", it.label)))
+
     t.name = data.name
     t.type_id = data.type_id
     t.scope = data.scope if data.scope in ("all", "selected") else "all"
@@ -243,7 +271,7 @@ async def _write_structure(db: AsyncSession, org_id: str, t: ChecklistTemplate, 
                     affects_result=it.affects_result, sort_order=order_i,
                     upsell_ref_id=(None if it.upsell_ref_id in stale_held else it.upsell_ref_id),
                     upsell_kind=it.upsell_kind,
-                    upsell_price=it.upsell_price, upsell_threshold=it.upsell_threshold,
+                    upsell_price=_price(it), upsell_threshold=it.upsell_threshold,
                     upsell_comparator=(it.upsell_comparator if it.upsell_comparator in ("lt", "gt", "fail") else None)))
                 order_i += 1
     # legacy flat items (no section) — mobile PWA
@@ -261,12 +289,13 @@ async def list_templates(
     q = select(ChecklistTemplate).where(ChecklistTemplate.org_id == current.org_id,
                                         ChecklistTemplate.active == True)  # noqa: E712
     tpls = (await db.execute(q.order_by(ChecklistTemplate.name))).scalars().all()
+    prices = await _sees_prices(db, current)
     out = []
     for t in tpls:
         # filter by applicability to an order type when asked
         if type_id and t.scope == "selected" and type_id not in _loads(t.type_ids, []) and t.type_id != type_id:
             continue
-        out.append(await _tpl(db, t))
+        out.append(await _tpl(db, t, prices))
     return {"items": out}
 
 
@@ -280,7 +309,7 @@ async def get_template(
         ChecklistTemplate.id == tid, ChecklistTemplate.org_id == current.org_id))).scalar_one_or_none()
     if not t:
         raise HTTPException(404, "Template not found")
-    return await _tpl(db, t)
+    return await _tpl(db, t, await _sees_prices(db, current))
 
 
 def _require_fields(data: TemplateIn) -> None:
@@ -312,10 +341,10 @@ async def create_template(
     t = ChecklistTemplate(org_id=current.org_id, name=data.name)
     db.add(t)
     await db.flush()
-    await _write_structure(db, current.org_id, t, data)
+    await _write_structure(db, current.org_id, t, data, await _sees_prices(db, current))
     await db.commit()
     await db.refresh(t)
-    return await _tpl(db, t)
+    return await _tpl(db, t, await _sees_prices(db, current))
 
 
 @router.put("/checklist-templates/{tid}")
@@ -330,10 +359,10 @@ async def update_template(
     if not t:
         raise HTTPException(404, "Template not found")
     _require_fields(data)
-    await _write_structure(db, current.org_id, t, data)
+    await _write_structure(db, current.org_id, t, data, await _sees_prices(db, current))
     await db.commit()
     await db.refresh(t)
-    return await _tpl(db, t)
+    return await _tpl(db, t, await _sees_prices(db, current))
 
 
 @router.delete("/checklist-templates/{tid}")
@@ -354,7 +383,7 @@ async def delete_template(
 # ── Per-order v2 checklists (OrderChecklist header + typed items) ──────────────
 async def _order_or_404(db: AsyncSession, org_id: str, order_id: str) -> Order:
     o = (await db.execute(select(Order).where(
-        Order.id == order_id, Order.org_id == org_id))).scalar_one_or_none()
+        Order.id == order_id, Order.org_id == org_id).execution_options(populate_existing=True))).scalar_one_or_none()
     if not o:
         raise HTTPException(404, "Order not found")
     return o
@@ -363,15 +392,19 @@ async def _order_or_404(db: AsyncSession, org_id: str, order_id: str) -> Order:
 async def _editable_order(db: AsyncSession, current: Employee, order_id: str) -> Order:
     """The order, refused when it is closed or its status locks edits, as for any other job edit."""
     from backend.routers.orders import _guard_not_closed
+    from backend.services.invoice_money import lock_order
+    await lock_order(db, order_id)      # the job first, then its checklist, on every path that changes one
     order = await _order_or_404(db, current.org_id, order_id)
     await _guard_not_closed(db, order, current)
     return order
 
 
-async def _cl_or_404(db: AsyncSession, org_id: str, order_id: str, cid: str) -> OrderChecklist:
-    cl = (await db.execute(select(OrderChecklist).where(
-        OrderChecklist.id == cid, OrderChecklist.order_id == order_id,
-        OrderChecklist.org_id == org_id))).scalar_one_or_none()
+async def _cl_or_404(db: AsyncSession, org_id: str, order_id: str, cid: str, lock: bool = False) -> OrderChecklist:
+    q = select(OrderChecklist).where(
+        OrderChecklist.id == cid, OrderChecklist.order_id == order_id, OrderChecklist.org_id == org_id)
+    if lock:
+        q = q.with_for_update().execution_options(populate_existing=True)
+    cl = (await db.execute(q)).scalar_one_or_none()
     if not cl:
         raise HTTPException(404, "Checklist not found")
     return cl
@@ -391,11 +424,32 @@ async def _who(db: AsyncSession, org_id: str, items: list[OrderChecklistItem]) -
         Employee.org_id == org_id, Employee.id.in_(ids)))).all()}
 
 
-def _ser_cl_item(c: OrderChecklistItem, who: dict[str, str]) -> dict:
+async def _file_types(db: AsyncSession, org_id: str, items: list[OrderChecklistItem]) -> dict[str, str]:
+    """What each attached file is ("image/png"), by id, so a PDF isn't shown as a photo."""
+    ids = {f for c in items for f in _loads(c.file_ids, []) if isinstance(f, str)}
+    if not ids:
+        return {}
+    return {i: m for i, m in (await db.execute(select(MediaBlob.id, MediaBlob.mime).where(
+        MediaBlob.org_id == org_id, MediaBlob.id.in_(ids)))).all() if m}
+
+
+async def _ser_cl_items(db: AsyncSession, current: Employee, items: list[OrderChecklistItem]) -> list[dict]:
+    who = await _who(db, current.org_id, items)
+    types = await _file_types(db, current.org_id, items)
+    out = [_ser_cl_item(c, who, types) for c in items]
+    if not await _sees_prices(db, current):
+        for i in out:
+            del i["upsell_price"]
+    return out
+
+
+def _ser_cl_item(c: OrderChecklistItem, who: dict[str, str], types: dict[str, str]) -> dict:
+    files = _loads(c.file_ids, [])
     return {"id": c.id, "label": c.label, "step_title": c.step_title, "section_title": c.section_title,
             "field_kind": c.field_kind, "options": _loads(c.options, []), "required": c.required,
             "client_visible": c.client_visible, "affects_result": c.affects_result,
-            "value": _loads(c.value, None), "file_ids": _loads(c.file_ids, []),
+            "value": _loads(c.value, None), "file_ids": files,
+            "file_types": {f: types[f] for f in files if isinstance(f, str) and f in types},
             "done": c.done, "done_at": c.done_at.isoformat() if c.done_at else None,
             "done_by_name": who.get(c.done_by_id),
             "upsell_ref_id": c.upsell_ref_id, "upsell_kind": c.upsell_kind,
@@ -598,14 +652,16 @@ async def get_order_checklist(
     await _order_or_404(db, current.org_id, order_id)
     cl = await _cl_or_404(db, current.org_id, order_id, cid)
     items = await _cl_items(db, cid)
-    who = await _who(db, current.org_id, items)
     return {"id": cl.id, "title": cl.title, "summary": _summary(cl, items),
-            "items": [_ser_cl_item(c, who) for c in items]}
+            "items": await _ser_cl_items(db, current, items)}
 
 
 class FillIn(BaseModel):
     value: Optional[object] = None      # sent as null: clear the answer. Left out: keep it.
-    file_ids: Optional[list[str]] = None
+    was: Optional[object] = None        # the answer the screen was showing. Left out: not checked.
+    file_ids: Optional[list[str]] = None            # the whole list
+    add_file_ids: Optional[list[str]] = None        # or only what is added and taken away, so files
+    remove_file_ids: Optional[list[str]] = None     # someone else added meanwhile stay
 
 
 async def _catalog_answer(db: AsyncSession, org_id: str, value) -> dict:
@@ -631,10 +687,11 @@ async def fill_item(
     current: Employee = Depends(require_perm("can_edit_checklist")),
 ):
     await _editable_order(db, current, order_id)
-    cl = await _cl_or_404(db, current.org_id, order_id, cid)
+    cl = await _cl_or_404(db, current.org_id, order_id, cid, lock=True)
     c = (await db.execute(select(OrderChecklistItem).where(
         OrderChecklistItem.id == iid, OrderChecklistItem.checklist_id == cid,
-        OrderChecklistItem.org_id == current.org_id))).scalar_one_or_none()
+        OrderChecklistItem.org_id == current.org_id)
+        .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
     if not c:
         raise HTTPException(404, "Checklist item not found")
     value = data.value
@@ -642,28 +699,51 @@ async def fill_item(
         raise HTTPException(422, f"check_result must be one of {sorted(CHECK_STATES)}")
     if c.field_kind == "catalog_pick" and value not in (None, ""):
         value = await _catalog_answer(db, current.org_id, value)
-    was_done, before = c.done, (c.value, c.file_ids if c.field_kind == "file" else None)
-    if "value" in data.model_fields_set:
+    was_done, held, files = c.done, _blank(_loads(c.value, None)), _loads(c.file_ids, [])
+    new_value = "value" in data.model_fields_set and _blank(value) != held
+    if new_value and "was" in data.model_fields_set and _blank(data.was) != held:
+        raise await _answered_meanwhile(db, current, c)
+    if new_value:
         c.value = None if value is None else json.dumps(value)
-    if data.file_ids is not None:
-        c.file_ids = json.dumps(data.file_ids)
+    now = list(data.file_ids) if data.file_ids is not None else list(files)
+    gone = set(data.remove_file_ids or [])
+    now = [f for f in dict.fromkeys(now + list(data.add_file_ids or [])) if f not in gone]
+    added = [f for f in now if f not in files]
+    if now != files:
+        c.file_ids = json.dumps(now)
+    if added:
         from backend.services.media import bind    # PR E: the files remember their job
-        await bind(db, current.org_id, [i for i in data.file_ids if isinstance(i, str)], order_id=cl.order_id)
-    has_value = _loads(c.value, None) not in (None, "", [])
-    has_file = bool(_loads(c.file_ids, []))
-    c.done = has_value or (c.field_kind == "file" and has_file)
-    # Who and when belong to the answer: a photo added to it later doesn't change who gave it.
+        await bind(db, current.org_id, added, order_id=cl.order_id)
+    c.done = _blank(_loads(c.value, None)) is not None or (c.field_kind == "file" and bool(now))
+    # Who and when belong to the answer: a photo added to it later doesn't change who gave it. Where
+    # the photos are the answer, adding one does and taking one of several away doesn't.
     if not c.done:
         c.done_by_id = c.done_at = None
-    elif not was_done or before != (c.value, c.file_ids if c.field_kind == "file" else None):
+    elif not was_done or new_value or (c.field_kind == "file" and added):
         c.done_by_id, c.done_at = current.id, now_utc()
     await db.flush()
-    # 144go — smart upsell: a Fail / threshold breach auto-drafts a recommendation.
-    await _sync_checklist_upsell(db, order_id, current.org_id, c, current)
+    # 144go — smart upsell: a Fail / threshold breach auto-drafts a recommendation. Only a new answer
+    # does: a photo on an old one must not bring back a recommendation the customer declined.
+    if new_value:
+        await _sync_checklist_upsell(db, order_id, current.org_id, c, current)
     items = await _cl_items(db, cid)
     _recompute(cl, items)
     await db.commit()
-    return {"item": _ser_cl_item(c, await _who(db, current.org_id, [c])), "summary": _summary(cl, items)}
+    return {"item": (await _ser_cl_items(db, current, [c]))[0], "summary": _summary(cl, items)}
+
+
+def _blank(value):
+    """Every way of saying "no answer" is the same one."""
+    return None if value in (None, "", []) else value
+
+
+async def _answered_meanwhile(db: AsyncSession, current: Employee, c: OrderChecklistItem) -> HTTPException:
+    """Someone changed the answer after this screen read it: say who, and change nothing."""
+    from backend.routers.orders import _gate
+    name = (await _who(db, current.org_id, [c])).get(c.done_by_id) if c.done_by_id else None
+    who = "You have" if c.done_by_id == current.id else f"{name or 'Someone'} has"
+    did = "changed this answer" if c.done else "cleared this answer"
+    return _gate("answer_changed", f"{who} {did} since you opened it. Yours wasn't saved.")
 
 
 # Build 144dp — differentiator: a failed check becomes a customer Recommendation
@@ -830,12 +910,14 @@ async def toggle_item(
     await _editable_order(db, current, order_id)
     c = (await db.execute(select(OrderChecklistItem).where(
         OrderChecklistItem.id == item_id, OrderChecklistItem.order_id == order_id,
-        OrderChecklistItem.org_id == current.org_id))).scalar_one_or_none()
+        OrderChecklistItem.org_id == current.org_id)
+        .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
     if not c:
         raise HTTPException(404, "Checklist item not found")
-    c.done = data.done
-    c.done_by_id = current.id if data.done else None
-    c.done_at = now_utc() if data.done else None
+    if c.done != data.done:     # ticked twice: the first one ticked it
+        c.done = data.done
+        c.done_by_id = current.id if data.done else None
+        c.done_at = now_utc() if data.done else None
     await db.commit()
     items = await _items(db, order_id)
     return {"item": _ser_item(c, await _who(db, current.org_id, [c])), "summary": _flat_summary(items)}
