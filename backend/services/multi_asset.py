@@ -31,7 +31,8 @@ def available(org) -> bool:
 
 
 def enabled(org) -> bool:
-    return bool(getattr(org, "multi_asset_jobs", False)) and available(org)
+    from backend.services import asset_tracking
+    return bool(getattr(org, "multi_asset_jobs", False)) and available(org) and asset_tracking.on(org)
 
 
 async def org_of(db: AsyncSession, org_id: str):

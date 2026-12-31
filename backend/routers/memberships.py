@@ -436,15 +436,17 @@ async def for_order(order_id: str, db: AsyncSession = Depends(get_db),
         Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not order:
         raise HTTPException(404, "Order not found")
-    plans = []
+    plans, ms = [], []
     if order.device_id:
         ids = (await db.execute(select(MembershipAsset.membership_id).where(
             MembershipAsset.device_id == order.device_id))).scalars().all()
-        ms = (await db.execute(select(Membership).where(
-            Membership.id.in_(ids or ["-"]), Membership.status.in_(svc.LIVE)))).scalars().all()
-        plans = await _membership_rows(db, list(ms), show_money=await has_perm(db, current, "can_view_client_info"))
+        ms = list((await db.execute(select(Membership).where(
+            Membership.id.in_(ids or ["-"]), Membership.status.in_(svc.LIVE)))).scalars().all())
+    ms += await svc.live_on_client(db, current.org_id, order.client_id)
+    if ms:
+        plans = await _membership_rows(db, ms, show_money=await has_perm(db, current, "can_view_client_info"))
     coverable = 0
-    if plans and order.device_id:
+    if plans:
         from backend.models import OrderLine
         for line in (await db.execute(select(OrderLine).where(OrderLine.order_id == order.id))).scalars().all():
             ms = await svc.memberships_for_line(db, order, line)

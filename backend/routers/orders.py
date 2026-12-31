@@ -1448,8 +1448,9 @@ async def assert_asset_free(db, org_id: str, device_id: Optional[str], *,
     an open (non-terminal, not archived) work order. Estimates don't count: they aren't tickets."""
     if not device_id:
         return
+    # A shop that keeps no items has no such rule to run into (Settings › Industry › Asset tracking).
     on = (await db.execute(select(Organisation.asset_one_open_ticket).where(
-        Organisation.id == org_id))).scalar_one_or_none()
+        Organisation.id == org_id, Organisation.enable_asset_tracking.is_not(False)))).scalar_one_or_none()
     if not on:
         return
     q = (select(Order.id).join(
@@ -1725,6 +1726,9 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
         await assert_payment_pin(db, current)
     if data.new_client is not None:
         await _add_new_customer(data, db, current)
+    from backend.services import asset_tracking
+    if not await asset_tracking.tracks_items(db, current.org_id):
+        asset_tracking.without_item(data)      # no item is made; one picked by id is still the job's
     await _item_on_file(data, db, current)
     # Build 144df: location is optional from the client — default to the org's
     # first active location, creating a "Main" one if the org has none yet, so a

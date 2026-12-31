@@ -251,6 +251,18 @@ async def live_on_device(db: AsyncSession, org_id: str, device_id: str) -> list[
         Membership.id.in_(ids), Membership.status.in_(LIVE)))).scalars().all())
 
 
+async def live_on_client(db: AsyncSession, org_id: str, client_id: Optional[str]) -> list[Membership]:
+    """Plans on the customer rather than an item: how a shop that keeps no items sells them (Settings ›
+    Industry › Asset tracking off). They cover all of the customer's jobs."""
+    from backend.services.asset_tracking import tracks_items
+    if not client_id or await tracks_items(db, org_id):
+        return []
+    return list((await db.execute(select(Membership).where(
+        Membership.org_id == org_id, Membership.client_id == client_id, Membership.status.in_(LIVE),
+        ~select(MembershipAsset.id).where(MembershipAsset.membership_id == Membership.id).exists())
+        .order_by(Membership.created_at))).scalars().all())
+
+
 async def _new_invoice(db: AsyncSession, org_id: str, client_id: str, plan: MembershipPlan,
                        description: str, amount: float, due: date) -> Invoice:
     from backend.services.numbering import next_number
@@ -302,6 +314,8 @@ async def sell(db: AsyncSession, *, org_id: str, actor: Employee, plan_id: str, 
             raise HTTPException(409, f"{plan.name} isn't for this kind of asset")
         if any(m.plan_id == plan.id for m in await live_on_device(db, org_id, device.id)):
             raise HTTPException(409, f"This asset already has {plan.name}")
+    elif any(m.plan_id == plan.id for m in await live_on_client(db, org_id, client.id)):
+        raise HTTPException(409, f"This customer already has {plan.name}")
     order = None
     if order_id:
         order = (await db.execute(select(Order).where(
@@ -339,7 +353,7 @@ async def sell(db: AsyncSession, *, org_id: str, actor: Employee, plan_id: str, 
     db.add(period)
     await db.flush()
     await sync_tags(db, org_id, client.id)
-    if order and order.device_id and device and order.device_id == device.id and status == "active":
+    if order and status == "active" and (order.device_id == device.id if device else await live_on_client(db, org_id, order.client_id)):
         await apply_to_order(db, order)
     # Welcome text: what's included and when it renews, so the customer leaves feeling a member.
     included = [label_of(it) for it in await plan_items(db, plan.id) if it.kind != "perk"][:4]
@@ -530,13 +544,13 @@ async def line_asset(db: AsyncSession, order: Order, line: OrderLine) -> Optiona
 
 
 async def memberships_for_line(db: AsyncSession, order: Order, line: OrderLine) -> list[Membership]:
-    """Plans that may cover this line: on the line's own asset, held by the job's own client."""
-    if order.is_estimate:
+    """Plans that may cover this line: on the line's own asset, held by the job's own client; and that
+    client's own plans in a shop that keeps no items."""
+    if order.is_estimate or not order.client_id:
         return []
     asset = await line_asset(db, order, line)
-    if not asset or not order.client_id:
-        return []
-    return [m for m in await live_on_device(db, order.org_id, asset) if m.client_id == order.client_id]
+    on_item = [m for m in await live_on_device(db, order.org_id, asset) if m.client_id == order.client_id] if asset else []
+    return on_item + await live_on_client(db, order.org_id, order.client_id)
 
 
 async def apply_to_order(db: AsyncSession, order: Order) -> int:
@@ -571,7 +585,8 @@ async def check_order_lines(db: AsyncSession, order: Order) -> list[OrderLine]:
             Membership.id == line.membership_id, Membership.org_id == order.org_id))).scalar_one_or_none()
         ok = False
         asset = await line_asset(db, order, line)
-        if m and m.status == "active" and asset and asset in (await asset_ids(db, m)) \
+        if m and m.status == "active" and ((asset and asset in (await asset_ids(db, m)))
+                                           or m.id in {x.id for x in await live_on_client(db, order.org_id, order.client_id)}) \
                 and m.client_id == order.client_id and not order.is_estimate:
             for it in await plan_items(db, m.plan_id):
                 if it.kind == "service" and line.kind == "service" and line.ref_id == it.service_id \
@@ -652,6 +667,8 @@ async def offer_for_order(db: AsyncSession, org: Organisation, order: Order,
         device = (await db.execute(select(Device).where(Device.id == order.device_id))).scalar_one_or_none()
         if await live_on_device(db, org.id, order.device_id):
             return None
+    if await live_on_client(db, org.id, order.client_id):
+        return None
     plans = (await db.execute(select(MembershipPlan).where(
         MembershipPlan.org_id == org.id, MembershipPlan.active == True))).scalars().all()  # noqa: E712
     lines = (await db.execute(select(OrderLine).where(

@@ -555,16 +555,19 @@ async def variable_library(
     RENAME = {"Ticket": "Order", "Device": "Asset"}
     # Short message variables first: the everyday ones, resolved by services/message_vars.
     from backend.services.message_vars import CLIENT_TOKENS
-    short = [t for t, _ in SHORT_VARS]
+    from backend.services.asset_tracking import tracks_items
+    items_on = await tracks_items(db, current.org_id)
+    short = [t for t, _ in SHORT_VARS if items_on or t != "{device}"]
     groups = {"Message": short if module in (None, "order") else
               [t for t in short if t in CLIENT_TOKENS]}
     for name, items in VARIABLE_GROUPS:
-        if name == "Tables":            # not meaningful in a notification body
+        if name == "Tables" or (name == "Device" and not items_on):    # tables mean nothing in a message
             continue
         groups[RENAME.get(name, name)] = list(items)
 
     fields = (await db.execute(select(CustomField).where(
         CustomField.org_id == current.org_id))).scalars().all()
+    fields = [f for f in fields if items_on or f.entity_type != "device"]
     if fields:
         groups["Custom fields"] = [f"{{{f.field_label}}}" for f in fields]
 

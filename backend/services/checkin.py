@@ -30,7 +30,7 @@ from backend.models import (
     Organisation,
     WorkOrderType,
 )
-from backend.services import industry
+from backend.services import asset_tracking, industry
 
 MODES = ("walk_in", "key_drop", "auto")
 # Readings taken at every visit; the first one the template has is asked for.
@@ -186,8 +186,10 @@ async def resolve_form(db: AsyncSession, point: CheckinPoint) -> dict:
                "identifier": {"primary": g["identifier"]["primary"],
                               "allowed": [k for k in g["identifier"]["allowed"] if k in IDENTIFIER_KINDS]}}
               for g in tpl["groups"]]
+    if not asset_tracking.on(org):      # the shop keeps no items: the page doesn't ask about one
+        groups, fields, reading, device_fields = [], [], None, []
     return {
-        "asset_label": tpl["asset_label"],
+        "asset_label": tpl["asset_label"] if asset_tracking.on(org) else None,
         "groups": groups,
         "fields": fields,
         "reading": reading,

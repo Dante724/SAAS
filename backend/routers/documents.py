@@ -635,11 +635,16 @@ async def list_templates(
                  and i["doc_type"] not in ("component", "credit_note")   # 144id blocks; opb credit notes print from finance
                  and (not i["print_statuses"] or (status in i["print_statuses"]))]
     hidden = set() if bins_on else {"{Product Bin Location}"}
-    groups = [{"group": g, "items": [v for v in items_ if v not in hidden]} for g, items_ in VARIABLE_GROUPS]
+    from backend.services.asset_tracking import tracks_items
+    items_on = await tracks_items(db, current.org_id)
+    if not items_on:
+        hidden |= set(dict(VARIABLE_GROUPS)["Device"])
+    groups = [{"group": g, "items": left} for g, items_ in VARIABLE_GROUPS if (left := [v for v in items_ if v not in hidden])]
     flat = [v for v in AVAILABLE_VARIABLES if v not in hidden]
     # 144ho — surface the org's own custom fields as pickable {…} variables.
     cf_names = sorted({_cf_varname(f) for f in await _custom_field_defs(db, current.org_id)
-                       if not locked_codes.is_code_field(f.field_label, f.field_type)})
+                       if not locked_codes.is_code_field(f.field_label, f.field_type)
+                       and (items_on or f.entity_type != "device")})
     if cf_names:
         groups.append({"group": "Custom fields", "items": cf_names})
         flat += [v for v in cf_names if v not in flat]

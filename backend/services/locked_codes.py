@@ -23,6 +23,7 @@ from backend.models import CustomField, Device, FormLayout, Order
 _CODE = re.compile(
     r"(^|_)(passcode|pass_code|password|pattern_lock|lock_pattern|screen_lock|unlock_code|unlock_pattern)(_\d+)?$"
     r"|^((device|phone|tablet|screen|unlock|lock|login)_)?pin(_code|_number)?(_\d+)?$")
+_OF_ITEM = re.compile(r"(^|_)(device|phone|tablet|laptop|computer|screen|unlock|pattern)(_|$)")
 _TYPED = {"text", "textarea", "number"}
 log = logging.getLogger("tekly.locked_codes")
 MAX_BYTES = 127     # the most text whose encrypted form (255 characters) fits devices.passcode_enc
@@ -41,6 +42,12 @@ def is_code_key(key) -> bool:
 def is_code_field(label: Optional[str], field_type: Optional[str]) -> bool:
     """A typed field that asks for an unlock code. A yes/no or a picked option isn't one."""
     return field_type in _TYPED and is_code_key(label or "")
+
+
+def is_item_code_field(label: Optional[str], field_type: Optional[str]) -> bool:
+    """One whose own name says it unlocks the customer's item ("Device passcode", "Screen lock"), not
+    just any password a job may need ("Wifi password")."""
+    return is_code_field(label, field_type) and bool(_OF_ITEM.search(_slug(label or "")))
 
 
 def fits(code: str) -> bool:
@@ -264,6 +271,9 @@ def lock_new(device: Optional[Device], custom: Optional[dict], fields: dict, giv
 
 async def item_is_shown(db, org_id: str, type_id: Optional[str]) -> bool:
     """Whether this job type's form has the item on it, and so the locked field."""
+    from backend.services.asset_tracking import tracks_items
+    if not await tracks_items(db, org_id):
+        return False
     rows = {r.type_id: r for r in (await db.execute(select(FormLayout).where(
         FormLayout.org_id == org_id, FormLayout.entity == "order",
         or_(FormLayout.type_id.is_(None), FormLayout.type_id == type_id)))).scalars()}

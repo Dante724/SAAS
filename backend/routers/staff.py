@@ -951,7 +951,7 @@ async def get_company(
         "warranty_count_from": org.warranty_count_from,
         "asset_one_open_ticket": org.asset_one_open_ticket,
         "enable_asset_tracking": getattr(org, "enable_asset_tracking", True),
-        "multi_asset_jobs": _ma.enabled(org),
+        "multi_asset_jobs": bool(org.multi_asset_jobs) and _ma.available(org),   # the switch itself, also while items are off
         "multi_asset_available": _ma.available(org),
         "rounding_enabled": org.rounding_enabled,
         "currency_display_style": org.currency_display_style,
