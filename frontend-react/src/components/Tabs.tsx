@@ -47,8 +47,9 @@ export default function Tabs<T extends string>({ tabs, value, onChange, look = "
     to.focus(); to.click();
   };
   const mask = FADE_MASK[fade];
+  // `relative`: words for screen readers in a tab scrolled out of sight stay inside this row, instead of widening the page.
   return (
-    <div ref={ref} role={isTabs ? "tablist" : "group"} aria-label={label} className={`${row} ${className}`}
+    <div ref={ref} role={isTabs ? "tablist" : "group"} aria-label={label} className={`relative ${row} ${className}`}
       onKeyDown={isTabs ? onKeyDown : undefined} onScroll={isTabs ? measure : undefined} data-fade={isTabs ? fade : undefined}
       style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}>
       {tabs.map((t) => {
