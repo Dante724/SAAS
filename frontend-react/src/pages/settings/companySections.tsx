@@ -26,6 +26,7 @@ const SECTIONS = {
   time: ["clock_wo_enabled", "clock_job_switch", "clock_max_jobs", "clock_labour_billing"],
   parts: ["part_arrived_alerts"],
   visibility: ["default_comment_visibility", "default_file_visibility"],
+  tasks: ["require_checklist_done_default"],
 } as const;
 export const JOB_SWITCH = [
   ["pause", "Pause the previous job", "One job runs at a time."],

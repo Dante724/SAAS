@@ -17,10 +17,11 @@ import { type Task, applyFilters, normStatus, normPriority, PRIORITY_LABEL, isAu
 type ListReply = { items?: Task[]; total?: number };
 const PAGE = 50;
 
-export default function TaskResults({ q, whose, meId, tz, onOpen, onClear, flash, onChanged, onPaged, reloadKey, note }: {
+export default function TaskResults({ q, whose, meId, tz, onOpen, onClear, flash, onChanged, onPaged, reloadKey, note, repeating }: {
   q: string;                         // the search ("" = every task for `whose`)
   whose: string;                     // used only without a search: "me", "all" or an employee id (the
                                      // list API can't ask for unassigned tasks: Up for grabs comes from My day)
+  repeating?: boolean;               // only tasks with an active repeat series (the "Repeating" filter)
   meId?: string;
   tz: string | null;
   onOpen: (t: Task) => void;
@@ -45,6 +46,7 @@ export default function TaskResults({ q, whose, meId, tz, onOpen, onClear, flash
     const id = ++req.current;
     const p = new URLSearchParams();
     if (q) p.set("q", q);
+    if (repeating) p.set("repeating", "true");
     if (scope === "me") { p.set("mine", "true"); p.set("assignee", "me"); }
     else if (scope !== "all") p.set("assignee", scope);
     p.set("limit", String(PAGE));                     // the older API ignores these and sends everything
@@ -58,7 +60,7 @@ export default function TaskResults({ q, whose, meId, tz, onOpen, onClear, flash
     }).catch(() => { if (id === req.current) { setItems((cur) => cur ?? []); setFailed(true); } });
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load(); }, [q, scope, page, reloadKey]);
+  useEffect(() => { load(); }, [q, scope, page, reloadKey, repeating]);
   // "N from history" counts every match, not one page: ask the server for the closed ones' total
   // (one row). Without an answer the line simply doesn't say it.
   useEffect(() => {

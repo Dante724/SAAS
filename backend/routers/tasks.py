@@ -75,6 +75,7 @@ async def list_tasks(
     client_id: Optional[str] = None,
     mine: bool = False,
     overdue: bool = False,
+    repeating: bool = False,
     q: Optional[str] = Query(None, max_length=200),
     assignee: Optional[str] = None,
     priority: Optional[str] = None,
@@ -109,6 +110,8 @@ async def list_tasks(
         cond.append(Task.client_id == client_id)
     if overdue:
         cond += [Task.completed_at.is_(None), Task.status.notin_(TASK_CLOSED), Task.due_at < now_utc()]
+    if repeating:
+        cond.append(Task.recurrence_rule.is_not(None))   # the live occurrence of an active series
     if mine or (assignee or "").strip().lower() == "me":
         cond.append(involves_sql(current.id))
     elif assignee and assignee.strip():
@@ -470,12 +473,15 @@ async def update_task(
 @router.delete("/{task_id}")
 async def delete_task(
     task_id: str,
+    recurrence_scope: str = Query("this_and_following"),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
     """Soft delete: the task leaves every list but keeps its feed, timer time and payroll
-    links; POST /{id}/restore brings it back."""
-    await core.delete(db, current, await _load(db, current, task_id))
+    links; POST /{id}/restore brings it back. For a repeating task, recurrence_scope=this keeps
+    the series running (spawns the next occurrence first); this_and_following (default) ends it."""
+    await core.delete(db, current, await _load(db, current, task_id),
+                      recurrence_scope=recurrence_scope)
     return {"ok": True}
 
 
@@ -502,15 +508,31 @@ async def task_feed(
         EventFeedItem.org_id == current.org_id, EventFeedItem.entity_type == "task",
         EventFeedItem.entity_id == task_id)
         .order_by(EventFeedItem.created_at.desc()))).scalars().all()
-    return {"items": [{
-        "id": f.id, "body": f.body, "kind": f.item_type,
+    return {"items": [_ser_feed(f) for f in rows]}
+
+
+def _ser_feed(f) -> dict:
+    """A feed row for the task drawer. A removed comment is a tombstone: its text and any media
+    are dropped (never sent again), but the author and time stay so the feed still reads sensibly;
+    a corrected comment carries `edited` so the UI can show the "· edited" marker."""
+    removed = f.deleted_at is not None
+    return {
+        "id": f.id, "kind": f.item_type,
+        "body": None if removed else f.body,
         "author_id": f.author_id, "author_name": f.author_name,
         "created_at": f.created_at.isoformat() if f.created_at else None,
-    } for f in rows]}
+        "visibility": f.visibility,
+        "customer_visible": f.visibility == "client",
+        "edited": bool(f.edited_at) and not removed,
+        "edited_at": f.edited_at.isoformat() if (f.edited_at and not removed) else None,
+        "deleted": removed,
+        "deleted_at": f.deleted_at.isoformat() if removed else None,
+    }
 
 
 class CommentIn(BaseModel):
     body: str
+    visibility: Optional[str] = None   # private (default, internal note) | client (customer can see)
 
 
 @router.post("/{task_id}/comments", status_code=201)
@@ -519,5 +541,118 @@ async def add_comment(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    await core.comment(db, current, await _load(db, current, task_id), data.body)
+    i = await core.comment(db, current, await _load(db, current, task_id), data.body,
+                           visibility=data.visibility or "private")
+    return _ser_feed(i)
+
+
+class ApplyTemplateIn(BaseModel):
+    template_id: str
+
+
+@router.post("/{task_id}/apply-template")
+async def apply_template(
+    task_id: str, data: ApplyTemplateIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Replace this task's title and description with a personal template's (the caller's own)."""
+    from backend.models import TaskTemplate
+    t = await _load(db, current, task_id)
+    await core.check_may_change(db, current, t)
+    tpl = (await db.execute(select(TaskTemplate).where(
+        TaskTemplate.id == data.template_id, TaskTemplate.org_id == current.org_id,
+        TaskTemplate.owner_employee_id == current.id))).scalar_one_or_none()
+    if tpl is None:
+        raise HTTPException(404, "Template not found")
+    t = await core.apply_template(db, current, t, tpl)
+    return await core.shown(db, current, t)
+
+
+class FeedItemPatch(BaseModel):
+    body: Optional[str] = None
+    visibility: Optional[str] = None
+
+
+@router.patch("/{task_id}/feed/{item_id}")
+async def edit_feed_item(
+    task_id: str, item_id: str, data: FeedItemPatch,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Correct a comment's text (author only) or change who can see it. The customer-visible
+    toggle is gated by can_make_task_comment_customer_visible."""
+    t = await _load(db, current, task_id)
+    await core.check_may_change(db, current, t)
+    i = await core.edit_feed_item(db, current, t, item_id, body=data.body, visibility=data.visibility)
+    return _ser_feed(i)
+
+
+@router.delete("/{task_id}/feed/{item_id}")
+async def delete_feed_item(
+    task_id: str, item_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Remove a comment (soft-delete tombstone). Your own, or someone else's with
+    can_delete_others_comments."""
+    t = await _load(db, current, task_id)
+    await core.check_may_change(db, current, t)
+    await core.delete_feed_item(db, current, t, item_id)
+    return {"ok": True}
+
+
+# ── checklist items ────────────────────────────────────────────────────────────
+class ChecklistItemIn(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+
+
+class ChecklistItemPatch(BaseModel):
+    text: Optional[str] = Field(default=None, max_length=500)
+    done: Optional[bool] = None
+
+
+@router.get("/{task_id}/checklist")
+async def list_checklist(
+    task_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    t = await _load(db, current, task_id)
+    return {"items": [core.ser_checklist_item(i) for i in await core.list_checklist(db, t)]}
+
+
+@router.post("/{task_id}/checklist", status_code=201)
+async def add_checklist_item(
+    task_id: str, data: ChecklistItemIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    t = await _load(db, current, task_id)
+    await core.check_may_change(db, current, t)
+    i = await core.add_checklist_item(db, current, t, data.text)
+    return core.ser_checklist_item(i)
+
+
+@router.patch("/{task_id}/checklist/{item_id}")
+async def update_checklist_item(
+    task_id: str, item_id: str, data: ChecklistItemPatch,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    t = await _load(db, current, task_id)
+    await core.check_may_change(db, current, t)
+    i = await core.set_checklist_item(db, current, t, item_id, done=data.done, text=data.text)
+    return core.ser_checklist_item(i)
+
+
+@router.delete("/{task_id}/checklist/{item_id}")
+async def delete_checklist_item(
+    task_id: str, item_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    t = await _load(db, current, task_id)
+    await core.check_may_change(db, current, t)
+    await core.delete_checklist_item(db, current, t, item_id)
     return {"ok": True}

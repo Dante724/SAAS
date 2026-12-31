@@ -60,6 +60,30 @@ def _protect(html: str) -> tuple[str, list[str]]:
     return "".join(p if p.startswith("<") else _MARKER.sub(keep, p) for p in parts), saved
 
 
+# ── Tasks upgrade: the rich task description ───────────────────────────────────────────────────
+# A far tighter allowlist than the printable templates above: the exact node set the TipTap editor
+# produces (headings H2/H3, lists incl. to-do lists, quote, code, tables, inline marks and links),
+# and nothing else. No <style>, no <img>, no inline style=, no class/id, only http/https/mailto/tel
+# links. This is the render-time defence that stays safe even if validate_doc is later loosened.
+_TASK_TAGS = {
+    "p", "br", "h2", "h3", "ul", "ol", "li", "blockquote", "pre", "code",
+    "strong", "em", "s", "a", "table", "tbody", "tr", "td", "th",
+}
+_TASK_ATTRS = {"a": {"href"}, "ol": {"start"}}
+
+
+def clean_task_doc_html(html: str | None) -> str:
+    """nh3 pass over the HTML rendered from a task's description doc. Keeps only the task node set;
+    drops script, event handlers, styles, images and any non-web link scheme. data-* attributes
+    (the to-do list's data-type / data-checked) survive via generic_attribute_prefixes."""
+    if not html:
+        return html or ""
+    return nh3.clean(
+        html, tags=_TASK_TAGS, attributes=_TASK_ATTRS, clean_content_tags={"script", "style"},
+        url_schemes={"http", "https", "mailto", "tel"}, link_rel="noopener nofollow",
+        strip_comments=True, generic_attribute_prefixes={"data-"})
+
+
 def clean_template_html(html: str | None) -> str:
     if not html:
         return html or ""
