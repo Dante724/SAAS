@@ -121,7 +121,10 @@ class Shop:
         body = {"lines": lines or [], "is_estimate": estimate, "complaint": "gate check"}
         if client:
             body["client_id"] = self.client()
-        return must(self.owner.post("/api/orders", body), "create order")
+        o = must(self.owner.post("/api/orders", body), "create order")
+        if estimate:     # a draft can't be answered by the customer
+            must(self.owner.patch(f"/api/orders/{o['id']}/status", {"status": "est_sent"}), "mark estimate sent")
+        return o
 
     def get_order(self, oid, who=None):
         return must((who or self.owner).get(f"/api/orders/{oid}"), "get order")

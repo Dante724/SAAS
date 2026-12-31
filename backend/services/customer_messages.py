@@ -40,6 +40,11 @@ def _usable(client: Optional[Client], channel: str) -> bool:
     return bool(_contact(client, channel)) and channel_consented(client, channel)
 
 
+def reachable_on(client: Optional[Client]) -> list[tuple[str, str]]:
+    """(channel, address) for each way this customer can be written to, a text first."""
+    return [(ch, _contact(client, ch)) for ch in ("sms", "email") if _usable(client, ch)]
+
+
 async def _email_connection(db: AsyncSession, org_id: str):
     from backend.models import EmailConnection
     return (await db.execute(select(EmailConnection).where(
@@ -122,6 +127,33 @@ def delivery_message(status: str, channel: Optional[str], *, saved: bool, error:
     return f"{lead}: {(error or 'the provider refused it')[:160]}"
 
 
+async def transport(db: AsyncSession, org_id: str, channel: str, *, recipient: str, subject: Optional[str],
+                    body: str, attachment: Optional[tuple] = None) -> tuple[str, Optional[str]]:
+    """Hand one message to this shop's own provider. Returns (sent | not_set_up | failed, error) and
+    never raises: a provider failure is reported to the caller."""
+    simulated = False
+    try:
+        result = None
+        if channel == "email":
+            conn = await _email_connection(db, org_id)
+            if conn:
+                from backend.services.email_oauth import send_via_connection
+                result = await send_via_connection(conn, recipient=recipient, subject=subject, body=body,
+                                                   attachment=attachment)
+        if result is None:
+            adapter = _adapter_for(channel, await notif_creds(db, org_id, channel, transactional=True))   # about their job
+            simulated = isinstance(adapter, SimulatedAdapter)
+            if attachment and channel == "email" and not simulated:
+                result = await adapter.send(recipient=recipient, subject=subject, body=body, attachment=attachment)
+            else:
+                result = await adapter.send(recipient=recipient, subject=subject, body=body)
+    except Exception as exc:  # noqa: BLE001 — a provider failure is reported, never raised
+        result = {"status": "failed", "error": str(exc)[:200]}
+    if simulated:
+        return "not_set_up", result.get("error")
+    return ("sent" if result.get("status") == "sent" else "failed"), result.get("error")
+
+
 async def send_to_customer(db: AsyncSession, *, org_id: str, client: Optional[Client], body: str,
                            subject: Optional[str] = None, channel: Optional[str] = None,
                            order_id: Optional[str] = None, trigger_event: str = "staff_message",
@@ -151,37 +183,17 @@ async def send_to_customer(db: AsyncSession, *, org_id: str, client: Optional[Cl
     if ch == "sms":
         from backend.services.notification_rules import with_opt_out
         body = await with_opt_out(db, org_id, client_id, ch, body)
-    simulated = False
-    try:
-        result = None
-        if ch == "email":
-            conn = await _email_connection(db, org_id)
-            if conn:
-                from backend.services.email_oauth import send_via_connection
-                result = await send_via_connection(conn, recipient=recipient, subject=subject, body=body,
-                                                   attachment=attachment)
-        if result is None:
-            adapter = _adapter_for(ch, await notif_creds(db, org_id, ch, transactional=True))   # about their job
-            simulated = isinstance(adapter, SimulatedAdapter)
-            if attachment and ch == "email" and not simulated:
-                result = await adapter.send(recipient=recipient, subject=subject, body=body, attachment=attachment)
-            else:
-                result = await adapter.send(recipient=recipient, subject=subject, body=body)
-    except Exception as exc:  # noqa: BLE001 — a provider failure is reported, never raised
-        result = {"status": "failed", "error": str(exc)[:200]}
-    raw = result.get("status") or "failed"
-    if simulated:
-        status = "not_set_up"
-    elif raw == "sent":
-        status = "sent"
-    else:
-        status = "failed"
+    status, error = await transport(db, org_id, ch, recipient=recipient, subject=subject, body=body,
+                                    attachment=attachment)
     db.add(NotificationLog(org_id=org_id, scope="client", channel=ch, trigger_event=trigger_event,
                            order_id=order_id, client_id=client_id, recipient=recipient, subject=subject,
                            body=body, status="sent" if status == "sent" else "failed",
-                           error=None if status == "sent" else (result.get("error") or "No provider set up")))
+                           error=None if status == "sent" else (error or "No provider set up")))
+    if status == "sent":
+        from backend.services.estimate_sharing import given
+        await given(db, org_id, body, order_id=order_id)
     return {"status": status, "channel": ch,
-            "message": delivery_message(status, ch, saved=saved, error=result.get("error"), client=client)}
+            "message": delivery_message(status, ch, saved=saved, error=error, client=client)}
 
 
 def track_link(order) -> str:

@@ -84,6 +84,7 @@ async def test_estimate_accepted_fires(client, tenant, db):
     await _endpoint(db, org, "estimate.accepted")
     oid = (await client.post("/api/orders", json={"complaint": "Quote", "is_estimate": True},
                              headers=tenant)).json()["id"]
+    await client.patch(f"/api/orders/{oid}/status", json={"status": "est_sent"}, headers=tenant)   # a draft can't be answered
     token = (await client.post(f"/api/orders/{oid}/public-link", headers=tenant)).json()["token"]
     r = await client.post(f"/api/public/track/{token}/respond",
                           json={"decision": "accept", "signature": _PNG, "name": "Jane"})
@@ -97,6 +98,8 @@ async def test_declined_estimate_does_not_fire(client, tenant, db):
     await _endpoint(db, org, "estimate.accepted")
     oid = (await client.post("/api/orders", json={"complaint": "Quote", "is_estimate": True},
                              headers=tenant)).json()["id"]
+    await client.patch(f"/api/orders/{oid}/status", json={"status": "est_sent"}, headers=tenant)   # a draft can't be answered
     token = (await client.post(f"/api/orders/{oid}/public-link", headers=tenant)).json()["token"]
-    await client.post(f"/api/public/track/{token}/respond", json={"decision": "decline", "name": "Jane"})
+    r = await client.post(f"/api/public/track/{token}/respond", json={"decision": "decline", "name": "Jane"})
+    assert r.status_code == 200, r.text
     assert await _events(db, org) == []

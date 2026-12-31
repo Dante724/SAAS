@@ -36,6 +36,9 @@ async def record(db, *, org_id: str, actor_id: Optional[str], action: str,
     session = db.sync_session
     # run_sync: the claim may look up the row's location (a query on the sync session)
     claimed = await db.run_sync(lambda s: activity.claim(s, entity_type, entity_id))
+    if activity.policy.has_form_values(diff):      # a curated diff never carries an unlock code
+        codes = activity.code_keys_from((await db.execute(activity.code_keys_q({org_id}))).all())
+        diff = activity.policy.mask_codes(diff, codes.get(org_id, frozenset()))
     try:
         async with db.begin_nested():
             row = AuditLog(org_id=org_id, actor_id=actor_id, action=action,

@@ -1,10 +1,11 @@
-// New job / New estimate — one screen, no wizard. Everything is optional, so a walk-in is one tap.
+// New job / New estimate — one screen, no wizard. The customer is asked for when the job type needs one.
 // Customer search (or "Add 'Maria 0412…'" inline) → their devices as chips → problem → the counter
 // details (job type and the shop's own check-in questions, priority, promised-by date, a quote and
 // a deposit) → photos → who's on it. On a tablet the form sits beside a live summary with the
 // Create button, and the customer can sign the drop-off terms before the ticket is printed.
 // Creating is online only with an Idempotency-Key, so a retried tap can't make two jobs; photos,
 // the deposit and the signature follow once the job exists and never block it.
+import { NO_CUSTOMER } from "../../lib/noCustomer";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, UserPlus, X } from "lucide-react";
@@ -59,6 +60,11 @@ export default function NewJob() {
   const clientKey = useRef(newKey());
   // device
   const [deviceId, setDeviceId] = useState<string | null>(null);
+  const [taken, setTaken] = useState<{ id: string; message: string } | null>(null);   // the typed number is an item on file
+  const [asksItem, setAsksItem] = useState(true);
+  const [needsCustomer, setNeedsCustomer] = useState(false);   // this job type's form, as the web form reads it
+  const [customerGap, setCustomerGap] = useState(false);
+  const customerRef = useRef<HTMLElement>(null);
   const [newDevice, setNewDevice] = useState<NewDevice | null>(null);
   const [condition, setCondition] = useState("");
   // problem, counter details, photos, who
@@ -96,13 +102,20 @@ export default function NewJob() {
       const t = r.items || [];
       setTypes(t);
       setTypeId((cur) => cur ?? (t.find((x) => x.is_default) || t[0])?.id ?? null);
+          if (!t.length) setNeedsCustomer(true);     // no job types, so no form that says otherwise
     }).catch(() => setTypes([]));
     api.get<{ terms: string; shop: string }>("/mobile/dropoff-terms").then(setTerms).catch(() => setTerms(null));
   }, []);
   useEffect(() => {
     if (!typeId) { setFields([]); return; }
     api.get<{ items: any[] }>(`/forms/layout?form=order&type_id=${encodeURIComponent(typeId)}`)
-      .then((r) => setFields(intakeFieldsFrom(r.items || []))).catch(() => setFields([]));
+      .then((r) => {
+        setFields(intakeFieldsFrom(r.items || []));
+        const it = (r.items || []).find((i) => i.kind === "system" && i.key === "asset");
+        setAsksItem(!it || !!it.visible);
+        const c = (r.items || []).find((i) => i.kind === "system" && i.key === "client");
+        setNeedsCustomer(!!c?.visible && !!c?.required);
+      }).catch(() => setFields([]));
   }, [typeId]);
 
   useEffect(() => {
@@ -123,7 +136,7 @@ export default function NewJob() {
   }, [staff, me?.id, mayAssign]);
 
   function pickClient(c: Client) {
-    setClient(c); setResults([]); setQ("");
+    setClient(c); setResults([]); setQ(""); setCustomerGap(false);
     const devs = c.devices || [];
     setDeviceId(devs.length === 1 ? devs[0].id : null);
     setNewDevice(devs.length ? null : { brand: "", model: "", serial: "", imei: "" });
@@ -156,15 +169,25 @@ export default function NewJob() {
   async function create() {
     if (busy) return;
     if (!navigator.onLine) { toast({ title: "You're offline", body: "Creating a job needs a connection so it gets its number.", tone: "warn" }); return; }
-    const gaps = missingFields(fields, values);
+    if (needsCustomer && !client) {
+      setCustomerGap(true);
+      customerRef.current?.scrollIntoView?.({ block: "center" });
+      customerRef.current?.querySelector("input")?.focus({ preventScroll: true });
+      toast({ title: adding ? "Finish adding the customer" : "Choose a customer first", body: adding ? "Tap Add customer, or go back and search." : "Search by name or phone, or add a new one.", tone: "warn" });
+      return;
+    }
+    const gaps = missingFields(fields, values, !!deviceId);
     setMissing(new Set(gaps));
     if (gaps.length) { toast({ title: "A few check-in questions are needed", body: gaps.join(", "), tone: "warn" }); return; }
     if (!depositOk) { toast({ title: "Check the deposit amount", body: `"${deposit.trim()}" isn't an amount we can read exactly. Use digits, e.g. 1500 or 12.50.`, tone: "warn" }); return; }
-    setBusy("Creating…");
+    if (asksItem && client && newDevice && !Object.values(newDevice).some((v) => v.trim())) {
+      toast({ title: "Add the device", body: "Enter its brand, model or number. No device on this job? Tap New device again to leave it out.", tone: "warn" }); return;
+    }
+    setBusy("Creating…"); setTaken(null);
     try {
       const body = orderBody({
         isEstimate, clientId: client?.id, deviceId, newDevice, complaint, assignedToId: who === "me" ? me?.id : who || null,
-        priority, dueAt: dueAt || null, typeId, customData: values, condition, lines,
+        priority, dueAt: dueAt || null, typeId, customData: values, codeKeys: fields.filter((f) => f.locked).map((f) => f.key), condition, lines,
       });
       const o = await api.postOnce<{ id: string; order_number: string }>("/orders", body, jobKey.current);
       if (photos.length) {
@@ -186,6 +209,9 @@ export default function NewJob() {
       setCreated(o);
       if (wantSign && client) setSignFor(o);
     } catch (e: any) {
+      let d: any = null;
+      try { d = JSON.parse(e?.body || "{}").detail; } catch { /* not a structured answer */ }
+      if (d?.code === "number_taken" && d.asset_id) { setTaken({ id: d.asset_id, message: d.message }); setBusy(null); return; }
       toast({ title: `Couldn't create the ${isEstimate ? "estimate" : "job"}`, body: e?.message, tone: "error" });
       setBusy(null);
     }
@@ -201,7 +227,7 @@ export default function NewJob() {
   }
 
   function reset() {
-    setClient(null); setAdding(null); setQ(""); setDeviceId(null); setNewDevice(null); setCondition("");
+    setClient(null); setAdding(null); setQ(""); setDeviceId(null); setNewDevice(null); setTaken(null); setCondition("");
     setComplaint(""); setPriority(0); setDueAt(""); setPickDue(false); setValues({}); setMissing(new Set());
     setLines([]); setDeposit(""); setPhotos([]); setCreated(null); setSignFor(null); setWantSign(wide);
     setWho(role === "tech" && me?.id ? me.id : "");
@@ -250,8 +276,8 @@ export default function NewJob() {
         </div>
       )}
 
-      <section className="mb-5">
-        <Label>Customer</Label>
+      <section className="mb-5" ref={customerRef}>
+        <Label>Customer{needsCustomer && <span className="text-rose-600"><span aria-hidden> *</span><span className="sr-only"> required</span></span>}</Label>
         {client ? (
           <Card className="p-3 flex items-center gap-3">
             <div className="min-w-0 flex-1 pl-1"><p className="font-semibold text-ink-primary truncate">{client.name}</p>{client.phone && <p className="text-go-sub text-ink-secondary">{client.phone}</p>}</div>
@@ -288,7 +314,8 @@ export default function NewJob() {
                 )}
               </Card>
             )}
-            <p className="mt-2 px-1 text-go-sub text-ink-tertiary">Leave empty for a walk-in.</p>
+            {customerGap && needsCustomer ? <p role="alert" className="mt-2 px-1 text-go-sub text-rose-700">Choose a customer first, or add a new one.</p>
+              : !needsCustomer && <p className="mt-2 px-1 text-go-sub text-ink-tertiary">Leave empty to add the customer later.</p>}
           </>
         )}
       </section>
@@ -302,17 +329,27 @@ export default function NewJob() {
                 {deviceLabel(d)}
               </Chip>
             ))}
-            <Chip on={!!newDevice} icon={<Plus size={16} />} onClick={() => { setDeviceId(null); setNewDevice(newDevice ?? { brand: "", model: "", serial: "", imei: "" }); }}>
+            <Chip on={!!newDevice} icon={<Plus size={16} />} onClick={() => { setDeviceId(null); setTaken(null); setNewDevice(newDevice ? null : { brand: "", model: "", serial: "", imei: "" }); }}>
               New device
             </Chip>
           </div>
-          {newDevice && (
-            <>
+          {taken && newDevice && (
+            <div role="alert" className="mt-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-go-sub text-amber-900">
+              <p>{taken.message.replace(" Pick it from the list to use it on this job.", "")}</p>
+              <button type="button" className="mt-2 h-11 font-semibold text-primary" onClick={() => {
+                const d: Device = { id: taken.id, brand: newDevice.brand || null, model: newDevice.model || null, serial: newDevice.serial || null, imei: newDevice.imei || null };
+                setClient((c) => (c ? { ...c, devices: [...(c.devices || []).filter((x) => x.id !== d.id), d] } : c));
+                setDeviceId(d.id); setNewDevice(null); setTaken(null);
+              }}>Use this item</button>
+            </div>
+          )}
+          {newDevice && (            <>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <input value={newDevice.brand} onChange={(e) => setNewDevice({ ...newDevice, brand: e.target.value })} placeholder="Brand" aria-label="Brand" className={field} />
                 <input value={newDevice.model} onChange={(e) => setNewDevice({ ...newDevice, model: e.target.value })} placeholder="Model" aria-label="Model" className={field} />
                 <input value={newDevice.imei} onChange={(e) => setNewDevice({ ...newDevice, imei: e.target.value })} placeholder="IMEI" aria-label="IMEI" inputMode="numeric" className={`${field} col-span-2 md:col-span-1`} />
                 <input value={newDevice.serial} onChange={(e) => setNewDevice({ ...newDevice, serial: e.target.value })} placeholder="Serial number" aria-label="Serial number" autoCapitalize="characters" className={`${field} col-span-2 md:col-span-1`} />
+                {(newDevice.brand.trim() || newDevice.model.trim()) && !newDevice.imei.trim() && !newDevice.serial.trim() && <p className="col-span-2 text-go-sub text-ink-secondary">No number on it? Leave these empty and it gets one when you save.</p>}
               </div>
               <p className="mt-3 mb-2 px-1 text-go-sub font-semibold text-ink-tertiary">Condition at drop-off</p>
               <input value={condition} onChange={(e) => setCondition(e.target.value)} placeholder="Marks, cracks, missing parts…" aria-label="Condition at drop-off" className={field} />
@@ -363,7 +400,7 @@ export default function NewJob() {
       {fields.length > 0 && (
         <section className="mb-5">
           <Label>Check-in questions</Label>
-          <IntakeFields fields={fields} values={values} missing={missing}
+          <IntakeFields fields={fields} values={values} missing={missing} onDevice={!!deviceId || (!!client && !!newDevice)}
             onChange={(k, v) => { setValues((cur) => ({ ...cur, [k]: v })); setMissing((m) => { const n = new Set(m); const f = fields.find((x) => x.key === k); if (f) n.delete(f.label); return n; }); }} />
         </section>
       )}
@@ -449,7 +486,7 @@ export default function NewJob() {
           <aside className="sticky top-14 space-y-3" aria-label="Summary">
             <Card className="p-4 space-y-2.5 text-go-body">
               <p className="text-go-sub font-semibold text-ink-tertiary">Booking in</p>
-              <Row k="Customer" v={client?.name || "Walk-in"} />
+              <Row k="Customer" v={client?.name || NO_CUSTOMER} />
               <Row k="Device" v={deviceId ? deviceLabel((client?.devices || []).find((d) => d.id === deviceId) || { id: "" }) : newDevice && (newDevice.brand || newDevice.model) ? `${newDevice.brand} ${newDevice.model}`.trim() : "—"} />
               <Row k="Problem" v={complaint.trim() || "—"} />
               {types.length > 1 && <Row k="Type" v={types.find((t) => t.id === typeId)?.name || "—"} />}

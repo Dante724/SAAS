@@ -58,6 +58,7 @@ async def test_portal_job_matches_the_track_page(client, tenant):
 async def test_portal_home_says_what_needs_the_customer(client, tenant):
     await client.get("/api/statuses?is_estimate=true", headers=tenant)   # seed estimate statuses
     est, ptoken, track = await _job(client, tenant, is_estimate=True)
+    await client.patch(f"/api/orders/{est['id']}/status", json={"status": "est_sent"}, headers=tenant)   # a draft can't be answered
     home = (await client.get(f"/api/public/portal/{ptoken}")).json()
     card = next(c for c in home["estimates"] if c["id"] == est["id"])
     # the list names the status exactly as the job page does (the shop's own names)

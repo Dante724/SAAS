@@ -68,10 +68,10 @@ export default function PlansTab() {
           <div className="text-xs text-ink-tertiary">Sell included services and member discounts monthly or yearly. Plans go on a customer's boat, vehicle or device.</div>
         </div>
         {canEdit && <div className="flex gap-2">
-          <button onClick={() => setEdit(blankPlan())} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm flex items-center gap-1.5 whitespace-nowrap"><M n="add" c="text-sm" />New plan</button>
+          <button aria-label="New plan" onClick={() => setEdit(blankPlan())} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm flex items-center gap-1.5 whitespace-nowrap"><M n="add" c="text-sm" />Plan</button>
           <div ref={starterRef} className="relative">
             <button onClick={() => setStarter((x) => !x)} aria-haspopup="menu" aria-expanded={starter}
-              className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-secondary hover:bg-slate-50 whitespace-nowrap flex items-center gap-1">
+              className="hit44 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-secondary hover:bg-slate-50 whitespace-nowrap flex items-center gap-1">
               From a template<M n={starter ? "expand_less" : "expand_more"} c="text-base text-ink-tertiary" />
             </button>
             {starter && (
@@ -96,7 +96,7 @@ export default function PlansTab() {
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white/60">
           <EmptyState size="section" icon={<M n="workspace_premium" c="text-lg" />} title="No plans yet"
             body="Start from a template for your trade, then adjust the prices."
-            action={canEdit && <button onClick={() => setStarter(true)} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-secondary hover:bg-slate-50 inline-flex items-center gap-1.5"><M n="workspace_premium" c="text-sm text-ink-tertiary" />Choose a template</button>} />
+            action={canEdit && <button onClick={() => setStarter(true)} className="hit44 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-secondary hover:bg-slate-50 inline-flex items-center gap-1.5"><M n="workspace_premium" c="text-sm text-ink-tertiary" />Choose a template</button>} />
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -146,7 +146,7 @@ function PlanEditor({ plan, onClose, onSaved }: { plan: Omit<Plan, "id" | "membe
   useEffect(() => { api.get<{ items: Svc[] }>("/catalog/services").then((r) => setSvcs(r.items || [])).catch(loadFailed("services")); }, []);
   const set = (patch: Partial<typeof p>) => setP((x) => ({ ...x, ...patch }));
   const setItem = (i: number, patch: Partial<PlanItem>) => set({ items: p.items.map((it, j) => (j === i ? { ...it, ...patch } : it)) });
-  const box = "glass-input h-10 rounded-xl px-3 text-sm";
+  const box = "glass-input h-9 rounded-xl px-3 text-sm";
   const inp = `${box} w-full`;
   const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
 
@@ -237,7 +237,7 @@ function PlanEditor({ plan, onClose, onSaved }: { plan: Omit<Plan, "id" | "membe
               <div className="text-sm font-semibold text-ink-primary">Plan year</div>
               <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
                 {(["rolling", "season"] as const).map((t) => (
-                  <button key={t} type="button" aria-pressed={p.term === t} onClick={() => set({ term: t })} className={`h-9 rounded-lg ${p.term === t ? "bg-white shadow-sm text-ink-primary" : "text-ink-tertiary"}`}>
+                  <button key={t} type="button" aria-pressed={p.term === t} onClick={() => set({ term: t })} className={`hit44 h-9 rounded-lg ${p.term === t ? "bg-white shadow-sm text-ink-primary" : "text-ink-tertiary"}`}>
                     {t === "rolling" ? "12 months from joining" : "A fixed season"}</button>))}
               </div>
               {p.term === "season" && (<>

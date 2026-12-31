@@ -11,36 +11,32 @@
   }
 }
 
-/* Compact 16 px checkboxes (Orderry-style) */
+/* Compact 16 px checkboxes (Orderry-style). Phones and touch screens get 24 px further down. */
 input[type="checkbox"] {
-  width: 16px !important;
-  height: 16px !important;
-  max-width: 16px;
-  max-height: 16px;
+  width: 16px;
+  height: 16px;
   border-radius: 4px;
-  border: 1.5px solid rgb(203 213 225) !important;
-  appearance: none !important;
-  -webkit-appearance: none !important;
-  background-color: #fff;
-  cursor: pointer;
+  border: 1.5px solid rgb(203 213 225);
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: rgb(var(--c-card));
+  vertical-align: middle;
   flex-shrink: 0;
   transition: background-color 0.1s, border-color 0.1s;
 }
+.dark input[type="checkbox"]:not(:checked, :indeterminate) { border-color: rgb(var(--c-line-300)); }
+input[type="checkbox"]:disabled { opacity: .5; }
 input[type="checkbox"]:checked {
-  background-color: var(--c-primary, #0059ba);
-  border-color: var(--c-primary, #0059ba);
+  background-color: rgb(var(--c-primary-fill));
+  border-color: rgb(var(--c-primary-fill));
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M12.207 4.793a1 1 0 010 1.414l-5 5a1 1 0 01-1.414 0l-2-2a1 1 0 011.414-1.414L6.5 9.086l4.293-4.293a1 1 0 011.414 0z'/%3E%3C/svg%3E");
   background-size: 100%;
   background-position: center;
   background-repeat: no-repeat;
 }
-input[type="checkbox"]:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px rgba(0, 89, 186, 0.15);
-}
 input[type="checkbox"]:indeterminate {
-  background-color: var(--c-primary, #0059ba);
-  border-color: var(--c-primary, #0059ba);
+  background-color: rgb(var(--c-primary-fill));
+  border-color: rgb(var(--c-primary-fill));
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3E%3Crect x='3' y='7' width='10' height='2' rx='1'/%3E%3C/svg%3E");
   background-size: 100%;
   background-position: center;
@@ -125,6 +121,9 @@ table tbody tr { transition: none; }
   animation: sk-shimmer 1.3s infinite;
 }
 .dark .sk::after { background: linear-gradient(90deg, transparent, rgba(255,255,255,.05), transparent); }
+.side-panel { background: rgb(var(--c-panel)); --c-hairline: var(--c-panel-line); --c-slate-100: var(--c-panel-tile); }
+.side-panel-turn { background: rgb(var(--c-turn)); --c-hairline: var(--c-turn-line); --c-ink-tertiary: var(--c-ink-secondary); }
+.side-panel .sk { background: rgb(var(--c-panel-tile)); }
 @keyframes sk-shimmer { 100% { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .sk::after { animation: none; } }
 
@@ -221,6 +220,17 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
   .hit44 { position: relative; }
   .hit44::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
 }
+/* Line tables with boxes to fill in (purchase orders) don't fit a phone: there each row stacks,
+   product first, then the values side by side, each named by its data-label. */
+@media (max-width: 639px) {
+  .stack-lines thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .app-main table.stack-lines.stack-lines, .stack-lines tbody { display: block; min-width: 0 !important; }
+  .stack-lines tr { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; padding: 12px; }
+  .stack-lines td { padding: 0; text-align: left; }
+  .app-main .stack-lines td:first-child { position: static !important; flex: 1 1 100%; min-width: 0; }
+  .stack-lines td[data-label] { flex: 1 1 0; min-width: 0; }
+  .stack-lines td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; @apply font-normal text-ink-tertiary; }
+}
 /* Tab strips scroll sideways when they don't fit, with no visible scrollbar. */
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
@@ -236,17 +246,41 @@ tr.urg-soon    { box-shadow: inset 3px 0 0 0 #f59e0b; }
 /* One sheet instead of boxes inside boxes (design audit, owner OK 22 Dec 2026). Each direct
    section loses its own box and is split from the next by one thin line; a two-up row (.grid)
    splits its halves with a line too. Fields, inputs and buttons inside keep their look. */
-.flat-sheet { background: #fff; }
+.flat-sheet { background: rgb(var(--c-card)); }
 .flat-sheet > *, .flat-sheet > .grid > * {
   border: 0 !important; box-shadow: none !important; border-radius: 0 !important;
   background: transparent !important; padding-left: 0 !important; padding-right: 0 !important;
 }
 .flat-sheet > * { margin-top: 0 !important; padding-top: 1.25rem !important; padding-bottom: 1.25rem !important; }
 .flat-sheet > *:first-child { padding-top: 0 !important; }
-.flat-sheet > * + * { border-top: 1px solid rgb(232 236 241) !important; }
+.flat-sheet > * + * { border-top: 1px solid rgb(var(--c-hairline)) !important; }
 .flat-sheet > .grid > * { padding-top: 0 !important; padding-bottom: 0 !important; }
 @media (min-width: 768px) {
-  .flat-sheet > .grid > * + * { border-left: 1px solid rgb(232 236 241) !important; padding-left: 1.25rem !important; }
+  .flat-sheet > .grid > * + * { border-left: 1px solid rgb(var(--c-hairline)) !important; padding-left: 1.25rem !important; }
+}
+
+/* The create form: every shared field inside it (dropdowns, dates, suggestions, the shop's own
+   fields) takes the work order's control look: 34px, 6px corners, a 1px ring; 44px on a phone. */
+.form-sheet .glass-input {
+  height: 34px; border: 0; border-radius: 6px; padding-left: .75rem; padding-right: .75rem;
+  font-size: 14px; line-height: 20px; font-weight: 400; box-shadow: var(--sh-control);
+}
+.form-sheet .glass-input::placeholder, .form-sheet .glass-input.is-empty { color: rgb(var(--c-ink-tertiary)); }
+.form-sheet .glass-input:focus, .form-sheet .glass-input:focus-visible {
+  outline: none; box-shadow: 0 0 0 1px rgb(var(--c-primary-text)), 0 0 0 4px rgb(var(--c-primary-text) / .16);
+}
+.form-sheet .glass-input[aria-invalid="true"] { box-shadow: 0 0 0 1px rgb(var(--c-rose-t600)); }
+.form-sheet .glass-input[readonly] { background: rgb(var(--c-slate-50)); }
+/* Date fields: the calendar icon leads, as on every other field with an icon here. */
+.form-sheet .glass-input[aria-haspopup="dialog"] { flex-direction: row-reverse; justify-content: flex-end; }
+.form-sheet textarea.glass-input { height: auto; min-height: 46px; padding-top: .5rem; padding-bottom: .5rem; resize: vertical; }
+.form-sheet .flat-sheet { background: transparent; }
+.form-sheet .flat-sheet > * { padding-top: 17px !important; padding-bottom: 17px !important; }
+.form-sheet .flat-sheet > * + * { border-top-color: rgb(var(--c-hairline)) !important; }
+@media (max-width: 639px) {
+  .form-sheet .flat-sheet > * { padding-top: 1.5rem !important; padding-bottom: 1.5rem !important; }
+  .form-sheet .glass-input { height: 44px; font-size: 16px; }
+  .form-sheet textarea.glass-input { height: auto; min-height: 72px; }
 }
 
 /* Task rich text editor (tiptap) */

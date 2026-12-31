@@ -12,6 +12,7 @@ Owner calls are single switches here (see the PR):
 """
 from __future__ import annotations
 
+import json
 import re
 
 # Owner call 4: contact details are masked in before/after.
@@ -37,6 +38,7 @@ SKIP_TABLES: dict[str, str] = {
     "notification_logs": "sent-message log",
     "integration_sync_logs": "sync log",
     "merge_logs": "merge log",
+    "asset_numbers": "register behind an item's numbers; the item's own change is recorded",
     "deleted_records": "encrypted copies of deleted contacts (P2-14); the delete and the restore are recorded",
     "tax_stack_backfill_log": "migration log",
     "role_permission_backups": "written and read by migrations only",
@@ -108,6 +110,42 @@ def is_secret(table: str, column: str) -> bool:
     if (table, column) in SECRET_COLUMNS:
         return True
     return bool(_SECRET_PARTS & set(column.lower().split("_")))
+
+
+# Shop-made form values: a dict of field key -> value, where some of the keys are unlock codes.
+FORM_COLUMNS = frozenset({"custom_data", "asset_custom_data", "answers"})
+
+
+def mask_codes(obj, code_keys=frozenset()):
+    """`obj` (a row's before, after or diff) with every unlock code inside a form column replaced.
+    A key counts by its name, like encryption at rest does, or because the shop's field with that
+    key asks for a code (`code_keys`). Applied when a row is written and again whenever one is read,
+    so rows written before this don't show theirs either."""
+    from backend.db.secret_json import is_secret_key
+
+    def form(v):
+        if isinstance(v, dict):
+            return {k: (SECRET if x not in (None, "", [], {}) else x) if k in code_keys or is_secret_key(k)
+                    else form(x) if isinstance(x, (dict, list)) else x for k, x in v.items()}
+        if isinstance(v, list):                         # a diff's [old, new]
+            return [form(x) for x in v]
+        if isinstance(v, str) and v.lstrip()[:1] == "{":     # JSON kept as text, whole or cut short
+            try:
+                return form(json.loads(v))
+            except ValueError:
+                return SECRET
+        return v
+
+    if isinstance(obj, dict):
+        return {k: form(v) if k in FORM_COLUMNS else mask_codes(v, code_keys) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [mask_codes(v, code_keys) for v in obj]
+    return obj
+
+
+def has_form_values(*parts) -> bool:
+    """Whether masking these needs the shop's own field names (a cheap check before a query)."""
+    return any(isinstance(p, dict) and (FORM_COLUMNS & p.keys() or has_form_values(*p.values())) for p in parts)
 
 
 # Contact details of customers and leads (owner call 4).

@@ -357,6 +357,10 @@ async def _track_payload(db: AsyncSession, order: "Order", media_base: str) -> d
         select(OrderStatusLog).where(OrderStatusLog.order_id == order.id).order_by(OrderStatusLog.changed_at)
     )).scalars().all()
 
+    # Shared before the job changed customer = shared with somebody else.
+    from backend.services.job_customer import changed_at
+    since = await changed_at(db, order.id)
+
     # only client-visible feed items; the attachment itself stays in the DB / storage
     feed = (await db.execute(
         select(EventFeedItem.id, EventFeedItem.item_type, EventFeedItem.body,
@@ -367,6 +371,7 @@ async def _track_payload(db: AsyncSession, order: "Order", media_base: str) -> d
             EventFeedItem.entity_type == "order",
             EventFeedItem.entity_id == order.id,
             EventFeedItem.visibility == "client",
+            *([EventFeedItem.created_at > since] if since else []),
         ).order_by(desc(EventFeedItem.created_at)).limit(TRACK_UPDATES_LIMIT)
     )).all()
 
@@ -378,6 +383,7 @@ async def _track_payload(db: AsyncSession, order: "Order", media_base: str) -> d
         select(OrderComment).where(
             OrderComment.order_id == order.id,
             OrderComment.visible_to_client == True,  # noqa: E712
+            *([OrderComment.created_at > since] if since else []),
         ).order_by(desc(OrderComment.created_at))
     )).scalars().all()
 
@@ -445,8 +451,9 @@ async def _track_payload(db: AsyncSession, order: "Order", media_base: str) -> d
     fset = (await db.execute(select(FeedbackSettings).where(
         FeedbackSettings.org_id == order.org_id))).scalar_one_or_none()
     if fset and fset.active:
+        from backend.routers.feedback import of_current_customer
         fb_existing = (await db.execute(select(Feedback).where(
-            Feedback.order_id == order.id).order_by(Feedback.created_at.desc()))).scalars().first()
+            Feedback.order_id == order.id, *await of_current_customer(db, order.id)).order_by(Feedback.created_at.desc()))).scalars().first()
         feedback_block = {
             "system": fset.system,
             "heading": fset.heading,
@@ -521,7 +528,8 @@ async def _track_payload(db: AsyncSession, order: "Order", media_base: str) -> d
         "checklist": await _public_checklist(db, order),
         "invoice": (lambda i: _public_invoice_block(i, _fx) if i else None)(await _order_invoice(db, order)),
         "has_signature": bool((await db.execute(select(DocumentSignature.id).where(
-            DocumentSignature.order_id == order.id).limit(1))).first()),
+            DocumentSignature.order_id == order.id,
+            *([DocumentSignature.signed_at > since] if since else [])).limit(1))).first()),
         "timeline": [
             {"to": l.to_status, "label": _label(l.to_status),
              "at": l.changed_at.isoformat() if l.changed_at else None}
@@ -769,8 +777,11 @@ async def track_certificate(token: str, db: AsyncSession = Depends(get_db)):
     from backend.services.ratelimit import aenforce
     order = await _load(db, token)
     await aenforce("track_cert", order.id, 20, 600)   # PR A: a customer re-opening it is fine, a loop is not
+    from backend.services.job_customer import changed_at
+    since = await changed_at(db, order.id)     # an earlier customer's approval isn't this one's to download
     sig = (await db.execute(select(DocumentSignature).where(
-        DocumentSignature.order_id == order.id).order_by(DocumentSignature.signed_at.desc()))).scalars().first()
+        DocumentSignature.order_id == order.id,
+        *([DocumentSignature.signed_at > since] if since else [])).order_by(DocumentSignature.signed_at.desc()))).scalars().first()
     if not sig:
         raise HTTPException(404, "No signed document for this order")
     org = (await db.execute(select(Organisation).where(Organisation.id == order.org_id))).scalar_one_or_none()
@@ -878,7 +889,7 @@ async def _can_sign_many(db: AsyncSession, org, orders: list, statuses: dict) ->
     out = {}
     for o in orders:
         doc_type = "estimate" if o.is_estimate else "work_order"
-        if (o.id, doc_type, _revision(o)) in decided:
+        if (o.id, doc_type, _revision(o)) in decided or _newer_than_shared(o):
             out[o.id] = False
             continue
         vu = getattr(o, "estimate_valid_until", None)
@@ -900,8 +911,26 @@ async def _can_sign_many(db: AsyncSession, org, orders: list, statuses: dict) ->
             out[o.id] = o.status in allowed
         else:
             st = statuses.get((doc_type, o.status))
-            out[o.id] = not (st and (st.is_terminal or st.status_group in ("closed", "dropped")))
+            out[o.id] = _open_to_answer(st, o)
     return out
+
+
+def _newer_than_shared(order: "Order") -> bool:
+    """An estimate the customer was given, changed into a new version they haven't been given."""
+    return bool(order.is_estimate and order.estimate_shared_revision is not None
+                and order.estimate_shared_revision < _revision(order))
+
+
+def _open_to_answer(st, order: "Order") -> bool:
+    """With no list of statuses chosen in Settings: any open one, except that an estimate the shop
+    is still writing (a New or In progress status) can't be approved until it has been shared (sent,
+    or its link copied), or its status is one marked "Let the customer accept or decline"."""
+    if st is None:
+        return True
+    if st.is_terminal or st.status_group in ("closed", "dropped"):
+        return False
+    draft = order.is_estimate and st.status_group in ("new", "in_progress")
+    return bool(not draft or st.shows_accept or order.estimate_shared_revision is not None)
 
 
 async def _client_by_portal(db: AsyncSession, token: str, *, action: bool = False) -> Client:
@@ -1074,7 +1103,7 @@ async def _can_sign(db: AsyncSession, order: "Order") -> bool:
     oe_allow_approval; work orders are opt-in (oe_wo_allow_approval). Each has an
     optional comma-separated status allow-list; empty = any status (Orderry parity)."""
     org = (await db.execute(select(Organisation).where(Organisation.id == order.org_id))).scalar_one_or_none()
-    if not org or await _expired(db, order) or await _already_decided(db, order):
+    if not org or _newer_than_shared(order) or await _expired(db, order) or await _already_decided(db, order):
         return False
     if order.is_estimate:
         if not getattr(org, "oe_allow_approval", True):
@@ -1091,7 +1120,7 @@ async def _can_sign(db: AsyncSession, order: "Order") -> bool:
         st = (await db.execute(select(_OS).where(
             _OS.org_id == order.org_id, _OS.key == order.status,
             _OS.record_type == ("estimate" if order.is_estimate else "work_order")))).scalars().first()
-        return not (st and (st.is_terminal or st.status_group in ("closed", "dropped")))
+        return _open_to_answer(st, order)
     return order.status in allowed
 
 
@@ -1101,22 +1130,37 @@ async def _recommend_enabled(db: AsyncSession, org_id: str) -> bool:
     return getattr(org, "oe_allow_recommend", True) if org else True
 
 
+def _public_answer(value) -> Optional[str | list[str]]:
+    """A checklist answer in words only: a picked part or service is just its name."""
+    if isinstance(value, dict):
+        value = value.get("name")
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, list):
+        return [str(v) for v in value if isinstance(v, (str, int, float))]
+    return str(value) if isinstance(value, (str, int, float)) and value != "" else None
+
+
 async def _public_checklist(db: AsyncSession, order: "Order") -> list[dict]:
-    """Build 144dp — client-visible checklist fields only (with their answers).
-    Lets the customer see what was inspected + the result on the track page."""
+    """The checks the shop marked "Customer sees it", once answered. Label, kind and answer only:
+    who ticked it, the template's titles and attached files stay with the shop."""
     import json as _json
-    from backend.models import OrderChecklistItem
-    rows = (await db.execute(select(OrderChecklistItem).where(
-        OrderChecklistItem.order_id == order.id,
-        OrderChecklistItem.client_visible == True,  # noqa: E712
-        OrderChecklistItem.done == True).order_by(OrderChecklistItem.sort_order))).scalars().all()
+    from backend.models import OrderChecklist, OrderChecklistItem
+    rows = (await db.execute(select(OrderChecklistItem)
+        .outerjoin(OrderChecklist, OrderChecklist.id == OrderChecklistItem.checklist_id)
+        .where(OrderChecklistItem.order_id == order.id,
+               OrderChecklistItem.org_id == order.org_id,
+               OrderChecklistItem.client_visible == True,  # noqa: E712
+               OrderChecklistItem.done == True)  # noqa: E712
+        .order_by(OrderChecklist.created_at, OrderChecklist.id, OrderChecklistItem.sort_order))).scalars().all()
     out = []
     for c in rows:
         try:
             v = _json.loads(c.value) if c.value else None
         except Exception:
             v = None
-        out.append({"label": c.label, "field_kind": c.field_kind, "value": v})
+        out.append({"label": c.label, "field_kind": c.field_kind,
+                    "value": None if c.field_kind == "file" else _public_answer(v)})
     return out
 
 
@@ -1136,14 +1180,21 @@ async def _public_recommendations(db: AsyncSession, order: "Order", media_base: 
     # Several items per job: say which item each one is for, so the customer decides per item.
     from backend.services.multi_asset import item_names
     names = await item_names(db, order.org_id, [r.order_item_id for r in rows])
+    # An earlier customer's answer isn't this one's: "not now" is open again, and work they added
+    # stays on the job without saying who added it.
+    from backend.services.job_customer import changed_at
+    since = await changed_at(db, order.id)
+    theirs = {r.id for r in rows if since and r.decided_at and r.decided_at <= since}
     return [{
         "id": r.id, "title": r.title, "note": r.note,
         "qty": r.qty, "unit_price": r.unit_price,
         "line_total": q2((r.qty or 0) * (r.unit_price or 0)),
-        "media_data": f"{media_base}/rec/{r.id}" if r.id in media else None, "status": r.status,
-        "kind": r.kind, "urgency": r.urgency, "decline_reason": r.decline_reason,
-        "decided_by_name": r.decided_by_name,
-        "decided_at": r.decided_at.isoformat() if r.decided_at else None,
+        "media_data": f"{media_base}/rec/{r.id}" if r.id in media else None,
+        "status": "sent" if r.id in theirs and r.status == "declined" else r.status,
+        "kind": r.kind, "urgency": r.urgency,
+        "decline_reason": None if r.id in theirs else r.decline_reason,
+        "decided_by_name": None if r.id in theirs else r.decided_by_name,
+        "decided_at": r.decided_at.isoformat() if r.decided_at and r.id not in theirs else None,
         "item": (names[r.order_item_id][0] if r.order_item_id in names else None),
         "item_order": (names[r.order_item_id][1] if r.order_item_id in names else None),
     } for r in rows]
@@ -1392,13 +1443,13 @@ async def track_submit_feedback(token: str, data: TrackFeedbackIn, db: AsyncSess
         FeedbackSettings.org_id == order.org_id))).scalar_one_or_none()
     if not fset or not fset.active:
         raise HTTPException(403, "Feedback is not enabled for this shop")
-    from backend.routers.feedback import already_rated, check_rating, lock_feedback
+    from backend.routers.feedback import already_rated, check_rating, lock_feedback, of_current_customer
     check_rating(fset.system, data.rating)
     await lock_feedback(db, order.org_id)   # PR A: two posts at once can't both rate the job
     if await already_rated(db, order.id):
         raise HTTPException(409, "Feedback already submitted")
     fb = (await db.execute(select(Feedback).where(
-        Feedback.order_id == order.id).order_by(Feedback.created_at.desc()))).scalars().first()
+        Feedback.order_id == order.id, *await of_current_customer(db, order.id)).order_by(Feedback.created_at.desc()))).scalars().first()
     if not fb:
         fb = Feedback(org_id=order.org_id, order_id=order.id,
                       client_id=order.client_id, system=fset.system)
@@ -1795,6 +1846,10 @@ async def create_public_appointment(slug: str, data: PublicAppointmentIn, reques
     b = Appointment(org_id=org.id, location_id=loc.id if loc else None,
                 source=tags["source"], campaign=tags["campaign"], medium=tags["medium"],
                 client_id=client_id, client_name=data.name.strip(),
+                # H-50: keep the typed phone + email structured so the job made from this booking
+                # can create/link a client with both (not lose them inside `note`).
+                client_phone=(data.phone or "").strip()[:40] or None,
+                client_email=(data.email or "").strip()[:200] or None,
                 service_id=data.service_id, employee_id=emp_id,
                 scheduled_for=start, duration_min=dur,
                 note=" | ".join(p for p in [data.note or None, _booking_id_note(org, data.identifier),
@@ -1924,8 +1979,9 @@ async def public_pay_info(intent_id: str, db: AsyncSession = Depends(get_db)):
         "shop_address": (loc.address if (loc and loc.address) else getattr(org, "company_address", None)),
         "shop_phone": (loc.phone if (loc and loc.phone) else getattr(org, "company_phone", None)),
     }
+    from backend.services.order_money import PAYABLE_LINK
     # A cancelled request, or one for nothing, must never show a live Pay button.
-    payable = i.status in ("created", "viewed", "pending", "failed") and (i.amount or 0) > 0
+    payable = i.status in PAYABLE_LINK and (i.amount or 0) > 0
     # A link sent before the shop was suspended takes no money while it is (services/org_live):
     # no Pay button and no provider checkout link, only a neutral line on whom to contact.
     # Resuming the shop makes the same link payable again. A paid link still reads as paid.

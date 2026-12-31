@@ -6,8 +6,8 @@ export type Tag = { id: string; name: string; color: string; system?: boolean };
 
 /** Reusable tag strip: shows an entity's tags, add existing / create new / remove.
  *  Backend: /api/tags (+ /attach, /detach, /for). entityType in contact|order|chat. */
-export default function TagChips({ entityType, entityId, className = "" }:
-  { entityType: "contact" | "order" | "chat"; entityId: string; className?: string }) {
+export default function TagChips({ entityType, entityId, className = "", look = "pill" }:
+  { entityType: "contact" | "order" | "chat"; entityId: string; className?: string; /** "tag": 24px high with square-ish corners, beside a large title. */ look?: "pill" | "tag" }) {
   const [mine, setMine] = useState<Tag[]>([]);
   const [all, setAll] = useState<Tag[]>([]);
   const [open, setOpen] = useState(false);
@@ -50,7 +50,7 @@ export default function TagChips({ entityType, entityId, className = "" }:
   return (
     <div ref={box} className={`relative flex flex-wrap items-center gap-1.5 ${className}`}>
       {mine.map((t) => (
-        <span key={t.id} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full text-xs font-semibold text-white"
+        <span key={t.id} className={`inline-flex items-center gap-1 pl-2 pr-1 text-white ${look === "tag" ? "h-6 rounded text-label font-medium" : "py-0.5 rounded-full text-xs font-semibold"}`}
               style={{ backgroundColor: t.color || "#64748b" }}>
           {t.name}
           {/* Membership tags are added and removed with the plan, not by hand. */}
@@ -58,7 +58,8 @@ export default function TagChips({ entityType, entityId, className = "" }:
         </span>
       ))}
       <button onClick={() => setOpen((v) => !v)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold text-ink-tertiary border border-dashed border-slate-300 hover:border-primary hover:text-primary">
+              className={look === "tag" ? "hit44 inline-flex h-6 items-center rounded px-0.5 text-label font-medium text-ink-tertiary hover:text-primary"
+                : "hit44 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold text-ink-tertiary border border-dashed border-slate-300 hover:border-primary hover:text-primary"}>
         + Tag
       </button>
       {open && (
@@ -66,7 +67,7 @@ export default function TagChips({ entityType, entityId, className = "" }:
           <input autoFocus value={q} onChange={(e) => setQ(e.target.value)}
                  onKeyDown={(e) => { if (e.key === "Enter" && !candidates.length) createAndAttach(); }}
                  placeholder="Find or create a tag…"
-                 className="glass-input w-full py-1.5 px-2 text-xs rounded-lg mb-1.5" />
+                 className="glass-input h-9 w-full px-2 text-xs rounded-xl mb-1.5" />
           <div className="max-h-44 overflow-auto flex flex-col gap-0.5">
             {candidates.map((t) => (
               <button key={t.id} onClick={() => attach(t.id)}

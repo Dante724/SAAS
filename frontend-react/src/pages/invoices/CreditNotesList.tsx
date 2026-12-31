@@ -1,9 +1,7 @@
 import { useState } from "react";
 import { M } from "../../components/Shell";
-import SkeletonRows from "../../components/SkeletonRows";
 import Pager from "../../components/Pager";
 import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
-import { useClientSort, TableCount } from "../../components/Table";
 import { useDebounced, useServerPage } from "../../hooks/useServerPage";
 import { openAuthedDoc } from "../../api/client";
 import { alertDialog } from "../../lib/dialog";
@@ -11,6 +9,7 @@ import { humanize } from "../../lib/humanize";
 import { useMe } from "../../context/Me";
 import CreditNoteDrawer, { type CreditNote } from "./CreditNoteDrawer";
 import { StatusPill, btnPrimary, cash, fmtDate, inputCls } from "./billing";
+import { TableCount, useClientSort } from "../../components/Table";
 
 /* Credit notes list (Invoices page tab). Server-paged, filter by status, search by number,
    client or invoice. */
@@ -27,39 +26,37 @@ export default function CreditNotesList() {
   const [creating, setCreating] = useState(false);
   const rows = p.rows;
   const cnColDefs: ColumnDef<CreditNote>[] = [
-    { key: "number", label: "Number", sortField: "number", width: 120, render: (c) => <span className="font-mono font-semibold text-primary">{c.number || <span className="font-sans font-semibold text-ink-tertiary">Draft</span>}</span> },
-    { key: "client", label: "Client", width: 180, render: (c) => <span className="font-semibold text-ink-primary">{c.client_name || "\u2014"}</span> },
-    { key: "invoice", label: "Invoice", width: 120, render: (c) => <span className="font-mono text-ink-tertiary">{c.invoice_number || <span className="font-sans">Standalone</span>}</span> },
+    { key: "number", label: "Number", sortField: "number", width: 120, render: (c) => <span className="tabular-nums font-semibold text-primary">{c.number || <span className="text-ink-tertiary">Draft</span>}</span> },
+    { key: "client", label: "Customer", width: 180, render: (c) => <span className="font-semibold text-ink-primary">{c.client_name || "—"}</span> },
+    { key: "invoice", label: "Invoice", width: 120, render: (c) => <span className="tabular-nums text-ink-tertiary">{c.invoice_number || "Standalone"}</span> },
     { key: "date", label: "Date", sortField: "issued_at", width: 100, render: (c) => <span className="whitespace-nowrap tabular-nums">{fmtDate(c.issued_at || c.created_at)}</span> },
     { key: "status", label: "Status", width: 100, render: (c) => <StatusPill status={c.status} label={humanize(c.status)} /> },
-    { key: "total", label: "Total", sortField: "total", num: true, width: 100, render: (c) => <span className={"tabular-nums font-semibold " + (c.status === "canceled" ? "text-ink-tertiary line-through" : "text-ink-primary")}>{cash(c.total)}</span> },
-    { key: "pdf", label: "", width: 48, resizable: false, draggable: false, render: (c) => <span onClick={(e: React.MouseEvent) => e.stopPropagation()}><button aria-label={"PDF of " + (c.number || "draft")} title="PDF" onClick={() => openAuthedDoc("/print/credit-notes/" + c.id).catch(() => alertDialog("Could not open the PDF"))} className="p-1.5 rounded-lg text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="print" c="text-base" /></button></span> },
+    { key: "total", label: "Total", sortField: "total", num: true, width: 100, render: (c) => <span className={`font-semibold ${c.status === "canceled" ? "text-ink-tertiary line-through" : "text-ink-primary"}`}>{cash(c.total)}</span> },
+    { key: "pdf", label: <span className="sr-only">PDF</span>, width: 56, resizable: false, draggable: false, render: (c) => <span onClick={(e) => e.stopPropagation()}><button aria-label={`PDF of ${c.number || "draft"}`} title="PDF" onClick={() => openAuthedDoc(`/print/credit-notes/${c.id}`).catch(() => alertDialog("Could not open the PDF"))} className="p-1.5 rounded-lg text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="print" c="text-base" /></button></span> },
   ];
   const cnSort = useClientSort<CreditNote>();
   const cnColPrefs = useColumnPrefs("credit-notes-list", cnColDefs);
-  const sortedRows = cnSort.sorted(rows || [], (row: any, field: string) => row[field]);
-
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
+        {can("can_create_credit_notes") && <button aria-label="New credit note" onClick={() => setCreating(true)} className={btnPrimary}><M n="add" c="text-sm" />Credit note</button>}
         <div className="flex gap-1 rounded-xl bg-slate-100 p-1" role="tablist" aria-label="Credit note status">
           {FILTERS.map((f) => <button key={f.key} role="tab" aria-selected={status === f.key} onClick={() => setStatus(f.key)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${status === f.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{f.label}</button>)}
+            className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold ${status === f.key ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{f.label}</button>)}
         </div>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search number, client, invoice" aria-label="Search credit notes"
-          className={`${inputCls} basis-full sm:basis-auto sm:!w-auto flex-1 min-w-[180px]`} />
-        {can("can_create_credit_notes") && <button onClick={() => setCreating(true)} className={btnPrimary}><M n="add" c="text-sm" />New credit note</button>}
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search number, customer, invoice" aria-label="Search credit notes"
+          className={`${inputCls} basis-full sm:basis-auto sm:!w-auto flex-1 min-w-[180px] sm:max-w-xs`} />
       </div>
       <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden mt-3">
         {/* Phones: one card per credit note instead of the table. */}
         <ul className="sm:hidden divide-y divide-slate-100" aria-label="Credit notes">
           {!rows && !p.err && <li className="p-4 text-xs text-ink-tertiary">Loading credit notes…</li>}
           {p.err && <li className="p-4 text-xs text-rose-600">{p.err}</li>}
-          {rows?.length === 0 && <li className="p-4 text-xs text-ink-tertiary">{status || search ? "No credit notes match." : "No credit notes yet. Create one from an invoice, or here for a client's goodwill credit."}</li>}
+          {rows?.length === 0 && <li className="p-4 text-xs text-ink-tertiary">{status || search ? "No credit notes match." : "No credit notes yet. Create one from an invoice, or here for a customer's goodwill credit."}</li>}
           {rows?.map((c) => (
             <li key={c.id}><button onClick={() => setOpen(c.id)} className="w-full text-left px-4 py-3 flex flex-col gap-1 hover:bg-slate-50/80">
               <span className="flex items-center gap-2">
-                <span className="font-mono font-semibold text-primary text-xs">{c.number || <span className="font-sans text-ink-tertiary">Draft</span>}</span>
+                <span className="tabular-nums font-semibold text-primary text-xs">{c.number || <span className="font-sans text-ink-tertiary">Draft</span>}</span>
                 <StatusPill status={c.status} label={humanize(c.status)} />
                 <span className="ml-auto text-xs text-ink-tertiary">{fmtDate(c.issued_at || c.created_at)}</span>
               </span>
@@ -67,34 +64,30 @@ export default function CreditNotesList() {
                 <span className="text-sm font-semibold text-ink-primary truncate">{c.client_name || "—"}</span>
                 <span className={`ml-auto text-sm font-semibold tabular-nums ${c.status === "canceled" ? "line-through text-ink-tertiary" : "text-ink-primary"}`}>{cash(c.total)}</span>
               </span>
-              <span className="text-xs text-ink-tertiary truncate">{c.invoice_number ? <>Invoice <span className="font-mono">{c.invoice_number}</span></> : "Standalone credit"}</span>
+              <span className="text-xs text-ink-tertiary truncate">{c.invoice_number ? <>Invoice <span className="tabular-nums">{c.invoice_number}</span></> : "Standalone credit"}</span>
             </button></li>
           ))}
         </ul>
         <div className="hidden sm:block">
-          {!rows && !p.err ? (
-            <SkeletonRows cols={7} />
-          ) : p.err ? (
-            <div className="py-6 px-4 text-rose-600 text-xs">{p.err}</div>
-          ) : (
-            <DataTable<CreditNote>
-              columns={cnColPrefs.columns}
-              columnWidths={cnColPrefs.columnWidths}
-              onResize={cnColPrefs.onResize}
-              onReorder={cnColPrefs.onReorder}
-                allColumns={cnColPrefs.allColumns}
-                hidden={cnColPrefs.hidden}
-                onToggleColumn={cnColPrefs.toggleColumn}
-              rows={sortedRows}
-              rowKey={(c) => c.id}
-              sort={cnSort.sort}
-              onSort={cnSort.onSort}
-              onRowClick={(c) => setOpen(c.id)}
-              emptyState={<div className="py-6 px-4 text-ink-tertiary">{status || search ? "No credit notes match." : "No credit notes yet. Create one from an invoice, or here for a client's goodwill credit."}</div>}
-            />
-          )}
+          <DataTable<CreditNote>
+            columns={cnColPrefs.columns}
+            columnWidths={cnColPrefs.columnWidths}
+            onResize={cnColPrefs.onResize}
+            onReorder={cnColPrefs.onReorder}
+            allColumns={cnColPrefs.allColumns}
+            hidden={cnColPrefs.hidden}
+            onToggleColumn={cnColPrefs.toggleColumn}
+            rows={cnSort.sorted(rows || [], (row, field) => row[field as keyof CreditNote])}
+            rowKey={(c) => c.id}
+            sort={cnSort.sort}
+            onSort={cnSort.onSort}
+            loading={!rows}
+            error={p.err ? <div className="py-6 px-4 text-rose-600">{p.err}</div> : undefined}
+            onRowClick={(c) => setOpen(c.id)}
+            emptyState={<div className="py-6 px-4 text-ink-tertiary">{status || search ? "No credit notes match." : "No credit notes yet. Create one from an invoice, or here for a customer's goodwill credit."}</div>}
+          />
         </div>
-        <TableCount total={p.total} noun="credit notes" />
+        {rows && <TableCount total={p.total} noun="credit notes" />}
         {rows && rows.length > 0 && <Pager total={p.total} page={p.page} pageSize={p.pageSize} onPage={p.setPage} noun="credit notes" />}
       </div>
       {open && <CreditNoteDrawer id={open} onClose={() => setOpen(null)} onChanged={p.reload} />}
@@ -115,15 +108,15 @@ export function ClientCreditNotes({ clientId }: { clientId: string }) {
     <section aria-label="Credit notes" className="space-y-2">
       <div className="flex items-center justify-between">
         <div className="text-xs font-semibold text-ink-secondary">Credit notes{p.rows && p.rows.length > 0 ? ` · ${cash(issued)} issued` : ""}</div>
-        {can("can_create_credit_notes") && <button onClick={() => setCreating(true)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-primary hover:bg-slate-50"><M n="add" c="text-sm" />Credit note</button>}
+        {can("can_create_credit_notes") && <button onClick={() => setCreating(true)} className="hit44 inline-flex items-center gap-1 h-8 px-3 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-primary hover:bg-slate-50"><M n="add" c="text-sm" />Credit note</button>}
       </div>
       {p.err ? <div className="text-xs text-rose-600">{p.err}</div>
         : !p.rows ? <div className="text-xs text-ink-tertiary">Loading…</div>
-        : p.rows.length === 0 ? <div className="text-xs text-ink-tertiary">No credit notes for this client.</div>
+        : p.rows.length === 0 ? <div className="text-xs text-ink-tertiary">No credit notes for this customer.</div>
         : p.rows.map((c) => (
           <button key={c.id} onClick={() => setOpen(c.id)} className="w-full bg-white rounded-xl border border-slate-200/90 p-3 flex items-center gap-2 text-left hover:border-slate-300 hover:bg-slate-50/60">
-            <span className="font-mono font-semibold text-primary text-xs">{c.number || "Draft"}</span>
-            <span className="text-xs text-ink-secondary truncate">{c.invoice_number ? `Invoice ${c.invoice_number}` : "Client credit"}{c.reason ? ` · ${c.reason}` : ""}</span>
+            <span className="tabular-nums font-semibold text-primary text-xs">{c.number || "Draft"}</span>
+            <span className="text-xs text-ink-secondary truncate">{c.invoice_number ? `Invoice ${c.invoice_number}` : "Customer credit"}{c.reason ? ` · ${c.reason}` : ""}</span>
             <span className="flex-1" />
             <StatusPill status={c.status} label={humanize(c.status)} />
             <span className={`text-xs font-semibold tabular-nums ${c.status === "canceled" ? "line-through text-ink-tertiary" : "text-ink-primary"}`}>{cash(c.total)}</span>

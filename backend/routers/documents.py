@@ -8,16 +8,20 @@ Finance, Date, Other), per-row product variables that repeat inside a
 products table, pre-built table blocks ({Products Table} etc.), and
 Orderry-exact default Estimate + Price-tag templates seeded for new orgs.
 """
+import asyncio
+import functools
 import html as _html_mod
 import logging
 import re
 import json
+from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from backend.services import locked_codes
 from backend.services.html_clean import clean_template_html
 from backend.db.database import get_db
 from backend.models import (
@@ -75,7 +79,7 @@ VARIABLE_GROUPS = [
     # 144hk — interactive blocks: print-safe CTAs that link to the live public page
     # (approve / pay / sign already work there); on paper they degrade to link + QR.
     ("Interactive", ["{Approve Button}", "{Pay Now Button}", "{Sign Here}",
-                     "{Verify Badge}", "{Work Summary}"]),
+                     "{Customer Signature}", "{Signer Name}", "{Verify Badge}", "{Work Summary}"]),
     ("Customer", ["{Client Name}", "{Client First Name}", "{Client Last Name}",
                 "{Client Phone}", "{Client Email}", "{Client Address}", "{Client Billing Address}",
                 "{Client Tax ID}", "{Client Registration No}",
@@ -187,6 +191,13 @@ async def _custom_field_defs(db, org_id):
         CustomField.field_type != "header"))).scalars().all()
 
 
+def _cf_value(f, rec):
+    """This field's value for a document. An unlock code is never printed, whatever the template asks."""
+    if rec is None or locked_codes.is_code_field(f.field_label, f.field_type):
+        return None
+    return (getattr(rec, "custom_data", None) or {}).get(f.field_key)
+
+
 def _cf_varname(f) -> str:
     return "{%s %s}" % (_CF_PREFIX.get(f.entity_type, "Order"), f.field_label)
 
@@ -215,6 +226,7 @@ def _fmt_cf(val) -> str:
 # doc_types that are physical labels / price tags — printed from inventory against a
 # product (not an order), so they're excluded from the order Print dialog.
 LABEL_DOC_TYPES = {"label", "price_tag", "product_label", "vehicle_label"}
+PRINTED_LINK = "Estimate printed with its link, so the customer can answer it"
 
 # When a template prints by itself: a job is created, a job is closed, a POS sale is made.
 # A template can be on for several (stored comma-joined in auto_print_on, e.g. "create,close");
@@ -259,12 +271,16 @@ _ROW_MARKER_RE = re.compile(r"\{Product [^}]+\}|\{Row Number\}|\{Row Order [^}]+
 _ROW_VAR_RE = re.compile(r"\{Product [^}]+\}|\{Row Number\}|\{Row Order [^}]+\}|\{Technician (?:Name|Phone|Job Title)\}")
 _TBODY_RE = re.compile(r"(<tbody[^>]*>)(.*?)(</tbody>)", re.S | re.I)
 
-# 144id — Smart-doc conditionals: {#if Var}…{#else}…{/if} and {#unless Var}…{/if}.
-# The inner-group forbids a nested {#if/{#unless so we always match the INNERMOST
-# block first; the render loop then peels outer levels. In-house, no template engine.
-_COND_RE = re.compile(
-    r"\{#(if|unless)\s+([^}]+?)\}((?:(?!\{#(?:if|unless)\b).)*?)\{/\1\}", re.S)
+# 144id — Smart-doc conditionals: {#if Var}…{#else}…{/if} and {#unless Var}…{/unless}.
+# B-08: a single left-to-right scan over the condition markers. The old implementation used a
+# tempered-dot regex (quadratic) inside a "re-substitute until stable" loop — on a crafted body
+# that was superlinear and, because Python's re holds the GIL, it froze the whole event loop
+# (and so every tenant) for seconds, which no thread offload or wall-clock timeout could
+# interrupt. This scanner is O(n): each marker is visited once, the lookahead is a plain [^}]
+# class (no backtracking), and there is no outer loop. In-house, no template engine.
+_COND_TOKEN_RE = re.compile(r"\{#(if|unless)\s+([^}]+?)\}|\{#else\}|\{/(?:if|unless)\}", re.S)
 _EMPTYISH = {"", "—", "-", "0", "0.00", "none", "false", "n/a", "no"}
+_COND_MAX_DEPTH = 100   # B-08: deepest {#if}/{#unless} nesting one render will resolve
 
 
 def _truthy(doc: dict, name: str) -> bool:
@@ -284,19 +300,48 @@ def _truthy(doc: dict, name: str) -> bool:
 
 
 def _conditionals(body: str, doc: dict) -> str:
-    def one(m):
-        kind, name, inner = m.group(1), m.group(2), m.group(3)
-        yes, _, no = inner.partition("{#else}")
-        if not _:
-            yes, no = inner, ""
-        t = _truthy(doc, name)
-        if kind == "unless":
-            t = not t
-        return yes if t else no
-    prev = None
-    while prev != body:
-        prev, body = body, _COND_RE.sub(one, body)
-    return body
+    """Resolve {#if Var}…{#else}…{/if} and {#unless Var}…{/unless} in one linear pass.
+
+    Text is emitted only while every enclosing block is on its live branch. Nesting is tracked
+    on a stack regardless of whether we are emitting, so {/if} always restores the right outer
+    state. A stray {#else}/{/if} (no open block) and a stray {#else} are passed through as
+    literal text, matching the old "leave it untouched" behaviour for malformed templates."""
+    if "{#" not in body:
+        return body
+    out: list[str] = []
+    stack: list[tuple[bool, bool]] = []   # (outer_emit, cond) per open block
+    emit = True
+    pos = 0
+    for m in _COND_TOKEN_RE.finditer(body):
+        if emit and m.start() > pos:
+            out.append(body[pos:m.start()])
+        pos = m.end()
+        tok = m.group(0)
+        if m.group(1):                     # {#if Var} / {#unless Var}
+            if len(stack) >= _COND_MAX_DEPTH:
+                raise DocumentTooBig()     # absurdly deep nesting — refuse rather than recurse
+            cond = _truthy(doc, m.group(2))
+            if m.group(1) == "unless":
+                cond = not cond
+            stack.append((emit, cond))
+            emit = emit and cond
+        elif tok == "{#else}":
+            if not stack:                  # stray else → literal
+                if emit:
+                    out.append(tok)
+                continue
+            outer, cond = stack[-1]
+            emit = outer and not cond
+        else:                              # {/if} / {/unless}
+            if not stack:                  # stray close → literal
+                if emit:
+                    out.append(tok)
+                continue
+            outer, _ = stack.pop()
+            emit = outer
+    if emit and pos < len(body):
+        out.append(body[pos:])
+    return "".join(out)
 
 
 # ── Default templates (Orderry-exact) ────────────────────────────────────────
@@ -380,6 +425,8 @@ DEFAULT_ESTIMATE_HTML = """<style>
 <tr><td style="width: 50%; vertical-align: bottom;">{Sign Here}</td><td style="width: 50%; vertical-align: bottom;">{Approve Button}</td></tr>
 </tbody></table>"""
 
+LABEL_MM = (50.0, 30.0)      # the size our own label templates are made for
+
 # ii144c — shelf labels for bins and stickers for serialized units (render-bin-labels / render-serial-labels)
 DEFAULT_BIN_LABEL_HTML = """<div style="text-align:center;padding:2mm">
 <div style="font-size:16pt;font-weight:bold">{Bin Name}</div>
@@ -391,7 +438,17 @@ DEFAULT_SERIAL_LABEL_HTML = """<div style="text-align:center;padding:2mm">
 <div>{Barcode}</div>
 </div>"""
 
-DEFAULT_PRICETAG_HTML = """<style>
+DEFAULT_PRICETAG_HTML = """<style>.code svg {max-height: 13mm;}</style>
+<div style="text-align:center;padding:1mm 2mm;line-height:1.15">
+<div style="font-size:8pt;font-weight:bold;max-height:2.3em;overflow:hidden">{Product Title}</div>
+<div style="font-size:12pt;font-weight:bold">{Price} {Currency}</div>
+{#if Product Article}<div style="font-size:7pt">{Product Article}</div>{/if}
+<div class="code">{Barcode}</div>
+</div>"""
+
+# The price tag every shop got before 24 Dec 2026. Its table is wider than a label, which cut the
+# barcode off; a copy nobody changed is upgraded to the one above.
+_PRICETAG_V1 = """<style>
   body {margin: 2em;}
   tr, td {height: 2em;}
 </style>
@@ -513,8 +570,14 @@ async def _ensure_defaults(db: AsyncSession, org_id: str):
                 ("work order", "work_order"): ({v1(job_body("work_order_full", job_line))},
                                                job_body("work_order_full", job_line)),
                 ("sales receipt", "receipt"): ({_SALE_RECEIPT_V1}, DEFAULT_SALE_RECEIPT_HTML),
-                ("estimate", "estimate"): ({_ESTIMATE_V1}, DEFAULT_ESTIMATE_HTML)}
+                ("estimate", "estimate"): ({_ESTIMATE_V1}, DEFAULT_ESTIMATE_HTML),
+                ("price tag", "label"): ({_PRICETAG_V1}, DEFAULT_PRICETAG_HTML)}
+    ours = {DEFAULT_PRICETAG_HTML, _PRICETAG_V1, DEFAULT_BIN_LABEL_HTML, DEFAULT_SERIAL_LABEL_HTML}
     for t in rows:
+        # our own labels were seeded without a size, so each printed on a whole A4 page
+        if t.page_size == "label" and not t.page_w_mm and not t.page_h_mm and (t.body_html or "") in ours:
+            t.page_w_mm, t.page_h_mm = LABEL_MM
+            added = True
         old_new = upgrades.get(((t.name or "").lower(), t.doc_type))
         if old_new and (t.body_html or "") in old_new[0]:
             t.body_html = old_new[1]
@@ -527,13 +590,18 @@ async def _ensure_defaults(db: AsyncSession, org_id: str):
         db.add(DocumentTemplate(org_id=org_id, name="Credit note", doc_type="credit_note",
                                 body_html=DEFAULT_CREDIT_NOTE_HTML, page_size="a4"))
         added = True
+    # H-31: label templates ship with a real physical size (mm) so each tag prints at label size
+    # on a label/thermal printer instead of falling back to one label per A4 page. No page margin:
+    # the templates have their own padding, and a margin pushes the barcode onto a second label.
     if "price tag" not in existing:
         db.add(DocumentTemplate(org_id=org_id, name="Price tag", doc_type="label",
-                                body_html=DEFAULT_PRICETAG_HTML, page_size="label"))
+                                body_html=DEFAULT_PRICETAG_HTML, page_size="label",
+                                page_w_mm=LABEL_MM[0], page_h_mm=LABEL_MM[1]))
         added = True
     for name, body in (("Bin label", DEFAULT_BIN_LABEL_HTML), ("Serial label", DEFAULT_SERIAL_LABEL_HTML)):
         if name.lower() not in existing:      # ii144c
-            db.add(DocumentTemplate(org_id=org_id, name=name, doc_type="label", body_html=body, page_size="label"))
+            db.add(DocumentTemplate(org_id=org_id, name=name, doc_type="label", body_html=body, page_size="label",
+                                    page_w_mm=LABEL_MM[0], page_h_mm=LABEL_MM[1]))
             added = True
     if "sales receipt" not in existing:   # the POS receipt; prints by itself only once switched on
         db.add(DocumentTemplate(org_id=org_id, name="Sales receipt", doc_type="receipt",
@@ -553,6 +621,10 @@ async def list_templates(
     rows = (await db.execute(select(DocumentTemplate).where(
         DocumentTemplate.org_id == current.org_id, DocumentTemplate.active == True))).scalars().all()  # noqa: E712
     items = [_ser_tpl(t) for t in rows]
+    from backend.services import bin_picks
+    bins_on = await bin_picks.enabled(db, current.org_id)
+    if not bins_on:      # the shop's bin labels stay saved, just not listed
+        items = [i for i in items if not (i["doc_type"] == "label" and "{Bin " in (i["body_html"] or ""))]
     if order_id:
         order = (await db.execute(select(Order).where(
             Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
@@ -562,10 +634,12 @@ async def list_templates(
         items = [i for i in items if i["doc_type"] not in LABEL_DOC_TYPES
                  and i["doc_type"] not in ("component", "credit_note")   # 144id blocks; opb credit notes print from finance
                  and (not i["print_statuses"] or (status in i["print_statuses"]))]
-    groups = [{"group": g, "items": items_} for g, items_ in VARIABLE_GROUPS]
-    flat = list(AVAILABLE_VARIABLES)
+    hidden = set() if bins_on else {"{Product Bin Location}"}
+    groups = [{"group": g, "items": [v for v in items_ if v not in hidden]} for g, items_ in VARIABLE_GROUPS]
+    flat = [v for v in AVAILABLE_VARIABLES if v not in hidden]
     # 144ho — surface the org's own custom fields as pickable {…} variables.
-    cf_names = sorted({_cf_varname(f) for f in await _custom_field_defs(db, current.org_id)})
+    cf_names = sorted({_cf_varname(f) for f in await _custom_field_defs(db, current.org_id)
+                       if not locked_codes.is_code_field(f.field_label, f.field_type)})
     if cf_names:
         groups.append({"group": "Custom fields", "items": cf_names})
         flat += [v for v in cf_names if v not in flat]
@@ -1008,6 +1082,9 @@ async def _order_units_and_bins(db, org_id: str, order_id: str, part_ids: list) 
                 StorageBin.org_id == org_id).order_by(StockMovement.created_at))).all():
         d = net.setdefault(pid, {})
         d[bin_name] = d.get(bin_name, 0) - (qty or 0)
+    from backend.services import bin_picks
+    if not await bin_picks.enabled(db, org_id):
+        net = {}
     bins = {pid: ", ".join(b for b, q in d.items() if q > 1e-9) for pid, d in net.items()}
     return {pid: ", ".join(v) for pid, v in serials.items()}, bins
 
@@ -1023,6 +1100,22 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
     client = order.client
     dev = order.device
     tech = order.assigned_to
+
+    # H-29: printed dates follow the shop's clock, as the sales receipt and the stock-document PDFs
+    # already do. Instants (created/closed/now, stored naive-UTC) are moved to the shop's zone; a
+    # date-only value stored at midnight (a manual due / valid-until) is a calendar day and is left
+    # as entered so it never slips a day across zones. These local formatters shadow the UTC
+    # module-level ones for everything this document renders.
+    from backend.services.dates import shop_tzname as _shop_tz, utc_to_wall as _to_wall
+    _doc_tz = await _shop_tz(db, org_id, getattr(order, "location_id", None))
+
+    def _wall(dt):
+        if not dt:
+            return dt
+        return dt if dt.time() == dt.min.time() else _to_wall(dt, _doc_tz)
+
+    def _fmt_date(dt):   # noqa: F811 — tz-aware shadow of the module-level formatter
+        return _wall(dt).strftime("%d %B %Y") if dt else "—"
     lines = list(order.lines or [])
     # Several items per job: print item by item (job's item order), whole-job lines last.
     from backend.services import multi_asset as _ma
@@ -1132,9 +1225,12 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
 
     # warranty / paid / balance
     warranty = _fmt_date(order.warranty_until) if order.warranty_until else "No warranty"
-    paid = (await db.execute(select(func.coalesce(func.sum(Invoice.amount_paid), 0))
-        .where(Invoice.order_id == order.id))).scalar() or 0
-    balance = max((order.total or 0) - paid, 0)
+    # H-61: the printed Paid / Balance match what the app shows for the job — deposits and other
+    # payments taken on the job, refunds and issued credit notes, and multi-job invoices — not just
+    # a sum of this order's own invoice payments (which ignored a job deposit → "Paid 0").
+    from backend.services.order_money import balance_due as _order_balance, net_paid as _order_net_paid
+    paid = await _order_net_paid(db, order.id)
+    balance = await _order_balance(db, order)
 
     # real, scannable vector codes from the order's barcode value
     code = order.barcode or order.order_number
@@ -1212,10 +1308,37 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
             WorkOrderType.id == order.type_id))).scalar_one_or_none()
         _otype = (_wt.name if _wt else "") or ""
 
-    def _fmt_dt(d):
-        return d.strftime("%Y-%m-%d %H:%M") if d else "—"
+    def _fmt_dt(d):   # H-29: datetimes on the shop's clock too
+        return _wall(d).strftime("%Y-%m-%d %H:%M") if d else "—"
 
-    sign_here = _Html('<div style="margin-top:24px;">'
+    # H-36: an OPTIONAL {Customer Signature} variable that prints the customer's captured
+    # e-signature (from the online approve/decline flow) with the signer's name and date. It is
+    # off by default and appears only where a shop deliberately adds the variable to a template:
+    # Orderry's documented e-signature is on the public page / event feed, not a printed-template
+    # variable, so this is a Tekly opt-in feature, not verified parity. {Sign Here} stays the blank
+    # hand-signing line it always was.
+    from backend.models import DocumentSignature as _DocSig
+    from backend.services import images as _images
+    _sig = (await db.execute(select(_DocSig).where(_DocSig.org_id == org_id, _DocSig.order_id == order.id)
+            .order_by(_DocSig.signed_at.desc()))).scalars().first()
+    _sig_png = (_sig.signature_png if _sig and _sig.signature_png
+                and _images.signature_is_safe(_sig.signature_png) else None)
+    _sig_name = (_sig.signer_name if _sig else "") or ""
+    if _sig_png:
+        _sig_when = _fmt_date(_sig.signed_at)
+        captured_sig = _Html(
+            '<div style="margin-top:24px;">'
+            f'<img src="{_esc(_sig_png)}" alt="Customer signature" '
+            'style="max-height:72px;max-width:260px;object-fit:contain;display:block;" />'
+            '<div style="border-bottom:1px solid #333;width:260px;margin-top:2px;"></div>'
+            f'<div style="font-size:11px;color:#555;margin-top:3px;">'
+            f'{_esc(_sig_name) or "Signed"} · {_esc(_sig_when)}</div></div>')
+    else:
+        captured_sig = ""
+    # {Sign Here}: the blank hand-signing line, unchanged (never auto-filled with the e-signature —
+    # that is the opt-in {Customer Signature} variable above).
+    sign_here = _Html(
+                 '<div style="margin-top:24px;">'
                  '<div style="border-bottom:1px solid #333;width:260px;height:28px;"></div>'
                  '<div style="font-size:11px;color:#555;margin-top:3px;">Signature / Date</div></div>')
     verify_badge = _Html(f'<table style="border-collapse:collapse;"><tr>'
@@ -1251,6 +1374,8 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
         "{Approve Button}": _cta("Approve online", "Review &amp; approve this estimate"),
         "{Pay Now Button}": _cta("Pay online", f"Balance due {_money(balance)}"),
         "{Sign Here}": sign_here,
+        "{Customer Signature}": captured_sig,     # H-36: the captured e-signature, or blank
+        "{Signer Name}": _sig_name or "—",
         "{Verify Badge}": verify_badge,
         "{Work Summary}": work_summary,
         # Client
@@ -1437,7 +1562,7 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
     # setdefault so a custom field labelled like a built-in never clobbers it.
     for f in await _custom_field_defs(db, org_id):
         src = {"order": order, "client": client, "device": dev}.get(f.entity_type)
-        val = (getattr(src, "custom_data", None) or {}).get(f.field_key) if src else None
+        val = _cf_value(f, src)
         doc.setdefault(_cf_varname(f), _fmt_cf(val))
     doc["{Custom Fields}"] = await _custom_fields_block(db, org_id, order=order, device=dev, client=client)
     # QA 21 Dec 2026 (L2): the job's newest invoice (not cancelled), so a job layout can print its
@@ -1577,8 +1702,13 @@ _ALIASES = {"{Items Table}": "{All Items Table}", "{Technician}": "{Technician N
             "{Invoice Table Grouped}": "{Invoice Table}"}
 
 
-def _render(body: str, doc: dict, rows: list) -> str:
-    """Expand repeating product rows, then substitute document-level variables."""
+def _render(body: str, doc: dict, rows: list, *, single_record: bool = False) -> str:
+    """Expand repeating product rows, then substitute document-level variables.
+
+    single_record (labels / price tags): the whole template describes ONE record, so there are no
+    repeating rows — ``{Product …}`` etc. are document-level values in ``doc``. The row-repeat and
+    row-var stripping are skipped so those tokens survive to be filled (H-30: the default price tag
+    sits in a <tbody>, which the row machinery otherwise cleared, blanking the name and code)."""
     # Every print / preview / PDF goes through here, so templates saved before server-side
     # cleaning existed (and bodies sent straight to /preview) are cleaned too (H5).
     body = clean_template_html(body)
@@ -1614,12 +1744,14 @@ def _render(body: str, doc: dict, rows: list) -> str:
     if missing:
         doc = {**{v: "" for v in missing}, **doc}
     body = _conditionals(body, doc)    # 144id — resolve {#if}/{#unless} before expansion
-    body = _TBODY_RE.sub(repeat, body)
+    if not single_record:
+        body = _TBODY_RE.sub(repeat, body)
     body = _drop_blank(_one_currency(body, doc), doc)
     for k, v in doc.items():
         if not k.startswith("__"):     # _BRAND_KEY, _NO_RECORD_KEY: settings, never text
             body = body.replace(k, _sub(v))
-    body = _ROW_VAR_RE.sub("", body)   # strip any row vars used outside a table
+    if not single_record:
+        body = _ROW_VAR_RE.sub("", body)   # strip any row vars used outside a table
     return _brand_wrap(body, doc.get(_BRAND_KEY))
 
 
@@ -1636,6 +1768,42 @@ class DocumentTooBig(HTTPException):
 
     def __init__(self):
         super().__init__(422, TOO_BIG)
+
+
+# ── B-08: render off the event loop, with a hard wall-clock bound ────────────────────────────
+# Template rendering (_render / _print_doc) is pure, CPU-bound regex work on shop-supplied HTML.
+# Run every document render in a *small, dedicated* thread pool — never the shared default pool
+# that auth/password hashing uses — so a pathological template keeps the asyncio event loop free
+# to serve every other request (and every other shop). asyncio.wait_for caps how long the request
+# waits; the input cap (TEMPLATE_BODY_MAX_CHARS) and the expansion caps keep the actual work
+# bounded so timed-out threads drain quickly rather than piling up.
+_RENDER_POOL = ThreadPoolExecutor(max_workers=settings.DOC_RENDER_WORKERS, thread_name_prefix="doc-render")
+
+RENDER_TIMEOUT_MSG = ("This document took too long to render. Simplify the template — fewer repeated "
+                      "blocks or conditionals — and try again.")
+
+
+class DocumentRenderTimeout(HTTPException):
+    """B-08: one render exceeded DOC_RENDER_TIMEOUT_S. 503 (transient/overload), clear guidance."""
+
+    def __init__(self):
+        super().__init__(503, RENDER_TIMEOUT_MSG)
+
+
+async def _render_offloop(fn, *args, **kwargs):
+    """Run a CPU-bound render helper (_render / _print_doc) off the event loop, bounded by
+    settings.DOC_RENDER_TIMEOUT_S. Any HTTPException the helper raises (e.g. DocumentTooBig)
+    propagates unchanged; exceeding the bound raises DocumentRenderTimeout.
+
+    Uses asyncio.wait (not wait_for): a running thread can't be cancelled, and wait_for would
+    block on it anyway, defeating the bound. On timeout we return at once and leave the orphaned
+    render to finish on its own and be discarded — the event loop (every other shop) stays free."""
+    loop = asyncio.get_running_loop()
+    fut = loop.run_in_executor(_RENDER_POOL, functools.partial(fn, *args, **kwargs))
+    done, _pending = await asyncio.wait({fut}, timeout=settings.DOC_RENDER_TIMEOUT_S)
+    if not done:
+        raise DocumentRenderTimeout()
+    return fut.result()
 
 
 def _component_name(raw: str) -> str:
@@ -1734,6 +1902,13 @@ def _apply(body: str, vars: dict) -> str:  # kept for backward compatibility
     return out
 
 
+def _estimate_link(order, doc: dict, html: str) -> str:
+    """The estimate's link when this printed page carries it, as text or as a QR code; else ""."""
+    link = _track_url(order) if order is not None and order.is_estimate and order.public_token else ""
+    codes = [doc.get(k) for k in ("{Public Page QR Code}", "{Client Feedback QR Code}")]
+    return link if link and (link in html or any(c and str(c) in html for c in codes)) else ""
+
+
 @router.get("/render/{order_id}/{template_id}")
 async def render_document(
     order_id: str,
@@ -1742,6 +1917,9 @@ async def render_document(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    """Print one of the shop's documents for a job (the Print menu). Every call is a real print: it is
+    kept in the job's documents and named in its activity, and an estimate printed with its approve
+    button or link is then the customer's to answer. A preview is POST /preview."""
     order = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id)
         .options(selectinload(Order.lines), selectinload(Order.client),
                  selectinload(Order.device), selectinload(Order.assigned_to)))).scalar_one_or_none()
@@ -1759,14 +1937,20 @@ async def render_document(
     doc, rows = await _resolve(db, current.org_id, order, current, itemised=itemised, hide_prices=await _hides_prices(db, current))
     body = await _expand_components(db, current.org_id, tpl.body_html)
     # Exact physical size (receipt, label, A4…) so it prints true-to-size from the job's Print menu.
-    html = _print_doc(body, doc, rows, font=tpl.font_family or "Inter", page_size=tpl.page_size or "a4",
-                      w=tpl.page_w_mm, h=tpl.page_h_mm, margin=tpl.margin_mm)
+    html = await _render_offloop(_print_doc, body, doc, rows, font=tpl.font_family or "Inter",
+                                 page_size=tpl.page_size or "a4",
+                                 w=tpl.page_w_mm, h=tpl.page_h_mm, margin=tpl.margin_mm)
     db.add(GeneratedDocument(org_id=current.org_id, order_id=order.id, template_id=tpl.id,
                              name=tpl.name, rendered_html=html))
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id, f"Document generated: {tpl.name}")
+    out = {"html": html, "name": tpl.name}
+    link = "" if tpl.doc_type in LABEL_DOC_TYPES else _estimate_link(order, doc, html)    # a label stays on the item
     await db.commit()
-    return {"html": html, "name": tpl.name}
+    if link:
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, link, how=PRINTED_LINK)
+    return out
 
 
 class PreviewIn(BaseModel):
@@ -1819,15 +2003,15 @@ async def preview_template(
         body = await _expand_components(db, current.org_id, data.body_html)
         if inv:
             doc, rows = await _resolve_invoice(db, current.org_id, inv, hide_prices=await _hides_prices(db, current), current=current)
-            return {"html": _render(body, doc, rows), "sample": inv.invoice_number}
-        return {"html": _render(body, await _no_record_doc(db, current.org_id), []), "sample": None}
+            return {"html": await _render_offloop(_render, body, doc, rows), "sample": inv.invoice_number}
+        return {"html": await _render_offloop(_render, body, await _no_record_doc(db, current.org_id), []), "sample": None}
     if (data.doc_type or "") == "credit_note":
         cn = await _sample_credit_note(db, current.org_id)
         body = await _expand_components(db, current.org_id, data.body_html)
         if cn:
             doc, rows = await _resolve_credit_note(db, current.org_id, cn)
-            return {"html": _render(body, doc, rows), "sample": cn.number or "Draft"}
-        return {"html": _render(body, await _no_record_doc(db, current.org_id), []), "sample": None}
+            return {"html": await _render_offloop(_render, body, doc, rows), "sample": cn.number or "Draft"}
+        return {"html": await _render_offloop(_render, body, await _no_record_doc(db, current.org_id), []), "sample": None}
     if (data.doc_type or "") == "receipt":
         # Receipts print against a sale (render-sale), so they preview against the newest sale;
         # a shop with no sales yet falls through to the newest job, as before.
@@ -1842,7 +2026,7 @@ async def preview_template(
         if sale:
             body = await _expand_components(db, current.org_id, data.body_html)
             doc, rows = await _resolve_sale(db, current.org_id, sale, current)
-            return {"html": _render(body, doc, rows), "sample": sale.sale_number or "Sale"}
+            return {"html": await _render_offloop(_render, body, doc, rows), "sample": sale.sale_number or "Sale"}
 
     _check_barcode_options(data)
     if (data.doc_type or "") in (LABEL_DOC_TYPES - {"vehicle_label"}) and "{Asset " not in (data.body_html or ""):
@@ -1862,7 +2046,7 @@ async def preview_template(
             except ValueError as e:
                 return {"html": f"<p style='color:#b91c1c'>{_esc(unprintable_message([f'{part.name} ({e})']))}</p>",
                         "sample": part.name}
-            return {"html": _render(body, varmap, []), "sample": part.name}
+            return {"html": await _render_offloop(_render, body, varmap, [], single_record=True), "sample": part.name}
 
     q = select(Order).where(Order.id == data.order_id, Order.org_id == current.org_id) if data.order_id \
         else select(Order).where(Order.org_id == current.org_id, *await _seen_orders(db, current)).order_by(Order.created_at.desc())
@@ -1873,9 +2057,9 @@ async def preview_template(
         await _guard_order(db, current, order)
     body = await _expand_components(db, current.org_id, data.body_html)
     if not order:
-        return {"html": _render(body, await _no_record_doc(db, current.org_id), []), "sample": None}
+        return {"html": await _render_offloop(_render, body, await _no_record_doc(db, current.org_id), []), "sample": None}
     doc, rows = await _resolve(db, current.org_id, order, current, hide_prices=await _hides_prices(db, current))
-    return {"html": _render(body, doc, rows), "sample": order.order_number}
+    return {"html": await _render_offloop(_render, body, doc, rows), "sample": order.order_number}
 
 
 class AiGenIn(BaseModel):
@@ -1957,6 +2141,7 @@ class PrintViewIn(BaseModel):
     margin_mm: Optional[float] = None
     font_family: str = "Inter"
     itemised: bool = False              # the customer's itemised copy: kits print item by item
+    printed: bool = False               # a real print for this job (Tekly Go), not the template editor's test
 
 
 @router.post("/print-view")
@@ -1967,6 +2152,7 @@ async def print_view(
 ):
     """144ia — return a print-ready HTML document, resolved against a real sample record and
     wrapped in an exact-size @page rule so it prints true-to-size on any printer."""
+    order = None
     await _assert_sample_perm(db, current, data.doc_type)   # samples are real invoices / credit notes
     if data.itemised:
         await assert_perm(db, current, "can_print_itemised_copy")
@@ -1989,8 +2175,11 @@ async def print_view(
         doc, rows = (await _resolve(db, current.org_id, order, current, itemised=data.itemised,
                                     hide_prices=await _hides_prices(db, current))) if order else (await _no_record_doc(db, current.org_id), [])
     body = await _expand_components(db, current.org_id, data.body_html)
-    html = _print_doc(body, doc, rows, font=data.font_family or "Inter",
-                      page_size=data.page_size, w=data.page_w_mm, h=data.page_h_mm, margin=data.margin_mm)
+    html = await _render_offloop(_print_doc, body, doc, rows, font=data.font_family or "Inter",
+                                 page_size=data.page_size, w=data.page_w_mm, h=data.page_h_mm, margin=data.margin_mm)
+    if data.printed and data.order_id and (link := _estimate_link(order, doc, html)):
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, link, how=PRINTED_LINK)
     return {"html": html}
 
 
@@ -2030,6 +2219,16 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
     simplified / one_line) via the shared invoicing service."""
     from backend.services.invoicing import display_lines as _inv_display
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one_or_none()
+    # H-29: invoice dates on the shop's clock, same rule as the work-order document and the PDF —
+    # an instant is moved to the shop's zone, a midnight-stored calendar day is left as entered.
+    from backend.services.dates import shop_tzname as _shop_tz, utc_to_wall as _to_wall
+    _doc_tz = await _shop_tz(db, org_id)
+
+    def _fmt_date(dt):   # noqa: F811 — tz-aware shadow of the module-level formatter
+        if not dt:
+            return "—"
+        return (dt if dt.time() == dt.min.time() else _to_wall(dt, _doc_tz)).strftime("%d %B %Y")
+
     client = (await db.execute(select(Client).where(Client.id == inv.client_id))).scalar_one_or_none() if inv.client_id else None
     legal = None
     if inv.legal_entity_id:
@@ -2102,7 +2301,7 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
         "{Invoice Paid}": m(paid), "{Invoice Balance Due}": m(bal), "{Invoice Credited}": m(inv.credited),
         "{Invoice Table}": _table_block(hdr, table_rows), "{Invoice Payment URL}": pay_url,
         "{Today Date}": _fmt_date(now_utc()), "{Current Date}": _fmt_date(now_utc()),
-        "{Today Datetime}": (now_utc()).strftime("%Y-%m-%d %H:%M"),
+        "{Today Datetime}": _to_wall(now_utc(), _doc_tz).strftime("%Y-%m-%d %H:%M"),
         "{Currency}": (org.currency_code if org else "") or "",
     }
     # 144ho — Orderry-exact aliases + company/client parity on the shared catalog
@@ -2120,7 +2319,7 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
     for f in await _custom_field_defs(db, org_id):
         if f.entity_type != "client":
             continue
-        val = (getattr(client, "custom_data", None) or {}).get(f.field_key) if client else None
+        val = _cf_value(f, client)
         doc.setdefault(_cf_varname(f), _fmt_cf(val))
     _first = inv.order_id or next(iter(inv_orders), None)
     _inv_order = (await db.execute(select(Order).where(Order.id == _first, Order.org_id == org_id)
@@ -2141,8 +2340,7 @@ async def _resolve_invoice(db, org_id, inv: Invoice, *, itemised: bool = False, 
     })
     for f in await _custom_field_defs(db, org_id):    # {Order <label>} for every job custom field
         if f.entity_type == "order":
-            doc.setdefault(_cf_varname(f), _fmt_cf((getattr(jo, "custom_data", None) or {}).get(f.field_key)
-                                                   if jo else None))
+            doc.setdefault(_cf_varname(f), _fmt_cf(_cf_value(f, jo)))
     # QA 21 Dec 2026 (L3): a job layout printed against an invoice left {Order Status}, {Asset Brand},
     # {Barcode}… on the page. An invoice that bills one job fills every job field from it (Orderry
     # does the same); the invoice's own figures and lines win, and its table stands for the job's.
@@ -2191,6 +2389,7 @@ async def render_invoice_document(
         raise HTTPException(404, "Template not found")
     from backend.services import scoping
     inv = await scoping.require_invoice(db, current, invoice_id)    # PR E: any one billed job in scope
+    job = None
     if inv.order_id:   # it shows the job's notes and fields: a role limited to its own jobs sees only those
         job = (await db.execute(select(Order).where(Order.id == inv.order_id, Order.org_id == current.org_id))).scalar_one_or_none()
         if job and not await scoping.can_view_order(db, current, job):
@@ -2203,9 +2402,14 @@ async def render_invoice_document(
         await db.commit()
     doc, rows = await _resolve_invoice(db, current.org_id, inv, itemised=itemised, hide_prices=await _hides_prices(db, current), current=current)
     body = await _expand_components(db, current.org_id, tpl.body_html)
-    html = _print_doc(body, doc, rows, font=tpl.font_family or "Inter", page_size=tpl.page_size or "a4",
-                      w=tpl.page_w_mm, h=tpl.page_h_mm, margin=tpl.margin_mm)
-    return {"html": html, "name": tpl.name}
+    html = await _render_offloop(_print_doc, body, doc, rows, font=tpl.font_family or "Inter",
+                                 page_size=tpl.page_size or "a4",
+                                 w=tpl.page_w_mm, h=tpl.page_h_mm, margin=tpl.margin_mm)
+    out = {"html": html, "name": tpl.name}
+    if link := _estimate_link(job, doc, html):      # an estimate can be invoiced, and its pay link opens it
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, link, how=PRINTED_LINK)
+    return out
 
 
 async def _net_of_included_tax(db, org_id: str, part: Part, price) -> float:
@@ -2301,7 +2505,7 @@ async def render_labels(
         except ValueError as e:              # opa: EAN-13/UPC-A value that isn't a valid code
             bad.append(f"{p.name} ({e})")
             continue
-        body = _render(tpl.body_html, varmap, [])
+        body = _render(tpl.body_html, varmap, [], single_record=True)
         tiles.extend([f"<div class='lbl'>{body}</div>"] * copies)
     if bad:
         raise HTTPException(422, unprintable_message(bad))
@@ -2380,9 +2584,14 @@ async def render_asset_labels(
         raise HTTPException(404, "No matching assets")
     copies = max(1, min(int(data.copies or 1), 500))
     tiles = []
+    from backend.db import asset_numbers
+    for a in assets:
+        if not (a.serial or a.imei or a.vin or a.hin):      # an old item: its label must scan too
+            await asset_numbers.ensure_number(db, a)
+    await db.commit()
     for a in assets:
         varmap = await _resolve_asset(db, org, a)
-        body = _render(tpl.body_html, varmap, [])
+        body = _render(tpl.body_html, varmap, [], single_record=True)
         tiles.extend([f"<div class='lbl'>{body}</div>"] * copies)
     return {"html": _labels_html(tpl, tiles), "name": tpl.name, "count": len(tiles)}
 
@@ -2449,7 +2658,7 @@ async def render_bin_labels(
             "{Today Date}": _fmt_date(now_utc()), "{Current Date}": _fmt_date(now_utc()),
             "{Barcode}": _Html(bc), "{QR Code}": _Html(qr_svg(value)),
         }
-        tiles.extend([f"<div class='lbl'>{_render(tpl.body_html, varmap, [])}</div>"] * copies)
+        tiles.extend([f"<div class='lbl'>{_render(tpl.body_html, varmap, [], single_record=True)}</div>"] * copies)
     if bad:
         more = f" and {len(bad) - 5} more" if len(bad) > 5 else ""
         raise HTTPException(422, "These bins can't be printed with this barcode type: " + "; ".join(bad[:5]) + more)
@@ -2489,6 +2698,8 @@ async def render_serial_labels(
     for unit, part in rows:
         try:
             value = barcode_types.normalize(data.barcode_type, unit.serial_number)
+            if data.barcode_type in ("ean13", "ean8", "upca", "upce", "itf14") and value != unit.serial_number.strip():
+                raise ValueError("this type adds a check digit, so it would scan as another number")
             bc = barcode_svg(value, data.barcode_type)
         except ValueError as e:
             bad.append(f"{unit.serial_number} ({e})")
@@ -2496,7 +2707,7 @@ async def render_serial_labels(
         varmap = {**(await _resolve_part(org, part, part.sell_price)),
                   "{Serial Number}": unit.serial_number, "{Product Serial Number}": unit.serial_number,
                   "{IMEI}": unit.serial_number, "{Barcode}": _Html(bc), "{QR Code}": _Html(qr_svg(value))}
-        tiles.extend([f"<div class='lbl'>{_render(tpl.body_html, varmap, [])}</div>"] * copies)
+        tiles.extend([f"<div class='lbl'>{_render(tpl.body_html, varmap, [], single_record=True)}</div>"] * copies)
     if bad:
         more = f" and {len(bad) - 5} more" if len(bad) > 5 else ""
         raise HTTPException(422, "These serials can't be printed with this barcode type: " + "; ".join(bad[:5]) + more)
@@ -2596,6 +2807,9 @@ async def auto_print(
         db.add(GeneratedDocument(org_id=current.org_id, order_id=order.id, template_id=tpl.id,
                                  name=tpl.name, rendered_html=html))
         await log_system_event(db, current.org_id, "order", order.id, f"Printed automatically: {tpl.name}")
+        if tpl.doc_type not in LABEL_DOC_TYPES and (link := _estimate_link(order, doc, html)):
+            from backend.services.estimate_sharing import given
+            await given(db, current.org_id, link, how=PRINTED_LINK)
         out.append({"template_id": tpl.id, "name": tpl.name, "doc_type": tpl.doc_type, "html": html})
     await db.commit()
     return {"docs": out}
@@ -2833,7 +3047,7 @@ async def render_sale(
         return {"html": None, "name": None}
     doc, rows = await _resolve_sale(db, current.org_id, sale, current)
     body = await _expand_components(db, current.org_id, tpl.body_html)
-    return {"html": _sale_html(tpl, body, doc, rows), "name": tpl.name}
+    return {"html": await _render_offloop(_sale_html, tpl, body, doc, rows), "name": tpl.name}
 
 
 @router.post("/auto-print-sale/{sale_id}")
@@ -2857,7 +3071,7 @@ async def auto_print_sale(
             log.warning("auto-print skipped template %s: too big", tpl.id)
             continue
         out.append({"template_id": tpl.id, "name": tpl.name, "doc_type": tpl.doc_type,
-                    "html": _sale_html(tpl, body, doc, rows)})
+                    "html": await _render_offloop(_sale_html, tpl, body, doc, rows)})
     return {"docs": out}
 
 
@@ -2885,7 +3099,7 @@ async def render_client_labels(
     tiles = []
     for c in clients:
         varmap = await _resolve_client(db, org, c)
-        body = _render(body_tpl, varmap, [])
+        body = _render(body_tpl, varmap, [], single_record=True)
         tiles.extend([f"<div class='lbl'>{body}</div>"] * copies)
     return {"html": _labels_html(tpl, tiles), "name": tpl.name, "count": len(tiles)}
 
@@ -2915,15 +3129,21 @@ async def render_invoice_batch(
     if not invoices:
         raise HTTPException(404, "No matching invoices")
     body_tpl = await _expand_components(db, current.org_id, tpl.body_html)
-    tiles = []
+    tiles, links = [], []
     hide = await _hides_prices(db, current)
     for inv in invoices:
-        if inv.order_id:
-            await _guard_order(db, current, (await db.execute(select(Order).where(
-                Order.id == inv.order_id, Order.org_id == current.org_id))).scalar_one_or_none())
+        job = (await db.execute(select(Order).where(
+            Order.id == inv.order_id, Order.org_id == current.org_id))).scalar_one_or_none() if inv.order_id else None
+        await _guard_order(db, current, job)
         doc, rows = await _resolve_invoice(db, current.org_id, inv, hide_prices=hide, current=current)
-        tiles.append(f"<div class='lbl'>{_render(body_tpl, doc, rows)}</div>")
-    return {"html": _labels_html(tpl, tiles), "name": tpl.name, "count": len(tiles)}
+        page = _render(body_tpl, doc, rows)
+        links.append(_estimate_link(job, doc, page))
+        tiles.append(f"<div class='lbl'>{page}</div>")
+    out = {"html": _labels_html(tpl, tiles), "name": tpl.name, "count": len(tiles)}
+    if any(links):
+        from backend.services.estimate_sharing import given_by_staff
+        await given_by_staff(db, current, " ".join(links), how=PRINTED_LINK)
+    return out
 
 
 @router.get("/order-barcode/{order_id}")
@@ -2949,9 +3169,11 @@ async def order_by_barcode(
     current: Employee = Depends(get_current_employee),
 ):
     """Scanner search: resolve a barcode (or order number) to an order id."""
+    from backend.services import scoping
     o = (await db.execute(select(Order).where(
-        Order.org_id == current.org_id,
-        (Order.barcode == code) | (Order.order_number == code)))).scalar_one_or_none()
+        Order.org_id == current.org_id, *scoping.order_conds(await scoping.scope_for(db, current)),
+        Order.barcode.in_({code, code.upper()}) | Order.order_number.in_({code, code.upper()}))
+        .order_by(Order.order_number.in_({code, code.upper()}).desc()))).scalars().first()
     if not o:
         raise HTTPException(404, "No order for that code")
     return {"id": o.id, "order_number": o.order_number, "status": o.status}
@@ -3047,7 +3269,7 @@ async def render_credit_note_document(
         raise HTTPException(404, "Credit note not found")
     doc, rows = await _resolve_credit_note(db, current.org_id, cn)
     body = await _expand_components(db, current.org_id, tpl.body_html)
-    return {"html": _render(body, doc, rows), "name": tpl.name}
+    return {"html": await _render_offloop(_render, body, doc, rows), "name": tpl.name}
 
 
 class CreditNoteBatchIn(BaseModel):

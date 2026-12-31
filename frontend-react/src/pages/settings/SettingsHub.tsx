@@ -1,13 +1,14 @@
+import { JOB_SWITCH } from "./companySections";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { laborText } from "../../lib/labor";
-import type { RoleLevels, RoleLimits } from "./TeamSettings";
+import type { RoleFollows, RoleLevels, RoleLimits } from "./TeamSettings";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import DeviceList from "../../components/DeviceList";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
-import EmptyState from "../../components/EmptyState";
+import EmptyState, { ErrorState } from "../../components/EmptyState";
 import Drawer from "../../components/Drawer";
 import DateField from "../../components/DateField";
 import { api } from "../../api/client";
@@ -15,12 +16,14 @@ import type { FormKey } from "../../components/FormCustomizer";
 import { resetTerminology } from "../../lib/useTerminology";
 import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
 import { useMe, hasFeature, extraSeatPrompt, type Me } from "../../context/Me";
-import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, sectionLock, canRunSetup, openSections, type SectionId } from "./settingsRegistry";
+import { NAV as ALL_NAV, CATS, SEC_CAT, SEC_FEATURE, searchSections, sectionLock, canRunSetup, openSections, TEAM_PERMS, type SectionId } from "./settingsRegistry";
 import { FEATURES } from "../../lib/features";
 import { SetupChecklist } from "./SetupChecklist";
 import { Avatar } from "../orders/look";
 import { escapeHtml, sanitizeHtml } from "../../lib/safeHtml";
 import RetentionCard from "./RetentionCard";
+import { RoundingCard, StaffClockAndSignIn, WhatYouRepair } from "./CompanyCards";
+import CurrencyManager from "../../components/CurrencyManager";
 import Switch from "../../components/Switch";
 import Tabs from "../../components/Tabs";
 import SaveFooter from "../../components/SaveFooter";
@@ -41,6 +44,7 @@ const FormCustomizer = lazy(() => import("../../components/FormCustomizer"));
 const StatusList = lazy(() => import("./StatusesSettings").then((m) => ({ default: m.StatusList })));
 const StatusEditor = lazy(() => import("./StatusesSettings").then((m) => ({ default: m.StatusEditor })));
 const GeneralSettings = lazy(() => import("./GeneralSettings"));
+const JobDefaults = lazy(() => import("./JobDefaults"));
 const CustomerMessages = lazy(() => import("./NotificationsPage"));
 const PublicPagesSettings = lazy(() => import("./PublicPagesSettings"));
 const PricingPage = lazy(() => import("./PricingInventory").then((m) => ({ default: m.PricingPage })));
@@ -77,7 +81,7 @@ const MOVED_SECTIONS: Record<string, { to: Section; note: string }> = {
 };
 
 const lbl = "block text-sm font-medium text-ink-primary mb-1.5";
-const field = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
+const field = "glass-input h-9 w-full rounded-xl px-3 text-sm text-ink-primary";
 const btnPrimary = buttonClass("primary", "md");
 const btnSecondary = buttonClass("secondary", "md");
 
@@ -206,14 +210,17 @@ export default function SettingsHub() {
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2200); };
   useEffect(() => { if (movedFrom) flash(MOVED_SECTIONS[movedFrom].note); }, [movedFrom]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  const coSaved = useRef<any>(null);   // last saved company settings (General's sections compare against it)
-  // Another settings page drops General's unsaved edits, as in Orderry (no question asked).
+  const coSaved = useRef<any>(null);   // last saved company settings (each section compares against it)
+  // Another settings page drops unsaved company edits, as in Orderry (no question asked).
   const setSec = (next: Section) => {
     if (next === secPicked) return;
     if (coSaved.current) setCo(coSaved.current);
     setSecNow(next);
   };
-  useEffect(() => { api.get<any>("/staff/company").then((c) => { coSaved.current = c; setCo(c); }).catch(() => setCo({})); }, []);
+  // A failed load leaves `co` empty, so General shows an error and never blank fields to save.
+  const [coFailed, setCoFailed] = useState(false);
+  const loadCo = () => { setCoFailed(false); api.get<any>("/staff/company").then((c) => { coSaved.current = c; setCo(c); }).catch(() => setCoFailed(true)); };
+  useEffect(() => { loadCo(); }, []);
   useEffect(() => {
     if (sec === "statuses" || sec === "team") {
       const rt = sec === "statuses" ? statusRT : "work_order";
@@ -236,7 +243,7 @@ export default function SettingsHub() {
   const [rbacRoles, setRbacRoles] = useState<any[] | null>(null);
   const [rbacCatalog, setRbacCatalog] = useState<Record<string, { code: string; label: string }[]> | null>(null);
   // PR C2: the catalog's three-way rights and role limits (the till's discount and price rules)
-  const [rbacMeta, setRbacMeta] = useState<{ levels?: RoleLevels; limits?: RoleLimits }>({});
+  const [rbacMeta, setRbacMeta] = useState<{ levels?: RoleLevels; limits?: RoleLimits; follows?: RoleFollows }>({});
   const [roleEdit, setRoleEdit] = useState<any | "new" | null>(null);
   const [empEdit, setEmpEdit] = useState<any | "new" | null>(null);
   const [payrollEdit, setPayrollEdit] = useState<any | "new" | null>(null);
@@ -258,7 +265,7 @@ export default function SettingsHub() {
     }
     if (sec === "team" && invites === null) reloadInvites();
     if (sec === "team" && rbacRoles === null) reloadRbac();
-    if (sec === "team" && rbacCatalog === null) api.get<any>("/settings/rbac/catalog").then((r) => { setRbacMeta({ levels: r.levels || {}, limits: r.limits || {} }); setRbacCatalog(r.catalog || {}); }).catch(() => setRbacCatalog({}));
+    if (sec === "team" && rbacCatalog === null) api.get<any>("/settings/rbac/catalog").then((r) => { setRbacMeta({ levels: r.levels || {}, limits: r.limits || {}, follows: r.follows }); setRbacCatalog(r.catalog || {}); }).catch(() => setRbacCatalog({}));
     if (sec === "team" && lists["payroll-rules"] === undefined && proOk("payroll")) api.get<any>("/payroll/rules").then((r) => { const d = r?.items ?? r; setLists((s) => ({ ...s, "payroll-rules": Array.isArray(d) ? d : (d ? [d] : []) })); }).catch(() => setLists((s) => ({ ...s, "payroll-rules": [] })));
     if (sec === "notifications" && !proOk("notification_rules")) return;
     if (sec === "notifications" && notifTemplates === null) reloadNotifTemplates();
@@ -322,7 +329,8 @@ export default function SettingsHub() {
       { k: "require_comment", label: "Require a comment before entering", type: "checkbox" }, { k: "require_checklist", label: "Require all checklist items done", type: "checkbox" }, { k: "require_payment", label: "Require full payment before entering", type: "checkbox" } ] },
     pricing: { create: "/pricing/types", upd: (id) => `/pricing/types/${id}`, del: (id) => `/pricing/types/${id}`, reload: () => reloadSec("pricing"), fields: [
       { k: "name", label: "Name", type: "text", req: true }, { k: "markup_pct", label: "Markup", type: "number", unit: "%", def: 0 },
-      { k: "is_default", label: "Default", type: "checkbox" }, { k: "location_scope", label: "Scope", type: "select", opts: ["all", "selected"], def: "all" },
+      // rp01: someone limited to some price levels can't change the default one (hidden, not greyed)
+      ...(me?.price_type_ids != null ? [] : [{ k: "is_default", label: "Default", type: "checkbox" } as Field]), { k: "location_scope", label: "Scope", type: "select", opts: ["all", "selected"], def: "all" },
       { k: "starts_at", label: "Promo starts (optional)", type: "date" }, { k: "ends_at", label: "Promo ends (optional)", type: "date" } ] },
     directories: { create: "/directories", del: (id) => `/directories/${id}`, reload: () => reloadSec("directories"), fields: [
       { k: "key", label: "Key", type: "text", req: true }, { k: "name", label: "Name", type: "text", req: true } ] },
@@ -354,8 +362,9 @@ export default function SettingsHub() {
     flash(editing.sec === "invites" ? "Invite emailed" : "Saved");
   }
 
-  // General saves one section at a time: `patch` holds only that section's fields (the server
-  // leaves the rest alone). A refusal throws; General shows the server's sentence by that Save.
+  // Company settings save one section at a time: `patch` holds only that section's fields (the server
+  // leaves the rest alone). A refusal throws; the section shows the server's sentence by its Save.
+  const [tradeRev, setTradeRev] = useState(0);
   async function saveCompany(patch: Record<string, unknown>) {
     await api.put("/staff/company", patch);
     // Switching industry also seeds its starter brands/models and refreshes the app's wording.
@@ -363,16 +372,11 @@ export default function SettingsHub() {
     if (ind && ind !== coSaved.current?.industry_template) {
       await api.put("/settings/industry-template", { template_key: ind });
       resetTerminology();
+      setTradeRev((n) => n + 1);
     }
   }
-  const [rebuilding, setRebuilding] = useState(false);
-  async function rebuildBalances() {
-    setRebuilding(true);
-    try { const r = await api.post<any>("/staff/ledger/rebuild", {}); flash(`Balances rebuilt${r?.clients != null ? ` · ${r.clients} contacts` : ""}`); }
-    catch (e: any) { flash(`Failed: ${e.message}`); } finally { setRebuilding(false); }
-  }
-
-
+  const company = { co, setCo, saved: coSaved, onSave: saveCompany };   // for every page that edits the company record
+  const coError = <ErrorState title="Your shop's settings didn't load" onRetry={loadCo} />;
 
   return (
     <Shell title="Settings">
@@ -382,12 +386,12 @@ export default function SettingsHub() {
           <div className="relative mb-3">
             <M n="search" c="absolute left-2.5 top-2 text-base text-ink-tertiary pointer-events-none" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search settings…"
-              className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-2 py-2 text-xs font-medium text-ink-primary outline-none focus:border-primary" />
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-2 h-9 text-xs font-medium text-ink-primary outline-none focus:border-primary" />
           </div>
           <button onClick={() => { setSec("overview"); setQ(""); }} className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-2 ${sec === "overview" && !q ? "bg-blue-50/80 text-primary" : "text-ink-secondary hover:bg-slate-100"}`}><M n="grid_view" c="text-base" />Overview</button>
           {q.trim() ? (() => {
             const hits = searchSections(q).filter((n) => NAV.includes(n));
-            if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match "{q}".</div>;
+            if (!hits.length) return <div className="text-xs text-ink-tertiary px-2.5 py-3">No settings match “{q}”.</div>;
             return hits.map((n) => (
               <button key={n.id} onClick={() => { setSec(n.id); setQ(""); }} className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 mb-0.5 text-ink-secondary hover:bg-slate-100"><M n={n.icon} c="text-base" />{n.label}<span className="ml-auto text-xs text-ink-tertiary font-medium">{CATS.find((c) => c.id === SEC_CAT[n.id])?.label}</span></button>
             ));
@@ -455,9 +459,11 @@ export default function SettingsHub() {
               <p className="mt-1.5 text-sm text-ink-secondary">{secLock}</p>
             </div>
           )}
+          {(sec === "general" || sec === "jobs") && coFailed && coError}
+          {sec === "jobs" && co && <JobDefaults {...company} />}
           {sec === "general" && co && (
-            <GeneralSettings co={co} setCo={setCo} saved={coSaved} onSave={saveCompany} rebuilding={rebuilding} onRebuild={rebuildBalances}
-              opts={{ countries: COUNTRY_META, timezones: TIMEZONES, currencies: CURRENCIES, docLangs: DOC_LANGS, industries: INDUSTRIES }} />
+            <GeneralSettings {...company}
+              opts={{ countries: COUNTRY_META, timezones: TIMEZONES, currencies: CURRENCIES, docLangs: DOC_LANGS }} />
           )}
           {sec === "general" && co && <div className="mt-5"><RetentionCard Card={SectionCard} /></div>}
 
@@ -468,11 +474,12 @@ export default function SettingsHub() {
           )}
 
           {sec === "team" && (
-            <TeamPage team={lists.team} roles={rbacRoles} invites={invites} rules={lists["payroll-rules"]} catalog={rbacCatalog}
+            <TeamPage team={lists.team} roles={rbacRoles} invites={invites} rules={lists["payroll-rules"]} catalog={rbacCatalog} follows={rbacMeta.follows}
               payLabel={(r) => ({ event: PAYROLL_EVENT_LABELS[r?.event] || r?.event || "", amount: r?.calc_type === "flat" ? `${r?.amount}` : `${r?.amount}%${r?.percent_basis === "margin" ? " of margin" : ""}` })}
               onEditPerson={(e) => setEmpEdit(e)} onNewPerson={() => setEmpEdit("new")} onInvite={() => setEditing({ sec: "invites", row: null })}
               onEditRole={(r) => setRoleEdit(r)} onNewRole={() => setRoleEdit("new")} onEditRule={(r) => setPayrollEdit(r)} onNewRule={() => setPayrollEdit("new")}
-              onChanged={reloadInvites} onFlash={flash} showPay={proOk("payroll")} />
+              onChanged={reloadInvites} onFlash={flash} showPay={proOk("payroll")} showPeople={TEAM_PERMS.some((c) => can(c))}
+              signIn={can("can_manage_settings") ? (co ? <StaffClockAndSignIn {...company} /> : coFailed ? coError : sectionLoading) : undefined} />
           )}
 
           {sec === "locations" && <LocationsPage companyTz={co?.timezone || undefined} />}
@@ -517,7 +524,10 @@ export default function SettingsHub() {
 
           {sec === "finance" && <InvoiceSettings />}
           {sec === "memberships" && <MembershipSettings />}
-          {sec === "finance" && <FinanceNumbering currency={co?.currency || "$"} shop={{ name: co?.name, address: co?.company_address, phone: co?.company_phone, email: co?.company_email, logo: co?.logo_data }} />}
+          {sec === "finance" && <FinanceNumbering currency={co?.currency || "$"} shop={{ name: co?.name, address: co?.company_address, phone: co?.company_phone, email: co?.company_email, logo: co?.logo_data }} roundTotals={!!co?.rounding_enabled}>
+            {co ? <RoundingCard {...company} /> : coFailed && coError}
+            <CurrencyManager />
+          </FinanceNumbering>}
           {sec === "ecommerce" && FEATURES.ecommerce && <EcommerceSettings />}
           {sec === "sso" && proOk("sso") && <SsoSettings />}
           {sec === "billing" && <BillingPage />}
@@ -529,16 +539,20 @@ export default function SettingsHub() {
           )}
 
           {sec === "pricing" && (
-            <PricingPage types={lists.pricing} currency={co?.currency || "$"} onAdd={() => setEditing({ sec: "pricing", row: null })}
+            <PricingPage types={lists.pricing} currency={co?.currency || "$"}
+              // rp01: only someone who can use every price level adds new ones (hidden otherwise)
+              onAdd={me?.price_type_ids != null ? undefined : () => setEditing({ sec: "pricing", row: null })}
               onEdit={(r) => setEditing({ sec: "pricing", row: r })} onDelete={(r) => delRow("pricing", r)} tiers={<TierManager types={lists.pricing || []} />} />
           )}
 
           {sec === "industry" && (
             <div className="space-y-5">
-              <IndustryNote onChange={() => setSec("general")} />
+              {coFailed && coError}
+              {co && <WhatYouRepair {...company} industries={INDUSTRIES} />}
               <AssetTrackingSwitch />
-              <MultiAssetSwitch />
-              <AssetCatalog />
+              {/* Both follow the trade, so a new one loads them again. */}
+              <MultiAssetSwitch key={`items-${tradeRev}`} />
+              <AssetCatalog key={`catalog-${tradeRev}`} />
             </div>
           )}
 
@@ -585,7 +599,8 @@ export default function SettingsHub() {
         />
       )}
       {roleEdit && rbacCatalog && (
-        <RoleEditor role={roleEdit === "new" ? null : roleEdit} catalog={rbacCatalog} levels={rbacMeta.levels} limits={rbacMeta.limits} statuses={statuses}
+        <RoleEditor key={roleEdit === "new" ? "new" : roleEdit.id} role={roleEdit === "new" ? null : roleEdit} catalog={rbacCatalog}
+          levels={rbacMeta.levels} limits={rbacMeta.limits} follows={rbacMeta.follows} statuses={statuses}
           members={roleEdit === "new" ? 0 : (lists.team || []).filter((e: any) => e.role_id === roleEdit.id).length + (invites || []).filter((i: any) => i.role_id === roleEdit.id).length}
           onClose={() => setRoleEdit(null)} onSaved={() => { flash("Role saved"); setRoleEdit(null); reloadRbac(); }} />
       )}
@@ -898,7 +913,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
           )}
           {isReminder && (
             <div><label htmlFor="nr-offset" className={lbl}>Send how long before?</label>
-              <div className="glass-input w-40 rounded-xl flex items-center pr-3 focus-within:ring-2 focus-within:ring-primary/30">
+              <div className="glass-input h-9 w-40 rounded-xl flex items-center pr-3 focus-within:ring-2 focus-within:ring-primary/30">
                 <input id="nr-offset" type="number" min={1} value={f.reminder_offset_min} onChange={(e) => set("reminder_offset_min", e.target.value)} className="w-full min-w-0 bg-transparent pl-3 py-2 text-sm tabular-nums text-ink-primary outline-none" />
                 <span className="text-xs text-ink-tertiary shrink-0">min</span>
               </div>
@@ -906,7 +921,7 @@ function NotifRuleDrawer({ module, internal, recordType, forceReminder, rule, te
           )}
           {!isReminder && (
             <div><label htmlFor="nr-delay" className={lbl}>Delay sending</label>
-              <div className="glass-input w-40 rounded-xl flex items-center pr-3 focus-within:ring-2 focus-within:ring-primary/30">
+              <div className="glass-input h-9 w-40 rounded-xl flex items-center pr-3 focus-within:ring-2 focus-within:ring-primary/30">
                 <input id="nr-delay" type="number" min={0} value={f.delay_min} onChange={(e) => set("delay_min", e.target.value)} className="w-full min-w-0 bg-transparent pl-3 py-2 text-sm tabular-nums text-ink-primary outline-none" />
                 <span className="text-xs text-ink-tertiary shrink-0">min</span>
               </div>
@@ -1145,10 +1160,15 @@ export function FeedbackSettingsEditor() {
   const [c, setC] = useState<any>(null); const [savedC, setSavedC] = useState<any>(null);
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [statuses, setStatuses] = useState<{ id: string; name: string; is_terminal?: boolean }[]>([]);
-  useEffect(() => {
+  const [failed, setFailed] = useState(false);
+  const load = () => {
+    setFailed(false);
     api.get<any>("/feedback/settings")
       .then((r) => { const v = r.settings || { system: "five_point", heading: "How did we do?", question: "How would you rate your experience?", clarify_question: "Tell us more", active: false }; setC(v); setSavedC(v); })
-      .catch(() => { setC({}); setSavedC({}); });
+      .catch(() => setFailed(true));
+  };
+  useEffect(() => {
+    load();
     api.get<any>("/statuses?record_type=work_order").then((r) => setStatuses(r.items || r || [])).catch(loadFailed("statuses"));
   }, []);
   const set = (k: string, v: any) => { setC((s: any) => ({ ...s, [k]: v })); setMsg(null); };
@@ -1165,10 +1185,10 @@ export function FeedbackSettingsEditor() {
     } catch (e: any) { setMsg({ ok: false, text: e?.message || "Couldn't save" }); }
     setBusy(false);
   }
-  const inp = "glass-input w-72 max-w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
+  const inp = "glass-input h-9 w-72 max-w-full rounded-xl px-3 text-sm text-ink-primary";
   return (
     <div><SectionCard title="Customer feedback">
-      {!c ? <div className="p-5 text-xs text-ink-tertiary">Loading…</div> : (
+      {failed ? <ErrorState title="Your feedback settings didn't load" onRetry={load} /> : !c ? <div className="p-5 text-xs text-ink-tertiary">Loading…</div> : (
         <>
           <SettingGroup title="When to ask">
             <SettingRow label="Ask for feedback" help="Send a short rating request after a work order closes.">
@@ -1387,7 +1407,7 @@ function CredDrawer({ provider, status, onClose, onSaved }: {
                 defaultValue={f.secret ? "" : (f.value || "")}
                 placeholder={f.set ? (f.secret ? "•••• (leave blank to keep)" : f.value) : ""}
                 onChange={(e) => setVals((s) => ({ ...s, [f.key]: e.target.value }))}
-                className="w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 focus:outline-none focus:ring-1 focus:ring-primary" />
+                className="w-full bg-white border border-slate-200 rounded-xl text-sm px-3 h-9 focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
           ))}
           {err && <div className="text-xs text-rose-600">{err}</div>}
@@ -1440,6 +1460,7 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
       wage_type: f.wage_type || "fixed", wage_value: Number(f.wage_value) || 0,
       hourly_basis: f.hourly_basis === "attendance" ? "attendance" : "labour",
       track_job_hours: f.track_job_hours !== false, track_attendance: f.track_attendance !== false,
+      clock_job_switch: f.clock_job_switch || null,
       skills: f.skills || [],
     };
     const reactivating = !isNew && emp?.active === false && f.active !== false;
@@ -1485,7 +1506,7 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
           <div className="mt-4 inline-flex rounded-xl bg-slate-100 p-1">
             {([["general", "Profile"], ["access", "Access"], ["payroll", "Pay"], ...(isNew ? [] : [["security", "Sign-in"]] as [string, string][])] as [string, string][]).map(([id, label]) => (
               <button key={id} onClick={() => setTab(id as any)} aria-pressed={tab === id}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{label}</button>
+                className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${tab === id ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{label}</button>
             ))}
           </div>
         </div>
@@ -1507,20 +1528,11 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
               <div><label htmlFor="st-tax-id" className={lblc}>Tax ID</label><input id="st-tax-id" value={f.tax_id || ""} onChange={(e) => set("tax_id", e.target.value)} className={`${fld} font-mono`} /></div>
               <div><span className={lblc}>Hired date</span><DateField label="Hired date" mode="date" value={(f.hired_at || "").slice(0, 10)} onChange={(v) => set("hired_at", v)} /></div>
             </div>
-            <div><label htmlFor="st-note" className={lblc}>Note</label><textarea id="st-note" value={f.note || ""} onChange={(e) => set("note", e.target.value)} rows={2} className={fld} /></div>
+            <div><label htmlFor="st-note" className={lblc}>Note</label><textarea id="st-note" value={f.note || ""} onChange={(e) => set("note", e.target.value)} rows={2} className={`${fld} !h-auto py-2`} /></div>
             <div>
-              <label className={lblc}>Skills</label>
-              <div className="flex flex-wrap gap-1.5 mb-1.5">
-                {(f.skills || []).map((s: string) => (
-                  <span key={s} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-medium text-ink-secondary">
-                    {s}
-                    <button type="button" onClick={() => set("skills", (f.skills || []).filter((x: string) => x !== s))} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-[14px]" /></button>
-                  </span>
-                ))}
-              </div>
-              <input placeholder="Type a skill and press Enter" className={fld}
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const v = (e.target as HTMLInputElement).value.trim().toLowerCase(); if (v && !(f.skills || []).includes(v)) { set("skills", [...(f.skills || []), v]); (e.target as HTMLInputElement).value = ""; } } }} />
-              <div className="text-[10px] text-ink-tertiary mt-1">Used for smart assignment matching</div>
+              <label htmlFor="st-skills" className={lblc}>Skills</label>
+              <SkillTags id="st-skills" skills={f.skills || []} onChange={(v) => set("skills", v)} />
+              <div className="text-xs text-ink-tertiary mt-1">Used to suggest technicians for a job</div>
             </div>
           </div>
           )}
@@ -1554,6 +1566,17 @@ function EmployeeEditorDrawer({ emp, roles, onClose, onSaved }: { emp: any | nul
             <div className="divide-y divide-slate-100">
               <label className="flex items-center justify-between py-2 cursor-pointer"><span className="text-xs font-semibold text-ink-primary">Work-order / job timer</span>
                 <button type="button" onClick={() => set("track_job_hours", !(f.track_job_hours !== false))} className={`w-10 h-6 rounded-full flex-shrink-0 ${f.track_job_hours !== false ? "bg-primary" : "bg-slate-300"} relative`}><span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${f.track_job_hours !== false ? "left-[18px]" : "left-0.5"}`} /></button></label>
+              {f.track_job_hours !== false && (
+                <div className="flex items-center justify-between gap-3 py-2">
+                  <label htmlFor="st-job-switch" className="text-xs font-semibold text-ink-primary">When they start another job</label>
+                  <span className="w-52 flex-shrink-0">
+                    <TeklySelect id="st-job-switch" value={f.clock_job_switch || ""} onChange={(e) => set("clock_job_switch", e.target.value)} className={`${fld} appearance-none`}>
+                      <option value="">Same as the shop</option>
+                      {JOB_SWITCH.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                    </TeklySelect>
+                  </span>
+                </div>
+              )}
               <label className="flex items-center justify-between py-2 cursor-pointer"><span className="text-xs font-semibold text-ink-primary">Shop attendance clock</span>
                 <button type="button" onClick={() => set("track_attendance", !(f.track_attendance !== false))} className={`w-10 h-6 rounded-full flex-shrink-0 ${f.track_attendance !== false ? "bg-primary" : "bg-slate-300"} relative`}><span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${f.track_attendance !== false ? "left-[18px]" : "left-0.5"}`} /></button></label>
             </div>
@@ -1615,7 +1638,7 @@ function PayrollRuleDrawer({ rule, employees, statuses, onClose, onSaved }: { ru
   }
 
   const lblc = "block text-xs font-semibold text-ink-tertiary  mb-1";
-  const fld = "glass-input w-full py-2 px-3 text-xs font-semibold text-ink-primary rounded-lg";
+  const fld = "glass-input h-9 w-full px-3 text-xs font-semibold text-ink-primary rounded-xl";
   const isPct = f.calc_type === "percent";
   return (
     <Drawer size="md" label={isNew ? "New commission rule" : f.name} title={isNew ? "New commission rule" : f.name} sub="Team › Payroll rules" onClose={onClose}
@@ -1721,9 +1744,9 @@ function FormFieldsDrawer({ type, onClose, onChanged }: { type: any; onClose: ()
           </div>
           <div className="rounded-xl border border-slate-200 p-4 space-y-3">
             <div className="text-xs font-semibold text-ink-tertiary">Add a field</div>
-            <input value={nf.field_label} onChange={(e) => setNf({ ...nf, field_label: e.target.value })} placeholder="Field label" className="w-full bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 focus:outline-none focus:ring-1 focus:ring-primary" />
+            <input value={nf.field_label} onChange={(e) => setNf({ ...nf, field_label: e.target.value })} placeholder="Field label" className="w-full bg-white border border-slate-200 rounded-xl text-sm px-3 h-9 focus:outline-none focus:ring-1 focus:ring-primary" />
             <div className="flex items-center gap-3">
-              <TeklySelect value={nf.field_type} onChange={(e) => setNf({ ...nf, field_type: e.target.value })} className="bg-white border border-slate-200 rounded-lg text-sm px-3 py-2 capitalize">
+              <TeklySelect value={nf.field_type} onChange={(e) => setNf({ ...nf, field_type: e.target.value })} className="bg-white border border-slate-200 rounded-xl text-sm px-3 h-9 capitalize">
                 {/* "bool" is the server's yes/no type — the old "checkbox" option was rejected with a 400 */}
                 {[["text", "Short text"], ["textarea", "Long text"], ["number", "Number"], ["select", "Pick one"], ["multiselect", "Pick several"], ["bool", "Yes / no"], ["date", "Date"], ["link", "Link"]].map(([t, l]) => <option key={t} value={t}>{l}</option>)}
               </TeklySelect>
@@ -1733,45 +1756,45 @@ function FormFieldsDrawer({ type, onClose, onChanged }: { type: any; onClose: ()
             {/* When to show */}
             <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary pt-1 border-t border-slate-100">
               <span className="font-semibold"><M n="visibility" c="text-xs align-middle" /> Show only when</span>
-              <TeklySelect value={nf.show_when_field_key} onChange={(e) => setNf({ ...nf, show_when_field_key: e.target.value })} className="bg-white border border-slate-200 rounded-lg px-2 py-1.5">
+              <TeklySelect value={nf.show_when_field_key} onChange={(e) => setNf({ ...nf, show_when_field_key: e.target.value })} className="bg-white border border-slate-200 rounded-xl px-2 h-9">
                 <option value="">always</option>
                 {(fields || []).map((f) => <option key={f.id} value={f.field_key}>{f.field_label}</option>)}
               </TeklySelect>
               {nf.show_when_field_key && <>
-                <TeklySelect value={nf.show_when_op} onChange={(e) => setNf({ ...nf, show_when_op: e.target.value })} className="bg-white border border-slate-200 rounded-lg px-2 py-1.5">
+                <TeklySelect value={nf.show_when_op} onChange={(e) => setNf({ ...nf, show_when_op: e.target.value })} className="bg-white border border-slate-200 rounded-xl px-2 h-9">
                   <option value="is">is</option><option value="is_not">is not</option><option value="gt">&gt;</option><option value="lt">&lt;</option><option value="filled">is filled</option>
                 </TeklySelect>
-                {nf.show_when_op !== "filled" && <input value={nf.show_when_value} onChange={(e) => setNf({ ...nf, show_when_value: e.target.value })} placeholder="value" className="bg-white border border-slate-200 rounded-lg px-2 py-1.5 w-24" />}
+                {nf.show_when_op !== "filled" && <input value={nf.show_when_value} onChange={(e) => setNf({ ...nf, show_when_value: e.target.value })} placeholder="value" className="bg-white border border-slate-200 rounded-xl px-2 h-9 w-24" />}
               </>}
             </div>
             {/* What it does — upsell rule (shared engine with checklist) */}
             <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary pt-1 border-t border-slate-100">
               <label className="font-semibold flex items-center gap-1"><input type="checkbox" checked={nf.upsell_on} onChange={(e) => setNf({ ...nf, upsell_on: e.target.checked })} className="w-4 h-4 rounded border-slate-300 text-primary" /><M n="sell" c="text-xs align-middle" /> Draft upsell when value</label>
               {nf.upsell_on && <>
-                <TeklySelect value={nf.upsell_comparator} onChange={(e) => setNf({ ...nf, upsell_comparator: e.target.value })} className="bg-white border border-slate-200 rounded-lg px-2 py-1.5">
+                <TeklySelect value={nf.upsell_comparator} onChange={(e) => setNf({ ...nf, upsell_comparator: e.target.value })} className="bg-white border border-slate-200 rounded-xl px-2 h-9">
                   <option value="lt">&lt;</option><option value="gt">&gt;</option><option value="is">is</option><option value="is_not">is not</option>
                 </TeklySelect>
                 {(nf.upsell_comparator === "lt" || nf.upsell_comparator === "gt")
-                  ? <input value={nf.upsell_threshold} onChange={(e) => setNf({ ...nf, upsell_threshold: e.target.value })} placeholder="80" className="bg-white border border-slate-200 rounded-lg px-2 py-1.5 w-16" />
-                  : <input value={nf.upsell_value} onChange={(e) => setNf({ ...nf, upsell_value: e.target.value })} placeholder="value" className="bg-white border border-slate-200 rounded-lg px-2 py-1.5 w-24" />}
+                  ? <input value={nf.upsell_threshold} onChange={(e) => setNf({ ...nf, upsell_threshold: e.target.value })} placeholder="80" className="bg-white border border-slate-200 rounded-xl px-2 h-9 w-16" />
+                  : <input value={nf.upsell_value} onChange={(e) => setNf({ ...nf, upsell_value: e.target.value })} placeholder="value" className="bg-white border border-slate-200 rounded-xl px-2 h-9 w-24" />}
                 <span>· price</span>
-                <input value={nf.upsell_price} onChange={(e) => setNf({ ...nf, upsell_price: e.target.value })} placeholder="59" className="bg-white border border-slate-200 rounded-lg px-2 py-1.5 w-16" />
+                <input value={nf.upsell_price} onChange={(e) => setNf({ ...nf, upsell_price: e.target.value })} placeholder="59" className="bg-white border border-slate-200 rounded-xl px-2 h-9 w-16" />
               </>}
             </div>
             {/* Gate a status — a value can block entering a status */}
             <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary pt-1 border-t border-slate-100">
               <label className="font-semibold flex items-center gap-1"><input type="checkbox" checked={nf.gate_on} onChange={(e) => setNf({ ...nf, gate_on: e.target.checked })} className="w-4 h-4 rounded border-slate-300 text-primary" /><M n="block" c="text-xs align-middle" /> Block status</label>
               {nf.gate_on && <>
-                <TeklySelect value={nf.gate_status_key} onChange={(e) => setNf({ ...nf, gate_status_key: e.target.value })} className="bg-white border border-slate-200 rounded-lg px-2 py-1.5">
+                <TeklySelect value={nf.gate_status_key} onChange={(e) => setNf({ ...nf, gate_status_key: e.target.value })} className="bg-white border border-slate-200 rounded-xl px-2 h-9">
                   <option value="">choose…</option>{statuses.map((s) => <option key={s.id} value={s.key}>{s.name}</option>)}
                 </TeklySelect>
                 <span>when value</span>
-                <TeklySelect value={nf.gate_comparator} onChange={(e) => setNf({ ...nf, gate_comparator: e.target.value })} className="bg-white border border-slate-200 rounded-lg px-2 py-1.5">
+                <TeklySelect value={nf.gate_comparator} onChange={(e) => setNf({ ...nf, gate_comparator: e.target.value })} className="bg-white border border-slate-200 rounded-xl px-2 h-9">
                   <option value="is">is</option><option value="is_not">is not</option><option value="lt">&lt;</option><option value="gt">&gt;</option>
                 </TeklySelect>
                 {(nf.gate_comparator === "lt" || nf.gate_comparator === "gt")
-                  ? <input value={nf.gate_threshold} onChange={(e) => setNf({ ...nf, gate_threshold: e.target.value })} placeholder="0" className="bg-white border border-slate-200 rounded-lg px-2 py-1.5 w-16" />
-                  : <input value={nf.gate_value} onChange={(e) => setNf({ ...nf, gate_value: e.target.value })} placeholder="value" className="bg-white border border-slate-200 rounded-lg px-2 py-1.5 w-24" />}
+                  ? <input value={nf.gate_threshold} onChange={(e) => setNf({ ...nf, gate_threshold: e.target.value })} placeholder="0" className="bg-white border border-slate-200 rounded-xl px-2 h-9 w-16" />
+                  : <input value={nf.gate_value} onChange={(e) => setNf({ ...nf, gate_value: e.target.value })} placeholder="value" className="bg-white border border-slate-200 rounded-xl px-2 h-9 w-24" />}
               </>}
             </div>
           </div>
@@ -1831,7 +1854,7 @@ function VarPicker({ onInsert, module }: { onInsert: (tok: string) => void; modu
     <div className="border border-slate-200 rounded-lg bg-slate-50/60 flex flex-col max-h-[460px]">
       <div className="p-2 border-b border-slate-200">
         <div className="text-xs font-semibold text-ink-tertiary mb-1 px-1">Insert variable</div>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search variables…" className="w-full bg-white border border-slate-200 rounded-md text-xs px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-primary" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search variables…" className="w-full bg-white border border-slate-200 rounded-xl text-xs px-2 h-9 focus:outline-none focus:ring-1 focus:ring-primary" />
       </div>
       <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
         {shown.length === 0 && <div className="text-xs text-ink-tertiary px-2 py-3">No matches.</div>}
@@ -1892,7 +1915,7 @@ function EditorDrawer({ title, fields, initial, varModule, onClose, onSave, onDe
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const set = (k: string) => (e: any) => setV({ ...v, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
   const hasVars = fields.some((f) => f.vars);
-  const edInp = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
+  const edInp = "glass-input h-9 w-full rounded-xl px-3 text-sm text-ink-primary";
   const areaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   // insert a {Token} at the caret of the field's textarea (append if not focused)
   function insertVar(k: string, tok: string) {
@@ -1939,14 +1962,14 @@ function EditorDrawer({ title, fields, initial, varModule, onClose, onSave, onDe
                 f.vars ? (
                   <div>
                     <div className="grid grid-cols-1 sm:grid-cols-[1fr_260px] gap-3">
-                      <textarea id={`ed-${f.k}`} ref={(el) => { areaRefs.current[f.k] = el; }} value={v[f.k]} onChange={set(f.k)} rows={12} className={`${edInp} font-mono`} />
+                      <textarea id={`ed-${f.k}`} ref={(el) => { areaRefs.current[f.k] = el; }} value={v[f.k]} onChange={set(f.k)} rows={12} className={`${edInp} font-mono !h-auto py-2`} />
                       <VarPicker onInsert={(tok) => insertVar(f.k, tok)} module={varModule} />
                     </div>
                     {f.counter && <CharCounter text={String(v[f.k] ?? "")} sms={v.channel === "sms"} />}
                   </div>
                 ) : (
                   <div>
-                    <textarea id={`ed-${f.k}`} ref={(el) => { areaRefs.current[f.k] = el; }} value={v[f.k]} onChange={set(f.k)} rows={5} className={`${edInp} font-mono`} />
+                    <textarea id={`ed-${f.k}`} ref={(el) => { areaRefs.current[f.k] = el; }} value={v[f.k]} onChange={set(f.k)} rows={5} className={`${edInp} font-mono !h-auto py-2`} />
                     {f.counter && <CharCounter text={String(v[f.k] ?? "")} sms={v.channel === "sms"} />}
                   </div>
                 )
@@ -1954,7 +1977,7 @@ function EditorDrawer({ title, fields, initial, varModule, onClose, onSave, onDe
                 f.type === "date"
                   ? <DateField value={v[f.k] || ""} onChange={(x) => setV({ ...v, [f.k]: x })} label={f.label} />
                   : f.unit
-                    ? <div className="glass-input w-40 rounded-xl flex items-center pr-3 focus-within:ring-2 focus-within:ring-primary/30">
+                    ? <div className="glass-input h-9 w-40 rounded-xl flex items-center pr-3 focus-within:ring-2 focus-within:ring-primary/30">
                         <input id={`ed-${f.k}`} type={f.type} value={v[f.k] ?? ""} onChange={set(f.k)} className="w-full min-w-0 bg-transparent pl-3 py-2 text-sm tabular-nums text-ink-primary outline-none" />
                         <span className="text-xs text-ink-tertiary shrink-0">{f.unit}</span>
                       </div>
@@ -2063,7 +2086,7 @@ function StatusMultiSelect({ value, list, onChange, single, placeholder }: {
             <div className="p-1.5 border-b border-slate-100">
               <div className="relative">
                 <M n="search" c="absolute left-2 top-1/2 -translate-y-1/2 text-sm text-ink-tertiary" />
-                <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter statuses" className="w-full bg-white border border-slate-200 rounded-lg text-xs pl-7 pr-2 py-1.5 focus:outline-none focus:border-primary/50" />
+                <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter statuses" className="w-full bg-white border border-slate-200 rounded-xl text-xs pl-7 pr-2 h-9 focus:outline-none focus:border-primary/50" />
               </div>
             </div>
           )}
@@ -2257,7 +2280,7 @@ function ApprovalsSettings() {
             {r.reason && <span className="text-ink-secondary truncate max-w-[220px]">{r.reason}</span>}
             <div className="flex-1" />
             {r.status === "pending"
-              ? <><button type="button" onClick={() => decide(r.id, "approve")} disabled={busy} className={btnPrimary}>Approve</button><button type="button" onClick={() => decide(r.id, "reject")} disabled={busy} className="h-9 px-3.5 rounded-xl border border-rose-200 bg-white text-rose-600 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50">Reject</button></>
+              ? <><button type="button" onClick={() => decide(r.id, "approve")} disabled={busy} className={btnPrimary}>Approve</button><button type="button" onClick={() => decide(r.id, "reject")} disabled={busy} className="hit44 h-9 px-3.5 rounded-xl border border-rose-200 bg-white text-rose-600 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50">Reject</button></>
               : <Badge tone={pill(r.status)} size="sm">{humanize(r.status || "")}</Badge>}
           </div>
         ))}
@@ -2313,7 +2336,7 @@ function AssetCatalog() {
   async function runImport() { if (!csv.trim()) return; setBusy(true); try { const r = await api.post<any>(`/settings/asset-directory/import`, { template_key: tk, csv }); flash(`Imported ${r?.brands ?? 0} brands, ${r?.models ?? 0} models`); setCsv(""); setCsvOpen(false); loadBrands(tk); loadModels(tk); } catch (e: any) { flash(e.message || "Import failed"); } finally { setBusy(false); } }
 
   const box = "bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden";
-  const addInp = "glass-input flex-1 min-w-0 rounded-xl px-3 py-2 text-sm text-ink-primary";
+  const addInp = "glass-input h-9 flex-1 min-w-0 rounded-xl px-3 text-sm text-ink-primary";
   const addBtn = `${btnSecondary} shrink-0`;
 
   return (
@@ -2337,7 +2360,7 @@ function AssetCatalog() {
         <div className={box}>
           <div className="px-4 py-2.5 border-b border-slate-100 text-sm font-semibold text-ink-primary">Groups ({groups.length})</div>
           <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
-            <button type="button" onClick={() => { setGsel(""); setBsel(""); }} className={`w-full text-left px-4 py-2 text-xs font-semibold ${!gsel ? "bg-blue-50/60 text-primary" : "text-ink-secondary hover:bg-slate-50"}`}>All groups</button>
+            <button type="button" onClick={() => { setGsel(""); setBsel(""); }} className={`w-full text-left px-4 py-2 max-sm:py-3.5 text-xs font-semibold ${!gsel ? "bg-blue-50/60 text-primary" : "text-ink-secondary hover:bg-slate-50"}`}>All groups</button>
             {groups.map((g) => {
               const rule = ruleFor(g.id);
               return (
@@ -2386,22 +2409,6 @@ function AssetCatalog() {
         </div>
       </div>
       {toast && <div className="text-xs font-semibold text-primary">{toast}</div>}
-    </div>
-  );
-}
-
-/* Industry is chosen in General › What you repair; this section only says which one is active. */
-function IndustryNote({ onChange }: { onChange: () => void }) {
-  const [d, setD] = useState<any>(null);
-  useEffect(() => { api.get<any>("/settings/industry-template").then(setD).catch(() => setD(null)); }, []);
-  const cur = (d?.templates || []).find((t: any) => t.key === d?.current);
-  return (
-    <div className="flex items-center gap-3 bg-white rounded-2xl border border-slate-200/90 shadow-clay-card px-5 py-4">
-      <div className="min-w-0">
-        <div className="text-sm text-ink-primary">{cur ? <>Your shop repairs: <span className="font-semibold">{cur.label}</span></> : "What your shop repairs"}</div>
-        <div className="text-xs text-ink-tertiary">The brands, models and groups below follow this. Change it in General.</div>
-      </div>
-      <button onClick={onChange} className={buttonClass("secondary", "md", "ml-auto flex-shrink-0")}>Change</button>
     </div>
   );
 }
@@ -2485,7 +2492,7 @@ function TierManager({ types }: { types: any[] }) {
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-5 space-y-3">
       <div><h4 className="text-sm font-semibold text-ink-primary">Quantity break tiers</h4>
         <p className="text-xs text-ink-tertiary mt-0.5">Lower the markup automatically once a line reaches a quantity. The highest matching tier wins.</p></div>
-      <TeklySelect value={ptId} onChange={(e) => setPtId(e.target.value)} aria-label="Price type" className="glass-input rounded-xl px-3 py-2 text-sm max-w-xs">
+      <TeklySelect value={ptId} onChange={(e) => setPtId(e.target.value)} aria-label="Price type" className="glass-input h-9 rounded-xl px-3 text-sm max-w-xs">
         <option value="">Choose a price type…</option>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</TeklySelect>
       {ptId && <div className="space-y-2">
         {tiers.length === 0 && <p className="text-xs text-ink-tertiary">No tiers yet. The type's base markup applies at every quantity.</p>}
@@ -2569,13 +2576,35 @@ function CloseRules({ type, onChanged, inline }: { type: any; onChanged?: () => 
   );
 }
 
+// Skills as removable tags with a box to add one (Enter adds it).
+function SkillTags({ id, skills, onChange, disabled }: { id: string; skills: string[]; onChange: (next: string[]) => void; disabled?: boolean }) {
+  const [text, setText] = useState("");
+  function add() {
+    const v = text.trim().toLowerCase();
+    if (v && !skills.includes(v)) onChange([...skills, v]);
+    setText("");
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {skills.map((s) => (
+        <span key={s} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-medium text-ink-secondary">
+          {s}
+          <button type="button" aria-label={`Remove ${s}`} disabled={disabled} onClick={() => onChange(skills.filter((x) => x !== s))} className="w-5 h-5 grid place-items-center rounded text-ink-tertiary hover:text-ink-primary hover:bg-slate-200"><M n="close" c="text-xs" /></button>
+        </span>
+      ))}
+      <div className="w-48"><input id={id} value={text} disabled={disabled} onChange={(e) => setText(e.target.value)} placeholder="Type a skill, press Enter" className="glass-input h-9 w-full rounded-xl px-2.5 text-xs"
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} /></div>
+    </div>
+  );
+}
+
 function RequiredSkillsInline({ type, onChanged }: { type: any; onChanged?: () => void }) {
   const [skills, setSkills] = useState<string[]>(type.required_skills || []);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   useEffect(() => { setSkills(type.required_skills || []); }, [type.id, type.required_skills]);
   async function save(next: string[]) {
     const prev = skills;
-    setSkills(next); setBusy(true);
+    setSkills(next); setBusy(true); setErr(null);
     try {
       await api.put(`/forms/types/${type.id}`, {
         name: type.name, color: type.color || "#4f8ef7", initial_status: type.initial_status || "new",
@@ -2585,20 +2614,14 @@ function RequiredSkillsInline({ type, onChanged }: { type: any; onChanged?: () =
         required_skills: next,
       });
       onChanged?.();
-    } catch { setSkills(prev); }
+    } catch (e: any) { setSkills(prev); setErr(e?.message || "Couldn't save the skills. Try again."); }
     finally { setBusy(false); }
   }
   return (
-    <div className="flex flex-wrap items-center gap-1.5 mt-1">
-      <span className="text-[11px] font-semibold text-ink-tertiary mr-1">Required skills</span>
-      {skills.map((s) => (
-        <span key={s} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-medium text-ink-secondary">
-          {s}
-          <button type="button" disabled={busy} onClick={() => save(skills.filter((x) => x !== s))} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-[12px]" /></button>
-        </span>
-      ))}
-      <input placeholder="+ add skill" disabled={busy} className="w-24 text-[11px] bg-transparent outline-none text-ink-secondary placeholder:text-ink-tertiary"
-        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const v = (e.target as HTMLInputElement).value.trim().toLowerCase(); if (v && !skills.includes(v)) { save([...skills, v]); (e.target as HTMLInputElement).value = ""; } } }} />
+    <div className="flex flex-wrap items-center gap-2">
+      <label htmlFor="ft-skills" className="text-xs text-ink-secondary">Skills needed</label>
+      <SkillTags id="ft-skills" skills={skills} onChange={save} disabled={busy} />
+      {err && <p role="alert" className="text-xs text-rose-600">{err}</p>}
     </div>
   );
 }
@@ -2645,7 +2668,7 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
             <span className="text-xs font-semibold text-ink-tertiary">Job type</span>
             <div className="relative">
               <button type="button" onClick={() => setOpen(open === "types" ? "" : "types")} aria-haspopup="menu" aria-expanded={open === "types"}
-                className="h-9 pl-3 pr-2.5 rounded-xl border border-slate-200 bg-white hover:border-slate-300 inline-flex items-center gap-2 text-xs font-semibold text-ink-primary transition-colors">
+                className="hit44 h-9 pl-3 pr-2.5 rounded-xl border border-slate-200 bg-white hover:border-slate-300 inline-flex items-center gap-2 text-xs font-semibold text-ink-primary transition-colors">
                 <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: type.color || "#2563eb" }} />
                 {type.name}
                 <span className="font-normal text-ink-tertiary">{type.is_default ? "default · " : ""}{types.length} {types.length === 1 ? "type" : "types"}</span>
@@ -2665,14 +2688,14 @@ function FormsDesigner({ types, onAddType, onEditType, onDeleteType, onAdvanced,
                     );
                   })}
                   <div className="my-1 border-t border-slate-100" />
-                  <button role="menuitem" onClick={() => { setOpen(""); onAddType(); }} className={`${item} text-primary font-semibold hover:bg-blue-50`}><M n="add" c="text-sm" />New job type</button>
+                  <button aria-label="New job type" role="menuitem" onClick={() => { setOpen(""); onAddType(); }} className={`${item} text-primary font-semibold hover:bg-blue-50`}><M n="add" c="text-sm" />Job type</button>
                 </div>
               )}
             </div>
             <span className="text-xs text-ink-tertiary">Starts as <span className="font-semibold text-ink-secondary">{type.initial_status || "new"}</span></span>
             <div className="relative ml-auto">
               <button type="button" onClick={() => setOpen(open === "more" ? "" : "more")} aria-haspopup="menu" aria-expanded={open === "more"}
-                className="h-9 px-3 rounded-xl border border-slate-200 bg-white hover:border-slate-300 inline-flex items-center gap-1.5 text-xs font-semibold text-ink-secondary transition-colors">
+                className="hit44 h-9 px-3 rounded-xl border border-slate-200 bg-white hover:border-slate-300 inline-flex items-center gap-1.5 text-xs font-semibold text-ink-secondary transition-colors">
                 <M n="more_horiz" c="text-sm" />More
               </button>
               {open === "more" && (

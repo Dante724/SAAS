@@ -77,7 +77,8 @@ async def find_by_code(db, org_id: str, code: str, *, active_only: bool = True) 
     q = select(Part).where(Part.org_id == org_id, matches_code(org_id, code))
     if active_only:
         q = q.where(Part.active == True)  # noqa: E712
-    return (await db.execute(q)).scalars().first()
+    # a product in use before an archived one that had the same code
+    return (await db.execute(q.order_by(Part.active.desc()))).scalars().first()
 
 
 async def barcode_owner(db, org_id: str, code: str, *, exclude_part_id: Optional[str] = None,
@@ -162,6 +163,23 @@ async def match_for_import(db, org_id: str, *, name=None, sku=None, barcode=None
     if not name:
         return None
     return (await db.execute(base.where(Part.name == name))).scalars().first()
+
+
+async def only_match(db, org_id: str, text: Optional[str]) -> Optional[Part]:
+    """The one active product a typed line plainly means: `text` is its SKU, barcode or code, or its
+    name (any case, extra spaces ignored). None when nothing matches, or more than one does."""
+    want = " ".join((text or "").split())
+    if not want:
+        return None
+    squeezed = func.lower(func.replace(Part.name, " ", ""))
+    found = (await db.execute(select(Part).where(
+        Part.org_id == org_id, Part.active == True,  # noqa: E712
+        or_(matches_code(org_id, want), squeezed == want.replace(" ", "").lower())))).scalars().unique().all()
+    # the SQL ignores every space; "Screen A 1" and "Screen A1" are still two names
+    code_ids = set((await db.execute(select(Part.id).where(
+        Part.org_id == org_id, Part.id.in_([p.id for p in found]), matches_code(org_id, want)))).scalars()) if found else set()
+    hits = [p for p in found if p.id in code_ids or " ".join((p.name or "").split()).lower() == want.lower()]
+    return hits[0] if len(hits) == 1 else None
 
 
 # ── keep product_barcodes in step with parts.barcode / parts.active ──────────────────────────────

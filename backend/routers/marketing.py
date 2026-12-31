@@ -13,6 +13,7 @@ from backend.db.database import get_db
 from backend.models import Employee
 from backend.services import marketing_source as mk
 from backend.services.auth import assert_perm, get_current_employee, require_perm
+from backend.services.role_limits import report_allowed
 
 router = APIRouter(prefix="/api/marketing", tags=["marketing"])
 
@@ -132,7 +133,7 @@ REPORT_PERM = "can_view_cashflow"     # the same right as Reports > Job profitab
 SPEND_PERM = "can_create_expenses"    # "Record expenses": adding or removing what was spent
 
 
-@router.get("/report")
+@router.get("/report", dependencies=[Depends(report_allowed("marketing"))])   # rp01
 async def marketing_report(
     date_from: Optional[str] = None, date_to: Optional[str] = None, location_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db), current: Employee = Depends(require_perm(REPORT_PERM)),

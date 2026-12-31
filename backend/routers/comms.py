@@ -5,6 +5,7 @@ the webhook; we record + client-match. Campaigns send over the existing
 notification channels (SMS/email adapters), so a real gateway is required to
 actually deliver — under the simulated adapter they're recorded, not sent.
 """
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -22,6 +23,7 @@ from backend.services.dates import now_utc
 from backend.services.org_live import org_id_is_live
 
 router = APIRouter(prefix="/api/comms", tags=["comms"])
+log = logging.getLogger("tekly.comms")
 
 
 # ── VoIP: call log + webhook ─────────────────────────────────────────────────
@@ -480,7 +482,7 @@ async def list_campaigns(
 async def create_campaign(
     data: CampaignIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_settings")),
+    current: Employee = Depends(require_perm("can_manage_campaigns")),
 ):
     if data.channel not in ("sms", "email"):
         from fastapi import HTTPException
@@ -493,8 +495,11 @@ async def create_campaign(
     return _ser_campaign(c)
 
 
-async def _segment_clients(db, org_id, segment):
-    q = select(Client).where(Client.org_id == org_id)
+async def _segment_clients(db, org_id, segment, scope=None):
+    """The campaign's customers. `scope`: the sender's record scope (scoping.scope_for). A role
+    that sees only its own contacts sends only to them (contacts have no location to limit by)."""
+    from backend.services.scoping import client_conds
+    q = select(Client).where(Client.org_id == org_id, *(client_conds(scope) if scope is not None else []))
     if segment == "loyalty":
         q = q.where(Client.loyalty_tier.in_(("silver", "gold")))
     rows = (await db.execute(q)).scalars().all()
@@ -506,11 +511,12 @@ async def _segment_clients(db, org_id, segment):
 async def send_campaign(
     campaign_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(require_perm("can_manage_settings")),
+    current: Employee = Depends(require_perm("can_manage_campaigns")),
 ):
     """Send to the segment over the configured channel. Delivery depends on a
     real SMS/email gateway; under the simulated adapter recipients are counted
-    and the campaign is marked sent (records, doesn't deliver)."""
+    and the campaign is marked sent (records, doesn't deliver). A recipient the provider
+    refused isn't counted; when none could be reached the campaign stays unsent."""
     from fastapi import HTTPException
     c = (await db.execute(select(Campaign).where(
         Campaign.id == campaign_id, Campaign.org_id == current.org_id))).scalar_one_or_none()
@@ -519,31 +525,41 @@ async def send_campaign(
     if c.status == "sent":
         raise HTTPException(400, "Campaign already sent")
 
-    clients = await _segment_clients(db, current.org_id, c.segment)
+    from backend.services.scoping import scope_for
+    clients = await _segment_clients(db, current.org_id, c.segment, await scope_for(db, current))
     consent_field = "consent_email" if c.channel == "email" else "consent_phone"
     contact_field = "email" if c.channel == "email" else "phone"
     recipients = [cl for cl in clients
                   if getattr(cl, contact_field, None) and getattr(cl, consent_field, True)]
 
-    sent, capped = 0, None
+    from backend.services.notifications import SimulatedAdapter, _adapter_for, notif_creds
+    sent, delivered, capped = 0, 0, None       # delivered: handed to a real provider
     for cl in recipients:
         try:
-            from backend.services.notifications import _adapter_for, notif_creds
-            _creds = await notif_creds(db, current.org_id, c.channel)
-            res = await _adapter_for(c.channel, _creds).send(
+            adapter = _adapter_for(c.channel, await notif_creds(db, current.org_id, c.channel))
+            res = await adapter.send(
                 recipient=getattr(cl, contact_field), subject=c.subject, body=c.body)
             if res.get("capped"):   # daily cap on the operator's shared Twilio account
                 capped = res.get("error")
                 break
-        except Exception:
-            pass   # seam: simulated/absent gateway → still count the intent
-        sent += 1
+        except Exception as e:  # noqa: BLE001 — one that fails doesn't stop the rest
+            log.warning("campaign %s: a message failed (%s)", campaign_id, type(e).__name__)
+            continue
+        if res.get("status") == "sent":
+            sent += 1
+            delivered += not isinstance(adapter, SimulatedAdapter)
     if capped and not sent:
         raise HTTPException(429, capped)
+    if recipients and not sent:
+        raise HTTPException(502, "The campaign wasn't sent: no message could be delivered. Check your email "
+                                 "and text settings in Settings → Integrations, then send it again.")
 
     c.status = "sent"
     c.recipients = sent
     c.sent_at = now_utc()
+    if delivered:
+        from backend.services.estimate_sharing import given
+        await given(db, current.org_id, c.body, how="The customer got this estimate's link in a campaign")
     await db.commit()
     return {"ok": True, "recipients": sent, "channel": c.channel, "segment": c.segment,
             "error": capped}   # set when the cap stopped the campaign part-way: `recipients` got it

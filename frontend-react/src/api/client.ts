@@ -216,7 +216,8 @@ export function idempotencyKey(): string {
 
 export const api = {
   get: <T>(p: string, opts?: RequestOptions) => request<T>("GET", p, undefined, undefined, opts),
-  post: <T>(p: string, b?: unknown) => request<T>("POST", p, b),
+  // `headers`: e.g. If-Match when a POST saves a job (the job's customer).
+  post: <T>(p: string, b?: unknown, headers?: Record<string, string>) => request<T>("POST", p, b, headers),
   // Creates and payments a double click, a retry or a phone could send twice: the server runs one
   // request per Idempotency-Key and answers a repeat with the first result (backend/services/idempotency.py).
   postOnce: <T>(p: string, b: unknown, key: string) => request<T>("POST", p, b, { "Idempotency-Key": key }),

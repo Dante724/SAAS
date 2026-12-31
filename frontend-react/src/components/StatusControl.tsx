@@ -97,7 +97,7 @@ export function StatusStepper({ statuses, currentKey }: { statuses: FullStatus[]
 
 // ── compact pill + SLA + smart picker ──────────────────────────────────────
 export default function StatusControl({
-  statuses, currentKey, elapsedMin, isEstimate, onChange, closedLock,
+  statuses, currentKey, elapsedMin, isEstimate, onChange, closedLock, look = "pill",
 }: {
   statuses: FullStatus[]; currentKey?: string; elapsedMin?: number | null;
   isEstimate?: boolean; onChange: (key: string) => void;
@@ -105,6 +105,8 @@ export default function StatusControl({
   // statuses that would reopen it are greyed with this reason. Moving on between closed
   // statuses stays allowed, as on the server.
   closedLock?: string;
+  /** "tag": 24px high with square-ish corners, beside a large title. */
+  look?: "pill" | "tag";
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -159,16 +161,16 @@ export default function StatusControl({
         type="button" data-status-anchor={anchorId} aria-haspopup="menu" aria-expanded={open}
         disabled={pillLocked} title={pillLocked ? closedLock : undefined}
         onClick={() => (open ? close() : setOpen(true))}
-        className={`inline-flex items-center gap-1.5 text-xs font-semibold py-1 pl-2.5 pr-2 rounded-full border shadow-2xs focus:outline-none ${pillLocked ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
+        className={`hit44 inline-flex items-center ${look === "tag" ? "h-6 gap-0.5 whitespace-nowrap rounded px-2 text-label font-medium" : "gap-1.5 text-xs font-semibold h-8 pl-2.5 pr-2 rounded-full border shadow-2xs focus:outline-none"} ${pillLocked ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}
         style={{ background: tintBg(cur?.color), borderColor: tintBorder(cur?.color), color: hueText(cur?.color || DEFAULT_COLOR) }}
       >
-        <span className="w-1.5 h-1.5 rounded-full" style={{ background: cur?.color || DEFAULT_COLOR }} />
+        {look === "pill" && <span className="w-1.5 h-1.5 rounded-full" style={{ background: cur?.color || DEFAULT_COLOR }} />}
         {cur?.name || "—"}
-        <M n="expand_more" c="text-sm -mr-0.5 opacity-80" />
+        <M n="expand_more" c={`text-sm -mr-0.5 ${look === "pill" ? "opacity-80" : ""}`} />
       </button>
 
       {cur?.time_limit_min ? (
-        <span className={`inline-flex items-center gap-1 text-xs font-semibold ${overdue ? "text-rose-700" : nearing ? "text-amber-700" : "text-ink-tertiary"}`}>
+        <span className={`inline-flex items-center gap-1 whitespace-nowrap ${look === "tag" ? "text-label font-medium" : "text-xs font-semibold"} ${overdue ? "text-rose-700" : nearing ? "text-amber-700" : "text-ink-tertiary"}`}>
           <M n="timer" c="text-xs" />{fmtDur(elapsedMin)} · SLA {fmtDur(cur.time_limit_min)}
         </span>
       ) : null}
@@ -178,7 +180,7 @@ export default function StatusControl({
           <div className="relative mb-1.5">
             <M n="search" c="absolute left-2 top-1.5 text-sm text-ink-tertiary" />
             <input value={q} aria-label="Filter statuses" onChange={(e) => setQ(e.target.value)} placeholder="Filter statuses"
-              className="w-full text-xs pl-7 pr-2 py-1.5 rounded-lg border border-slate-200 focus:outline-none focus:border-primary/50" />
+              className="w-full text-xs pl-7 pr-2 h-9 rounded-xl border border-slate-200 focus:outline-none focus:border-primary/50" />
           </div>
           <div className="max-h-72 overflow-y-auto space-y-0.5">
             {showNext && nextRec && <Row s={nextRec} recommended />}

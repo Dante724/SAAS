@@ -1,3 +1,4 @@
+import { startJob } from "../../lib/jobClock";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
@@ -140,7 +141,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
     catch { flash("Couldn't change visibility. Try again."); }
   }
   async function startTimer(id: string) {
-    try { await api.post(`/timeclock/start?switch=true`, { task_id: id, category: "task" }); flash("Timer started on this task"); }
+    try { const m = await startJob({ task_id: id }, sel?.title || "this task"); if (m) flash(m); }
     catch (e: any) { flash(e.message?.includes("turned off") ? "Work-order timer is off in Settings" : "Couldn't start the timer. Try again."); }
   }
   const selIds = (sel?.assignee_ids && sel.assignee_ids.length ? sel.assignee_ids : (sel?.assigned_to_id ? [sel.assigned_to_id] : []));
@@ -149,7 +150,7 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
     const next = selIds.includes(id) ? selIds.filter((x) => x !== id) : [...selIds, id];
     patch(sel.id, { assignee_ids: next }, "Assignees updated");
   }
-  const inp = "glass-input w-full py-2 px-3 text-xs font-semibold text-ink-primary rounded-lg";
+  const inp = "glass-input h-9 w-full px-3 text-xs font-semibold text-ink-primary rounded-xl";
   const nameOf = (id: string) => emps.find((x) => x.id === id)?.name || sel?.assignee_names?.[selIds.indexOf(id)] || "?";
 
   return (
@@ -189,9 +190,9 @@ export default function TaskPanel({ taskId, seed, emps, onClose, onUnavailable, 
             {/* status buttons */}
             <div className="flex items-center gap-1.5">
               {(["todo", "in_progress", "done"] as const).map((s) => (
-                <button key={s} onClick={() => patch(sel.id, { status: s }, `Marked ${STATUS_LABEL[s]}`)} aria-pressed={(sel.completed_at ? "done" : normStatus(sel.status)) === s} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${(sel.completed_at ? "done" : normStatus(sel.status)) === s ? "bg-primary text-white shadow-clay-sm" : "bg-slate-100 text-ink-secondary hover:bg-slate-200"}`}>{STATUS_LABEL[s]}</button>
+                <button key={s} onClick={() => patch(sel.id, { status: s }, `Marked ${STATUS_LABEL[s]}`)} aria-pressed={(sel.completed_at ? "done" : normStatus(sel.status)) === s} className={`hit44 px-3 min-h-8 py-1 rounded-xl text-xs font-semibold ${(sel.completed_at ? "done" : normStatus(sel.status)) === s ? "bg-primary text-white shadow-clay-sm" : "bg-slate-100 text-ink-secondary hover:bg-slate-200"}`}>{STATUS_LABEL[s]}</button>
               ))}
-              {clockOk && <button onClick={() => startTimer(sel.id)} className="ml-auto px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold flex items-center gap-1 hover:bg-emerald-100"><M n="play_arrow" c="text-sm" />Start timer</button>}
+              {clockOk && <button onClick={() => startTimer(sel.id)} className="hit44 ml-auto px-3 min-h-8 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold flex items-center gap-1 hover:bg-emerald-100"><M n="play_arrow" c="text-sm" />Start timer</button>}
             </div>
             <div><label className="block font-semibold text-ink-tertiary mb-1">Description</label>
               <Suspense fallback={<div className="glass-input w-full py-2 px-3 text-xs rounded-lg h-20 animate-pulse" />}>

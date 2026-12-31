@@ -52,12 +52,12 @@ export default function CategoryManager({ entity, onClose, onChanged }: {
         <div className="w-full space-y-2">
           <div className="text-xs font-semibold text-ink-tertiary ">Add category</div>
           <div className="flex items-center gap-2">
-            <input value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} placeholder="Name" className="glass-input flex-1 px-3 py-2 rounded-lg text-xs" />
-            <TeklySelect value={nf.parent_id} onChange={(e) => setNf({ ...nf, parent_id: e.target.value })} className="text-xs border border-slate-200 rounded-lg px-2 py-2 bg-white max-w-[130px]">
+            <input value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} placeholder="Name" className="glass-input h-9 flex-1 px-3 rounded-xl text-xs" />
+            <TeklySelect value={nf.parent_id} onChange={(e) => setNf({ ...nf, parent_id: e.target.value })} className="text-xs border border-slate-200 rounded-xl px-2 h-9 bg-white max-w-[130px]">
               <option value="">Top level</option>
               {flat.map((x) => <option key={x.n.id} value={x.n.id}>{"— ".repeat(x.depth)}{x.n.name}</option>)}
             </TeklySelect>
-            <button onClick={add} className="px-3 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container">Add</button>
+            <button onClick={add} className="hit44 px-3 min-h-9 py-1 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container">Add</button>
           </div>
           {entity === "bundle" && <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={nf.auto_deduct} onChange={(e) => setNf({ ...nf, auto_deduct: e.target.checked })} className="accent-primary" />Auto-deduct component stock (set on create)</label>}
         </div>

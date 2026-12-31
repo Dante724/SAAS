@@ -3,7 +3,7 @@ import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, selectinload
@@ -73,7 +73,7 @@ class DeviceIn(BaseModel):
     custom_data: Optional[dict] = None
 
 # The columns a contact's asset list never shows: the photo and the encrypted passcode.
-_DEVICE_LIGHT = (defer(Device.image_data), defer(Device.passcode_enc))
+_DEVICE_LIGHT = (defer(Device.image_data), defer(Device.passcode_enc), defer(Device.passcode_earlier_enc))
 
 
 # "View the client info": without it a contact shows its name and what a job needs (devices,
@@ -96,9 +96,33 @@ def _hide_client_info(row: dict) -> dict:
     return row
 
 
-def _ser_client(c: Client, supplier=None, order_count=None, *, show_info: bool = True) -> dict:
+async def _supplier_linked_ids(db: AsyncSession, org_id: str, client_ids) -> set:
+    """The contact ids that back a supplier — one query, not one per row. A contact's own balance
+    mirrors the supplier debt, so it is supplier money and follows the price-OR-finance rule."""
+    client_ids = [cid for cid in client_ids if cid]
+    if not client_ids:
+        return set()
+    from backend.models import Supplier
+    rows = await db.execute(select(Supplier.client_id).where(
+        Supplier.org_id == org_id, Supplier.client_id.in_(client_ids)))
+    return {cid for (cid,) in rows if cid}
+
+
+def _hide_supplier_money(row: dict) -> dict:
+    """Null a supplier-linked contact's balance (and the supplier facet's) for a viewer without the
+    price-OR-finance right. Null — not 0 — so the UI shows a dash, never a wrong ₹0."""
+    row["balance"] = None
+    if row.get("supplier"):
+        row["supplier"] = {**row["supplier"], "balance": None}
+    return row
+
+
+def _ser_client(c: Client, supplier=None, order_count=None, *, show_info: bool = True,
+                hide_money: bool = False) -> dict:
     row = _ser_client_full(c, supplier, order_count)
-    return row if show_info else _hide_client_info(row)
+    if not show_info:
+        return _hide_client_info(row)
+    return _hide_supplier_money(row) if hide_money else row
 
 
 def _ser_client_full(c: Client, supplier=None, order_count=None) -> dict:
@@ -203,9 +227,13 @@ async def list_clients(
     counts = dict((await db.execute(select(Order.client_id, func.count()).where(
         Order.client_id.in_(ids)).group_by(Order.client_id))).all()) if ids else {}
     from backend.services.auth import has_perm
+    from backend.services.redact import can_see_supplier_money
     show = await has_perm(db, current, CLIENT_INFO_PERM)
-    return {"total": total, "items": [_ser_client(c, order_count=counts.get(c.id, 0), show_info=show)
-                                      for c in clients],
+    linked = set() if await can_see_supplier_money(db, current) else \
+        await _supplier_linked_ids(db, current.org_id, ids)
+    return {"total": total,
+            "items": [_ser_client(c, order_count=counts.get(c.id, 0), show_info=show,
+                                  hide_money=c.id in linked) for c in clients],
             "skip": skip, "limit": limit}
 
 async def _guard_duplicates(db: AsyncSession, org, client_type: Optional[str], *, phone=None,
@@ -272,6 +300,19 @@ async def create_client(
 
 
 async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
+    client = await add_client(data, db, current)
+    await db.commit()
+    await db.refresh(client)
+    from backend.services.audit import record as _audit
+    await _audit(db, org_id=current.org_id, actor_id=current.id, action="client.create",
+                 entity_type="client", entity_id=client.id, diff={"name": client.name})
+    await db.commit()
+    return {"id": client.id, "name": client.name}
+
+
+async def add_client(data: ClientIn, db: AsyncSession, current: Employee) -> Client:
+    """A new contact in the caller's transaction: every rule of adding one, and no commit, so a job
+    and its new customer are saved together or not at all."""
     from backend.models import Organisation
     org = (await db.execute(select(Organisation).where(
         Organisation.id == current.org_id))).scalar_one()
@@ -298,13 +339,29 @@ async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
     db.add(client)
     await db.flush()
     await _sync_supplier(db, current.org_id, client)   # Build 114: mirror to PO-facing Supplier
-    await db.commit()
-    await db.refresh(client)
-    from backend.services.audit import record as _audit
-    await _audit(db, org_id=current.org_id, actor_id=current.id, action="client.create",
-                 entity_type="client", entity_id=client.id, diff={"name": client.name})
-    await db.commit()
-    return {"id": client.id, "name": client.name}
+    return client
+
+
+@router.get("/by-phone")
+async def client_by_phone(
+    phone: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_create_clients")),
+):
+    """Who already has this number, asked before a contact is added. A role limited to its own
+    contacts learns only that the number is taken."""
+    from backend.services import scoping
+    from backend.services.auth import has_perm
+    from backend.services.call_contacts import find_client
+    c = await find_client(db, current.org_id, phone)
+    if c is None:
+        return {"match": None, "in_use": False}
+    try:
+        await scoping.require_pickable_client(db, current, c.id)
+    except HTTPException:
+        return {"match": None, "in_use": True}
+    show = await has_perm(db, current, CLIENT_INFO_PERM)
+    return {"match": {"id": c.id, "name": c.name, "phone": c.phone if show else None}, "in_use": True}
 
 
 @router.get("/duplicates")
@@ -464,8 +521,11 @@ async def get_client(
     n_orders = (await db.execute(select(func.count()).select_from(Order).where(
         Order.client_id == client.id, Order.org_id == current.org_id))).scalar_one()
     from backend.services.auth import has_perm
+    from backend.services.redact import can_see_supplier_money
+    hide_money = mirror is not None and not await can_see_supplier_money(db, current)
     return _ser_client(client, supplier=mirror, order_count=n_orders,
-                       show_info=await has_perm(db, current, CLIENT_INFO_PERM))
+                       show_info=await has_perm(db, current, CLIENT_INFO_PERM),
+                       hide_money=hide_money)
 
 @router.post("/{client_id}/portal-link")
 async def issue_portal_link(
@@ -528,6 +588,16 @@ async def _guard_standing_discount(db, current: Employee, client: Optional[Clien
         return getattr(client, k) if client is not None else ClientIn.model_fields[k].default
     if any(k in sent and sent[k] != now(k) for k in _DISCOUNT_FIELDS):
         await assert_perm(db, current, "can_discount_no_approval")   # PR C1: the "Yes" level
+    # rp01: a personal price level the role can't use can't be given (re-sending the saved one can)
+    # Turning the mode to "price level" with a level already saved counts as giving that level.
+    from backend.services.role_limits import assert_price_type_allowed
+    for side in ("services", "materials"):
+        mode_k, id_k = f"disc_{side}_mode", f"disc_{side}_price_type_id"
+        id_changed = id_k in sent and sent[id_k] != now(id_k)
+        mode_changed = mode_k in sent and sent[mode_k] != now(mode_k)
+        mode = sent[mode_k] if mode_k in sent else now(mode_k)
+        if id_changed or (mode_changed and mode == "price_type"):
+            await assert_price_type_allowed(db, current, sent[id_k] if id_k in sent else now(id_k))
 
 
 def _required_name(value: Optional[str]) -> str:
@@ -1172,13 +1242,24 @@ async def merge_clients_preview(
         working.update(got)
         fills += [{"field": f, "value": v, "from": s.name} for f, v in got.items()]
 
+    # A supplier-linked party's balance is supplier money. For a viewer without the price-OR-finance
+    # right, null each such balance; if any party is hidden the summed result is unknowable too, so
+    # null it rather than leak the hidden figures through the total.
+    from backend.services.redact import can_see_supplier_money
+    linked = set() if await can_see_supplier_money(db, current) else \
+        await _supplier_linked_ids(db, current.org_id, [target.id, *sids])
+
+    def _bal(party):
+        return None if party.id in linked else float(party.balance or 0)
+
     src_balance = sum(float(s.balance or 0) for s in sources)
+    any_hidden = bool(linked)
     return {
-        "target": {"id": target.id, "name": target.name, "balance": float(target.balance or 0)},
-        "sources": [{"id": s.id, "name": s.name, "balance": float(s.balance or 0)} for s in sources],
+        "target": {"id": target.id, "name": target.name, "balance": _bal(target)},
+        "sources": [{"id": s.id, "name": s.name, "balance": _bal(s)} for s in sources],
         "moved": moved,
         "field_fills": fills,
-        "result_balance": float(target.balance or 0) + src_balance,
+        "result_balance": None if any_hidden else float(target.balance or 0) + src_balance,
     }
 
 
@@ -1226,6 +1307,9 @@ async def merge_clients(
                 moved_map.setdefault(key, {})[r.id] = s.id
                 moved_counts[key] = moved_counts.get(key, 0) + 1
         from backend.services import portal_links
+        from backend.services.job_customer import HISTORY_KEY, repoint_history
+        for rid, ref in (await repoint_history(db, current.org_id, s.id, target.id)).items():
+            moved_map.setdefault(HISTORY_KEY, {}).setdefault(rid, ref)
         await portal_links.revoke_all(db, s.id)
         await db.delete(s)
 
@@ -1253,7 +1337,8 @@ async def undo_merge(
     """Reverse a merge: recreate the deleted source contacts and move their records back."""
     from backend.models import MergeLog
     log = (await db.execute(select(MergeLog).where(
-        MergeLog.id == log_id, MergeLog.org_id == current.org_id))).scalar_one_or_none()
+        MergeLog.id == log_id, MergeLog.org_id == current.org_id,
+        MergeLog.entity_type.is_(None)))).scalar_one_or_none()
     if not log:
         raise HTTPException(404, "Merge not found")
     if log.undone_at:
@@ -1279,6 +1364,9 @@ async def undo_merge(
             row = (await db.execute(select(model).where(model.id == rid))).scalar_one_or_none()
             if row is not None and getattr(row, attr, None) == log.target_id:
                 setattr(row, attr, sid)
+
+    from backend.services.job_customer import HISTORY_KEY, restore_history
+    await restore_history(db, current.org_id, log.target_id, (log.moved or {}).get(HISTORY_KEY) or {})
 
     # 3) Restore the target — delta-reverse the balance (never clobber post-merge activity) and
     #    restore only the fields this merge actually filled AND that haven't been edited since.
@@ -1345,13 +1433,19 @@ async def _export_rows(db: AsyncSession, current: Employee, ids: Optional[list])
         q = q.where(Client.id.in_(ids))
     q = scoping.scope_clients(q, role, current)
     rows = (await db.execute(q)).scalars().all()
+    # Supplier-linked contacts: their balance is supplier money — blank it in the export for a viewer
+    # without the price-OR-finance right. Ordinary customers export as before.
+    from backend.services.redact import can_see_supplier_money
+    linked = set() if await can_see_supplier_money(db, current) else \
+        await _supplier_linked_ids(db, current.org_id, [c.id for c in rows])
 
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["name", "phone", "email", "address", "source", "balance", "notes"])
     for c in rows:
+        bal = "" if c.id in linked else (c.balance or 0)
         w.writerow(safe_row([c.name, c.phone or "", c.email or "", c.address or "",
-                             c.source or "", c.balance or 0, c.notes or ""]))
+                             c.source or "", bal, c.notes or ""]))
     # F17: every client export is logged and tells the owner (the selection and the whole list)
     await logged_export(db, current, action="client.export", entity_type="client",
                         what="selected contacts" if ids is not None else "contacts",
@@ -1362,6 +1456,67 @@ async def _export_rows(db: AsyncSession, current: Employee, ids: Optional[list])
 
 
 # ── Build 81: calls + feedback history on the client profile ─────────────────
+@router.get("/{client_id}/job-history")
+async def client_job_history(
+    client_id: str,
+    limit: int = Query(5, ge=1, le=20),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """What to know about a customer while booking them in: how long they have come here, their past
+    jobs, what is still under warranty and the watch-out note. Only jobs this person may open, and
+    no money for a role that doesn't see contact info, or item prices."""
+    from backend.models import Order, OrderLine
+    from backend.services import scoping
+    from backend.services.auth import has_perm
+    from backend.services.dates import shop_today
+    c = await scoping.require_pickable_client(db, current, client_id)
+    if not any([await has_perm(db, current, p) for p in
+                (CLIENT_INFO_PERM, "can_create_tickets", "can_create_estimates")]):
+        raise HTTPException(403, "Your role can't see a customer's past jobs")
+    show = await has_perm(db, current, CLIENT_INFO_PERM)
+    prices = show and await has_perm(db, current, "can_view_item_prices")
+    role = await scoping.role_for(db, current)
+    mine = scoping.scope_orders(select(Order).where(
+        Order.org_id == current.org_id, Order.client_id == c.id, Order.archived.is_not(True),
+        Order.is_estimate.is_not(True)), role, current)
+    n = (await db.execute(select(func.count()).select_from(mine.subquery()))).scalar_one()
+    recent = (await db.execute(mine.order_by(Order.created_at.desc(), Order.id.desc()).limit(limit))).scalars().all()
+    covered = (await db.execute(mine.where(Order.warranty_until >= await shop_today(db, current.org_id))
+                                .order_by(Order.warranty_until.desc(), Order.id).limit(3))).scalars().all()
+    ids = {o.id for o in (*recent, *covered)}
+    lines: dict = {}
+    for ln in (await db.execute(select(OrderLine).where(OrderLine.order_id.in_(ids))
+                                .order_by(OrderLine.created_at, OrderLine.id))).scalars() if ids else []:
+        if ln.kind != "refund":
+            lines.setdefault(ln.order_id, []).append(ln)
+    dev_ids = {o.device_id for o in (*recent, *covered) if o.device_id}
+    devs = {d.id: d for d in (await db.execute(select(Device).where(
+        Device.id.in_(dev_ids)).options(*_DEVICE_LIGHT))).scalars()} if dev_ids else {}
+
+    def what(o, warranted=False):
+        """The job in a few words: the work done, else what the customer came in with."""
+        ls = lines.get(o.id, [])
+        if warranted:
+            ls = sorted(ls, key=lambda x: -(x.warranty_days or 0))
+        else:
+            ls = sorted(ls, key=lambda x: x.line_type != "labour")
+        return (ls[0].description if ls else None) or (o.complaint or "").strip()[:80] or None
+
+    def item(o):
+        d = devs.get(o.device_id)
+        return (" ".join(x for x in (d.brand, d.model) if x) or d.asset_type) if d else None
+    return {
+        "id": c.id, "name": c.name, "since": c.created_at.isoformat() if c.created_at else None,
+        "jobs": n, "watch_out": c.watch_out,
+        "balance": float(c.balance or 0) if show and not c.is_supplier else None,
+        "warranties": [{"order_id": o.id, "order_number": o.order_number, "until": o.warranty_until.isoformat(),
+                        "device_id": o.device_id, "item": item(o), "what": what(o, True)} for o in covered],
+        "past_jobs": [{"id": o.id, "order_number": o.order_number, "status": o.status, "what": what(o), "item": item(o),
+                       "total": float(o.total or 0) if prices else None,
+                       "created_at": o.created_at.isoformat() if o.created_at else None} for o in recent]}
+
+
 @router.get("/{client_id}/calls")
 async def client_calls(
     client_id: str,
@@ -1413,6 +1568,15 @@ async def client_balance(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not c:
         raise HTTPException(404, "Contact not found")
+    # A supplier-linked contact's balance and ledger are supplier money (price OR finance). A viewer
+    # with neither right keeps the contact page but sees no balance and no entries here.
+    from backend.services.redact import can_see_supplier_money
+    if not await can_see_supplier_money(db, current) and \
+            await _supplier_linked_ids(db, current.org_id, [client_id]):
+        from backend.services import currency as _cur
+        cur = (await _cur.rate_for_code(db, current.org_id, c.currency_code) if c.currency_code
+               else await _cur.resolve_for_client(db, current.org_id, None))
+        return {"balance": None, "currency": cur, "entries": []}
     rows = (await db.execute(select(ClientLedgerEntry).where(
         ClientLedgerEntry.client_id == client_id)
         .order_by(ClientLedgerEntry.created_at.desc()).limit(200))).scalars().all()
@@ -1436,6 +1600,56 @@ class BalanceMoveIn(BaseModel):
     note: Optional[str] = None
     account_id: Optional[str] = None   # 144av: cashbox for advance (cash in) / payout (cash out)
 
+    @field_validator("amount")
+    @classmethod
+    def _amount(cls, v):
+        from backend.services.money import check_money
+        v = q2(check_money(v, allow_negative=True))
+        if not v:
+            raise ValueError("Enter an amount")
+        return v
+
+
+async def _assert_payout(db: AsyncSession, current: Employee, client: Client, amount: float,
+                         account_id: Optional[str]) -> None:
+    """B-02: money goes back to a customer only with the refund right for that cashbox, from an open
+    drawer, and never beyond the credit they have free (a deposit on an open job isn't free) and the
+    money the shop received: credit added by hand with no cashbox can only be spent here. The till
+    may go below zero only for a role that manages the accounts, as for supplier payments."""
+    from backend.models import Account
+    from backend.routers.cash import assert_account_action
+    from backend.services import refunds, scoping
+    from backend.services.auth import has_perm
+    from backend.services.ledger import available_credit, hand_credit
+    from backend.services.money import add_to_column
+    if not account_id:
+        raise HTTPException(400, "Pick the cashbox the money comes out of.")
+    acc = (await db.execute(select(Account).where(
+        Account.id == account_id, Account.org_id == current.org_id))).scalar_one_or_none()
+    if acc is None:
+        raise HTTPException(404, "Cashbox not found")
+    scoping.assert_account_allowed(db, acc.id)
+    assert_account_action(acc, "expense")
+    await refunds.assert_refund_right(db, current, acc)
+    await refunds.require_drawer(db, current.org_id, acc, None)
+    await add_to_column(db, acc, "balance", 0)
+    # Adding 0 takes the row lock (Account, then Client), so payouts at once are checked in turn.
+    await add_to_column(db, client, "balance", 0)
+    credit = await available_credit(db, current.org_id, client.id)
+    if amount > credit + 0.005:
+        raise HTTPException(400, f"This customer has {group_amount(credit)} of credit to pay out. "
+                                 "Deposits on open jobs are refunded from the job.")
+    can_go = q2(max(0.0, credit - (await hand_credit(db, current.org_id, client.id))[0]))
+    if amount > can_go + 0.005:
+        raise HTTPException(400, f"Only {group_amount(can_go)} of this customer's {group_amount(credit)} credit "
+                                 "can be paid out. The rest was added without money coming in, so it can only "
+                                 "be spent in the shop.")
+    if q2(float(acc.balance or 0) - amount) < 0 \
+            and not await has_perm(db, current, "can_manage_accounts"):
+        raise HTTPException(409, f"“{acc.name}” holds only {group_amount(float(acc.balance or 0))}; "
+                                 f"paying {group_amount(amount)} would take it below zero. "
+                                 "Add funds first, or ask someone who manages the accounts.")
+
 
 @router.post("/{client_id}/balance", status_code=201)
 async def move_balance(
@@ -1448,8 +1662,16 @@ async def move_balance(
     key, the same movement again within a few seconds is refused as a double click."""
     from backend.routers.cash import _keyed
     from backend.services.idempotency import run_once
-    return await run_once(db, current.org_id, request, "clients.balance", {"client_id": client_id, "body": data},
-                          lambda: _move_balance(client_id, data, db, current, keyed=_keyed(request)))
+    from backend.services.redact import can_see_supplier_money
+    res = await run_once(db, current.org_id, request, "clients.balance", {"client_id": client_id, "body": data},
+                         lambda: _move_balance(client_id, data, db, current, keyed=_keyed(request)))
+    # The returned balance is supplier money for a supplier-linked contact. Null it for a viewer
+    # without the price-OR-finance right — here, so an idempotent replay of a stored result is gated
+    # by the caller's rights too, not by who first recorded the movement.
+    if res.get("balance") is not None and await _supplier_linked_ids(db, current.org_id, [client_id]) \
+            and not await can_see_supplier_money(db, current):
+        res = {**res, "balance": None}
+    return res
 
 
 async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, current: Employee, *,
@@ -1462,6 +1684,7 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
     updated atomically alongside the ledger row so the two never disagree.
     """
     from backend.models import ClientLedgerEntry
+    from backend.services.ledger import CASHBOX, NO_CASH
     c = (await db.execute(select(Client).where(
         Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
     if not c:
@@ -1475,13 +1698,18 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
         signed = amt
     else:
         signed = data.amount               # adjustment keeps the caller's sign
+    if data.kind == "payout":
+        await _assert_payout(db, current, c, amt, data.account_id)
+    moves_cash = bool(data.account_id) and data.kind in ("advance", "payout")
     entry = ClientLedgerEntry(org_id=current.org_id, client_id=client_id,
                               entry_type=data.kind, amount=signed, note=data.note,
+                              ref_type=CASHBOX if moves_cash else NO_CASH,
+                              ref_id=data.account_id if moves_cash else None,
                               created_by_id=current.id)
     db.add(entry)
     # 144av: an advance (client pays cash in) and a payout (we return cash) physically move the
     # drawer, so mirror them into the cashbox. An adjustment is a book correction → no cash moves.
-    if data.account_id and data.kind in ("advance", "payout"):
+    if moves_cash:
         from backend.routers.cash import post_transaction
         delta = amt if data.kind == "advance" else -amt   # advance → + into account; payout → −
         await post_transaction(db, current.org_id, data.account_id,
@@ -1503,7 +1731,8 @@ async def _move_balance(client_id: str, data: BalanceMoveIn, db: AsyncSession, c
         hit = (await db.execute(select(ClientLedgerEntry.id).where(
             ClientLedgerEntry.org_id == current.org_id, ClientLedgerEntry.client_id == client_id,
             ClientLedgerEntry.entry_type == data.kind, ClientLedgerEntry.amount == signed,
-            ClientLedgerEntry.id != entry.id, ClientLedgerEntry.ref_type.is_(None),
+            ClientLedgerEntry.id != entry.id,
+            ClientLedgerEntry.ref_type.is_(None) | ClientLedgerEntry.ref_type.in_((CASHBOX, NO_CASH)),
             ClientLedgerEntry.created_at >= now_utc() - timedelta(seconds=_DOUBLE_CLICK_S)).limit(1))).first()
         if hit:
             await db.rollback()

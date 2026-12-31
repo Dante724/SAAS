@@ -135,6 +135,7 @@ class Organisation(Base):
     inv_reservation_max_days: Mapped[Optional[int]] = mapped_column(Integer)
     inv_product_serial_template: Mapped[Optional[str]] = mapped_column(String(40))
     inv_asset_serial_template: Mapped[Optional[str]] = mapped_column(String(40))
+    inv_asset_sticker_auto: Mapped[Optional[bool]] = mapped_column(Boolean)   # null = on: print a sticker when Tekly gives an item its number
     # ii144a: code generator (Settings > Inventory > Product codes). Empty = built-in default.
     inv_sku_template: Mapped[Optional[str]] = mapped_column(String(40))      # empty = SKUs stay as typed
     inv_bin_template: Mapped[Optional[str]] = mapped_column(String(40))      # default BIN-{C:4}
@@ -154,6 +155,9 @@ class Organisation(Base):
     currencies_json: Mapped[Optional[dict]] = mapped_column(JSON)   # [{code,symbol,rate,primary}]
     timezone: Mapped[str] = mapped_column(String(60), default="UTC")   # F9: neutral; sign-up sets the country's
     industry_template: Mapped[str] = mapped_column(String(30), default="generic")  # renames the asset entity app-wide (Orderry-style)
+    # The day new jobs start needing a customer here. Null = from the start (services: routers/forms
+    # customer_rule_from); shops that existed before the rule got a date two weeks after the update.
+    customer_rule_from: Mapped[Optional[date]] = mapped_column(Date)
     # Build 144al: customizable purchase-order charge types (labels the buyer can add to a PO)
     po_charge_types: Mapped[Optional[list]] = mapped_column(JSON)  # e.g. ["Shipping","In-transit","Customs"]
     # How many days to keep old records, by kind ({"notifications", "calls", "messages", "audit"});
@@ -253,6 +257,9 @@ class Organisation(Base):
     # optional: when on, stopping a job timer on an order adds/updates a labour line
     # priced by tracked time × the employee's billable rate (Orderry "time → service").
     clock_labour_billing: Mapped[bool] = mapped_column(Boolean, default=False)
+    # br01: when someone starts another job: pause (the previous one) | several (at once) | ask
+    clock_job_switch: Mapped[str] = mapped_column(String(8), default="pause", server_default="pause")
+    clock_max_jobs: Mapped[int] = mapped_column(Integer, default=2, server_default="2")   # most jobs at once
     part_arrived_alerts: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))  # P3-05: "Part arrived" on/off (services/part_arrivals)
     # ── Public pages / online appointment config (Orderry "Public pages") ──
     appointment_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -381,6 +388,12 @@ class Role(OrgScoped, Base):
     # A5: per-status VIEW ACL — order/estimate status keys this role may NOT see
     # (deny-wins, default-allow). Complements the existing transition (set) ACL.
     hidden_status_keys: Mapped[Optional[dict]] = mapped_column(JSON)  # list of OrderStatus.key
+    # rp01 (Orderry: a tick per report, and "Access to prices"): the reports and the price levels
+    # (PriceType ids) this role may use. NULL = all of them, which is every role made before.
+    # none_as_null: None is SQL NULL (no limit), never the JSON value null, so "IS NULL" and a
+    # Python None always agree.
+    report_keys: Mapped[Optional[list]] = mapped_column(JSON(none_as_null=True))
+    price_type_ids: Mapped[Optional[list]] = mapped_column(JSON(none_as_null=True))
     home_feed_sources: Mapped[Optional[dict]] = mapped_column(JSON)   # list of feed signal keys this role sees on Home (null/empty = all)
     home_route: Mapped[Optional[str]] = mapped_column(String(40))     # landing page for this role (e.g. "/my-work"); null = Home ("/")
     permissions: Mapped[Optional[dict]] = mapped_column(JSON, default=dict)
@@ -440,6 +453,7 @@ class Employee(OrgScoped, Base):
     # build 144j: which time clocks are visible to this employee. Both on by default.
     track_job_hours: Mapped[bool] = mapped_column(Boolean, default=True)      # work-order labour timer
     track_attendance: Mapped[bool] = mapped_column(Boolean, default=True)     # shop clock-in / clock-out
+    clock_job_switch: Mapped[Optional[str]] = mapped_column(String(8))        # br01: pause|several|ask (null = the shop's)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     hired_at: Mapped[Optional[date]] = mapped_column(Date)
     # build 144k: richer employee profile (Orderry General tab)
@@ -659,6 +673,7 @@ class Device(OrgScoped, Base):
     template_key: Mapped[Optional[str]] = mapped_column(String(30), index=True)  # industry template this asset was created under (null = legacy)
     asset_group_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("asset_groups.id"))  # per-template group
     is_generated_serial: Mapped[bool] = mapped_column(Boolean, default=False)
+    given_number = None      # not saved: the serial this new item brings is one the shop gave (Generate)
     custom_data: Mapped[Optional[dict]] = mapped_column(SecretFieldsJSON, default=dict)  # values for org custom asset fields
     color: Mapped[Optional[str]] = mapped_column(String(50))
     condition: Mapped[Optional[str]] = mapped_column(String(50))
@@ -667,10 +682,31 @@ class Device(OrgScoped, Base):
     # in the work-order list (thumb + hover-enlarge), and on the general-info page.
     image_data: Mapped[Optional[str]] = mapped_column(Text)
     passcode_enc: Mapped[Optional[str]] = mapped_column(String(255))
+    passcode_earlier_enc: Mapped[Optional[str]] = mapped_column(Text)   # crf01: other codes known for it (services/locked_codes), as locked
     purchase_date: Mapped[Optional[date]] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     client: Mapped["Client"] = relationship(back_populates="devices")
     orders: Mapped[list["Order"]] = relationship(back_populates="device", foreign_keys="Order.device_id")
+
+
+class AssetNumber(OrgScoped, Base):
+    """Every number a shop's items answer to: VIN, HIN, IMEI, serial, and the numbers Tekly gave.
+
+    One number belongs to one item, whichever box it was typed in (the unique index is the final
+    guard against two saves at once). A number Tekly gave, or that came with a merged
+    item, stays here with ``current`` off, so an old sticker still finds the item. Kept by db/asset_numbers.py."""
+    __tablename__ = "asset_numbers"
+    __table_args__ = (Index("uq_asset_numbers_org_key", "org_id", "key", unique=True),)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), nullable=False)
+    device_id: Mapped[str] = mapped_column(String, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(10))                 # vin|hin|imei|serial
+    key: Mapped[str] = mapped_column(String(100))                 # letters and digits only, upper case
+    value: Mapped[str] = mapped_column(String(100))               # as shown on the item
+    current: Mapped[bool] = mapped_column(Boolean, default=True)
+    generated: Mapped[bool] = mapped_column(Boolean, default=False)   # given by Tekly: never reused
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    device: Mapped["Device"] = relationship()
 
 # ─────────────────────────────────────────────
 # ORDERS
@@ -797,6 +833,7 @@ class Order(OrgScoped, Base):
     # versions sent (history in estimate_revisions); a new one re-opens the customer's decision.
     estimate_valid_until: Mapped[Optional[date]] = mapped_column(Date)
     estimate_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    estimate_shared_revision: Mapped[Optional[int]] = mapped_column(Integer)   # crf01: the version the customer was last given (sent, or its link copied); none = never shared
     estimate_decline_reason: Mapped[Optional[str]] = mapped_column(Text)   # what the customer wrote when declining
     signature_blob_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("media_blobs.id"))             # client e-signature on accept
     priority: Mapped[int] = mapped_column(Integer, default=0)  # 0=normal 1=urgent 2=VIP
@@ -1098,6 +1135,9 @@ class Appointment(OrgScoped, Base):
     note: Mapped[Optional[str]] = mapped_column(Text)
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)  # Build 85: appointment → work order
     client_phone: Mapped[Optional[str]] = mapped_column(String(40))                   # Build 85: public appointments
+    # H-50: the email the online visitor typed, kept structured (not buried in `note`) so the
+    # client made/linked when the booking converts carries it (appointments._appointment_to_order).
+    client_email: Mapped[Optional[str]] = mapped_column(String(200))
     # mk02 (P3-07): where an online booking came from (utm tags on the link); passed to the client
     # and the job made from it, never overwriting theirs (services/marketing_source)
     source: Mapped[Optional[str]] = mapped_column(String(100))
@@ -1688,7 +1728,9 @@ class POLine(OrgScoped, Base):
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
     qty_ordered: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
     qty_received: Mapped[float] = mapped_column(Money(14, 4), default=0.0)
-    unit_cost: Mapped[float] = mapped_column(Money(12, 2), default=0.0)
+    # B-01: nullable with no default — a blank cost stays NULL (never silently 0), so receiving falls
+    # back to the product's last known cost or refuses. A deliberate 0 (free line) is stored as 0.
+    unit_cost: Mapped[Optional[float]] = mapped_column(Money(12, 2), nullable=True)
     po: Mapped["PurchaseOrder"] = relationship(back_populates="lines")
 
 # ─────────────────────────────────────────────
@@ -1832,6 +1874,9 @@ class Payment(OrgScoped, Base):
     reference: Mapped[Optional[str]] = mapped_column(String(200))
     provider_ref: Mapped[Optional[str]] = mapped_column(String(120))   # F2: card-reader charge id (pi_… / Square checkout)
     paid_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    # Set when one payment was put on several invoices or jobs: its rows share this id, so staff see
+    # one payment. Two payments never share it. Rows from before it was kept have none.
+    split_id: Mapped[Optional[str]] = mapped_column(String)
     # Audit DB-11: money rows are voided, never deleted. The refund a kind='refund' row was written
     # for (so a void finds exactly its own rows), and when/who voided it. A voided row stays on
     # record; reads leave it out unless they ask for it (db/soft_void.py). refund_id has no FK:
@@ -2501,7 +2546,7 @@ class AssetMovement(OrgScoped, Base):
     order_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("orders.id"), index=True)
     status_key: Mapped[Optional[str]] = mapped_column(String(50))
     # Build 120 lifecycle-log fields
-    event_type: Mapped[Optional[str]] = mapped_column(String(24))  # zone|transfer|writeoff|owner|create
+    event_type: Mapped[Optional[str]] = mapped_column(String(24))  # zone|transfer|writeoff|owner|create|number|merge
     note: Mapped[Optional[str]] = mapped_column(Text)
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     moved_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
@@ -2925,13 +2970,15 @@ TIME_REQUEST_REASONS = ("manual", "self_edit", "api")
 class TimeEntry(OrgScoped, Base):
     """A span of labor time, tracked against a work order (or non-job time when
     order_id is null). Rates are snapshotted at start so later raises don't
-    rewrite history. At most one 'running' entry per employee at a time."""
+    rewrite history. One 'running' entry per employee, unless the shop lets people work on
+    several jobs at once: those entries are `shared`, and their time is split evenly."""
     __tablename__ = "time_entries"
     __table_args__ = (
-        # Audit DB-04 / LAB-05: one running timer per person, whatever the writer.
+        # Audit DB-04 / LAB-05: one running timer per person, whatever the writer (br01: except
+        # timers started side by side on purpose, which are `shared`).
         Index("uq_time_entries_running_employee", "employee_id", unique=True,
-              sqlite_where=text("state = 'running' AND ended_at IS NULL"),
-              postgresql_where=text("state = 'running' AND ended_at IS NULL")),
+              sqlite_where=text("state = 'running' AND ended_at IS NULL AND NOT shared"),
+              postgresql_where=text("state = 'running' AND ended_at IS NULL AND NOT shared")),
         CheckConstraint(_one_of("state", ("running", "stopped", "approved", "void")), name="state_valid"),
         CheckConstraint(_one_of("category", ("job", "task", "break", "admin", "other")), name="category_valid"),
         CheckConstraint(_one_of("source", ("timer", "manual")), name="source_valid"),
@@ -2963,6 +3010,10 @@ class TimeEntry(OrgScoped, Base):
     gps_lng: Mapped[Optional[float]] = mapped_column(Float)
     source: Mapped[str] = mapped_column(String(10), default="timer")  # timer|manual
     state: Mapped[str] = mapped_column(String(10), default="running")  # running|stopped|approved|void
+    # br01: ran beside another job of the same person, so duration_sec is this job's even share
+    shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # br01: stopped by Pause or by starting another job; offered as Resume until picked up again
+    paused: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
     # 144az — a tech can flag their own entry as disputed (wrong hours); a manager resolves it.
     disputed: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -3419,6 +3470,8 @@ class StockTransferLine(OrgScoped, Base):
     # QA F2: the serialized units in the box (SerializedItem ids) — they travel with the transfer
     serial_ids: Mapped[Optional[list]] = mapped_column(JSON)
     received_serial_ids: Mapped[Optional[list]] = mapped_column(JSON)   # the ones that arrived (short delivery)
+    bins: Mapped[Optional[list]] = mapped_column(JSON)             # bp01: [{bin_id, qty}] chosen at the source; None = fixed order
+    to_bin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("storage_bins.id", ondelete="SET NULL"), index=True)  # bp01: where it lands; None = the default bin
 
 class FeedbackSettings(OrgScoped, Base):
     """Per-org feedback config: which rating system + per-band answer messages.
@@ -4721,6 +4774,7 @@ class MergeLog(OrgScoped, Base):
     __tablename__ = "merge_logs"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     org_id: Mapped[str] = mapped_column(String, ForeignKey("organisations.id"), index=True)
+    entity_type: Mapped[Optional[str]] = mapped_column(String(20))       # null = contacts; "asset" = items (services/asset_merge.py)
     target_id: Mapped[str] = mapped_column(String, index=True)
     source_snapshots: Mapped[list] = mapped_column(JSON, default=list)   # full column dicts of each deleted source
     moved: Mapped[dict] = mapped_column(JSON, default=dict)              # {model: {record_id: original_source_id}}

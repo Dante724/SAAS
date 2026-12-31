@@ -19,7 +19,7 @@ import type { PayAccount } from "../../components/AccountPicker";
 // sees that action greyed with a hint.
 
 const LABEL = "text-xs font-medium text-ink-secondary";
-const INPUT = "glass-input rounded-xl px-3 py-2 text-sm";
+const INPUT = "glass-input h-9 rounded-xl px-3 text-sm";
 const GHOST = buttonClass("secondary");
 const PRIMARY = buttonClass("primary");
 

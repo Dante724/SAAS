@@ -14,7 +14,7 @@ export async function checkFinish(post: Post, orderId: string, status: string, s
   return {
     ok: false, code,
     // timers_running: a timer bills more when the job closes, so the amount on the button is stale
-    title: code === "unpaid" ? "Still to pay" : code === "timers_running" ? "A timer is still running" : `Can't move to ${statusName} yet`,
+    title: code === "unpaid_no_customer" ? "Add a customer first" : code === "unpaid" ? "Still to pay" : code === "timers_running" ? "A timer is still running" : `Can't move to ${statusName} yet`,
     message: r.message || "Something on the job needs finishing first.",
   };
 }

@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/feed", tags=["event-feed"])
 
 VALID_ENTITIES = {"order", "client", "lead"}
 VALID_ITEMS = {"comment", "photo", "signature", "file"}
-PROTECTED_ITEMS = {"system", "status", "signature", "client_message"}
+PROTECTED_ITEMS = {"system", "status", "signature", "client_message", "customer"}
 # The size ceiling is media.max_bytes() (MEDIA_MAX_BYTES) on every backend (PERF-22): it used to
 # be 8M base64 characters (~6 MB) here on the db backend and 8 MB of bytes on the others.
 
@@ -45,7 +45,7 @@ class FeedItemIn(BaseModel):
     media_name: Optional[str] = None
     media_mime: Optional[str] = None
     # private | client. Left out, it follows the shop's default for comments or files
-    # (Settings → General → Comments and files).
+    # (Settings → Job defaults → Comments and files).
     visibility: Optional[str] = None
 
 
@@ -140,13 +140,25 @@ async def list_feed(
         .limit(_paging.clamp(limit))
     )
     rows = result.all()
-    # 144ba: opening a work-order feed clears its unread customer-message badge
+    from backend.services.job_customer import feed_texts
+    texts = await feed_texts(db, current.org_id, [i for i, _ in rows])
     if entity_type == "order":
         o = (await db.execute(select(Order).where(Order.id == entity_id, Order.org_id == current.org_id))).scalar_one_or_none()
-        if o is not None and (getattr(o, "client_msg_unread", 0) or 0):
+        if o is None:
+            return {"items": []}
+        # Same rights as the job's Activity: what this role may not read is left out.
+        from backend.services import job_activity
+        rights, seen = await job_activity.screen(db, current, o, [
+            (i.id, i.item_type, texts.get(i.id, i.body), bool(i.author_id)) for i, _ in rows])
+        # 144ba: opening a work-order feed clears its unread customer-message badge
+        if rights.chats and (o.client_msg_unread or 0):
             o.client_msg_unread = 0
             await db.commit()
-    return {"items": [_serialize(i, bool(inline)) for i, inline in rows]}
+        return {"items": [_serialize(i, bool(inline)) | {"body": seen[i.id]}
+                          | ({"media_name": None} if i.id in texts else {})
+                          for i, inline in rows if i.id in seen]}
+    return {"items": [_serialize(i, bool(inline)) | ({"body": texts[i.id], "media_name": None} if i.id in texts else {})
+                      for i, inline in rows]}
 
 
 @router.get("/item/{item_id}/media")

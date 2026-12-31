@@ -7,6 +7,8 @@ _PNG = ("data:image/png;base64,"
 async def _sign(client, tenant, is_estimate):
     oid = (await client.post("/api/orders", json={
         "complaint": "Hull crack", "is_estimate": is_estimate}, headers=tenant)).json()["id"]
+    if is_estimate:
+        await client.patch(f"/api/orders/{oid}/status", json={"status": "est_sent"}, headers=tenant)   # a draft can't be answered
     if not is_estimate:
         # 144ih — work-order approval is opt-in; enable it so the customer can sign.
         await client.put("/api/staff/public-pages", json={"oe_wo_allow_approval": True}, headers=tenant)

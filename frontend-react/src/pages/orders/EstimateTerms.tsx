@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { M } from "../../components/Shell";
 import DateField from "../../components/DateField";
+import { DAY, fmtAt, fmtWall, useShopTz } from "../../lib/shopTime";
 import { promptDialog } from "../../lib/dialog";
 import { money } from "./types";
 import { parseMoneyInput } from "../../lib/moneyInput";
@@ -20,7 +21,6 @@ export type EstimateInfo = {
   estimate_approved_at?: string | null; deposit_amount?: number; total?: number;
 };
 
-const fmtDay = (iso?: string | null) => (iso ? new Date(iso.length === 10 ? iso + "T00:00:00" : iso).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : "");
 const DECISION: Record<string, string> = { approved: "Approved", declined: "Declined" };
 
 export function useRevisions(orderId: string, rev?: number) {
@@ -43,6 +43,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
   const { items } = useRevisions(orderId, d.estimate_revision);
   // QA 18 Dec 2026: asking for a deposit is money on the job; the server wants "Take payments".
   const mayPay = useMe().can("can_take_payments");
+  const tz = useShopTz();
   const [showHist, setShowHist] = useState(false);
   const [dep, setDep] = useState(String(d.deposit_amount || ""));
   useEffect(() => { setDep(d.deposit_amount ? String(d.deposit_amount) : ""); }, [d.deposit_amount]);
@@ -50,7 +51,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
   const expired = !!d.estimate_valid_until && d.estimate_valid_until < today;
 
   async function setValid(v: string) {
-    try { await api.patch(`/orders/${orderId}/estimate`, { valid_until: v || null }); onFlash(v ? `Valid until ${fmtDay(v)}` : "Valid-until date cleared"); onChanged(); }
+    try { await api.patch(`/orders/${orderId}/estimate`, { valid_until: v || null }); onFlash(v ? `Valid until ${fmtWall(v)}` : "Valid-until date cleared"); onChanged(); }
     catch (e: any) { onFlash(e.message || "Couldn't save the date", "warn"); }
   }
   async function saveDeposit() {
@@ -62,7 +63,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
   }
 
   return (
-    <div className="px-4 sm:px-6 pb-2.5 -mt-0.5 bg-white border-b border-slate-200/70 flex-shrink-0 space-y-2">
+    <div className="px-4 sm:px-7 pb-4 bg-white flex-shrink-0 space-y-2">
       {d.estimate_decline_reason && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-start gap-2">
           <M n="thumb_down" c="text-sm mt-px" />
@@ -72,7 +73,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
         <label className="flex items-center gap-2">
           <span className="font-medium text-ink-secondary">Valid until</span>
-          <span className="w-[150px]"><DateField mode="date" value={d.estimate_valid_until || ""} onChange={(v) => setValid(v)} /></span>
+          <span className="w-[150px]"><DateField shopStyle mode="date" value={d.estimate_valid_until || ""} onChange={(v) => setValid(v)} /></span>
           {expired && <span className="text-xs font-semibold text-rose-600">Expired</span>}
         </label>
         {mayPay && (
@@ -81,7 +82,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
             <input value={dep} onChange={(e) => setDep(e.target.value.replace(/[^\d.,\s]/g, ""))} onBlur={saveDeposit}
               onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
               inputMode="decimal" placeholder="None" aria-label="Deposit at approval"
-              className="glass-input w-24 py-1.5 px-2 text-xs rounded-lg tabular-nums" />
+              className="glass-input h-9 w-24 px-2 text-xs rounded-xl tabular-nums" />
           </label>
         )}
         <button type="button" onClick={() => setShowHist((v) => !v)} disabled={!items.length}
@@ -98,7 +99,7 @@ export default function EstimateTerms({ orderId, d, onChanged, onFlash }: {
                 <span className="font-semibold text-ink-primary">Revision {r.revision}</span>
                 {r.total != null && <span className="tabular-nums text-ink-primary">{money(r.total)}</span>}
                 {r.decision && <span className={`text-xs font-semibold ${r.decision === "approved" ? "text-emerald-700" : "text-rose-600"}`}>{DECISION[r.decision] || r.decision}</span>}
-                <span className="text-ink-tertiary">{fmtDay(r.created_at)}{r.created_by_name ? ` · ${r.created_by_name}` : ""}</span>
+                <span className="text-ink-tertiary">{fmtAt(r.created_at, tz, DAY)}{r.created_by_name ? ` · ${r.created_by_name}` : ""}</span>
               </div>
               {r.note && <div className="mt-0.5 text-ink-secondary">Why it was revised: {r.note}</div>}
               {r.decline_reason && <div className="mt-0.5 text-rose-700">“{r.decline_reason}”</div>}

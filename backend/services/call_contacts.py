@@ -155,6 +155,24 @@ async def find_client(db: AsyncSession, org_id: str, number: Optional[str], *,
     return next((c for c in rows if same_number(c.phone, number)), None)
 
 
+async def find_or_create_person(db: AsyncSession, org_id: str, *, phone: Optional[str], build) -> Client:
+    """Return the contact matching this phone (same rule as find_client) or create one with
+    build(). Two creators for one shop+number collapse to a single contact: _lock_number
+    serialises them until the first commits, so the second finds the first's contact instead of
+    inserting a duplicate (front-desk duplicate-customer race, Postgres-only). build() returns an
+    unsaved Client; it is added and flushed here. With no usable phone there is nothing to dedupe
+    on, so build() is used straight away. Does not commit."""
+    if phone and len(digits(phone)) >= 4:
+        await _lock_number(db, org_id, phone)
+        existing = await find_client(db, org_id, phone)
+        if existing is not None:
+            return existing
+    client = build()
+    db.add(client)
+    await db.flush()
+    return client
+
+
 async def settings_for(db: AsyncSession, org_id: str) -> dict:
     s = (await db.execute(select(AutomationSetting).where(
         AutomationSetting.org_id == org_id,

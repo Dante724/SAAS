@@ -66,7 +66,9 @@ test('bulk change on work orders shows a preview, applies, and can be undone', a
   await expect(page.getByText('2 selected')).toBeVisible();
 
   // Pick a priority that at least one of the two doesn't have yet, so something changes.
-  await page.getByRole('button', { name: 'Priority', exact: true }).click();
+  // The bar's own button: the sortable Priority column heading is a button too.
+  const priority = page.getByRole('region', { name: 'Selected work orders' }).getByRole('button', { name: 'Priority', exact: true });
+  await priority.click();
   const menu = page.getByRole('menu');
   let applied = false;
   for (const level of ['High', 'Normal', 'Urgent, same day']) {
@@ -81,7 +83,7 @@ test('bulk change on work orders shows a preview, applies, and can be undone', a
       break;
     }
     await page.getByRole('button', { name: 'Cancel' }).click();
-    await page.getByRole('button', { name: 'Priority', exact: true }).click();
+    await priority.click();
   }
   expect(applied, 'one of the priorities should change something').toBeTruthy();
 
@@ -127,7 +129,7 @@ test('a team note shows on the job and never reaches the customer portal', async
 
   await openJob(page, order.order_number);
   await page.getByPlaceholder('Add a note for your team…').fill(note);
-  await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await page.getByRole('button', { name: 'Add note for your team', exact: true }).click();
   await expect(page.getByTestId('team-note').filter({ hasText: note })).toBeVisible();
   await expect(page.getByText('Team notes can be shown to the customer if they ask for their data.')).toBeVisible();
 
@@ -171,7 +173,7 @@ test('a closed job shows its profit line', async ({ page }) => {
   expect(closed, 'the demo seed should have a finished job').toBeTruthy();
 
   await openJob(page, closed.order_number);
-  await page.getByRole('tab', { name: /Services & products/ }).or(page.getByRole('button', { name: /Services & products/ })).first().click();
+  await page.getByRole('tab', { name: /Work & parts/ }).or(page.getByRole('button', { name: /Work & parts/ })).first().click();
   await expect(page.getByText(/^(Job profit|This job lost money)$/)).toBeVisible();
   await expect(page.getByText(/Price .* = .*(profit|loss)/)).toBeVisible();
 });

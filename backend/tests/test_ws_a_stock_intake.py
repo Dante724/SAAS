@@ -197,8 +197,8 @@ async def test_posting_blocks_serial_already_in_stock_and_across_lines(client):
     assert r.status_code == 409 and "already in stock" in r.text.lower()
     q = await _product(client, H, serialized=True)
     r = await client.post("/api/inventory/postings/commit", json={"location_id": loc, "rows": [
-        {"part_id": p["id"], "qty": 1, "serials": [GOOD[8]]},
-        {"part_id": q["id"], "qty": 1, "serials": [GOOD[8]]}]}, headers=H)
+        {"part_id": p["id"], "qty": 1, "purchase_price": 50, "serials": [GOOD[8]]},
+        {"part_id": q["id"], "qty": 1, "purchase_price": 50, "serials": [GOOD[8]]}]}, headers=H)
     assert r.status_code == 409 and "twice" in r.text.lower()
 
 

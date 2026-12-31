@@ -10,6 +10,8 @@ one — so every read and write goes through here instead:
 - `draw`    — guarded decrements: the named bin first, then unbinned rows, then the other bins
               (largest first). No row ever goes below zero; a shortfall raises `NotEnoughStock`
               unless the caller allows it, in which case it lands on the unbinned row;
+- `landing` — where stock coming back goes: the bin it left, else the location's default bin;
+- `place_units` — serial units follow the stock into those bins;
 - `reserve` — reservations are a location-level idea and live on the unbinned row.
 
 Uniqueness is enforced by the database (uq_stock_levels_part_bin, uq_stock_levels_part_loc_unbinned).
@@ -38,11 +40,15 @@ async def rows(db, part_id: str, location_id: str, *, lock: bool = False) -> lis
     # plans on the current numbers, not the ones read before the other writer.
     q = (select(StockLevel).where(StockLevel.part_id == part_id, StockLevel.location_id == location_id)
          .execution_options(populate_existing=True))
-    if lock:
-        q = q.with_for_update()
-    out = list((await db.execute(q)).scalars().all())
-    out.sort(key=lambda r: (r.bin_id is not None, r.warehouse_id is not None, -(r.qty_available or 0), r.id or ""))
-    return out
+    if lock:      # always in the same order, so two requests for the same bins queue up
+        q = q.order_by(StockLevel.id).with_for_update()
+    return in_order((await db.execute(q)).scalars().all())
+
+
+def in_order(found) -> list[StockLevel]:
+    """The one order stock is drawn in: unbinned first (untagged before tagged), then the fullest bin."""
+    return sorted(found, key=lambda r: (r.bin_id is not None, r.warehouse_id is not None,
+                                        -(r.qty_available or 0), r.id or ""))
 
 
 async def totals(db, part_id: str, location_id: str) -> tuple[float, float]:
@@ -114,9 +120,14 @@ def order_qty(part, qty: float) -> float:
     return round(qty, 1)
 
 
+def is_counted(uom: Optional[str]) -> bool:
+    """Is this unit counted in whole items?"""
+    return (uom or "pcs").strip().lower() in COUNTED_UNITS
+
+
 def check_whole(part, *qtys) -> None:
     """422 when a product counted in whole items is given a fractional quantity."""
-    if (getattr(part, "uom", None) or "pcs").strip().lower() not in COUNTED_UNITS:
+    if not is_counted(getattr(part, "uom", None)):
         return
     for q in qtys:
         if q is not None and abs(float(q) - round(float(q))) > _EPS:
@@ -170,7 +181,10 @@ async def draw(db, part_id: str, location_id: str, qty: float, *, bin_id: Option
                                   else _wh.reachable(reach, location_id)):
         raise await _wh.deny(db, location_id)
     for _attempt in range(5):
-        candidates = only if only is not None else await rows(db, part_id, location_id)
+        # Every row is locked first, in the one order `rows` uses: updating them fullest first met a
+        # request locking them by id halfway (a Postgres deadlock).
+        here = await rows(db, part_id, location_id, lock=True)
+        candidates = only if only is not None else here
         if only is not None:
             for r in candidates:
                 await db.refresh(r, attribute_names=["qty_available"])
@@ -273,14 +287,90 @@ async def check_bin(db, org_id: str, location_id: str, bin_id: str):
     return b
 
 
-async def default_bin(db, org_id: str, location_id: str) -> Optional[str]:
+async def default_bin(db, org_id: str, location_id: str, warehouse_id: Optional[str] = None) -> Optional[str]:
     """ii144c — the bin stock received without one lands in: the default bin of the location's
-    product warehouse, while that bin is still in use. None when no default is set."""
+    product warehouse (or of `warehouse_id`), while that bin is still in use. None when no default is set."""
     from backend.models import StorageBin, Warehouse
-    return (await db.execute(select(StorageBin.id).join(Warehouse, Warehouse.default_bin_id == StorageBin.id).where(
+    q = select(StorageBin.id).join(Warehouse, Warehouse.default_bin_id == StorageBin.id).where(
         Warehouse.org_id == org_id, Warehouse.location_id == location_id, Warehouse.kind == "product",
         Warehouse.deleted_at.is_(None), StorageBin.active == True,  # noqa: E712
-        StorageBin.location_id == location_id).order_by(Warehouse.is_default.desc()))).scalars().first()
+        StorageBin.location_id == location_id)
+    if warehouse_id:
+        q = q.where(Warehouse.id == warehouse_id)
+    return (await db.execute(q.order_by(Warehouse.is_default.desc()))).scalars().first()
+
+
+async def landing_bin(db, org_id: str, location_id: str, came_from: Optional[str] = None, *,
+                      warehouse_id: Optional[str] = None) -> Optional[str]:
+    """The bin stock coming (back) in goes to: the one it left while that is in use at this location,
+    else the default bin, else None (unbinned)."""
+    from backend.models import StorageBin
+    from backend.services import warehouses as _wh
+    if came_from and (await db.execute(select(StorageBin.id).where(
+            StorageBin.id == came_from, StorageBin.org_id == org_id, StorageBin.location_id == location_id,
+            StorageBin.active == True))).scalar_one_or_none():  # noqa: E712
+        return came_from
+    bin_id = await default_bin(db, org_id, location_id, warehouse_id)
+    reach = await _wh.reach(db)
+    if bin_id and reach is not None and not _wh.reachable(
+            reach, location_id, await warehouse_for(db, location_id, bin_id)):
+        return None      # not their warehouse: unbinned stock goes to one they can reach (`add`)
+    return bin_id
+
+
+async def landing(db, org_id: str, location_id: str, parts, *, loose_to_default: bool = False,
+                  warehouse_id: Optional[str] = None) -> list[tuple[Optional[str], float]]:
+    """Where `parts` ([(bin the stock left, qty), …]) goes back: [(bin, qty), …], one entry per bin.
+    Stock that left unbinned goes back unbinned (an undo is exact), or with `loose_to_default` to the
+    default bin (goods coming back in)."""
+    out: dict = {}
+    for b, q in parts:
+        if q <= _EPS:
+            continue
+        to = await landing_bin(db, org_id, location_id, b, warehouse_id=warehouse_id) \
+            if b or loose_to_default else None
+        out[to] = out.get(to, 0.0) + float(q)
+    return list(out.items())
+
+
+def pick_back(held: dict, qty: float, first=()) -> tuple[list, float]:
+    """Choose which of the places stock was taken from give `qty` back: one unit for each place in
+    `first` (serial units' own bins), then the last one drawn. `held` ({place: qty still out}, in the
+    order drawn) is reduced. Returns ([(place, qty), …], what no place explains)."""
+    out: dict = {}
+    left = float(qty)
+    for place, want in [*((p, 1.0) for p in first), *((p, left) for p in reversed(list(held)))]:
+        take = min(max(float(held.get(place) or 0), 0.0), want, left)
+        if take > _EPS:
+            held[place] = float(held[place]) - take
+            out[place] = out.get(place, 0.0) + take
+            left -= take
+    return list(out.items()), max(left, 0.0)
+
+
+def per_bin(drawn) -> list[tuple[Optional[str], float]]:
+    """A draw's [(bin, qty), …] with one entry per bin: one movement each."""
+    out: dict = {}
+    for b, q in drawn:
+        out[b] = out.get(b, 0.0) + q
+    return list(out.items())
+
+
+def place_units(units, landed) -> None:
+    """Point serial units at the bins their stock went to (`landing`): a unit whose own bin is one of
+    them keeps it, the others fill what is left."""
+    room = dict(landed)
+    rest = []
+    for u in units:
+        if room.get(u.bin_id, 0) >= 1 - _EPS:
+            room[u.bin_id] -= 1
+        else:
+            rest.append(u)
+    for u in rest:
+        to = next((b for b, q in room.items() if q >= 1 - _EPS), None)
+        if to in room:
+            room[to] -= 1
+        u.bin_id = to
 
 
 async def _check_reach(db, location_id: Optional[str], warehouse_id: Optional[str] = None, *,

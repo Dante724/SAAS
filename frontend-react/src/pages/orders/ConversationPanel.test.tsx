@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 
 import ConversationPanel from "./ConversationPanel";
-import { DevicePasscode, JobNotes } from "./WODrawer";
+import { DevicePasscode } from "./WODrawer";
 
 type Call = { url: string; method: string; body: any };
 let calls: Call[] = [];
@@ -64,29 +64,6 @@ describe("ConversationPanel", () => {
     await u.click(screen.getByRole("button", { name: "Send message" }));
     expect(await screen.findByRole("status")).toHaveTextContent("You don't have permission to message customers");
     expect(screen.getByLabelText("Message the customer")).toHaveValue("Hi");
-  });
-});
-
-describe("JobNotes", () => {
-  it("adds notes for staff only by default, and for the customer when switched", async () => {
-    routes["GET /api/feed/order/o1"] = () => ({ items: [{ id: "f1", item_type: "comment", body: "Screen ordered", visibility: "client", author_name: "Sam", created_at: "2026-10-30T10:00:00Z" }] });
-    routes["POST /api/feed/order/o1"] = () => ({ id: "f2" });
-    const u = userEvent.setup();
-    render(<JobNotes orderId="o1" filter="All" onFlash={vi.fn()} />);
-    expect(await screen.findByText("Screen ordered")).toBeInTheDocument();
-    expect(screen.getByText("Customer can see", { selector: "span" })).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /Only staff/ })).toHaveAttribute("aria-checked", "true");
-
-    await u.type(screen.getByLabelText("Add a note"), "Internal");
-    await u.click(screen.getByRole("button", { name: "Add note" }));
-    await vi.waitFor(() => expect(posted("/feed/order/o1")).toHaveLength(1));
-    expect(posted("/feed/order/o1")[0].body).toMatchObject({ item_type: "comment", body: "Internal", visibility: "private" });
-
-    await u.click(screen.getByRole("radio", { name: /Customer can see/ }));
-    await u.type(screen.getByLabelText("Add a note"), "Ready Friday");
-    await u.click(screen.getByRole("button", { name: "Add note" }));
-    await vi.waitFor(() => expect(posted("/feed/order/o1")).toHaveLength(2));
-    expect(posted("/feed/order/o1")[1].body).toMatchObject({ body: "Ready Friday", visibility: "client" });
   });
 });
 

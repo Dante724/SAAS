@@ -1,11 +1,14 @@
 // Re-check 24 Dec 2026: a payroll-only role saw New product, Scan to stock, New purchase order and the
 // other "New …" buttons on Inventory, and the server refused every one ("Manage inventory"). Opening a
 // product or job kit offered Save too. Hidden, like every right a role lacks; the drawer reads as values.
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
+// cameraScan pulls the optional @zxing camera libs; nothing here scans, so stub it out so the module
+// graph resolves without those deps installed.
+vi.mock("../../lib/cameraScan", () => ({ nativeDetector: async () => null, startCameraScan: async () => () => {} }));
 const state = vi.hoisted(() => ({ me: null as any }));
 vi.mock("../../context/Me", async (orig) => {
   const real: any = await orig();
@@ -43,7 +46,7 @@ describe("Inventory → Stock without Manage inventory", () => {
     expect(await screen.findByText("No stock yet")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /New product/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Scan to stock/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /New stock posting/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Stock posting$/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/Add your first product/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Actions/ }));
     expect(screen.getByRole("button", { name: /Products to order for jobs/ })).toBeInTheDocument();
@@ -62,9 +65,56 @@ describe("Inventory → Stock without Manage inventory", () => {
     expect(await screen.findByText("No stock yet")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /New product/ })).toHaveLength(2);
     expect(screen.getByRole("button", { name: /Scan to stock/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /New stock posting/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Stock posting$/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Purchase orders" }));
     expect(await screen.findByRole("button", { name: /New purchase order/ })).toBeInTheDocument();
+  });
+});
+
+describe("PO list total follows the purchase-price right", () => {
+  const PO = { id: "po1", po_number: "PO-1", supplier_id: null, expected_at: null, total: 500, status: "draft" };
+  const withPO = (me: any) => {
+    state.me = me;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url === "/api/inventory/po" ? reply({ items: [PO] }) : reply({ items: [] })));
+    return render(<MemoryRouter initialEntries={["/inventory"]}><InventoryHub /></MemoryRouter>);
+  };
+  const NO_PRICE = { is_owner: false, permissions: { can_manage_inventory: true, can_create_purchase_orders: true, can_view_purchase_price: false } };
+  const PRICES = { is_owner: false, permissions: { can_manage_inventory: true, can_create_purchase_orders: true, can_view_purchase_price: true } };
+
+  it("hides the total (shows —, not ₹0) for a role without the price right", async () => {
+    withPO(NO_PRICE);
+    fireEvent.click(await screen.findByRole("button", { name: "Purchase orders" }));
+    const row = (await screen.findByText("PO-1")).closest("tr")!;
+    expect(within(row).queryByText(/500/)).toBeNull();     // the total is not shown
+    expect(within(row).queryByText(/0\.00|₹0|\$0/)).toBeNull();   // and never a zero
+  });
+  it("shows the total for a role with the price right", async () => {
+    withPO(PRICES);
+    fireEvent.click(await screen.findByRole("button", { name: "Purchase orders" }));
+    const row = (await screen.findByText("PO-1")).closest("tr")!;
+    expect(within(row).getByText(/500/)).toBeInTheDocument();
+  });
+});
+
+describe("Right-click on selected products", () => {
+  const labels = async (me: any) => {
+    state.me = me;
+    const base = fetch as any;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (/catalog\/products(\?|$)|inventory\/parts/.test(url) ? reply({ items: [PROD] }) : base(url))));
+    hub();
+    const row = (await screen.findByText("Screen")).closest("tr")!;
+    fireEvent.click(within(row).getByRole("checkbox"));
+    fireEvent.contextMenu(row);
+    return within(await screen.findByRole("menu")).getAllByRole("button").map((b) => b.textContent);
+  };
+  it("leaves out stock and price changes without Manage inventory", async () => {
+    const l = await labels(PAYROLL_ONLY);
+    expect(l).toContain("Print labels");
+    for (const no of ["Adjust qty", "Adjust price", "Add barcodes", "Write off", "Archive"]) expect(l).not.toContain(no);
+  });
+  it("offers them with it", async () => {
+    expect(await labels(STOCK_KEEPER)).toEqual(expect.arrayContaining(["Adjust qty", "Adjust price", "Add barcodes", "Write off"]));
   });
 });
 

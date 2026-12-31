@@ -6,8 +6,8 @@ import { api } from "../api/client";
 // (a Power Tool gets DeWalt / Makita, not Apple). Anything typed is fine — the server snaps
 // it to the canonical spelling ("samsung" → "Samsung") and remembers new names for next time.
 // The list opens on tap (a <datalist> only opens on a second click in Chrome and barely in Safari).
-export default function NameSuggestInput({ field, brand, group, template, value, onChange, className, placeholder }: {
-  field: "brand" | "model"; brand?: string; group?: string; template?: string; value: string; onChange: (v: string) => void;
+export default function NameSuggestInput({ id, field, brand, group, template, value, onChange, className, placeholder }: {
+  id?: string; field: "brand" | "model"; brand?: string; group?: string; template?: string; value: string; onChange: (v: string) => void;
   className?: string; placeholder?: string;
 }) {
   const [items, setItems] = useState<string[]>([]);
@@ -29,7 +29,7 @@ export default function NameSuggestInput({ field, brand, group, template, value,
   const pick = (v: string) => { onChange(v); setOpen(false); };
   return (
     <div className="relative">
-      <input value={value} autoComplete="off" role="combobox" aria-expanded={open && shown.length > 0}
+      <input id={id} value={value} autoComplete="off" role="combobox" aria-expanded={open && shown.length > 0}
         onChange={(e) => { onChange(e.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 120)}

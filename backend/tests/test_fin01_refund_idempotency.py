@@ -81,7 +81,7 @@ async def test_second_refund_over_what_was_paid_is_refused(client, tenant):
     till, _, oid = await _setup(client, h)
     await client.post(f"/api/cash/orders/{oid}/pay", json={"method": "cash", "account_id": till, "amount": 100},
                       headers=h)
-    body = {"account_id": till, "amount": 60, "order_id": oid}
+    body = {"account_id": till, "amount": 60, "order_id": oid, "reason": "goodwill"}
     r1 = await client.post("/api/returns/refunds", json=body, headers={**h, "Idempotency-Key": "a-1"})
     r2 = await client.post("/api/returns/refunds", json=body, headers={**h, "Idempotency-Key": "a-2"})
     assert r1.status_code == 201, r1.text

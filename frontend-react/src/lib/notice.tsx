@@ -7,7 +7,8 @@ import { flushSync } from "react-dom";
 // The same sentence shown again while it's still on screen is not stacked (a dead network
 // otherwise makes every list on the page add its own copy).
 
-type Notice = { id: number; text: string };
+type Action = { label: string; run: () => void };
+type Notice = { id: number; text: string; action?: Action; good?: boolean };
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -43,10 +44,11 @@ function render() {
   }
   const list = notices;
   flushSync(() => root!.render(
-    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[210] flex flex-col items-center gap-2 w-[min(92vw,28rem)]" role="alert" aria-live="assertive">
+    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[210] flex flex-col items-center gap-2 w-[min(92vw,28rem)]" role={list.some((n) => !n.good) ? "alert" : "status"} aria-live={list.some((n) => !n.good) ? "assertive" : "polite"}>
       {list.map((n) => (
         <div key={n.id} className="w-full flex items-start gap-3 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-clay-drawer">
           <span className="flex-1 whitespace-pre-line">{n.text}</span>
+          {n.action && <button type="button" className="hit44 shrink-0 underline underline-offset-2" onClick={() => { dismiss(n.id); n.action!.run(); }}>{n.action.label}</button>}
           <button type="button" aria-label="Dismiss" className="shrink-0 text-white/70 hover:text-white" onClick={() => dismiss(n.id)}>✕</button>
         </div>
       ))}
@@ -60,13 +62,16 @@ function dismiss(id: number) {
 }
 
 /** Show an error sentence at the bottom of the screen for a few seconds. */
-export function showNotice(text: string) {
+export function showNotice(text: string, more: { action?: Action; good?: boolean } = {}) {
   if (notices.some((n) => n.text === text)) return;
   const id = nextId++;
-  notices = [...notices.slice(-2), { id, text }];
+  notices = [...notices.slice(-2), { id, text, ...more }];
   render();
   setTimeout(() => dismiss(id), SHOW_MS);
 }
+
+/** Say that something worked, with one thing to do next ("Open"). */
+export const showDone = (text: string, action?: Action) => showNotice(text, { action, good: true });
 
 /** A `.catch` handler for a load: "Couldn't load locations. <server reason>". */
 export function loadFailed(what: string) {

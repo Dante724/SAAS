@@ -26,10 +26,10 @@ const MISSED = ["missed", "no-answer", "no_answer", "failed", "busy", "canceled"
 const d = (iso?: string) => fmtServerTime(iso) || "—";
 
 export default function MarketingHub() {
-  // Campaigns are written and sent with "Manage company settings" (the server's rule): without it the
-  // list shows, the buttons don't (re-check 24 Dec 2026).
+  // Campaigns are written and sent with "Run marketing campaigns" (the server's rule, owner 24 Dec
+  // 2026): without it the list shows, the buttons don't.
   const { can } = useMe();
-  const manage = can("can_manage_settings");
+  const manage = can("can_manage_campaigns");
   const [tab, setTab] = useState<"campaigns" | "calls">("campaigns");
   const [camps, setCamps] = useState<any[] | null>(null);
   const [calls, setCalls] = useState<any[] | null>(null);
@@ -72,7 +72,7 @@ export default function MarketingHub() {
       <div className="flex-1 overflow-y-auto px-4 md:px-6 py-5">
         {tab === "campaigns" && (
           <div className="space-y-3">
-            {manage && <div className="flex"><button onClick={() => setDraft({ channel: "sms", segment: "all" })} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />New campaign</button></div>}
+            {manage && <div className="flex"><button aria-label="New campaign" onClick={() => setDraft({ channel: "sms", segment: "all" })} className={buttonClass("primary", "md")}><M n="add" c="text-sm" />Campaign</button></div>}
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
               <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-left text-xs">
@@ -87,7 +87,7 @@ export default function MarketingHub() {
                       <td className="py-2.5 px-4">{SEGMENT[c.segment] || humanize(c.segment)}</td>
                       <td className="py-2.5 px-4"><Badge tone={pill(c.status)} size="sm">{humanize(c.status)}</Badge>{c.sent_at ? <span className="block text-xs text-ink-tertiary">{d(c.sent_at)}</span> : null}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums">{c.recipients ?? "—"}</td>
-                      {manage && <td className="py-2.5 px-4 text-right">{c.status !== "sent" && <button onClick={() => send(c)} disabled={busy} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Send</button>}</td>}
+                      {manage && <td className="py-2.5 px-4 text-right">{c.status !== "sent" && <button onClick={() => send(c)} disabled={busy} className="hit44 px-3 min-h-8 py-1 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Send</button>}</td>}
                     </tr>
                   ))}
                 </tbody>
@@ -148,7 +148,7 @@ export default function MarketingHub() {
 
       {draft && (
         <Dialog title="New campaign" onClose={() => setDraft(null)}
-          footer={<><button onClick={saveCampaign} disabled={busy || !draft.name?.trim()} className={buttonClass("primary", "md")}>Save draft</button><button onClick={() => setDraft(null)} className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50">Cancel</button></>}>
+          footer={<><button onClick={saveCampaign} disabled={busy || !draft.name?.trim()} className={buttonClass("primary", "md")}>Save draft</button><button onClick={() => setDraft(null)} className="hit44 px-4 min-h-9 py-1 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50">Cancel</button></>}>
               <Field label="Campaign name" htmlFor="camp-name"><input id="camp-name" value={draft.name || ""} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Spring screen repair offer" className={inp} /></Field>
               <div className="grid grid-cols-2 gap-2">
                 <Field label="Channel" htmlFor="camp-channel"><TeklySelect id="camp-channel" value={draft.channel} onChange={(e) => setDraft({ ...draft, channel: e.target.value })} className={inp}><option value="sms">SMS</option><option value="email">Email</option></TeklySelect></Field>

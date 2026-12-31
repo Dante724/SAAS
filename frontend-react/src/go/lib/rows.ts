@@ -2,6 +2,7 @@
 //   top line:    customer · promised time on the right (red once it's late)
 //   second line: "Device · Problem" · the WO number on the right
 // Due and scheduled times are shop-local wall-clock (no "Z"), so `new Date(iso)` reads them right.
+import { NO_CUSTOMER } from "../../lib/noCustomer";
 
 export type RowJob = {
   client?: string | null; device?: string | null; complaint?: string | null;
@@ -13,7 +14,7 @@ const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDat
 const clock = (d: Date) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const date = (d: Date) => d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 
-export const rowTitle = (j: RowJob) => (j.client || "").trim() || "Walk-in";
+export const rowTitle = (j: RowJob) => (j.client || "").trim() || NO_CUSTOMER;
 
 export function rowDetail(j: RowJob): string {
   return [j.device, j.complaint].map((s) => (s || "").trim()).filter(Boolean).join(" · ");

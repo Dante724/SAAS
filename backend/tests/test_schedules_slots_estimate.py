@@ -130,6 +130,7 @@ async def test_transfer_rejects_foreign_location(client, tenant):
 async def test_estimate_approval_stamps_timestamp(client, tenant):
     """Customer accepting on the public track page records when they approved."""
     est = await _order(client, tenant, is_estimate=True)
+    await client.patch(f"/api/orders/{est['id']}/status", json={"status": "est_sent"}, headers=tenant)   # a draft can't be answered
     tok = (await client.post(f"/api/orders/{est['id']}/public-link", json={}, headers=tenant)).json()["token"]
     r = await client.post(f"/api/public/track/{tok}/respond", json={"decision": "accept"})
     assert r.status_code == 200, r.text

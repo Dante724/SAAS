@@ -27,6 +27,8 @@ _MESSAGES = (
     (("uq_product_barcodes_org_key", "product_barcodes.match_key"), "That barcode is already used by another product."),
     (("uq_parts_org_sku_active",), "That SKU is already used by another product."),
     (("uq_parts_org_mpn_active",), "That MPN is already used by another product"),
+    (("uq_asset_numbers_org_key", "asset_numbers.key"),
+     "That number was just used for another item. Search for it to open that item."),
     (("uq_storage_bins_name",), "A bin with that name already exists in this warehouse."),
     (("uq_storage_bins_barcode", "storage_bins.barcode"), "That bin code is already used by another bin."),
     (("uq_serialized_items_live_serial",), "That serial number is already in stock."),

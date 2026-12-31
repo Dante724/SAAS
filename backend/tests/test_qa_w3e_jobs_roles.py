@@ -109,6 +109,12 @@ LATER |= {"can_discount_no_approval", "can_edit_sale_price_no_approval", "can_re
 LATER |= {"can_manage_currencies"}   # F10 (p1c01): manage currencies and rates, off for technicians
 LATER |= {"can_merge_products"}      # P2-05 (rv03_merge_products): merge products, off for technicians
 LATER |= {"can_view_invoices_tab"}   # QA 18 Dec 2026: the job's Invoices tab, off for new technician roles
+LATER |= {"can_manage_campaigns"}    # owner 24 Dec 2026: run marketing campaigns, off for technicians
+LATER |= {"can_approve_purchase_orders"}   # H-37 (poapp01): approve over-limit POs, off for technicians
+# H-06 (Orderry parity): the catalog edit rights are off for technicians (stock handling,
+# can_manage_inventory, stays on). A role saved before ce144w3 ran never carried these keys, so
+# the frozen migration view is unchanged by them.
+LATER |= {"can_create_products", "can_edit_products", "can_create_purchase_orders"}
 
 
 def _then(perms: dict) -> dict:
@@ -384,7 +390,7 @@ async def test_stock_receipt_warns_on_a_bad_imei_check_digit(client, tenant):
     p = await _product(client, tenant, name="Pixel", serialized=True)
     bad, good = "490154203237519", "490154203237518"                    # last digit off / correct
     r = await client.post(f"/api/inventory/parts/{p['id']}/adjust", headers=tenant, json={
-        "location_id": loc, "qty": 1, "movement_type": "receive", "serials": [bad]})
+        "location_id": loc, "qty": 1, "movement_type": "receive", "unit_cost": 0, "serials": [bad]})
     assert r.status_code == 200, r.text
     assert [w["serial"] for w in r.json()["warnings"]] == [bad]
     r = await client.post("/api/inventory/postings", headers=tenant, json={
@@ -415,6 +421,8 @@ async def test_dropped_job_with_nothing_done_isnt_a_write_off(client, tenant):
     pid = await K.part(client, tenant, loc, "Screen", 150, 50, qty=3)
     oid, _ = await K.job(client, tenant, loc)
     await K.add_line(client, tenant, oid, **{**PART, "ref_id": pid, "unit_price": 150})
+    line = (await K.lines(client, tenant, oid))[0]                       # not used: taken off the job first
+    await client.delete(f"/api/orders/{oid}/lines/{line['id']}", headers=tenant)
     r = await client.patch(f"/api/orders/{oid}/status", json={"status": "dropped", "reason": "Changed mind"},
                            headers=tenant)
     assert r.status_code == 200, r.text

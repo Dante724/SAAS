@@ -356,6 +356,8 @@ async def convert(db: AsyncSession, c: Checkin, *, actor=None) -> dict:
                 setattr(dev, kind, value)
             elif value:
                 dev.custom_data = {kind or "serial": value}
+            from backend.db.asset_numbers import set_aside_taken
+            await set_aside_taken(db, dev)
             db.add(dev)
             await db.flush()
         data = dict(dev.custom_data or {})
@@ -387,6 +389,11 @@ async def convert(db: AsyncSession, c: Checkin, *, actor=None) -> dict:
             data[c.reading_kind] = c.reading_value
         if c.key_tag:
             data["key_tag"] = c.key_tag
+        from backend.services import locked_codes
+        if order.device_id:      # a passcode the customer typed goes on the item, locked
+            c.answers = locked_codes.without_codes(c.answers, await locked_codes.code_fields(db, c.org_id, order.type_id))
+            data = locked_codes.lock_new(await db.get(Device, order.device_id), data,
+                                         await locked_codes.code_fields(db, c.org_id, order.type_id), job=order.order_number)
         order.custom_data = data
         if c.photo_ids:
             order.intake_photos = list(order.intake_photos or []) + list(c.photo_ids)

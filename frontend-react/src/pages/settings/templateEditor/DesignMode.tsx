@@ -217,7 +217,7 @@ export default function DesignMode({ html, onChange, groups, page, display, bind
         {sel && simple && (
           <div className="p-3 space-y-3.5" data-testid="simple-style">
             <Row label="Font">
-              <select aria-label="Font" value={simple.font || ""} onChange={(e) => setSimple("font", e.target.value || null)} className="glass-input w-full rounded-lg px-2 py-1.5 text-xs">
+              <select aria-label="Font" value={simple.font || ""} onChange={(e) => setSimple("font", e.target.value || null)} className="glass-input h-9 w-full rounded-xl px-2 text-xs">
                 <option value="">Same as the page</option>
                 {FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
@@ -227,7 +227,7 @@ export default function DesignMode({ html, onChange, groups, page, display, bind
             </Row>
             <Row label="Bold">
               <button type="button" aria-pressed={simple.bold} onClick={() => setSimple("bold", !simple.bold)}
-                className={`h-8 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 ${simple.bold ? "border-primary bg-primary/10 text-primary" : "border-slate-200 text-ink-secondary hover:bg-slate-50"}`}><Bold size={14} /> Bold</button>
+                className={`hit44 h-8 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 ${simple.bold ? "border-primary bg-primary/10 text-primary" : "border-slate-200 text-ink-secondary hover:bg-slate-50"}`}><Bold size={14} /> Bold</button>
             </Row>
             <Row label="Colour">
               <div className="flex items-center gap-1.5">
@@ -279,7 +279,7 @@ function Seg({ value, onPick, options }: { value: string | null; onPick: (v: str
     <div className="inline-flex rounded-lg bg-slate-100 p-0.5 gap-0.5" role="group">
       {options.map(([k, l]) => (
         <button key={k} type="button" aria-pressed={value === k} onClick={() => onPick(value === k ? null : k)}
-          className={`h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center ${value === k ? "bg-white text-primary shadow-2xs" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+          className={`hit44 h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center ${value === k ? "bg-white text-primary shadow-2xs" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
       ))}
     </div>
   );
@@ -287,12 +287,12 @@ function Seg({ value, onPick, options }: { value: string | null; onPick: (v: str
 function IconBtn({ label, onClick, children, on, disabled }: { label: string; onClick: () => void; children: ReactNode; on?: boolean; disabled?: boolean }) {
   return (
     <button type="button" aria-label={label} title={label} aria-pressed={on} disabled={disabled} onClick={onClick}
-      className={`w-8 h-8 rounded-lg grid place-items-center disabled:opacity-40 ${on ? "bg-primary/10 text-primary" : "text-ink-secondary hover:bg-slate-100 hover:text-ink-primary"}`}>{children}</button>
+      className={`hit44 w-8 h-8 rounded-lg grid place-items-center disabled:opacity-40 ${on ? "bg-primary/10 text-primary" : "text-ink-secondary hover:bg-slate-100 hover:text-ink-primary"}`}>{children}</button>
   );
 }
 function TextBtn({ label, onClick, children, on, disabled }: { label: string; onClick: () => void; children: ReactNode; on?: boolean; disabled?: boolean }) {
   return (
     <button type="button" aria-pressed={on} disabled={disabled} onClick={onClick}
-      className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold disabled:opacity-40 ${on ? "bg-primary/10 text-primary" : "text-ink-secondary hover:bg-slate-100 hover:text-ink-primary"}`}>{children}{label}</button>
+      className={`hit44 h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold disabled:opacity-40 ${on ? "bg-primary/10 text-primary" : "text-ink-secondary hover:bg-slate-100 hover:text-ink-primary"}`}>{children}{label}</button>
   );
 }

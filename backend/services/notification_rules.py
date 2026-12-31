@@ -666,6 +666,16 @@ async def _hold_or_skip(db: AsyncSession, org_id: str, log, now: datetime) -> bo
             log.error = (f"Job left status {log.expect_status!r} before this was sent"
                          + (f" (now {cur!r})" if cur else " (job no longer on file)"))[:500]
             return True
+    # The job went to another customer after this was written: it's no longer theirs to get.
+    if log.scope == "client" and log.client_id and log.order_id:
+        from backend.services.job_customer import CHANGED, changed_at
+        now_for = (await db.execute(select(Order.client_id).where(
+            Order.id == log.order_id, Order.org_id == org_id))).scalar_one_or_none()
+        if now_for and now_for != log.client_id:
+            since = await changed_at(db, log.order_id)
+            if since and log.created_at <= since:
+                log.status, log.error, log.claimed_at = "skipped", CHANGED, None
+                return True
     # Consent is checked again at send time: a customer who replied STOP after this
     # message was queued must not receive it.
     if log.client_id:
@@ -763,7 +773,12 @@ async def _deliver_one(db: AsyncSession, org_id: str, log_id: str, now: datetime
             NotificationLog.id == log_id, NotificationLog.org_id == org_id)
             .execution_options(populate_existing=True))).scalar_one()
     # A worker that dies here (killed, cancelled) leaves the row "sending"; _reclaim_stuck retries it.
+    text = log.body                               # as sent: a finished row loses its portal link
     outcome = _record(log, result)
+    if outcome == "sent" and log.scope == "client":
+        from backend.services.estimate_sharing import given
+        await given(db, org_id, text, order_id=log.order_id,
+                    how="The customer got this estimate's link in a message")
     await db.commit()
     if outcome != "sent":
         log_.warning("notification %s (org %s, %s) %s after attempt %d: %s", log_id, org_id,

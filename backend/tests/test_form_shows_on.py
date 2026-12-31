@@ -18,10 +18,11 @@ async def _loc(client, H):
 async def _order_with_fields(client, H):
     loc = await _loc(client, H)
     t = (await client.post("/api/forms/types", json={"name": "Phone repair"}, headers=H)).json()
-    pw = (await client.post(f"/api/forms/types/{t['id']}/fields", json={"field_label": "Passcode", "field_type": "text"}, headers=H)).json()
+    pw = (await client.post(f"/api/forms/types/{t['id']}/fields", json={"field_label": "Private note", "field_type": "text"}, headers=H)).json()
     acc = (await client.post(f"/api/forms/types/{t['id']}/fields", json={"field_label": "Accessories", "field_type": "multiselect",
                                                                          "options": ["Charger", "Case"]}, headers=H)).json()
-    o = (await client.post("/api/orders", json={"location_id": loc, "type_id": t["id"], "complaint": "screen",
+    cid = (await client.post("/api/clients", json={"name": "Ana"}, headers=H)).json()["id"]
+    o = (await client.post("/api/orders", json={"location_id": loc, "client_id": cid, "type_id": t["id"], "complaint": "screen",
                                                 "custom_data": {pw["field_key"]: PASSCODE, acc["field_key"]: ["Charger", "Case"]}},
                            headers=H)).json()
     return t["id"], pw, acc, o
@@ -53,12 +54,12 @@ async def test_printed_receipt_lists_only_print_fields(client, tenant):
     tpl = (await client.post("/api/documents/templates", json={"name": "Intake receipt", "doc_type": "work_order",
                                                                  "body_html": "<p>Details:</p>{Custom Fields}<p>end</p>"}, headers=H)).json()
     html = (await client.get(f"/api/documents/render/{o['id']}/{tpl['id']}", headers=H)).json()["html"]
-    assert "Accessories" not in html and "Passcode" not in html and "{Custom Fields}" not in html
+    assert "Accessories" not in html and "Private note" not in html and "{Custom Fields}" not in html
 
     await _toggle(client, H, acc, show_on_print=True)
     html = (await client.get(f"/api/documents/render/{o['id']}/{tpl['id']}", headers=H)).json()["html"]
     assert "Accessories" in html and "Charger, Case" in html
-    assert "Passcode" not in html and PASSCODE not in html   # not ticked for print → stays off the receipt
+    assert "Private note" not in html and PASSCODE not in html   # not ticked for print → stays off the receipt
 
 
 @pytest.mark.asyncio
@@ -71,7 +72,7 @@ async def test_portal_shows_only_portal_fields(client, tenant):
     await _toggle(client, H, acc, show_in_portal=True)
     d = (await client.get(f"/api/public/track/{tok}")).json()
     assert d["custom_fields"] == [{"label": "Accessories", "value": "Charger, Case"}]
-    assert PASSCODE not in str(d)   # the passcode is never exposed unless the shop ticks it
+    assert PASSCODE not in str(d)   # a private field is never exposed unless the shop ticks it
 
 
 @pytest.mark.asyncio

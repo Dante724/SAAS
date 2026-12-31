@@ -1247,10 +1247,35 @@ async def list_runs(
     } for r in rows]
     # QA low #2: a draft's gross leaves out the manual bonuses and fines from the calculation page
     # (they are added when pay is confirmed); say how much is still to come so the page can explain.
-    for i, r in zip(items, rows):
-        if r.status == "draft":
-            mb, mp = await _manual_adjust_totals(db, current.org_id, r.employee_id, r.period_start, r.period_end)
-            i["pending_bonuses"], i["pending_fines"] = float(mb), float(mp)
+    # One grouped query for every draft instead of two per draft, then bucket each manual entry
+    # into the draft whose own shop-day window (same bounds as _manual_adjust_totals/_shop_days)
+    # contains it — correct even when drafts cover different periods.
+    drafts = [(i, r) for i, r in zip(items, rows) if r.status == "draft"]
+    if drafts:
+        from backend.services.dates import day_end_utc, day_start_utc, shop_tzname
+        tz = await shop_tzname(db, current.org_id)
+        windows = [(day_start_utc(r.period_start, tz), day_end_utc(r.period_end, tz)) for _, r in drafts]
+        entries = (await db.execute(select(
+            EmployeeBalanceLedger.employee_id, EmployeeBalanceLedger.entry_type,
+            EmployeeBalanceLedger.amount, EmployeeBalanceLedger.created_at).where(
+            EmployeeBalanceLedger.org_id == current.org_id,
+            EmployeeBalanceLedger.employee_id.in_({r.employee_id for _, r in drafts}),
+            EmployeeBalanceLedger.ref_type == "manual",
+            EmployeeBalanceLedger.entry_type.in_(("bonus", "penalty")),
+            EmployeeBalanceLedger.created_at >= min(w[0] for w in windows),
+            EmployeeBalanceLedger.created_at < max(w[1] for w in windows)))).all()
+        by_emp: dict[str, list] = {}
+        for e in entries:
+            by_emp.setdefault(e.employee_id, []).append(e)
+        for (i, r), (w0, w1) in zip(drafts, windows):
+            bonus = penalty = Decimal(0)
+            for e in by_emp.get(r.employee_id, ()):
+                if w0 <= e.created_at < w1:
+                    if e.entry_type == "bonus":
+                        bonus += e.amount
+                    else:
+                        penalty += e.amount
+            i["pending_bonuses"], i["pending_fines"] = float(_money(bonus)), float(_money(abs(penalty)))
     live = [i for i in items if i["status"] != "void"]
     totals = {k: float(_money(sum(i[k] for i in live))) for k in
               ("base_salary", "commissions_total", "hourly_total", "bonuses_total",

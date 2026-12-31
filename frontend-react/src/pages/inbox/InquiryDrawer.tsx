@@ -27,7 +27,7 @@ export function Timeline({ leadId }: { leadId: string }) {
       <div className="flex gap-2">
         <label htmlFor="inq-comment" className="sr-only">Add a note</label>
         <input id="inq-comment" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }}
-          placeholder="Add a note, e.g. called back, no answer" className="glass-input flex-1 px-3 py-2 rounded-lg text-xs" />
+          placeholder="Add a note, e.g. called back, no answer" className="glass-input h-9 flex-1 px-3 rounded-xl text-xs" />
         <button onClick={add} disabled={!text.trim()} className={buttonClass("primary", "md")}>Add</button>
       </div>
       {err && <p role="alert" className="text-xs text-rose-600">{err}</p>}
@@ -82,12 +82,12 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
       sub={<>{channelLabel(lead.source)}{lead.lead_type ? ` · ${lead.lead_type}` : ""} · logged {fmt(lead.created_at)}</>}
       footer={closed ? undefined : <>
             {lead.status === "lost" ? (
-              <button onClick={() => move("new", "Reopened")} disabled={busy} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs flex items-center gap-1.5"><M n="undo" c="text-sm" />Reopen</button>
+              <button onClick={() => move("new", "Reopened")} disabled={busy} className="hit44 px-4 min-h-9 py-1 rounded-xl border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs flex items-center gap-1.5"><M n="undo" c="text-sm" />Reopen</button>
             ) : (
               <>
                 <div className="relative flex">
-                  <button onClick={() => convert(false)} disabled={busy} className="px-4 py-2 rounded-l-lg bg-primary text-white font-semibold text-xs shadow-clay-sm hover:brightness-110 disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />Create work order</button>
-                  <button aria-label="More ways to create" onClick={() => setMenu((v) => !v)} disabled={busy} className="px-2 py-2 rounded-r-lg bg-primary-container text-white border-l border-white/25 hover:brightness-110 disabled:opacity-50"><M n="expand_more" c="text-sm" /></button>
+                  <button onClick={() => convert(false)} disabled={busy} className="hit44 px-4 min-h-9 py-1 rounded-l-xl bg-primary text-white font-semibold text-xs shadow-clay-sm hover:brightness-110 disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />Create work order</button>
+                  <button aria-label="More ways to create" onClick={() => setMenu((v) => !v)} disabled={busy} className="hit44 px-2 py-2 rounded-r-lg bg-primary-container text-white border-l border-white/25 hover:brightness-110 disabled:opacity-50"><M n="expand_more" c="text-sm" /></button>
                   {menu && (
                     <div className="absolute bottom-full left-0 mb-1.5 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 w-48">
                       <button onClick={() => convert(false)} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-xs font-semibold text-ink-primary"><M n="handyman" c="text-sm text-primary" />Create work order</button>
@@ -95,7 +95,7 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
                     </div>
                   )}
                 </div>
-                {lead.status === "new" && <button onClick={() => move("in_progress", "Moved to In progress")} disabled={busy} className="px-4 py-2 rounded-lg border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs flex items-center gap-1.5"><M n="play_arrow" c="text-sm" />Start</button>}
+                {lead.status === "new" && <button onClick={() => move("in_progress", "Moved to In progress")} disabled={busy} className="hit44 px-4 min-h-9 py-1 rounded-xl border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs flex items-center gap-1.5"><M n="play_arrow" c="text-sm" />Start</button>}
                 <button onClick={() => move("lost", "Marked lost")} disabled={busy} className="ml-auto px-4 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-semibold text-xs">Mark lost</button>
               </>
             )}
@@ -115,7 +115,7 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
           <SourceField entity="lead" id={lead.id} value={lead.marketing} onSaved={(m) => { if (!dirty) onChanged({ ...lead, marketing: m }, "Source updated"); }} />
           {dirty && !closed && (
             <div className="flex items-center justify-end gap-2">
-              <button onClick={() => setForm(lead)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-ink-secondary font-semibold">Undo changes</button>
+              <button onClick={() => setForm(lead)} className="hit44 px-3 min-h-8 py-1 rounded-xl border border-slate-200 text-ink-secondary font-semibold">Undo changes</button>
               <button onClick={save} disabled={busy} className={buttonClass("primary", "sm")}>Save changes</button>
             </div>
           )}

@@ -925,6 +925,25 @@ def _denoms_total(d: Optional[dict]) -> float:
     return q2(total)
 
 
+async def _drawer_cash_account(db, org_id, shift: CashShift):
+    """The cashbox a shift's drawer physically is (H-17), when it is unambiguous: the location's
+    own single cash account, else the shop's single company-wide cash account. When a location has
+    more than one cash account we can't tell which drawer this is, so the books leg is skipped (the
+    manual pay-in/out still feeds the shift's expected-cash count either way)."""
+    from backend.models import Account
+    local = (await db.execute(select(Account).where(
+        Account.org_id == org_id, Account.active == True, Account.payment_option == "cash",  # noqa: E712
+        Account.location_id == shift.location_id))).scalars().all()
+    if len(local) == 1:
+        return local[0]
+    if local:
+        return None            # several cash drawers at this location — can't attribute
+    company = (await db.execute(select(Account).where(
+        Account.org_id == org_id, Account.active == True, Account.payment_option == "cash",  # noqa: E712
+        Account.location_id.is_(None)))).scalars().all()
+    return company[0] if len(company) == 1 else None
+
+
 async def _shift_or_404(db, org_id, shift_id) -> CashShift:
     shift = (await db.execute(select(CashShift).join(Location, CashShift.location_id == Location.id)
              .where(CashShift.id == shift_id, Location.org_id == org_id))).scalar_one_or_none()
@@ -949,11 +968,12 @@ async def _expected_cash(db, shift: CashShift) -> dict:
         CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.direction == "in"))).scalar() or 0.0
     pay_out = (await db.execute(select(func.coalesce(func.sum(CashDrawerMovement.amount), 0.0)).where(
         CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.direction == "out"))).scalar() or 0.0
+    # Cash moved to or from another cashbox (a drop into the safe) is linked the same way.
     # 144bh: manual cash income/expense booked on this location's till during the shift (signed:
     # income +, expense −). Linked at post time via Transaction.shift_id.
     manual_cash = (await db.execute(select(func.coalesce(func.sum(Transaction.amount), 0.0)).where(
         Transaction.shift_id == shift.id, Transaction.status != "deleted",
-        Transaction.txn_type.in_(("income", "expense"))))).scalar() or 0.0
+        Transaction.txn_type.in_(("income", "expense", "transfer"))))).scalar() or 0.0
     # M9 / B3 recheck: a counter-sale return's cash leg is a "refund" Transaction on the till (sales
     # have no Payment row), linked to the shift when the return is made (sales._return_sale_items);
     # job refunds carry the shift on their Payment above, so only ref_type "refund" counts here.
@@ -1212,6 +1232,19 @@ async def drawer_movement(
     mv = CashDrawerMovement(org_id=current.org_id, shift_id=shift.id, direction=data.direction,
                             amount=amt, note=data.note.strip(), created_by_id=current.id)
     db.add(mv)
+    await db.flush()
+    # H-17: Orderry books a drawer pay-in/out as a cashbox transaction. Move the till's cashbox
+    # balance and post it to the books (income for a pay-in, expense for a pay-out). link_shift is
+    # off so the shift's expected-cash count (which already folds in this CashDrawerMovement) does
+    # not count the books leg a second time.
+    acc = await _drawer_cash_account(db, current.org_id, shift)
+    if acc is not None:
+        from backend.routers.cash import post_transaction
+        signed = amt if data.direction == "in" else -amt
+        await post_transaction(db, current.org_id, acc.id,
+                               "income" if data.direction == "in" else "expense", signed,
+                               comment=data.note.strip()[:500], ref_type="drawer_movement",
+                               ref_id=mv.id, employee_id=current.id, link_shift=False)
     await db.commit()
     return {"ok": True, "id": mv.id}
 
@@ -1542,15 +1575,20 @@ async def finance_summary(
     # expenses − processing fees) for a stated period, this month so far on the shop's calendar,
     # not all-time sales minus all-time expenses with no cost of parts.
     profit, period = await _month_profit(db, oid, locs, dropped, every_job)
-    return {
+    out = {
         "total_revenue": q2(total_revenue),
         "total_outstanding": q2(total_outstanding),
         "total_expenses": q2(total_expenses),
-        "profit_before_tax": profit,
-        "profit_period": period,
-        "gross_profit": profit,     # the old key, kept for older screens: the same P&L figure
         "invoice_count": invoice_count,
     }
+    # Profit = revenue − cost − expenses, so it gives the cost of parts away: a finance role without
+    # the "see profit" right gets the revenue/owed/expense lines but not the profit figure.
+    from backend.services.auth import has_perm
+    if await has_perm(db, current, "can_see_profit"):
+        out["profit_before_tax"] = profit
+        out["profit_period"] = period
+        out["gross_profit"] = profit     # the old key, kept for older screens: the same P&L figure
+    return out
 
 
 async def _month_profit(db, oid: str, locs: Optional[list], dropped: set, every_job: dict) -> tuple:

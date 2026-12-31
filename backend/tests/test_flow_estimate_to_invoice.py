@@ -62,12 +62,21 @@ async def test_estimate_to_paid_pickup(client):
     check(stock.get("total_available") == 5, "estimate does not take stock", str(stock.get("total_available")))
 
     # ── 2. send to customer ──
+    # nobody has been given it yet, so it can't be approved; copying its link is what shares it
+    token = (await client.get(f"/api/orders/{oid}", headers=H)).json()["public_token"]
+    r = await client.post(f"/api/public/track/{token}/respond", json={"decision": "accept", "signature": PNG, "name": "Dana"})
+    check(r.status_code == 403, "a draft can't be approved", f"{r.status_code} {r.text[:150]}")
     r = await client.post(f"/api/orders/{oid}/public-link", headers=H)
     check(r.status_code == 200, "customer link", r.text[:120])
     link = r.json()
     token = link.get("token") or (link.get("url") or "").rstrip("/").split("/")[-1]
     r = await client.post(f"/api/orders/{oid}/notify", json={"channel": "email", "body": "Your estimate is ready: please review and approve."}, headers=H)
     check(r.status_code in (200, 201, 202), "send estimate to customer (notify)", f"{r.status_code} {r.text[:150]}")
+    r = await client.post(f"/api/orders/{oid}/send-estimate", json={"channel": "email"}, headers=H)
+    check(r.status_code == 200, "send the estimate", f"{r.status_code} {r.text[:150]}")
+    # no email provider here, so nothing went out; copying the link had already made it Sent
+    r = await client.get(f"/api/orders/{oid}", headers=H)
+    check(r.json()["status"] == "est_sent", "a shared estimate is Sent", r.json()["status"])
 
     # ── 3. customer opens the page and approves with a signature ──
     r = await client.get(f"/api/public/track/{token}")
@@ -182,6 +191,7 @@ async def test_gap_staff_told_when_customer_approves(client):
                                                 "is_estimate": True}, headers=H)).json()
     await client.post(f"/api/orders/{o['id']}/lines", json={"kind": "custom", "line_type": "labour",
                                                             "description": "w", "qty": 1, "unit_price": 50}, headers=H)
+    await client.patch(f"/api/orders/{o['id']}/status", json={"status": "est_sent"}, headers=H)
     tok = (await client.post(f"/api/orders/{o['id']}/public-link", headers=H)).json()["token"]
     await client.post(f"/api/public/track/{tok}/respond", json={"decision": "accept", "signature": PNG, "name": "Dana"})
     items = (await client.get("/api/tech/notifications", headers=H)).json().get("items", [])
@@ -192,7 +202,7 @@ async def test_gap_warranty_from_catalog_starts_at_pickup(client):
     H, loc, cid, acc = await _shop(client)
     part = (await client.post("/api/catalog/products", json={"name": "Screen", "sell_price": 100, "warranty_days": 90},
                               headers=H)).json()
-    await client.post(f"/api/inventory/parts/{part['id']}/adjust", json={"location_id": loc, "qty": 1,
+    await client.post(f"/api/inventory/parts/{part['id']}/adjust", json={"location_id": loc, "qty": 1, "unit_cost": 0,
                                                                         "movement_type": "adjust"}, headers=H)
     o = (await client.post("/api/orders", json={"client_id": cid, "location_id": loc, "complaint": "x"}, headers=H)).json()
     await client.post(f"/api/orders/{o['id']}/lines", json={"kind": "product", "line_type": "part", "ref_id": part["id"],

@@ -21,9 +21,10 @@ async def test_field_gates_status(client, tenant):
     assert fr.status_code == 201, fr.text
     key = fr.json()["field_key"]
 
+    cid = (await client.post("/api/clients", json={"name": "Ana"}, headers=H)).json()["id"]
     # severe → blocked.
     o = (await client.post("/api/orders", json={
-        "location_id": loc_id, "type_id": t["id"], "complaint": "x",
+        "location_id": loc_id, "client_id": cid, "type_id": t["id"], "complaint": "x",
         "custom_data": {key: "severe"}}, headers=H)).json()
     blocked = await client.patch(f"/api/orders/{o['id']}/status", json={"status": skey}, headers=H)
     assert blocked.status_code == 409, blocked.text
@@ -31,7 +32,7 @@ async def test_field_gates_status(client, tenant):
 
     # minor → allowed.
     o2 = (await client.post("/api/orders", json={
-        "location_id": loc_id, "type_id": t["id"], "complaint": "y",
+        "location_id": loc_id, "client_id": cid, "type_id": t["id"], "complaint": "y",
         "custom_data": {key: "minor"}}, headers=H)).json()
     ok = await client.patch(f"/api/orders/{o2['id']}/status", json={"status": skey}, headers=H)
     assert ok.status_code == 200, ok.text

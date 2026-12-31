@@ -763,6 +763,7 @@ class Assets(Kind):
           help="Kept as text. Used to find existing assets", example="F2LXK0ABCD12"),
         F("imei", "IMEI", "code", maxlen=40, synonyms=("imei number", "imei1"), help="Kept as text. Used to find existing assets"),
         F("vin", "VIN", "code", maxlen=20, synonyms=("vehicle identification number", "chassis")),
+        F("hin", "HIN", "code", maxlen=20, synonyms=("hull identification number", "hull number", "hull id")),
         F("color", "Color", maxlen=50, synonyms=("colour",)),
         F("condition", "Condition", maxlen=50, synonyms=("state", "grade")),
         F("owner_phone", "Owner phone", "code", maxlen=50, synonyms=("client phone", "customer phone", "phone"),
@@ -772,15 +773,18 @@ class Assets(Kind):
         F("purchase_date", "Purchase date", "date", synonyms=("bought", "purchased", "date purchased"), help="YYYY-MM-DD"),
         F("purchase_price", "Purchase price", "num", cost=True, synonyms=("cost", "price paid")),
     ]
-    match_help = "Tekly ID (from Export), then IMEI, then serial"
+    match_help = "Tekly ID (from Export), then IMEI, VIN, HIN, then serial"
     cost_perm = "can_see_asset_cost"
 
     async def load(self, ctx):
         from backend.services import identifiers as ids
         rows = (await ctx.db.execute(select(Device).where(Device.org_id == ctx.org.id))).scalars().all()
         ctx.data["by_id"] = {d.id: d for d in rows}
-        ctx.data["by_imei"] = {d.imei: d for d in rows if d.imei}
-        ctx.data["by_serial"] = {d.serial: d for d in rows if d.serial}
+        # every number an item has now, or was given by the shop (db/asset_numbers.py)
+        from backend.models import AssetNumber
+        ctx.data["by_number"] = {k: ctx.data["by_id"][i] for k, i in (await ctx.db.execute(select(
+            AssetNumber.key, AssetNumber.device_id).where(AssetNumber.org_id == ctx.org.id))).all()
+            if ctx.data["by_id"][i].converted_to_part_id is None}
         clients = (await ctx.db.execute(select(Client).where(Client.org_id == ctx.org.id))).scalars().all()
         ctx.data["c_phone"] = {C.digits(c.phone): c for c in clients if C.digits(c.phone)}
         ctx.data["c_email"] = {c.email.strip().lower(): c for c in clients if c.email}
@@ -791,34 +795,28 @@ class Assets(Kind):
 
     async def plan(self, ctx, row):
         ids, rec = ctx.data["ids"], row.rec
-        imei, serial = ids.normalize("imei", rec.get("imei")), ids.normalize("serial", rec.get("serial"))
+        names = {"imei": "IMEI", "vin": "VIN", "hin": "HIN", "serial": "Serial"}
+        given = {k: v for k in names if (v := ids.normalize(k, rec.get(k)))}
+        on_file = {k: d for k, v in given.items() if (d := ctx.data["by_number"].get(ids.number_key(v))) is not None}
         if not _match_id(ctx, row, self.noun):
             return
-        if row.target is not None:
-            for k, v in (("imei", imei), ("serial", serial)):
-                owner = ctx.data[f"by_{k}"].get(v) if v else None
-                if owner is not None and owner.id != row.target.id:
-                    row.errors.append(f"{k.upper() if k == 'imei' else 'Serial'} {rec[k]} is already on another asset "
-                                      f"({' '.join(x for x in (owner.brand, owner.model) if x)})")
-        elif imei and imei in ctx.data["by_imei"]:
-            row.target, row.matched_on = ctx.data["by_imei"][imei], "imei"
-        elif serial and serial in ctx.data["by_serial"]:
-            row.target, row.matched_on = ctx.data["by_serial"][serial], "serial"
+        if row.target is None and on_file:
+            row.matched_on, row.target = next(iter(on_file.items()))
+        for k, owner in on_file.items():
+            if owner.id != row.target.id:
+                row.errors.append(f"{names[k]} {rec[k]} is already on another asset "
+                                  f"({' '.join(x for x in (owner.brand, owner.model) if x)})")
         if row.target is not None:
             ctx.claim("asset", row.target.id, row, rec.get(row.matched_on))
-            # a new IMEI/serial given by ID is this row's: another row may not take it too
-            for k, v in (("imei", imei), ("serial", serial)):
-                if v and v != ids.normalize(k, getattr(row.target, k)):
-                    ctx.claim(k, v, row, f"{'IMEI' if k == 'imei' else 'Serial'} {rec[k]}")
-        elif imei:
-            ctx.claim("imei", imei, row, f"IMEI {rec['imei']}")
-        elif serial:
-            ctx.claim("serial", serial, row, f"Serial {rec['serial']}")
+        # a new number is this row's: another row may not take it too
+        for k, v in given.items():
+            if k not in on_file:
+                ctx.claim("number", ids.number_key(v), row, f"{names[k]} {rec[k]}")
         row.label = " ".join(x for x in (rec.get("brand"), rec.get("model")) if x) or rec.get("serial") or rec.get("imei") or \
             (" ".join(x for x in ((row.target.brand or ""), (row.target.model or "")) if x) if row.target is not None else "")
         values = {k: rec[k] for k in ("asset_type", "brand", "model", "color", "condition", "purchase_date",
                                       "purchase_price") if k in rec}
-        for k in ("serial", "imei", "vin"):
+        for k in ("serial", "imei", "vin", "hin"):
             if k in rec:
                 values[k] = ids.normalize(k, rec[k])
                 warn = ids.problem(k, values[k])
@@ -856,6 +854,8 @@ class Assets(Kind):
             row.changes = _changes(row.target, values)
             if row.changes and not ctx.perms["can_manage_inventory"]:
                 row.errors.append("Your role can't edit existing assets")
+            if "client_id" in row.changes and row.target.client_id:
+                row.warnings.append(f"Changes the owner from {current.name if current else 'someone else'} to {owner.name}")
 
     async def apply(self, ctx, row):
         if row.target is None:
@@ -864,7 +864,14 @@ class Assets(Kind):
             await ctx.db.flush()
             ctx.undo["created"].append(["devices", d.id])
         else:
+            was = row.target.client_id
             _apply_update(ctx, "devices", row.target, row.changes)
+            if row.target.client_id != was:
+                from backend.models import AssetMovement
+                ctx.db.add(AssetMovement(
+                    org_id=ctx.org.id, asset_id=row.target.id, event_type="owner", note="Changed by an import",
+                    from_zone=f"client:{was}" if was else "No customer", to_zone=f"client:{row.target.client_id}",
+                    created_by_id=ctx.db.info.get("actor_id")))
 
 
 class Suppliers(Kind):
@@ -949,12 +956,21 @@ def fields_for(kind: str) -> list[F]:
     return POSTING_FIELDS if kind in ("posting", "po") else KINDS[kind].fields
 
 
+async def shown_fields(db, org_id: str, kind: str) -> list[F]:
+    """The list's columns for this shop: no Bin column while its bin setting is off."""
+    from backend.services import bin_picks
+    fields = fields_for(kind)
+    if not any(f.key == "bin" for f in fields) or await bin_picks.enabled(db, org_id):
+        return fields
+    return [f for f in fields if f.key != "bin"]
+
+
 def access_for(kind: str) -> tuple:
     return ("can_manage_inventory",) if kind in ("posting", "po") else KINDS[kind].access
 
 
-def suggest_mapping(kind: str, headers: list[str], remembered: Optional[dict]) -> dict:
-    fields = fields_for(kind)
+def suggest_mapping(kind: str, headers: list[str], remembered: Optional[dict], fields: Optional[list] = None) -> dict:
+    fields = fields_for(kind) if fields is None else fields
     keys = {f.key for f in fields}
     out, used = {}, set()
     skipped = {h for h, f in (remembered or {}).items() if f == "ignore"}   # columns the user chose not to import
@@ -1025,6 +1041,8 @@ async def run(db, current, kind_key: str, headers: list, rows: list, mapping: di
         raise HTTPException(422, "Each field can only come from one column")
     if set(mapping) - set(headers):
         raise HTTPException(422, "The mapping names a column that isn't in the file")
+    shown = {f.key for f in await shown_fields(db, current.org_id, kind_key)}
+    mapping = {h: k for h, k in mapping.items() if k in shown}
     perms = await perms_for(db, current)
     perms.update({p: await has_perm(db, current, p) for p in kind.access})
     warnings = []
@@ -1191,6 +1209,8 @@ async def _references(db, table: str, ids: list, created: dict) -> int:
     from backend.db.database import Base
     n = 0
     for t in Base.metadata.sorted_tables:
+        if t.name == "asset_numbers":       # an item's own numbers: they go with it
+            continue
         if table == "parts" and t.name in _STOCK_TABLES:
             continue
         for c in t.columns:
@@ -1376,7 +1396,7 @@ def _example_text(f: F) -> str:
 
 async def template(db, org_id: str, kind_key: str, fmt: str) -> tuple[bytes, str, str]:
     kind = KINDS[kind_key]
-    cols = [f for f in kind.fields if f.in_template]
+    cols = [f for f in await shown_fields(db, org_id, kind_key) if f.in_template]
     labels = [f.label + (" *" if f.required else "") for f in cols]
     if fmt == "csv":
         import csv as _csv
@@ -1496,7 +1516,7 @@ async def export_columns(db, current, kind_key: str) -> list[F]:
     # (staff roles have the first, not the second).
     show_owner = await has_perm(db, current, CLIENT_INFO_PERM) and await has_perm(db, current, CLIENT_EXPORT_PERM)
     cols = [kind.field("id")]
-    for f in kind.fields:
+    for f in await shown_fields(db, current.org_id, kind_key):
         if not f.in_template or (f.cost and not show_cost):
             continue
         if f.key in ("owner_phone", "owner_email") and not show_owner:

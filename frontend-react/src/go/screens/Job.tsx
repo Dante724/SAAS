@@ -2,6 +2,7 @@
 // button that does the next step (Mark ready → Finish & take payment). Ordinary status changes show
 // at once and roll back if refused (409 gates in plain words), and are queued offline. Finishing and
 // payment are online only: pay first, then close, so a job is never closed on a payment that failed.
+import { NO_CUSTOMER } from "../../lib/noCustomer";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AlertTriangle, Camera, Check, ChevronDown, ChevronLeft, CloudOff, Ellipsis, ExternalLink, ListTodo, Loader2, MessageCircle, Minus, Pause, PenLine, Phone, Plus, RefreshCw, PackageSearch, Smartphone, Tag, Timer, Trash2, User, Wrench, X } from "lucide-react";
@@ -22,7 +23,10 @@ import PartRequestSheet from "../components/PartRequestSheet";
 import { useJobTimer } from "../lib/useJobTimer";
 import { checkFinish } from "../lib/finish";
 import { finishTarget, money } from "../lib/pay";
-import { refusal } from "../lib/statusChange";
+import { NO_CUSTOMER_UNPAID, refusal } from "../lib/statusChange";
+import CustomerBox from "../../components/CustomerBox";
+import { contactsServer } from "../../components/customerBox/server";
+import { jobCustomer } from "../../pages/orders/jobCustomer";
 import { goQueue } from "../lib/offlineQueue";
 import { changeStatus } from "../lib/statusChange";
 import { haptic } from "../lib/scanner";
@@ -85,6 +89,15 @@ export default function Job() {
   const [uploading, setUploading] = useState(0);
   const [balance, setBalance] = useState<number | null>(null);
   const [finishing, setFinishing] = useState(false);
+  // The customer sheet, and the server's sentence when a status change sent the user there.
+  const [customerOpen, setCustomerOpen] = useState<null | { why?: string }>(null);
+  const customerJob = useMemo(() => jobCustomer(id), [id]);
+  const mayEdit = !!me && can("can_edit_tickets");
+  /** A refused status change: unpaid with no customer opens the customer sheet (for those who may add one). */
+  function showRefusal(r: { title: string; message: string; code?: string }) {
+    if (r.code === NO_CUSTOMER_UNPAID && mayEdit) { setCustomerOpen({ why: r.message }); return; }
+    toast({ title: r.title, body: r.message, tone: "error" });
+  }
   const finishAfterPay = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const mayClose = !!me && can("can_close_tickets");
@@ -144,7 +157,7 @@ export default function Job() {
         : { title: "Saved on this phone", body: "You're offline. It will send when you're back online.", tone: "warn" });
     } else {
       setPending(false);
-      toast({ title: r.title, body: r.message, tone: "error" });
+      showRefusal(r);
     }
   }
 
@@ -216,8 +229,7 @@ export default function Job() {
       finished();
     } catch (e: any) {
       let data: any = null; try { data = JSON.parse(e?.body || "null"); } catch { /* not JSON */ }
-      const r = refusal(e?.status ?? 0, data, target.name);
-      toast({ title: r.title, body: r.message, tone: "error" });
+      showRefusal(refusal(e?.status ?? 0, data, target.name));
     } finally { setFinishing(false); }
   }
   // Money on a phone that's been idle asks for the PIN before the payment sheet opens.
@@ -238,7 +250,7 @@ export default function Job() {
     try { ok = await checkFinish(api.post, order.id, target.key, target.name, paying); }
     catch (e: any) { toast({ title: "Couldn't finish the job", body: e?.message, tone: "error" }); return; }
     finally { setFinishing(false); }
-    if (!ok.ok) { toast({ title: ok.title, body: ok.message, tone: "error" }); return; }
+    if (!ok.ok) { showRefusal(ok); return; }
     if (paying) { openPay(true); return; }
     closeJob();
   }
@@ -291,7 +303,7 @@ export default function Job() {
 
   return (
     <>
-      <Page title={order.client?.name || "Walk-in"} back={back} right={headerRight}
+      <Page title={order.client?.name || NO_CUSTOMER} back={back} right={headerRight}
         caption={<><span className="font-mono">{order.order_number}</span>{booked ? ` · Booked ${booked}` : ""}</>}
         subtitle={<>
           {rowDetail({ device, complaint: order.complaint }) && <p className="truncate">{rowDetail({ device, complaint: order.complaint })}</p>}
@@ -317,7 +329,14 @@ export default function Job() {
           </div>
         )}
         <Card className="p-4">
-          <Detail icon={<User size={18} />} label="Customer">{order.client?.name || "Walk-in"}</Detail>
+          <Detail icon={<User size={18} />} label="Customer">
+            {order.client?.name || NO_CUSTOMER}
+            {!order.client && mayEdit && !isClosed && (
+              <button type="button" onClick={() => setCustomerOpen({})} className="mt-1.5 flex min-h-[2.75rem] items-center gap-1.5 text-go-body font-semibold text-primary">
+                <Plus size={18} />Customer
+              </button>
+            )}
+          </Detail>
           {device && <Detail icon={<Smartphone size={18} />} label="Device">{device}{ident && <span className={`block text-go-sub text-ink-secondary ${order.device?.imei ? "font-mono" : ""}`}>{ident}</span>}</Detail>}
           {(order.complaint || order.diagnosis) && (
             <Detail icon={<Wrench size={18} />} label="Problem">
@@ -339,7 +358,7 @@ export default function Job() {
           {roleAddsItems && <button onClick={() => setOpen("items")} disabled={isClosed} className={action}><Plus size={20} />Item</button>}
           {timer.onThis
             ? <button onClick={timer.pause} disabled={timer.busy} className={`${action} !border-blue-200 !bg-blue-50 !text-blue-800`}><Pause size={20} />Pause</button>
-            : <button onClick={() => timer.start(order.order_number)} disabled={me?.clock_wo_enabled === false || isClosed || timer.busy} className={action}><Timer size={20} />{timer.otherJob ? "Switch" : "Start"}</button>}
+            : <button onClick={() => timer.start(order.order_number)} disabled={me?.clock_wo_enabled === false || isClosed || timer.busy} className={action}><Timer size={20} />Start</button>}
         </div>
         <input ref={fileRef} type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => onPhotos(e.target.files)} />
         {me?.clock_wo_enabled !== false && (timer.onThis || timer.totalSec > 0 || timer.otherJob) && (
@@ -347,8 +366,8 @@ export default function Job() {
             <Timer size={18} className={timer.onThis ? "text-blue-700" : "text-ink-tertiary"} />
             <div className="min-w-0 flex-1 text-go-body">
               {timer.onThis
-                ? <><span className="font-semibold text-blue-900">Timer running</span> <span className="tabular-nums text-blue-900">{hm(timer.runningSec)}</span></>
-                : timer.otherJob ? <span className="text-ink-secondary">Your timer is on {timer.otherJob.order_number || timer.otherJob.task_title || "another job"}</span>
+                ? <><span className="font-semibold text-blue-900">Timer running</span> <span className="tabular-nums text-blue-900">{hm(timer.runningSec)}</span>{timer.sharing && <span className="block text-go-sub text-blue-900/80">Split with your other running job</span>}</>
+                : timer.otherJob ? <span className="text-ink-secondary">Your timer is on {timer.otherJob}</span>
                 : <span className="text-ink-secondary">Not running</span>}
               {timer.totalSec > 0 && <span className="block text-go-sub text-ink-secondary">Worked on this job: <span className="tabular-nums">{hm(timer.totalSec)}</span></span>}
             </div>
@@ -428,8 +447,17 @@ export default function Job() {
       <PaySheet open={open === "pay"} onClose={() => setOpen(null)} orderId={order.id} orderNumber={order.order_number} customer={order.client?.name}
         finishTo={finishPay && !isClosed ? target : null} onFinished={() => { finishAfterPay.current = false; setBalance(0); finished(); }}
         onPaid={(left) => { setBalance(left); if (left <= 0.009 && finishAfterPay.current && !isClosed) { finishAfterPay.current = false; closeJob(); } else load(); }} />
-      <MessageSheet open={open === "msg"} onClose={() => setOpen(null)} orderId={order.id}
+      <MessageSheet open={open === "msg"} onClose={() => setOpen(null)} orderId={order.id} customerId={order.client?.id}
         onRead={() => setOrder((o) => (o ? { ...o, client_msg_unread: 0 } : o))} />
+      <Sheet open={!!customerOpen} onClose={() => setCustomerOpen(null)} title={customerOpen?.why ? "Add a customer first" : "Customer"}>
+        <div className="px-2 pb-1">
+          {customerOpen?.why && <p className="mb-4 text-go-sub text-amber-800">{customerOpen.why}</p>}
+          <CustomerBox touch frame="none" customer={order.client ? { id: order.client.id, name: order.client.name, phone: order.client.phone } : null}
+            canEdit={mayEdit} canCreate={can("can_create_clients")} infoHidden={!can("can_view_client_info")} server={contactsServer} job={customerJob}
+            onChanged={async (c) => { setCustomerOpen(null); haptic(); toast({ title: "Customer added", body: c.name }); announceChange("jobs"); await load(); }}
+            onStale={load} />
+        </div>
+      </Sheet>
       <TaskSheet open={open === "task"} onClose={() => setOpen(null)} orderId={order.id} orderLabel={order.order_number} />
 
       <Sheet open={open === "shoot"} onClose={() => setOpen(null)} title="What's in the photo?">

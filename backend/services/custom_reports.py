@@ -163,9 +163,28 @@ def _col(src, key):
     return getattr(src["model"], key)
 
 
+def _scope_conds(source: str, scope, org_id: str) -> list:
+    """Record-level scope for a report source, the SAME filter the list pages use (B-06): a role
+    limited to its own jobs/contacts only sees its own rows here too, so report access alone can't
+    dump the whole customer or job list. `scope` None or full = no limit (owner, API key)."""
+    if scope is None or scope.full:
+        return []
+    from backend.services import scoping
+    if source == "orders":
+        return scoping.order_conds(scope)
+    if source == "clients":
+        return scoping.client_conds(scope)
+    if source == "invoices":
+        return scoping.invoice_conds(scope, org_id)
+    if source == "payments":
+        return scoping.payment_conds(scope, org_id)
+    return []   # products carry no job/customer data and aren't record-scoped
+
+
 async def build_and_run(db: AsyncSession, org_id: str, config: dict,
                         date_from: Optional[str] = None, date_to: Optional[str] = None,
-                        location_id: Optional[str] = None, hidden: frozenset | set = frozenset()) -> dict:
+                        location_id: Optional[str] = None, hidden: frozenset | set = frozenset(),
+                        scope=None) -> dict:
     source = (config or {}).get("source")
     if source not in SOURCES:
         raise ValueError(f"Unknown source '{source}'")
@@ -173,8 +192,8 @@ async def build_and_run(db: AsyncSession, org_id: str, config: dict,
     src = {**SOURCES[source], "fields": _visible(SOURCES[source]["fields"], hidden)}
     model, fields = src["model"], src["fields"]
 
-    # ---- WHERE: org (always) + date range + location + user filters ----
-    conds = [model.org_id == org_id]
+    # ---- WHERE: org (always) + record scope + date range + location + user filters ----
+    conds = [model.org_id == org_id, *_scope_conds(source, scope, org_id)]
     if src["date_field"] and (date_from or date_to):
         dcol = getattr(model, src["date_field"])
         # a date-only range is the shop's day, like every built-in report (services/dates.range_edge)

@@ -98,7 +98,8 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
                            cash_flow_item_id=None, comment=None, ref_type=None,
                            ref_id=None, employee_id=None, transfer_pair_id=None,
                            fx_rate=None, is_retroactive=False, actual_date=None,
-                           native_amount=False):
+                           native_amount=False, enforce_access=True,
+                           link_shift=True):
     """Create a transaction and update the account balance in one step.
 
     Documents (orders, invoices, sales, postings, refunds, client/supplier settlements) are
@@ -106,6 +107,12 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
     currency added e.g. 100 GBP-worth of order money as 100 USD, so a document leg must hit a
     base-currency account. Manual entries and transfers (which carry fx_rate) are native already;
     corrections pass native_amount=True because their delta is typed against the account itself.
+
+    H-58: the cashbox's Access tab gates EVERY movement here (a sale, a job payment, a refund —
+    not only the Cash page's own buttons), so unticking Income/Expense on a cashbox really stops
+    money flowing through it. Income vs expense is read off the sign; transfers map to
+    transfer_in/out; a processing fee rides on takings the box already allowed, and a correction
+    is an audited right of its own, so both pass ``enforce_access=False``.
     """
     # Scope the account to the org so a client-supplied account_id can't corrupt another
     # tenant's balance. An unknown or other shop's account is refused before anything is written
@@ -116,6 +123,12 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
         raise HTTPException(404, "Cashbox not found")
     # Audit SEC-02 / FIN-05: a role limited to some cashboxes can't move money in any other.
     scoping.assert_account_allowed(db, acc.id)
+    # H-58: the Access tab applies to the cashbox, not only to manual Cash-page entries.
+    if enforce_access and txn_type != "fee":
+        if txn_type == "transfer":
+            assert_account_action(acc, "transfer_in" if amount >= 0 else "transfer_out")
+        else:
+            assert_account_action(acc, "income" if amount >= 0 else "expense")
     txn = Transaction(
         org_id=org_id, account_id=account_id, txn_type=txn_type, amount=amount,
         cash_flow_item_id=cash_flow_item_id, comment=comment, ref_type=ref_type,
@@ -138,7 +151,9 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
         # agrees with the cashbox balance (sales go via Payment.shift_id). Link only when it's
         # unambiguous: for a location-scoped till, that location's open shift; for a company-wide
         # till, the single org-wide open shift. 2+ candidate drawers → leave unlinked.
-        if txn_type in ("income", "expense"):
+        # A drawer pay-in/out (H-17) passes link_shift=False: the CashDrawerMovement already feeds
+        # that shift's expected cash, so re-linking its books leg would count it twice.
+        if link_shift and txn_type in ("income", "expense"):
             txn.shift_id = await open_drawer_shift(db, org_id, acc)
     # QA low #5: Home and Reports keep the shop's figures for a few seconds; money just moved,
     # so drop them and the next visit shows it.
@@ -190,6 +205,15 @@ def assert_account_action(a: Account, action: str) -> None:
     if action not in account_actions(a):
         raise HTTPException(403, f"\"{a.name}\" doesn't allow {_ACTION_NAMES[action]}. "
                                  "Change it on the cashbox's Access tab.")
+
+
+def assert_account_in_location(a: Account, location_id: Optional[str]) -> None:
+    """H-56: a till payment goes into the cashbox of the current location. A company-wide cashbox
+    (no location) is shared by every branch, but a cashbox tied to another branch can't take this
+    branch's takings (one drawer closes short and the other over)."""
+    if a.location_id and location_id and a.location_id != location_id:
+        raise HTTPException(422, f"“{a.name}” belongs to another branch. Take the payment into this "
+                                 "branch's cashbox or a company-wide one.")
 
 
 async def _sees_everything(db, current: Employee) -> bool:
@@ -568,6 +592,9 @@ async def _correct_transaction(txn_id: str, data: CorrectionIn, db: AsyncSession
         comment=f"Correction: {data.reason.strip()}",
         ref_type=orig.ref_type, ref_id=orig.ref_id, employee_id=current.id,
         native_amount=True,
+        # A correction is its own audited right (can_correct_transactions), not an income/expense
+        # the Access tab gates.
+        enforce_access=False,
     )
     corr.reverses_txn_id = orig.id       # link the delta row to the original
     orig.status = "corrected"            # original stays intact, just flagged
@@ -885,6 +912,23 @@ async def transfer(
                           lambda: _transfer(data, db, current))
 
 
+async def _transfer_drawers(db, org_id: str, frm: Account, to: Account) -> tuple:
+    """The open drawers a transfer takes cash out of and puts it into, so a drop into the safe or
+    change brought from it is in the drawer's count. A safe can look like the same drawer (a cash
+    account at the same place, or company-wide): the drawer is then the one at the location, else
+    the one that takes the customers' money, else the one the cash left."""
+    a, b = await open_drawer_shift(db, org_id, frm), await open_drawer_shift(db, org_id, to)
+    if not a or a != b:
+        return a, b
+    if bool(frm.location_id) != bool(to.location_id):
+        return (a, None) if frm.location_id else (None, b)
+    took = dict((await db.execute(select(Transaction.account_id, func.count()).where(
+        Transaction.org_id == org_id, Transaction.account_id.in_((frm.id, to.id)),
+        Transaction.ref_type.in_(("order", "invoice", "sale")), Transaction.amount > 0)
+        .group_by(Transaction.account_id))).all())
+    return (a, None) if took.get(frm.id, 0) >= took.get(to.id, 0) else (None, b)
+
+
 async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
     if data.from_account_id == data.to_account_id:
         raise HTTPException(400, "Choose two different accounts")
@@ -942,15 +986,16 @@ async def _transfer(data: TransferIn, db: AsyncSession, current: Employee):
             credit = q2(debit / rate)
         fx = rate
 
-    await post_transaction(db, current.org_id, frm.id, "transfer", -debit,
-                           comment=data.comment or "Transfer out", ref_type="manual",
-                           employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
+    out = await post_transaction(db, current.org_id, frm.id, "transfer", -debit,
+                                 comment=data.comment or "Transfer out", ref_type="manual",
+                                 employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
     # The money must come out of a cashbox this role may use (checked above); it may go into any
     # (a cash drop from the till into the safe). The role still can't see the safe's balance.
     with system_posting(db):
-        await post_transaction(db, current.org_id, to.id, "transfer", credit,
-                               comment=data.comment or "Transfer in", ref_type="manual",
-                               employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
+        into = await post_transaction(db, current.org_id, to.id, "transfer", credit,
+                                      comment=data.comment or "Transfer in", ref_type="manual",
+                                      employee_id=current.id, transfer_pair_id=pair, fx_rate=fx)
+    out.shift_id, into.shift_id = await _transfer_drawers(db, current.org_id, frm, to)
     await db.commit()
     return {"ok": True, "debited": debit, "credited": credit, "rate": fx,
             "from_currency": from_ccy, "to_currency": to_ccy}
@@ -988,7 +1033,10 @@ async def order_payment_context(
 ):
     """What the close-order payment window needs: order total, and the accounts
     available per payment method. Open to anyone who can take payments, not only finance."""
-    if not (await has_perm(db, current, "can_take_payments") or await has_perm(db, current, "can_view_finance")):
+    may_pay_out = await has_perm(db, current, "can_create_returns") and (
+        await has_perm(db, current, "can_make_client_payments") or await has_perm(db, current, "can_view_finance"))
+    if not (may_pay_out or await has_perm(db, current, "can_take_payments")
+            or await has_perm(db, current, "can_view_finance")):
         raise permission_refused("can_take_payments")
     o = (await db.execute(select(Order).where(Order.id == order_id, Order.org_id == current.org_id))).scalar_one_or_none()
     if not o:
@@ -1000,12 +1048,20 @@ async def order_payment_context(
             by_method.setdefault(a.payment_option, []).append(_ser_account(a))
     # Paid net of refunds, and what's still owed net of credit notes: the shared definitions the
     # pay endpoint enforces, so the pre-filled amount is never more than the balance due.
+    from backend.services.ledger import overpayment_spent
     from backend.services.order_money import balance_due, credited, net_paid, overpaid
     prepaid = (await db.execute(
         select(func.coalesce(func.sum(Payment.amount), 0)).select_from(Payment)
         .where(Payment.order_id == order_id, Payment.kind == "prepayment")
     )).scalar() or 0
+    payout = {}
+    if may_pay_out:
+        from backend.services.refunds import payout_room
+        most, off_nothing = await payout_room(db, o)
+        # `keeps_total`: past it, a payout also takes the rest off the job's total (returns._create_refund)
+        payout = {"payout_max": most, "payout_keeps_total": off_nothing}
     return {
+        **payout,
         "order_total": o.total or 0,
         "location_id": o.location_id,
         "item_cost": (o.labour_total or 0) + (o.parts_total or 0),
@@ -1013,7 +1069,8 @@ async def order_payment_context(
         "credited": await credited(db, order_id),
         "prepaid": prepaid,
         "remaining": await balance_due(db, o),
-        "overpaid": await overpaid(db, o),   # refund due if prepayments exceed total
+        # refund due if prepayments exceed total, less what already paid for something else
+        "overpaid": q2(max(0.0, await overpaid(db, o) - await overpayment_spent(db, o))),
         "written_off": float(o.written_off or 0),   # unpaid balance of a dropped job
         "accounts_by_method": by_method,
     }
@@ -1231,6 +1288,7 @@ class PrepayIn(BaseModel):
     amount: float
     account_id: str
     method: str = "cash"
+    comment: Optional[str] = Field(None, max_length=200)      # why: kept on the payment, or as the refund's reason
     approval_id: Optional[str] = Field(None, max_length=64)   # PR C1: refund only (cash back for card money)
 
     _method = field_validator("method")(classmethod(lambda cls, v: _allowed_method(v, _PREPAY_METHODS)))
@@ -1280,6 +1338,8 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
     await db.refresh(o)
     from backend.services.order_money import refuse_archived
     refuse_archived(o)
+    if o.is_estimate:
+        raise HTTPException(422, "An estimate takes its deposit when the customer approves it, not now.")
     if data.amount <= 0:
         raise HTTPException(400, "Amount must be positive")
     acc = (await db.execute(select(Account).where(Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
@@ -1288,19 +1348,48 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
     scoping.assert_account_allowed(db, acc.id)
     if not keyed:
         await _refuse_double_click(db, current.org_id, o.id, acc.id, data.amount)
+    _pushes: list = []
+    fee = await record_prepayment(db, current, o, acc, data.amount, data.method, comment=data.comment,
+                                  push_later=_pushes)
+    await db.commit()
+    from backend.services.push import dispatch_deferred
+    await dispatch_deferred(db, _pushes)
+    return {"ok": True, "prepaid": o.prepayment_total, "fee": fee}
+
+
+async def prepay_new_order(db: AsyncSession, current: Employee, o: Order, account_id: str, amount: float,
+                           method: str, *, push_later: list) -> None:
+    """Money taken while the job is being created: saved with the job or not at all. The caller has
+    checked the right to take payments and commits; nobody else can see the job yet, so no lock."""
+    acc = (await db.execute(select(Account).where(
+        Account.id == account_id, Account.org_id == current.org_id,
+        Account.active == True))).scalar_one_or_none()  # noqa: E712
+    if not acc:
+        raise HTTPException(404, "That cashbox is no longer there. Choose another for the prepayment.")
+    scoping.assert_account_allowed(db, acc.id)
+    await record_prepayment(db, current, o, acc, amount, method, push_later=push_later)
+
+
+async def record_prepayment(db: AsyncSession, current: Employee, o: Order, acc: Account, amount: float,
+                            method: str, *, push_later: list, comment: Optional[str] = None) -> float:
+    """The money of one prepayment: the cashbox (and what the card service keeps), the Payment, the job's paid-in-advance total, its
+    invoice, the customer's balance and the messages. The caller holds the job's lock and commits,
+    then sends `push_later`. Returns the processing fee."""
     sales = (await db.execute(select(CashFlowItem).where(CashFlowItem.org_id == current.org_id, CashFlowItem.name == "Sales"))).scalar_one_or_none()
-    await post_transaction(db, current.org_id, acc.id, "invoice_payment", abs(data.amount),
+    await post_transaction(db, current.org_id, acc.id, "invoice_payment", abs(amount),
                            cash_flow_item_id=sales.id if sales else None,
                            comment=f"Prepayment for {o.order_number}", ref_type="order",
-                           ref_id=order_id, employee_id=current.id)
-    pay = Payment(invoice_id=None, order_id=order_id, client_id=o.client_id, method=data.method,
-                  kind="prepayment", account_id=acc.id, amount=data.amount, received_by_id=current.id,
-                  reference="Prepayment",
-                  shift_id=await open_drawer_shift(db, current.org_id, acc) if data.method == "cash" else None)
+                           ref_id=o.id, employee_id=current.id)
+    fee = await post_processing_fee(db, current.org_id, acc, amount, ref_type="order", ref_id=o.id,
+                                    number=o.order_number, actor_id=current.id)
+    pay = Payment(invoice_id=None, order_id=o.id, client_id=o.client_id, method=method,
+                  kind="prepayment", account_id=acc.id, amount=amount, received_by_id=current.id,
+                  reference=(comment or "").strip()[:200] or "Prepayment",
+                  shift_id=await open_drawer_shift(db, current.org_id, acc) if method == "cash" else None)
     db.add(pay)
-    o.prepayment_total = (o.prepayment_total or 0) + data.amount
+    o.prepayment_total = (o.prepayment_total or 0) + amount
     from backend.routers.feed import log_system_event
-    await log_system_event(db, current.org_id, "order", order_id, f"Prepayment {data.amount} to {acc.name}")
+    await log_system_event(db, current.org_id, "order", o.id, f"Prepayment {amount} to {acc.name}")
     from backend.services.invoice_money import apply_order_money
     from backend.services.order_money import cancel_open_pay_links, resync_write_off
     await db.flush()
@@ -1310,18 +1399,14 @@ async def _prepay_order(order_id: str, data: PrepayIn, db: AsyncSession, current
     await apply_order_money(db, o)
     if o.client_id:
         from backend.services.ledger import post_contact_ledger
-        await post_contact_ledger(db, current.org_id, o.client_id, "prepayment", -abs(data.amount),
+        await post_contact_ledger(db, current.org_id, o.client_id, "prepayment", -abs(amount),
                                   note=f"Prepayment for {o.order_number}", ref_type="payment",
                                   ref_id=pay.id, created_by_id=current.id)
     await resync_write_off(db, o, current.id)   # paid after dropping: less is written off
     await cancel_open_pay_links(db, o)
     from backend.services.notification_rules import queue_payment_received
-    _pushes: list = []
-    await queue_payment_received(db, current.org_id, [order_id], current.id, push_later=_pushes)   # WO-08
-    await db.commit()
-    from backend.services.push import dispatch_deferred
-    await dispatch_deferred(db, _pushes)
-    return {"ok": True, "prepaid": o.prepayment_total}
+    await queue_payment_received(db, current.org_id, [o.id], current.id, push_later=push_later)   # WO-08
+    return fee
 
 
 @router.post("/orders/{order_id}/refund", status_code=201)
@@ -1368,7 +1453,8 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
     from backend.services import refunds
     from backend.services.order_money import overpaid
     await refunds.assert_refund_right(db, current, acc)     # PR C1 (owner call C6)
-    excess = await overpaid(db, o)
+    from backend.services.ledger import overpayment_spent
+    excess = q2(max(0.0, await overpaid(db, o) - await overpayment_spent(db, o)))
     room = max(excess, await refundable_without_discount(db, o))
     if data.amount is None or data.amount <= 0:
         raise HTTPException(400, "Refund amount must be positive")
@@ -1384,7 +1470,9 @@ async def _refund_overpayment(order_id: str, data: PrepayIn, db: AsyncSession, c
         from backend.routers.returns import refuse_double_refund
         await refuse_double_refund(db, current.org_id, o.id, acc.id, data.amount)
     what = "Overpayment refund" if data.amount <= excess + 0.005 else "Deposit refund"
-    refund = await book_refund(db, current, o, acc, data.amount, reason=what, reference=what)
+    why = (data.comment or "").strip()
+    refund = await book_refund(db, current, o, acc, data.amount, reason=why or what,
+                               reference=f"{what}: {why}" if why else what)
     if approval is not None:
         from backend.services import till_rights
         await till_rights.link(db, approval, "refund", refund.id, actor_id=current.id,
@@ -1457,11 +1545,31 @@ async def list_order_invoices(
         .order_by(Invoice.created_at))).scalars().all()
     pays = (await db.execute(select(Payment).where(
         Payment.order_id == order_id, Payment.org_id == current.org_id))).scalars().all()
+    from backend.models import Refund
+    from backend.services.batching import names_by_id
+    from backend.services.job_activity import as_taken, payment_note
+    boxes = {a.id: a for a in (await db.execute(select(Account).where(
+        Account.org_id == current.org_id, Account.id.in_({p.account_id for p in pays if p.account_id})))).scalars()}
+    who = await names_by_id(db, Employee.id, Employee.name, [p.received_by_id for p in pays],
+                            org_col=Employee.org_id, org_id=current.org_id)
+    why = await names_by_id(db, Refund.id, Refund.reason, [p.refund_id for p in pays],
+                            org_col=Refund.org_id, org_id=current.org_id)
+    pays = sorted(pays, key=lambda p: p.paid_at or datetime.min, reverse=True)
+    from backend.services.invoice_money import billed_on
+    whole, billed = await billed_on(db, order_id)
     return {
+        # What is invoiced already: the whole job on one invoice, or these lines of it.
+        "whole": whole.invoice_number if whole else None,
+        "billed_lines": {line_id: inv.invoice_number for line_id, inv in billed.items()},
         "invoices": [{"id": i.id, "invoice_number": i.invoice_number, "total": i.total,
                       "amount_paid": i.amount_paid, "status": i.status} for i in invs],
-        "payments": [{"id": p.id, "kind": p.kind, "method": p.method, "amount": p.amount,
-                      "paid_at": p.paid_at.isoformat() if p.paid_at else None} for p in pays],
+        "payments": [{"id": p.id, "kind": p.kind, "amount": taken,
+                      # money back is stored as "refund" when no drawer was open: name how it went out
+                      "method": getattr(boxes.get(p.account_id), "payment_option", None) or p.method
+                      if p.method == "refund" else p.method,
+                      "account": getattr(boxes.get(p.account_id), "name", None), "by": who.get(p.received_by_id),
+                      "comment": payment_note(p, why),
+                      "paid_at": p.paid_at.isoformat() if p.paid_at else None} for p, taken in as_taken(pays)],
     }
 
 

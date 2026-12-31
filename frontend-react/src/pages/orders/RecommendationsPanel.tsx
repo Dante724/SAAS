@@ -7,10 +7,10 @@ import { api } from "../../api/client";
 import AuthedImage from "../../components/AuthedImage";
 import { confirmDialog, promptDialog } from "../../lib/dialog";
 import { fileForUpload } from "../../lib/media";
-import { Gate, useMe } from "../../context/Me";
+import { useMe } from "../../context/Me";
 import { currencySymbol, money } from "./types";
 import { flashDelivery, type Flash } from "../../lib/delivery";
-import { serverDate } from "../../lib/serverTime";
+import { DAY, fmtAt, useShopTz } from "../../lib/shopTime";
 import { sectionCard } from "../../components/Section";
 import { Badge, type BadgeTone } from "../../components/Card";
 
@@ -35,7 +35,6 @@ const STATUS: Record<string, { label: string; tone: BadgeTone }> = {
   approved: { label: "Added to the job", tone: "success" },
   declined: { label: "Saved for later", tone: "warning" },
 };
-const fmtDay = (iso?: string | null) => serverDate(iso)?.toLocaleDateString([], { month: "short", day: "numeric" }) || "";
 
 // Proof photos: the shared shrink and per-file limit (lib/media.ts, PERF-22).
 const shrinkPhoto = fileForUpload;
@@ -50,7 +49,7 @@ function Segmented({ label, value, onChange, options }: {
       <span className="inline-flex h-9 items-center gap-0.5 rounded-xl bg-slate-100 p-0.5">
         {options.map((o) => (
           <button key={o.v} type="button" role="radio" aria-checked={value === o.v} onClick={() => onChange(o.v)}
-            className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 text-xs font-medium transition ${value === o.v ? "bg-white text-ink-primary shadow-sm ring-1 ring-slate-200/70" : "text-ink-secondary hover:text-ink-primary"}`}>
+            className={`hit44 inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 text-xs font-medium transition ${value === o.v ? "bg-white text-ink-primary shadow-sm ring-1 ring-slate-200/70" : "text-ink-secondary hover:text-ink-primary"}`}>
             {o.dot && <span className={`h-1.5 w-1.5 rounded-full ${o.dot}`} />}{o.t}
           </button>
         ))}
@@ -59,10 +58,12 @@ function Segmented({ label, value, onChange, options }: {
   );
 }
 
-export default function RecommendationsPanel({ orderId, items, onFlash, onChanged }: {
-  orderId: string; items: Item[]; onFlash: Flash; onChanged?: () => void;
+export default function RecommendationsPanel({ orderId, items, locked, onFlash, onChanged }: {
+  orderId: string; items: Item[]; locked?: boolean; onFlash: Flash; onChanged?: () => void;
 }) {
-  const { can } = useMe();
+  const { can: allowed } = useMe();
+  const tz = useShopTz();
+  const can = (code: string) => !locked && allowed(code);   // a locked job reads as plain text
   const [recs, setRecs] = useState<RecRow[] | null>(null);
   const [form, setForm] = useState<null | { title: string; price: string; qty: string; kind: string; urgency: string; note: string; photo: string | null; item: string }>(null);
   const [busy, setBusy] = useState(false);
@@ -107,15 +108,11 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
           <p className="text-xs text-ink-tertiary">Extra work they can choose to add on their tracking page.</p>
         </div>
         <div className="flex items-center gap-2">
-          <Gate perm="can_recommend">
-            {!form && <button onClick={() => setForm({ title: "", price: "", qty: "1", kind: "service", urgency: "", note: "", photo: null, item: "" })}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:brightness-110"><M n="add" c="text-sm" />Add</button>}
-          </Gate>
-          {drafts.length > 1 && (
-            <Gate perm="can_publish_recommend">
+          {can("can_recommend") && !form && <button onClick={() => setForm({ title: "", price: "", qty: "1", kind: "service", urgency: "", note: "", photo: null, item: "" })}
+              className="hit44 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:brightness-110"><M n="add" c="text-sm" />Add</button>}
+          {drafts.length > 1 && can("can_publish_recommend") && (
               <button disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/publish-all`, {}), (r) => flashDelivery(onFlash, r?.delivery, `${Array.isArray(r?.published) ? r.published.length : (r?.published ?? drafts.length)} shown on the customer's tracking page`))}
-                className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50">Send all {drafts.length}</button>
-            </Gate>
+                className="hit44 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50">Send all {drafts.length}</button>
           )}
         </div>
       </div>
@@ -123,7 +120,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
         <div className="mx-4 mt-3 rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-800">Customers can't see recommendations: they're switched off in Settings › Public pages.</div>
       )}
 
-      {form && (() => {
+      {form && !locked && (() => {
         const price = priceOf(form.price);
         const total = (price ?? 0) * (Math.max(1, Number(form.qty) || 1));
         const photoInput = <input type="file" accept="image/*" capture="environment" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { const photo = await shrinkPhoto(f); setForm((cur) => cur && { ...cur, photo }); } }} />;
@@ -198,7 +195,7 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
 
       <div className="px-4 pb-4 pt-3">
         {recs === null && <div className="text-xs text-ink-tertiary">Loading…</div>}
-        {recs && recs.length === 0 && !form && <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-ink-tertiary">Nothing recommended yet. Found something else that needs doing? Add it, and the customer can choose it from their phone.</div>}
+        {recs && recs.length === 0 && !form && <div className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-ink-tertiary">{can("can_recommend") ? "Nothing recommended yet. Found something else that needs doing? Add it, and the customer can choose it from their phone." : "Nothing was recommended on this job."}</div>}
         <ul className="divide-y divide-slate-100">
           {sorted.map((r) => {
             const st = STATUS[r.status] || STATUS.draft;
@@ -217,8 +214,8 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                   {r.note && <p className="mt-0.5 text-xs text-ink-secondary">{r.note}</p>}
                   <p className="mt-0.5 text-xs text-ink-tertiary">
                     {[itemName ? `For ${itemName}` : null,
-                      r.status === "approved" && r.decided_by_name ? `Confirmed by ${r.decided_by_name}${r.decided_at ? `, ${fmtDay(r.decided_at)}` : ""}` : null,
-                      r.status === "declined" && r.remind_after ? `Raise again after ${fmtDay(r.remind_after)}` : null].filter(Boolean).join(" · ")}
+                      r.status === "approved" && r.decided_by_name ? `Confirmed by ${r.decided_by_name}${r.decided_at ? `, ${fmtAt(r.decided_at, tz, DAY)}` : ""}` : null,
+                      r.status === "declined" && r.remind_after ? `Raise again after ${fmtAt(r.remind_after, tz, DAY)}` : null].filter(Boolean).join(" · ")}
                   </p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     {(r.status === "draft" || r.status === "sent") && can("can_recommend") && (
@@ -229,18 +226,18 @@ export default function RecommendationsPanel({ orderId, items, onFlash, onChange
                     )}
                     {r.status === "draft" && can("can_publish_recommend") && (
                       <button disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/publish`, {}), (res) => flashDelivery(onFlash, res?.delivery, "Shown on the customer's tracking page"))}
-                        className="h-8 rounded-lg bg-primary px-2.5 text-xs font-semibold text-white hover:brightness-110">Send to customer</button>
+                        className="hit44 h-8 rounded-lg bg-primary px-2.5 text-xs font-semibold text-white hover:brightness-110">Send to customer</button>
                     )}
                     {r.status === "sent" && can("can_publish_recommend") && (
                       <button disabled={busy} onClick={() => call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/unpublish`, {}), "Taken back to draft")}
-                        className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Unsend</button>
+                        className="hit44 h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-secondary hover:bg-slate-50">Unsend</button>
                     )}
-                    {(r.status === "sent" || r.status === "declined" || r.status === "draft") && can("can_approve_rec_for_customer") && (
+                    {(r.status === "sent" || r.status === "declined" || r.status === "draft") && can("can_approve_rec_for_customer") && can("can_edit_tickets") && (
                       <button disabled={busy} onClick={async () => {
                         const name = await promptDialog("Who said yes? (the customer's name)", { title: "Customer said yes", confirmLabel: `Add ${money(total)} to the job` });
                         if (name === null) return;
                         await call(() => api.post(`/orders/${orderId}/recommendations/${r.id}/approve-for-customer`, { how: "phone", customer_name: name || null }), `${r.title} added to the job`);
-                      }} className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-primary hover:bg-slate-50">Customer said yes</button>
+                      }} className="hit44 h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-ink-primary hover:bg-slate-50">Customer said yes</button>
                     )}
                     {r.status !== "approved" && can("can_recommend") && (
                       <button disabled={busy} aria-label={`Delete ${r.title}`} onClick={async () => {

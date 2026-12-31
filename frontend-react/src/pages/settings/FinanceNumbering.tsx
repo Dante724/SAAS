@@ -39,7 +39,7 @@ export function parsePattern(t: string): Simple | null {
 export const buildPattern = (p: Simple) =>
   `${p.prefix}${p.year ? `{Y}${p.sep ?? "-"}` : ""}{C${p.digits ? `:${p.digits}` : ""}}`;
 
-const inp = "glass-input w-full rounded-xl px-3 py-2 text-sm text-ink-primary";
+const inp = "glass-input h-9 w-full rounded-xl px-3 text-sm text-ink-primary";
 
 // `actions` sit under the title on the left, main action first.
 function Card({ title, hint, actions, children }: { title: string; hint?: string; actions?: ReactNode; children?: ReactNode }) {
@@ -61,7 +61,7 @@ const Field = ({ label, hint, children }: { label: string; hint?: string; childr
 
 const DOC_ICON: Record<string, string> = { order: "build", invoice: "receipt_long", inquiry: "contact_support", sale: "point_of_sale", po: "shopping_cart", transfer: "swap_horiz", estimate: "request_quote", credit_note: "undo" };
 
-export default function FinanceNumbering({ currency, shop }: { currency: string; shop?: { name?: string; address?: string; phone?: string; email?: string; logo?: string | null } }) {
+export default function FinanceNumbering({ currency, shop, roundTotals, children }: { currency: string; roundTotals?: boolean; children?: ReactNode; shop?: { name?: string; address?: string; phone?: string; email?: string; logo?: string | null } }) {
   const [num, setNum] = useState<any[] | null>(null);
   const [taxes, setTaxes] = useState<any[] | null>(null);
   const [ents, setEnts] = useState<any[] | null>(null);
@@ -88,6 +88,7 @@ export default function FinanceNumbering({ currency, shop }: { currency: string;
   const net = lines.reduce((a, [, v]) => a + v, 0);
   const taxLines = jobTaxes.map((t) => { const r = (Number(t.rate) || 0) / 100; return { t, amount: t.mode === "included" ? net - net / (1 + r) : net * r }; });
   const added = taxLines.filter((x) => x.t.mode !== "included").reduce((a, x) => a + x.amount, 0);
+  const total = roundTotals ? Math.round((net + added) * 20) / 20 : net + added;   // the server's step (orders.ROUNDING_STEP)
   const money = (v: number) => fmtMoney(v, cur);
   const bizName = ent?.name || shop?.name || "Your shop";
 
@@ -104,6 +105,7 @@ export default function FinanceNumbering({ currency, shop }: { currency: string;
           <div id="sec-numbers" className="scroll-mt-4"><Numbering rows={num} onSaved={(m) => { flash(m); reload(); }} /></div>
           <div id="sec-tax" className="scroll-mt-4"><Taxes taxes={taxes} stacks={stacks} exc={exc} locations={locations} currency={cur} onChanged={(m) => { if (m) flash(m); reload(); }} /></div>
           <div id="sec-biz" className="scroll-mt-4"><Entities ents={ents} shopName={shop?.name} onChanged={(m) => { if (m) flash(m); reload(); }} /></div>
+          {children}
         </div>
 
         <aside className="xl:sticky xl:top-4" aria-label="Invoice preview">
@@ -134,7 +136,7 @@ export default function FinanceNumbering({ currency, shop }: { currency: string;
                   <div key={t.id} className="flex justify-between text-ink-secondary"><span>{(() => { const n = t.name_for_document || t.name; return n.includes(`${Number(t.rate)}%`) ? n : `${n} ${Number(t.rate)}%`; })()}{t.mode === "included" ? " (included)" : ""}</span><span>{money(amount)}</span></div>
                 ))}
                 {!taxLines.length && <div className="flex justify-between text-amber-700"><span>No tax</span><span>{money(0)}</span></div>}
-                <div className="flex justify-between text-xs font-semibold text-ink-primary pt-1.5"><span>Total</span><span>{money(net + added)}</span></div>
+                <div className="flex justify-between text-xs font-semibold text-ink-primary pt-1.5"><span>Total</span><span>{money(total)}</span></div>
               </div>
               {ent?.bank_name && <div className="mt-3 text-xs text-ink-tertiary">Pay to {ent.bank_name}{ent.bank_account ? ` · ${ent.bank_account}` : ""}</div>}
             </div>
@@ -212,7 +214,7 @@ function NumberEditor({ row, onClose, onSaved }: { row: any; onClose: () => void
             <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 w-full">
               {([[false, "No"], [true, "Yes"]] as [boolean, string][]).map(([v, l]) => (
                 <button key={l} type="button" onClick={() => setP({ ...p, year: v })} aria-pressed={p.year === v}
-                  className={`flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold ${p.year === v ? "bg-slate-100 text-ink-primary" : "text-ink-secondary"}`}>{l}</button>
+                  className={`hit44 flex-1 px-3 py-1.5 rounded-lg text-xs font-semibold ${p.year === v ? "bg-slate-100 text-ink-primary" : "text-ink-secondary"}`}>{l}</button>
               ))}
             </div>
           </Field>
@@ -257,14 +259,14 @@ function Taxes({ taxes, stacks, exc, locations, currency, onChanged }: {
 
   return (
     <Card title="Tax" hint="Add the rates you charge, then switch on the ones that apply."
-      actions={<button onClick={() => setEdit({ name: "", rate: "", mode: "imposed", location_scope: "all", location_ids: [] })} className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />Add a rate</button>}>
+      actions={<button onClick={() => setEdit({ name: "", rate: "", mode: "imposed", location_scope: "all", location_ids: [] })} className="hit44 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90"><M n="add" c="text-sm" />Add a rate</button>}>
       {taxes == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : (<>
         {list.length > 0 && (
           <div className="flex items-center gap-3 mb-3">
             <div className="inline-flex rounded-xl bg-slate-100 p-1">
               {FAMILIES.map(([v, l]) => (
                 <button key={v} onClick={() => { setFam(v); setEdit(null); }} aria-pressed={fam === v}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${fam === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
+                  className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${fam === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
               ))}
             </div>
             <span className={`ml-auto text-xs ${on.length ? "text-ink-secondary" : "text-amber-700"}`}>
@@ -277,7 +279,7 @@ function Taxes({ taxes, stacks, exc, locations, currency, onChanged }: {
             <span className="block mb-2"><M n="percent" c="text-xl text-ink-tertiary" /></span>
             <div className="text-sm text-ink-primary">Add your sales tax</div>
             <div className="text-xs text-ink-tertiary mt-0.5 mb-3">For example your state rate, or GST and PST in Canada.</div>
-            <button onClick={() => setEdit({ name: "Sales tax", rate: "", mode: "imposed", location_scope: "all", location_ids: [] })} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90">Add a rate</button>
+            <button onClick={() => setEdit({ name: "Sales tax", rate: "", mode: "imposed", location_scope: "all", location_ids: [] })} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:opacity-90">Add a rate</button>
           </div>
         )}
         <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
@@ -344,7 +346,7 @@ function TaxEditor({ tax, locations, onClose, onSaved }: { tax: any; locations: 
           <div className="text-sm font-medium text-ink-primary mb-1.5">On prices</div>
           <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
             {([["imposed", "Added on top"], ["included", "Already included"]] as [string, string][]).map(([v, l]) => (
-              <button key={v} type="button" onClick={() => set("mode", v)} aria-pressed={t.mode === v} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${t.mode === v ? "bg-slate-100 text-ink-primary" : "text-ink-secondary"}`}>{l}</button>
+              <button key={v} type="button" onClick={() => set("mode", v)} aria-pressed={t.mode === v} className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold ${t.mode === v ? "bg-slate-100 text-ink-primary" : "text-ink-secondary"}`}>{l}</button>
             ))}
           </div>
         </div>
@@ -353,7 +355,7 @@ function TaxEditor({ tax, locations, onClose, onSaved }: { tax: any; locations: 
             <div className="text-sm font-medium text-ink-primary mb-1.5">Where</div>
             <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
               {([["all", "Every location"], ["selected", "Some locations"]] as [string, string][]).map(([v, l]) => (
-                <button key={v} type="button" onClick={() => set("location_scope", v)} aria-pressed={(t.location_scope || "all") === v} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${(t.location_scope || "all") === v ? "bg-slate-100 text-ink-primary" : "text-ink-secondary"}`}>{l}</button>
+                <button key={v} type="button" onClick={() => set("location_scope", v)} aria-pressed={(t.location_scope || "all") === v} className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold ${(t.location_scope || "all") === v ? "bg-slate-100 text-ink-primary" : "text-ink-secondary"}`}>{l}</button>
               ))}
             </div>
           </div>
@@ -390,7 +392,7 @@ function Entities({ ents, shopName, onChanged }: { ents: any[] | null; shopName?
           <div className="flex items-center gap-3 rounded-xl bg-slate-50 px-4 py-3.5">
             <M n="storefront" c="text-lg text-ink-tertiary" />
             <div className="min-w-0 flex-1"><div className="text-sm text-ink-primary">{shopName || "Your shop"}</div><div className="text-xs text-ink-tertiary">Using your shop details from General</div></div>
-            <button onClick={() => setEdit({ name: shopName || "", tax_id: "", address: "", is_default: true })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50 flex-shrink-0">Add tax ID and bank details</button>
+            <button onClick={() => setEdit({ name: shopName || "", tax_id: "", address: "", is_default: true })} className="hit44 px-3 min-h-9 py-1 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-ink-primary hover:bg-slate-50 flex-shrink-0">Add tax ID and bank details</button>
           </div>
         )}
         <div className="grid sm:grid-cols-2 gap-2.5">

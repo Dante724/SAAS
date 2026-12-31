@@ -245,6 +245,25 @@ class AccessScope:
 UNRESTRICTED = AccessScope(employee_id=None, locations=None)
 
 
+def scope_limited(scope: AccessScope) -> bool:
+    """B-06: a role that may see only its own work orders or its own contacts. Order-based reports
+    and dashboards are narrowed to that person's own jobs; but shop-wide money / customer roll-ups
+    (the owner analytics, build-your-own insights, whole-shop profit) have no per-person version, so
+    a scope-limited role is refused them."""
+    return bool(scope) and (scope.own_orders or scope.own_contacts)
+
+
+SHOPWIDE_SCOPE_REFUSED = ("This covers the whole shop's money and customers. Your role only sees "
+                          "its own work, so it can't open it. Ask the owner for broader access.")
+
+
+async def assert_not_scope_limited(db, current) -> None:
+    """403 when a role limited to its own work asks for a whole-shop money/customer aggregate (B-06)."""
+    if scope_limited(await scope_for(db, current)):
+        from fastapi import HTTPException
+        raise HTTPException(403, SHOPWIDE_SCOPE_REFUSED)
+
+
 def scope_of_role(role: Optional[Role], employee_id: Optional[str]) -> AccessScope:
     """The scope a role gives (no role = no record limits, as scope_orders always read it)."""
     if not role:
@@ -281,11 +300,20 @@ async def scope_for(db, current) -> AccessScope:
 
 
 # ── SQL filters for lists ──────────────────────────────────────────────────────────────────────
+def own_order_cond(employee_id):
+    """"Only work orders assigned to them" (owner 24 Dec 2026, Orderry's "My orders"): the person is
+    the assigned technician or the manager. Unassigned work orders are not theirs."""
+    return or_(Order.assigned_to_id == employee_id, Order.manager_id == employee_id)
+
+
+def is_own_order(employee_id, order) -> bool:
+    return employee_id is not None and employee_id in (order.assigned_to_id, getattr(order, "manager_id", None))
+
+
 def order_conds(scope: AccessScope) -> list:
     conds = []
     if scope.own_orders:
-        # orders assigned to me, or that nobody owns yet
-        conds.append(or_(Order.assigned_to_id == scope.employee_id, Order.assigned_to_id.is_(None)))
+        conds.append(own_order_cond(scope.employee_id))
     if scope.locations is not None:
         conds.append(Order.location_id.in_(sorted(scope.locations)))
     if scope.hidden_statuses:
@@ -329,6 +357,21 @@ def invoice_conds(scope: AccessScope, org_id: str) -> list:
     return [or_(Invoice.order_id.in_(vis), linked, jobless)]
 
 
+def payment_conds(scope: AccessScope, org_id: str) -> list:
+    """Payments follow the job they are for (a visible job is enough); a payment with no job
+    follows contact scope. Used by the reporting layer so a scoped role can't dump every
+    payment (with its amounts and the customer behind it) through a report."""
+    if scope.full:
+        return []
+    from backend.models import Payment
+    linked = Payment.order_id.in_(visible_orders_subq(scope, org_id))
+    jobless = Payment.order_id.is_(None)
+    if scope.own_contacts:
+        jobless = and_(jobless, or_(Payment.client_id.is_(None),
+                                    Payment.client_id.in_(_my_clients_subq(scope, org_id))))
+    return [or_(linked, jobless)]
+
+
 def lead_conds(scope: AccessScope) -> list:
     """Inquiries: the role's branches (plus ones with no branch); "own contacts" = mine plus the
     unassigned ones (owner call E4)."""
@@ -359,7 +402,7 @@ def thread_conds(scope: AccessScope, org_id: str) -> list:
 
 # ── single records ─────────────────────────────────────────────────────────────────────────────
 def order_visible(scope: AccessScope, order) -> bool:
-    if scope.own_orders and order.assigned_to_id not in (scope.employee_id, None):
+    if scope.own_orders and not is_own_order(scope.employee_id, order):
         return False
     if scope.locations is not None and order.location_id not in scope.locations:
         return False   # SEC-03: an empty selection allows nothing
@@ -421,6 +464,25 @@ async def require_client(db, current, client_id: Optional[str]):
     if c is None:
         raise HTTPException(404, "Contact not found")
     if not client_visible(await scope_for(db, current), c):
+        raise forbid(OUT_OF_SCOPE_CLIENT)
+    return c
+
+
+async def require_pickable_client(db, current, client_id: Optional[str]):
+    """H-64: the client an own-contacts role may pick when *creating* an order or lead. Like
+    Orderry's "Only own clients" and our own `lead_visible`, an unmanaged contact (manager_id
+    None) is fair game and the creator becomes its manager; only a contact already managed by
+    someone else is refused — so a walk-in a technician books in is allowed, but reaching into
+    another person's customer is not."""
+    from fastapi import HTTPException
+    c = None
+    if client_id:
+        c = (await db.execute(select(Client).where(
+            Client.id == client_id, Client.org_id == current.org_id))).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Contact not found")
+    scope = await scope_for(db, current)
+    if scope.own_contacts and c.manager_id not in (scope.employee_id, None):
         raise forbid(OUT_OF_SCOPE_CLIENT)
     return c
 

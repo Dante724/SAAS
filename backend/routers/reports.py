@@ -9,6 +9,7 @@ from sqlalchemy.orm import defer, selectinload
 from backend.db.database import get_db
 from backend.models import Order, Client, Invoice, Part, StockLevel, Task, Employee
 from backend.services.auth import get_current_employee, require_perm
+from backend.services.role_limits import report_allowed
 from backend.services.dates import (
     day_start_utc, now_utc, range_edge, report_edge, shop_today, shop_tzname, today_in, utc_to_wall,
 )
@@ -177,26 +178,30 @@ def _low_stock(oid: str, conds: list):
                    func.coalesce(Part.min_stock, 0) > 0, qty <= Part.min_stock))
 
 
-@router.get("/dashboard")
+@router.get("/dashboard", dependencies=[Depends(report_allowed("summary"))])
 async def dashboard(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_reports")),
 ):
-    from backend.services import warehouses
+    from backend.services import scoping, warehouses
     allow = await _allowed_for(db, current)
     _require_some(allow)
     reach = await warehouses.reach(db, current)
-    if allow is None and reach is None:
+    # B-06: a role that sees only its own jobs/contacts counts only its own work orders and
+    # customers, and the shop-money tiles are not its to see (computed per person, never shared).
+    scope = await scoping.scope_for(db, current)
+    own = scope if _scope_limited(scope) else None
+    if allow is None and reach is None and own is None:
         out = await _dash_get(current.org_id)
         if out is None:
             out = await _dashboard(db, current.org_id)
             await _dash_put(current.org_id, out)
     else:
-        # SEC-04: a limited caller's tiles cover their own places (cached per person)
+        # SEC-04 / B-06: a limited caller's tiles cover their own places and own jobs (cached per person)
         key, rkey = ("dash", current.org_id, current.id), f"dash:{current.org_id}:{current.id}"
         out = await _dash_get(current.org_id, key=key, redis_key=rkey)
         if out is None:
-            out = await _dashboard(db, current.org_id, allow=allow, reach=reach)
+            out = await _dashboard(db, current.org_id, allow=allow, reach=reach, scope=own)
             await _dash_put(current.org_id, out, key=key, redis_key=rkey)
     # tk02: the cached tile counts the whole shop's tasks; someone who only sees their own tasks
     # gets their own count (computed per request, never cached).
@@ -209,9 +214,13 @@ async def dashboard(
     return out
 
 
-async def _dashboard(db, oid: str, *, allow: Optional[set] = None, reach=None) -> dict:
-    """The Reports tiles for the whole shop, or (allow / reach) for the caller's places only."""
-    in_scope = [Order.org_id == oid, *_in_allowed(Order.location_id, allow)]
+async def _dashboard(db, oid: str, *, allow: Optional[set] = None, reach=None, scope=None) -> dict:
+    """The Reports tiles for the whole shop, or (allow / reach) for the caller's places only.
+    B-06: `scope` limited to its own jobs/contacts counts only those (and the shop-money tiles,
+    which aren't per-person, are left at zero)."""
+    from backend.services import scoping
+    own = scoping.order_conds(scope) if scope is not None else []
+    in_scope = [Order.org_id == oid, *_in_allowed(Order.location_id, allow), *own]
 
     total_orders = (await db.execute(
         select(func.count()).select_from(Order).where(*in_scope)
@@ -222,12 +231,16 @@ async def _dashboard(db, oid: str, *, allow: Optional[set] = None, reach=None) -
         .where(*in_scope, Order.closed_at == None)  # noqa: E711
     )).scalar() or 0
 
+    client_conds = scoping.client_conds(scope) if scope is not None else []
     total_clients = (await db.execute(
-        select(func.count()).select_from(Client).where(Client.org_id == oid)
+        select(func.count()).select_from(Client).where(Client.org_id == oid, *client_conds)
     )).scalar() or 0
 
-    # net sales to date and what customers still owe (services/revenue), per allowed branch
-    if allow is None:
+    # net sales to date and what customers still owe (services/revenue), per allowed branch.
+    # B-06: shop money can't be attributed to one person, so a scoped role's tiles stay at zero.
+    if scope is not None:
+        revenue = outstanding = 0.0
+    elif allow is None:
         revenue = (await money_rules.net_sales(db, oid))["revenue"]
         outstanding = await money_rules.receivables(db, oid)
     else:
@@ -289,11 +302,16 @@ async def orders_by_status(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    from backend.services import scoping
     allow = await _allowed_for(db, current)
     _require_some(allow)
+    # B-06: a role that sees only its own work orders (or not every status) counts only those,
+    # exactly as its work-order list and the dashboard's by-status tile do.
+    scope = await scoping.scope_for(db, current)
     result = await db.execute(
         select(Order.status, func.count())
-        .where(Order.org_id == current.org_id, *_in_allowed(Order.location_id, allow))
+        .where(Order.org_id == current.org_id, *_in_allowed(Order.location_id, allow),
+               *scoping.order_conds(scope))
         .group_by(Order.status)
     )
     return {row[0]: row[1] for row in result.all()}
@@ -385,10 +403,48 @@ async def _closed_ready_keys(db, org_id):
 
 # ── The report builders. Each returns (columns, rows). ──
 
+def _order_scope_conds(kw) -> list:
+    """B-06: the record-level scope (own jobs only / hidden statuses / branches) the work-order
+    LIST uses, so an order-based report shows a scoped role only its own jobs instead of the whole
+    shop's. `scope` is None (or full) for the owner and API keys, where it adds nothing."""
+    from backend.services.scoping import order_conds
+    scope = kw.get("scope")
+    return order_conds(scope) if scope is not None else []
+
+
+def _scope_limited(scope) -> bool:
+    """B-06: a role that can see only its own work orders or its own contacts. The order-based
+    reports and the dashboard are narrowed to that person's own jobs; the shop-wide money /
+    customer reports (lead sources, total profit, job profitability) aren't theirs to run.
+    Single source of truth in services/scoping so the analytics/insights routers agree."""
+    from backend.services.scoping import scope_limited
+    return scope_limited(scope)
+
+
+# Shop-wide money / customer reports a scoped role may not run: there is no per-person version of
+# them (whole-shop lead-source marketing, total profit and job profitability with every customer),
+# so a role limited to its own jobs/contacts is refused rather than shown the whole shop (B-06).
+SHOPWIDE_REFUSED = ("This report covers the whole shop's money and customers. Your role only sees "
+                    "its own work, so it can't open it. Ask the owner for broader access.")
+SHOPWIDE_LIMITED_REPORTS = {"lead_sources"}
+SHOPWIDE_LIMITED_PAGES = {"total_profit", "wo_profitability"}
+
+
+async def _assert_not_shopwide_limited(db, current) -> None:
+    """403 when a scoped role asks for one of the shop-wide money/customer reports (B-06)."""
+    from backend.services import scoping
+    if _scope_limited(await scoping.scope_for(db, current)):
+        from fastapi import HTTPException
+        raise HTTPException(403, SHOPWIDE_REFUSED)
+
+
 def _loc_filter(q, kw):
-    """Build 141: order-based reports honour ?location_id="""
+    """Build 141: order-based reports honour ?location_id=. B-06: and the caller's own-job scope."""
     lid = kw.get("location_id")
-    return q.where(Order.location_id == lid) if lid else q
+    if lid:
+        q = q.where(Order.location_id == lid)
+    conds = _order_scope_conds(kw)
+    return q.where(*conds) if conds else q
 
 
 async def _rep_work_orders_created(db, org, df, dt, **kw):
@@ -483,6 +539,7 @@ async def _rep_dropped_jobs(db, org, df, dt, **kw):
     if not dropped:
         return cols, []
     q = closed_jobs_query(org, df, dt, location_id=kw.get("location_id")).where(Order.status.in_(dropped))
+    q = q.where(*_order_scope_conds(kw))      # B-06: a scoped role sees only its own jobs here too
     if kw.get("type_id"):
         q = q.where(Order.type_id == kw["type_id"])
     orders = (await db.execute(q.options(selectinload(Order.client), selectinload(Order.assigned_to))
@@ -513,6 +570,7 @@ async def _earned_with_profit(db, org, df, dt, kw):
     # the columns these reports print (whole Order rows cost ~10x as much to load)
     q = await money_rules.earned_jobs_query(db, org, df, dt, kw.get("location_id"), cols=(
         Order.id, Order.order_number, Order.closed_at, Order.client_id, Order.type_id))
+    q = q.where(*_order_scope_conds(kw))      # B-06: a scoped role sees only its own jobs here too
     orders = (await db.execute(q)).all()
     if not orders:
         return [], {}
@@ -605,7 +663,8 @@ async def _rep_technicians(db, org, df, dt, **kw):
     conds = [Order.org_id == org, Order.created_at >= df, Order.created_at <= dt,
              Order.is_estimate == False, Order.archived == False,     # noqa: E712
              *([Order.status.notin_(dropped)] if dropped else []),
-             *([Order.location_id == kw["location_id"]] if kw.get("location_id") else [])]
+             *([Order.location_id == kw["location_id"]] if kw.get("location_id") else []),
+             *_order_scope_conds(kw)]      # B-06: a scoped tech sees only its own jobs' credit
     # "no split": NULL, JSON null or an empty list (anything else goes through _line_splits)
     plain = or_(OrderLine.co_technicians.is_(None),
                 cast(OrderLine.co_technicians, String).in_(("[]", "null")))
@@ -652,21 +711,24 @@ async def _rep_technicians(db, org, df, dt, **kw):
     return cols, data
 
 
-async def _line_sales(db, org, df, dt, kind: str, location_id: Optional[str] = None) -> dict:
+async def _line_sales(db, org, df, dt, kind: str, location_id: Optional[str] = None, scope=None) -> dict:
     """Per item: qty, revenue (ex tax) and cost of the `kind` lines on Ready+Closed jobs created
     in the period, less goods returned to the shelf, plus the same items sold at the counter: ex
     tax, each sale's whole-sale discount shared over its lines, less what came back to the till
     (deleted sales left out). A till line with no name is its own row, never merged with another.
-    `location_id`: one branch's jobs and counter sales only."""
+    `location_id`: one branch's jobs and counter sales only. B-06: `scope` limited to its own jobs
+    counts only those jobs' lines, and no counter sales (a till sale is nobody's work order)."""
     from backend.models import ClientReturn, ClientReturnLine, Sale, SaleLine
+    from backend.services.scoping import order_conds
     keys = await _closed_ready_keys(db, org)
     at_loc = [Order.location_id == location_id] if location_id else []
+    own = order_conds(scope) if scope is not None else []
     sale_loc = [Sale.location_id == location_id] if location_id else []
     rows = (await db.execute(
         select(OrderLine, Order).join(Order, OrderLine.order_id == Order.id)
         .where(Order.org_id == org, Order.created_at >= df, Order.created_at <= dt,
                Order.is_estimate == False, Order.archived == False,  # noqa: E712
-               OrderLine.kind == kind, *at_loc))).all()
+               OrderLine.kind == kind, *at_loc, *own))).all()
     agg = {}
     by_part = {}
     for line, order in rows:
@@ -695,7 +757,8 @@ async def _line_sales(db, org, df, dt, kind: str, location_id: Optional[str] = N
             a["qty"] -= n
             a["rev"] -= line_net(line.total, line.tax_rate) / line.qty * n
             a["cost"] -= (line.cost_price or 0) * n
-    sales = (await db.execute(select(Sale).where(
+    # B-06: counter sales aren't anyone's work order, so a role limited to its own jobs sees none.
+    sales = [] if _scope_limited(scope) else (await db.execute(select(Sale).where(
         Sale.org_id == org, Sale.voided_at.is_(None), Sale.created_at >= df, Sale.created_at <= dt,
         *sale_loc))).scalars().all()
     if sales:
@@ -737,13 +800,13 @@ def _profit_rows(agg):
 async def _rep_provided_services(db, org, df, dt, **kw):
     """Services on Ready+Closed orders and at the counter. Ex tax. Gross profit + markup."""
     cols = ["Service", "Qty", "Revenue", "Cost", "Gross profit", "Markup %"]
-    return cols, _profit_rows(await _line_sales(db, org, df, dt, "service", kw.get("location_id")))
+    return cols, _profit_rows(await _line_sales(db, org, df, dt, "service", kw.get("location_id"), kw.get("scope")))
 
 
 async def _rep_sold_products(db, org, df, dt, **kw):
     """Products on Ready+Closed orders (less returns) and at the counter. Ex tax."""
     cols = ["Product", "Qty sold", "Revenue", "Cost", "Gross profit", "Markup %"]
-    return cols, _profit_rows(await _line_sales(db, org, df, dt, "product", kw.get("location_id")))
+    return cols, _profit_rows(await _line_sales(db, org, df, dt, "product", kw.get("location_id"), kw.get("scope")))
 
 
 async def _home_rates(db, org) -> tuple:
@@ -851,6 +914,16 @@ def _unit_cost(p) -> float:
     return unit_cost(p)
 
 
+async def _value_costs(db, org, part_ids, kw) -> dict:
+    """{part_id: unit cost} at the batch-ledger basis for the stock-value reports (Stock valuation,
+    Stock levels, Assortment), scoped to the report's branch/warehouses. A part absent here has no
+    live cost layer — value it at `_unit_cost(p)`. Keeps the three reports on one basis and reconciles
+    the Stock valuation total with the batch ledger (blocker B-01)."""
+    from backend.models import StockItemBatch
+    from backend.services.valuation import ledger_unit_costs
+    return await ledger_unit_costs(db, org, part_ids, conds=_kw_stock(StockItemBatch, kw))
+
+
 def _kw_stock(model, kw) -> list:
     """SEC-04: an inventory report covers the report's branch (?location_id=, or the only branch of
     a location-limited role) and the warehouses the caller reaches."""
@@ -911,6 +984,7 @@ async def _rep_stock_levels(db, org, df, dt, **kw):
     parts = (await db.execute(select(Part).where(Part.org_id == org, Part.active == True)  # noqa: E712
         .options(_NO_PHOTO))).scalars().all()
     levels = await _levels(db, org, kw)
+    costs = await _value_costs(db, org, [p.id for p in parts], kw)
     cols = ["Product", "SKU", "Available", "Reserved", "Min", "Value (cost)"]
     data = []
     for p in parts:
@@ -918,7 +992,8 @@ async def _rep_stock_levels(db, org, df, dt, **kw):
         avail = sum(s.qty_available for s in sls)
         res = sum(s.qty_reserved for s in sls)
         # valued like stock_valuation / assortment: what is on hand, at the one cost basis
-        value = sum(max(s.qty_available or 0, 0) for s in sls) * _unit_cost(p)
+        cost = costs[p.id] if p.id in costs else _unit_cost(p)
+        value = sum(max(s.qty_available or 0, 0) for s in sls) * cost
         data.append([p.name, p.sku or "—", q2(avail), q2(res), p.min_stock, q2(value)])
     return cols, data
 
@@ -943,15 +1018,86 @@ def _activity_conds(org, kw) -> list:
     return [or_(*allowed)]
 
 
+# M-96: the Activity log must also show role, staff, settings and money changes. Those never reach
+# the feed (EventFeedItem is work orders, customers and stock); they are in the audit log. Pull
+# exactly those from AuditLog and merge, so the feed's human sentences (and their record scope) are
+# untouched. Everything else in the audit log is a feed event under another name, so it is left out
+# to avoid showing each change twice.
+_AUDIT_SURFACE_ENTITIES = frozenset({
+    "role", "roles", "employee", "employees", "invite", "invites",
+    "organisation", "organisations", "account", "accounts",
+    "transaction", "transactions", "payment", "payments",
+    "cash_shift", "cash_shifts", "tax", "taxes", "currency", "currencies",
+    "terminal", "terminals", "price_type", "price_types",
+    "membership_plan", "membership_plans", "webhook", "webhooks",
+    "sso_config", "sso_configs", "email_connection", "email_connections",
+})
+_AUDIT_SURFACE_PREFIXES = (
+    "role.", "staff.", "employee.", "settings.", "org.", "organisation.",
+    "integration.", "webhook.", "sso.", "email.", "account.", "transaction.",
+    "currency.", "tax.", "payroll.", "terminal.", "mfa.", "membership",
+)
+
+
 async def _rep_activity_log(db, org, df, dt, **kw):
     # Text only: the row's photo or file never leaves the database for this report (PERF-05).
-    rows = (await db.execute(select(
-        EventFeedItem.created_at, EventFeedItem.entity_type, EventFeedItem.body).where(
-        EventFeedItem.org_id == org, EventFeedItem.created_at >= df, EventFeedItem.created_at <= dt,
-        *_activity_conds(org, kw))
+    from sqlalchemy import and_, or_
+
+    from backend.models import ApiKey, AuditLog, Organisation
+    from backend.services import activity_text
+    from backend.services.activity_view import (
+        PAY_RIGHT, SCOPED_VIEWERS_SEE_SHOP_WIDE, viewer_locations)
+    from backend.services.auth import has_perm
+
+    viewer = kw.get("viewer")
+    lid = kw.get("location_id")
+
+    # 1) the feed rows (work orders, customers, stock) — kept exactly as before.
+    feed_conds = [EventFeedItem.org_id == org, EventFeedItem.created_at >= df,
+                  EventFeedItem.created_at <= dt, *_activity_conds(org, kw)]
+    if lid:   # M-96: the branch filter actually narrows the list now (order-based rows at that branch)
+        feed_conds.append(EventFeedItem.entity_id.in_(
+            select(Order.id).where(Order.org_id == org, Order.location_id == lid)))
+    feed = (await db.execute(select(
+        EventFeedItem.created_at, EventFeedItem.entity_type, EventFeedItem.body).where(*feed_conds)
         .order_by(EventFeedItem.created_at.desc()).limit(500))).all()
+
+    # 2) role / staff / settings / money changes from the audit log, same location scope and pay
+    #    redaction as the Activity API (services/activity_view).
+    can_pay = await has_perm(db, viewer, PAY_RIGHT) if viewer is not None else True
+    aq = select(AuditLog).where(
+        AuditLog.org_id == org, AuditLog.created_at >= df, AuditLog.created_at <= dt,
+        or_(AuditLog.entity_type.in_(_AUDIT_SURFACE_ENTITIES),
+            *[AuditLog.action.like(p + "%") for p in _AUDIT_SURFACE_PREFIXES]))
+    locs = await viewer_locations(db, viewer) if viewer is not None else None
+    if locs is not None:
+        shop_wide = AuditLog.location_id.is_(None)
+        if not SCOPED_VIEWERS_SEE_SHOP_WIDE:
+            shop_wide = and_(shop_wide, AuditLog.actor_id == viewer.id)
+        aq = aq.where(or_(AuditLog.location_id.in_(locs or [""]), shop_wide))
+    if lid:
+        aq = aq.where(AuditLog.location_id == lid)
+    arows = (await db.execute(aq.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+                              .limit(500))).scalars().all()
+
+    people = {i for r in arows for i in (r.actor_id, r.approver_id) if i}
+    names = dict((await db.execute(select(Employee.id, Employee.name).where(
+        Employee.org_id == org, Employee.id.in_(sorted(people))))).all()) if people else {}
+    key_ids = {r.api_key_id for r in arows if r.api_key_id}
+    key_names = dict((await db.execute(select(ApiKey.id, ApiKey.name).where(
+        ApiKey.org_id == org, ApiKey.id.in_(sorted(key_ids))))).all()) if key_ids else {}
+    currency = (await db.execute(select(Organisation.currency_code).where(
+        Organisation.id == org))).scalar_one_or_none() if arows else None
+
+    merged = [(r.created_at, r.entity_type or "—", r.body or "") for r in feed]
+    for r in arows:
+        pay_keys = r.pay_keys or []
+        hidden = bool(pay_keys) and not can_pay
+        merged.append((r.created_at, activity_text.entity_label(r.entity_type),
+                       activity_text.render(r, names, can_pay, currency, key_names, pay_hidden=hidden)))
+    merged.sort(key=lambda x: (x[0] is not None, x[0]), reverse=True)
     cols = ["When", "Entity", "Event"]
-    data = [[_local(r.created_at, kw), r.entity_type or "—", r.body or ""] for r in rows]
+    data = [[_local(c, kw), e, b] for c, e, b in merged[:500]]
     return cols, data
 
 
@@ -1048,7 +1194,7 @@ async def _rep_labor_efficiency(db, org, df, dt, **kw):
     over 100% means the tech beat the estimate. This is the aggregate behind the inline delta."""
     from backend.models import TimeEntry
     from backend.services.payroll import _line_splits
-    from backend.services.labour import entry_seconds, is_job_actual
+    from backend.services.labour import entry_seconds, is_job_actual, load_live
     emps = {e.id: e.name for e in (await db.execute(
         select(Employee).where(Employee.org_id == org))).scalars().all()}
     # Booked hours credited per technician (co_technicians → single tech → order assignee).
@@ -1066,6 +1212,7 @@ async def _rep_labor_efficiency(db, org, df, dt, **kw):
     te = (await db.execute(select(TimeEntry).where(
         TimeEntry.org_id == org, TimeEntry.started_at >= df, TimeEntry.started_at < dt,
         *_te_at_branch(org, kw)))).scalars().all()
+    await load_live(db, te)
     actual: dict = {}
     for e in te:
         if is_job_actual(e):
@@ -1123,8 +1270,8 @@ async def _rep_labor_cost(db, org, df, dt, **kw):
 # ── Build 96: warehouse reports ──────────────────────────────────────────────
 async def _rep_assortment(db, org, df, dt, **kw):
     """What we stock, where it sits, and what it's worth — the warehouse-by-warehouse
-    view that "stock levels" flattens away. Valued at moving-average cost, since that's
-    what the goods actually cost us, not what we hoped to pay."""
+    view that "stock levels" flattens away. Valued at batch-ledger cost (what the live FIFO cost
+    layers hold), the same basis as Stock levels and Stock valuation."""
     from backend.models import Warehouse
     whs = {w.id: w for w in (await db.execute(select(Warehouse).where(
         Warehouse.org_id == org, Warehouse.kind == "product",
@@ -1132,6 +1279,7 @@ async def _rep_assortment(db, org, df, dt, **kw):
     rows = (await db.execute(select(StockLevel, Part).options(_NO_PHOTO)
         .join(Part, StockLevel.part_id == Part.id)
         .where(Part.org_id == org, Part.active == True, *_kw_stock(StockLevel, kw)))).all()  # noqa: E712
+    costs = await _value_costs(db, org, [p.id for _sl, p in rows], kw)
 
     cols = ["Warehouse", "Product", "SKU", "Category", "Available", "Reserved",
             "Unit cost", "Value"]
@@ -1141,7 +1289,7 @@ async def _rep_assortment(db, org, df, dt, **kw):
         if not avail and not (sl.qty_reserved or 0):
             continue
         w = whs.get(sl.warehouse_id)
-        cost = _unit_cost(p)
+        cost = costs[p.id] if p.id in costs else _unit_cost(p)
         data.append([w.name if w else "—", p.name, p.sku or "—", p.category or "—",
                      q2(avail), q2(sl.qty_reserved or 0),
                      q2(cost), q2(max(avail, 0) * cost)])
@@ -1280,9 +1428,10 @@ async def _rep_payroll(db, org, df, dt, **kw):
 
 
 async def _rep_stock_valuation(db, org, df, dt, **kw):
-    """The accountant's number: total on-hand stock value at moving-average cost,
-    subtotalled per warehouse with a grand total. `assortment` lists every line;
-    this rolls it up to what the whole inventory is worth right now."""
+    """The accountant's number: total on-hand stock value at batch-ledger cost (what the live FIFO
+    cost layers hold — the same cost sales and write-offs draw), subtotalled per warehouse with a
+    grand total that reconciles with the batch ledger. `assortment` lists every line; this rolls it
+    up to what the whole inventory is worth right now."""
     from backend.models import Warehouse
     whs = {w.id: w.name for w in (await db.execute(select(Warehouse).where(
         Warehouse.org_id == org, Warehouse.kind == "product",
@@ -1290,12 +1439,13 @@ async def _rep_stock_valuation(db, org, df, dt, **kw):
     rows = (await db.execute(select(StockLevel, Part).options(_NO_PHOTO)
         .join(Part, StockLevel.part_id == Part.id)
         .where(Part.org_id == org, Part.active == True, *_kw_stock(StockLevel, kw)))).all()  # noqa: E712
+    costs = await _value_costs(db, org, [p.id for _sl, p in rows], kw)
     agg = {}
     for sl, p in rows:
         avail = sl.qty_available or 0
         if avail <= 0:
             continue
-        cost = _unit_cost(p)
+        cost = costs[p.id] if p.id in costs else _unit_cost(p)
         a = agg.setdefault(sl.warehouse_id, {"skus": set(), "units": 0.0, "value": 0.0})
         a["skus"].add(p.id)
         a["units"] += avail
@@ -1416,6 +1566,16 @@ async def _assert_report_access(db, current, report_key: str, export: bool = Fal
         await assert_perm(db, current, perm)
     if export and report_key in EXPORT_PERMS:
         await assert_perm(db, current, EXPORT_PERMS[report_key])
+    if report_key in SHOPWIDE_LIMITED_REPORTS:    # B-06: no per-person version → refuse a scoped role
+        await _assert_not_shopwide_limited(db, current)
+    # rp01: a role can be limited to some reports (the role's Reports list). Reports kept off the
+    # list (NOT_IN_CATALOG, the activity log) follow their own rights instead.
+    if report_key in REPORTS and report_key not in NOT_IN_CATALOG:
+        from backend.services.role_limits import REPORT_REFUSED, allowed_report_keys
+        allowed = await allowed_report_keys(db, current)
+        if allowed is not None and report_key not in allowed:
+            from fastapi import HTTPException
+            raise HTTPException(403, REPORT_REFUSED)
 
 
 PAYROLL_REPORTS = {"payroll", "labor_cost", "labor_utilization", "labor_by_job"}
@@ -1500,15 +1660,18 @@ async def _builder_kw(db, current, report_key: str, location_id, role_id, employ
                       filters: Optional[ReportFilters] = None) -> dict:
     """Extra builder arguments: the branch, plus (payroll reports) the role/employee filters and
     the caller's payroll scope, so the screen, the run and every export show the same rows."""
-    from backend.services import warehouses
-    # SEC-04: inventory reports cover only the warehouses the caller reaches
+    from backend.services import scoping, warehouses
+    # SEC-04: inventory reports cover only the warehouses the caller reaches.
+    # B-06: order-based reports cover only the jobs/contacts the caller's role may see.
     kw = {"location_id": location_id, "reach": await warehouses.reach(db, current),
+          "scope": await scoping.scope_for(db, current),
           **(filters.kw if filters else {})}
     if report_key == "activity_log":
         from backend.services import scoping
         from backend.services.auth import has_perm
         kw.update(access=await scoping.scope_for(db, current),
-                  may_leads=await has_perm(db, current, "can_view_leads"))
+                  may_leads=await has_perm(db, current, "can_view_leads"),
+                  viewer=current)   # M-96: audit-log location scope + pay redaction need the viewer
     if report_key in PAYROLL_REPORTS:
         from backend.services.payroll_views import assert_payroll_scope, payroll_scope_ids
         if employee_id:
@@ -1529,21 +1692,21 @@ async def _report_from(db, current, report_key: str, df):
 
 REPORTS = {
     "payroll":          ("Finance", "Payroll summary", _rep_payroll),
-    "wo_created":       ("Work Orders", "Work orders created", _rep_work_orders_created),
+    "wo_created":       ("Work orders", "Work orders created", _rep_work_orders_created),
     "labor_utilization":("Labor", "Technician utilization", _rep_labor_utilization),
     "labor_efficiency": ("Labor", "Labor efficiency (booked vs actual)", _rep_labor_efficiency),
     "labor_by_job":     ("Labor", "Labor by work order", _rep_labor_by_job),
     "labor_cost":       ("Labor", "Labor cost summary", _rep_labor_cost),
-    "wo_closed":        ("Work Orders", "Work orders closed", _rep_work_orders_closed),
+    "wo_closed":        ("Work orders", "Work orders closed", _rep_work_orders_closed),
     "wo_profit":        ("Finance", "Work orders profit", _rep_wo_profit),
     "lead_sources":     ("Customers", "Revenue by lead source", _rep_lead_source_revenue),
-    "cancellations":    ("Work Orders", "Cancellations by reason", _rep_cancellations),
-    "dropped_jobs":     ("Finance", "Dropped jobs", _rep_dropped_jobs),
-    "lost_money_jobs":  ("Finance", "Jobs that lost money", _rep_lost_money_jobs),
+    "cancellations":    ("Work orders", "Cancellations by reason", _rep_cancellations),
+    "dropped_jobs":     ("Finance", "Dropped work orders", _rep_dropped_jobs),
+    "lost_money_jobs":  ("Finance", "Work orders that lost money", _rep_lost_money_jobs),
     "profit_by_type":   ("Finance", "Most profitable repair types", _rep_profit_by_type),
-    "technicians":      ("Work Orders", "Technicians performance", _rep_technicians),
-    "provided_services":("Assortment", "Provided services (Ready+Closed)", _rep_provided_services),
-    "sold_products":    ("Assortment", "Sold products (Ready+Closed)", _rep_sold_products),
+    "technicians":      ("Work orders", "Technician performance", _rep_technicians),
+    "provided_services":("Assortment", "Services provided", _rep_provided_services),
+    "sold_products":    ("Assortment", "Products sold", _rep_sold_products),
     "cash_flow":        ("Finance", "Cash flow statement", _rep_cash_flow),
     "total_money":      ("Finance", "Total money (accounts)", _rep_total_money),
     "product_turnover": ("Inventory", "Product turnover", _rep_product_turnover),
@@ -1553,9 +1716,9 @@ REPORTS = {
     "assortment":       ("Inventory", "Assortment by warehouse", _rep_assortment),
     "purchase_list":    ("Inventory", "Purchase list (what to buy)", _rep_purchase_list),
     "reorder_forecast": ("Inventory", "Reorder forecast (velocity)", _rep_reorder_forecast),
-    "dead_stock":       ("Inventory", "Dead & slow stock", _rep_dead_stock),
+    "dead_stock":       ("Inventory", "Dead and slow stock", _rep_dead_stock),
     "expiration":       ("Inventory", "Expiring stock", _rep_expiration),
-    "activity_log":     ("Activity Log", "Activity log", _rep_activity_log),
+    "activity_log":     ("Activity log", "Activity log", _rep_activity_log),
 }
 
 
@@ -1564,15 +1727,71 @@ REPORTS = {
 NOT_IN_CATALOG = {"activity_log"}
 
 
+# rp01: the other pages on Reports (its tabs beside the report list). Each has its own key on a
+# role's Reports list, so a role limited to some reports can be given them or not, one by one.
+# Checked on their routes with role_limits.assert_report_allowed / report_allowed.
+REPORT_PAGES_GROUP = "More on Reports"
+REPORT_PAGES: dict[str, str] = {
+    "summary":            "Summary figures",          # the tiles at the top (/reports/dashboard)
+    "total_profit":       "Total profit",             # /reports/total-profit (+ .csv)
+    "wo_profitability":   "Work order profitability", # /reports/job-profitability
+    "custom_reports":     "Custom reports",           # /custom-reports/*
+    "business_analytics": "Business and analytics",   # /analytics/*
+    "marketing":          "Marketing",                # /marketing/report
+    "insights":           "Insights",                 # /reports/insights/*
+    "feedback":           "Feedback",                 # /feedback/list
+}
+
+
+def catalog_keys() -> list[str]:
+    """Every key a role's Reports list can hold: the catalog reports, then the report pages."""
+    return [k for k in REPORTS if k not in NOT_IN_CATALOG] + list(REPORT_PAGES)
+
+
+async def _can_run(db, current, key: str) -> bool:
+    """The rights a catalog report needs on top of being on the role's list (REPORT_PERMS)."""
+    from backend.services.auth import has_perm
+    need = REPORT_PERMS.get(key) or ()
+    for perm in ((need,) if isinstance(need, str) else need):
+        if not await has_perm(db, current, perm):
+            return False
+    return True
+
+
 @router.get("/catalog")
-async def report_catalog(current: Employee = Depends(get_current_employee)):
-    """List available reports grouped by tab."""
-    tabs = {}
+async def report_catalog(db: AsyncSession = Depends(get_db),
+                         current: Employee = Depends(get_current_employee)):
+    """The Reports screen and the role editor's Reports list.
+
+    - tabs: the reports the caller can open, grouped by tab: on their role's list (rp01) and with
+      the rights each needs (REPORT_PERMS), so the screen never opens on one it can't run.
+    - pages: the report pages (REPORT_PAGES) on the caller's role's list.
+    - choices: what the caller may put on a role's Reports list (the role editor), grouped like
+      the screen with the report pages last: every report on their own list, whatever rights each
+      report also needs (those rights are given separately)."""
+    from backend.services import scoping
+    from backend.services.role_limits import allowed_report_keys
+    allowed = await allowed_report_keys(db, current)
+    # B-06: a role that sees only its own jobs/contacts can't open the shop-wide money/customer
+    # reports, so the screen never offers them (the role editor's `choices` still lists them).
+    limited = _scope_limited(await scoping.scope_for(db, current))
+
+    def on_list(key):
+        return allowed is None or key in allowed
+    tabs, choices = {}, {}
     for key, (tab, title, _) in REPORTS.items():
-        if key in NOT_IN_CATALOG:
+        if key in NOT_IN_CATALOG or not on_list(key):
+            continue
+        choices.setdefault(tab, []).append({"key": key, "title": title})
+        if (limited and key in SHOPWIDE_LIMITED_REPORTS) or not await _can_run(db, current, key):
             continue
         tabs.setdefault(tab, []).append({"key": key, "title": title})
-    return {"tabs": [{"name": t, "reports": r} for t, r in tabs.items()]}
+    pages = [k for k in REPORT_PAGES if on_list(k) and not (limited and k in SHOPWIDE_LIMITED_PAGES)]
+    if pages:
+        choices[REPORT_PAGES_GROUP] = [{"key": k, "title": REPORT_PAGES[k]} for k in pages]
+    return {"tabs": [{"name": t, "reports": r} for t, r in tabs.items()],
+            "pages": pages,
+            "choices": [{"name": t, "reports": r} for t, r in choices.items()]}
 
 
 @router.get("/run/{report_key}")
@@ -1747,7 +1966,11 @@ async def company_dashboard(
     # (can_view_invoices), In your accounts opens Finance (can_view_finance).
     may = await _perm_set(db, current, ("can_view_finance", "can_view_balance", "can_view_reports",
                                         "can_view_invoices"))
-    see_fin = may["can_view_finance"]
+    # B-06: shop-wide money (sales today, to-collect, account balances, monthly revenue) can't be
+    # attributed to one person, so a role that sees only its own work gets none of it even when it
+    # holds finance perms — its job counts above are already its own. (The dedicated Finance/P&L
+    # pages are a separate surface, governed by finance perms, and are left alone.)
+    see_fin = may["can_view_finance"] and not _scope_limited(jobs_scope)
     see_bal = see_fin and may["can_view_balance"]
     see_sales = see_fin and may["can_view_reports"]
     see_owed = see_fin and may["can_view_invoices"]
@@ -1984,7 +2207,7 @@ def job_number_key(number):
     return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", number or "")]
 
 
-@router.get("/job-profitability")
+@router.get("/job-profitability", dependencies=[Depends(report_allowed("wo_profitability"))])
 async def job_profitability(
     from_: Optional[str] = None,
     to: Optional[str] = None,
@@ -1997,6 +2220,7 @@ async def job_profitability(
     from backend.models import Location, Role
     from backend.services.profit import job_figures
     oid = current.org_id
+    await _assert_not_shopwide_limited(db, current)   # B-06: shop-wide profit with every customer
 
     # date window (default: trailing 30 days), on the day each job was earned
     # Same window rules as every report: a date-only "to" covers that whole day.
@@ -2078,7 +2302,7 @@ async def job_profitability(
     }
 
 
-@router.get("/total-profit")
+@router.get("/total-profit", dependencies=[Depends(report_allowed("total_profit"))])
 async def total_profit_report(
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
@@ -2094,7 +2318,7 @@ async def total_profit_report(
     return await _total_profit_for(db, current, date_from, date_to, location_id, technician_id)
 
 
-@router.get("/total-profit.csv")
+@router.get("/total-profit.csv", dependencies=[Depends(report_allowed("total_profit"))])
 async def total_profit_csv(
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
@@ -2113,6 +2337,12 @@ async def total_profit_csv(
     fields = [("Sales", "revenue"), ("Tax", "tax"), ("Parts cost", "cogs"),
               ("Labour cost", "labour_cost"), ("Commission", "commission"), ("Profit", "profit"),
               ("Written off", "written_off")]
+    # The JSON route leans on the cost-redaction middleware to drop cogs/profit; CSV isn't JSON, so the
+    # middleware never runs. Drop the cost and profit columns here for a role without the price right.
+    from backend.services.redact import can_see_costs
+    if not await can_see_costs(db, current):
+        cost_cols = {"cogs", "labour_cost", "commission", "profit", "written_off"}
+        fields = [(label, key) for label, key in fields if key not in cost_cols]
     fields = [(label, key) for label, key in fields if any(key in r for r in out["rows"]) or not out["rows"]]
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -2137,6 +2367,7 @@ async def _total_profit_for(db, current, date_from, date_to, location_id, techni
     from backend.services.profit import total_profit
     from backend.services.redact import can_see_costs
     await assert_perm(db, current, "can_view_reports")
+    await _assert_not_shopwide_limited(db, current)   # B-06: shop-wide money + every customer
     location_id = await _scoped_location(db, current, location_id)
     try:
         df, dt = _parse_range(date_from, date_to, await shop_tzname(db, current.org_id, location_id))
@@ -2207,13 +2438,15 @@ async def home_feed(
     open_conds = [Order.org_id == oid, Order.closed_at == None, *at]  # noqa: E711
     if closed_keys:
         open_conds.append(Order.status.notin_(closed_keys))
+    # "Only work orders assigned to them": technician or manager (scoping.own_order_cond)
+    from backend.services.scoping import own_order_cond
     if own:
-        open_conds.append(Order.assigned_to_id == current.id)
+        open_conds.append(own_order_cond(current.id))
 
     async def count(*conds) -> int:
         return (await db.execute(select(func.count()).select_from(Order).where(*conds))).scalar() or 0
 
-    mine = ([Order.assigned_to_id == current.id] if own else []) + at
+    mine = ([own_order_cond(current.id)] if own else []) + at
     # due_at is shop wall-clock time, so "overdue" is measured on the shop's clock, not UTC
     wall_now = utc_to_wall(now, await shop_tzname(db, oid, getattr(current, "location_id", None)))
     overdue = await count(*open_conds, Order.due_at != None, Order.due_at < wall_now)  # noqa: E711

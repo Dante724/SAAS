@@ -3,6 +3,7 @@
 // documents, filled in with its latest real records, at the real paper size — click a section to
 // hide, move or resize it, click text to type over it, "+ Add detail" for more fields.
 // Changes save by themselves (like the editor), into the same templates and fields as before.
+import { ErrorState } from "../../../components/EmptyState";
 import { laborText } from "../../../lib/labor";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronRight, ImagePlus, LayoutTemplate, Plus, Search, Trash2 } from "lucide-react";
@@ -54,10 +55,15 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
   const isDirty = (d: Doc) => d.html !== d.saved.html || JSON.stringify(d.meta) !== d.saved.meta;
 
   // ── load: the shop's brand, and its template (or the standard layout) per document ──
-  useEffect(() => {
-    Promise.all([api.get<any>("/branding").catch(() => ({})), api.get<any>("/staff/company").catch(() => ({}))])
-      .then(([b, c]) => setBrand({ color: b?.primary_color || null, docOn: !!b?.doc_color_on, logo: c?.logo_data || "", note: c?.company_note || "" }));
-  }, []);
+  // If either fails, the page says so: a blank footer or logo would be saved over the shop's own.
+  const [brandFailed, setBrandFailed] = useState(false);
+  const loadBrand = () => {
+    setBrandFailed(false);
+    Promise.all([api.get<any>("/branding"), api.get<any>("/staff/company")])
+      .then(([b, c]) => setBrand({ color: b?.primary_color || null, docOn: !!b?.doc_color_on, logo: c?.logo_data || "", note: c?.company_note || "" }))
+      .catch(() => setBrandFailed(true));
+  };
+  useEffect(() => { loadBrand(); }, []);
   useEffect(() => {
     if (!templates) return;
     let on = true;
@@ -215,6 +221,7 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
   const anyDirty = Object.values(docs).some(isDirty);
   const statusText = status === "saving" ? "Saving…" : status === "error" ? "Not saved" : anyDirty ? "Unsaved changes" : status === "saved" ? "All changes saved" : "";
 
+  if (brandFailed) return <ErrorState title="Your brand details didn't load" onRetry={loadBrand} />;
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[340px_minmax(0,1fr)] gap-5 pb-10">
       {/* ── left: brand & details ── */}
@@ -243,7 +250,7 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
           <div className="flex items-center gap-2" role="group" aria-label="Brand colour">
             {BRAND_SWATCHES.map((c) => (
               <button key={c} type="button" aria-label={`Brand colour ${c}`} aria-pressed={(brand?.docOn && brand?.color?.toLowerCase() === c)}
-                onClick={() => saveColor(c)} className={`w-8 h-8 rounded-full grid place-items-center ${(brand?.docOn && brand?.color?.toLowerCase() === c) ? "ring-2 ring-offset-2 ring-primary" : "ring-1 ring-slate-300"}`} style={{ background: c }}>
+                onClick={() => saveColor(c)} className={`hit44 w-8 h-8 rounded-full grid place-items-center ${(brand?.docOn && brand?.color?.toLowerCase() === c) ? "ring-2 ring-offset-2 ring-primary" : "ring-1 ring-slate-300"}`} style={{ background: c }}>
                 {(brand?.docOn && brand?.color?.toLowerCase() === c) && <Check size={14} className="text-white" aria-hidden />}
               </button>
             ))}
@@ -260,7 +267,7 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
           <div className="grid grid-cols-3 gap-2" role="group" aria-label="Style">
             {STYLES.map((s) => (
               <button key={s.id} type="button" aria-pressed={style === s.id} onClick={() => chooseStyle(s.id)}
-                className={`rounded-xl border px-2 py-2.5 text-left ${style === s.id ? "border-primary bg-primary/5" : "border-slate-200 hover:border-slate-300"}`}>
+                className={`hit44 rounded-xl border px-2 py-2.5 text-left ${style === s.id ? "border-primary bg-primary/5" : "border-slate-200 hover:border-slate-300"}`}>
                 <div className="text-sm font-semibold text-ink-primary" style={{ fontFamily: `${s.font}, sans-serif` }}>Aa</div>
                 <div className="text-xs font-semibold text-ink-primary">{s.label}</div>
                 <div className="text-xs text-ink-tertiary">{s.hint}</div>
@@ -299,7 +306,7 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Document">
             {KINDS.map((k) => (
               <button key={k.kind} type="button" aria-pressed={kind === k.kind} onClick={() => { setKind(k.kind); setAddOpen(false); }}
-                className={`h-8 px-3 rounded-full ring-1 ring-inset text-xs font-semibold ${kind === k.kind ? "bg-primary/10 text-primary ring-primary/20" : "bg-white text-ink-secondary ring-slate-200 hover:text-ink-primary"}`}>{k.label}</button>
+                className={`hit44 h-8 px-3 rounded-full ring-1 ring-inset text-xs font-semibold ${kind === k.kind ? "bg-primary/10 text-primary ring-primary/20" : "bg-white text-ink-secondary ring-slate-200 hover:text-ink-primary"}`}>{k.label}</button>
             ))}
           </div>
           <span className="ml-auto text-xs text-ink-tertiary" role="status" data-testid="docs-status">{statusText}</span>
@@ -313,14 +320,14 @@ export default function BrandDocumentsPage({ templates, reload, onOpenEditor, on
                 <div className="inline-flex rounded-lg bg-slate-100 p-0.5 gap-0.5" role="group" aria-label="Paper" data-testid="paper">
                   {PAPERS.map((p) => (
                     <button key={p.id} type="button" aria-pressed={doc.meta.page_size === p.id} onClick={() => change(kind, (d) => ({ ...d, meta: { ...d.meta, page_size: p.id } }))}
-                      className={`h-7 px-2.5 rounded-md text-xs font-semibold ${doc.meta.page_size === p.id ? "bg-white text-primary shadow-2xs" : "text-ink-secondary hover:text-ink-primary"}`}>{p.label}</button>
+                      className={`hit44 h-7 px-2.5 rounded-md text-xs font-semibold ${doc.meta.page_size === p.id ? "bg-white text-primary shadow-2xs" : "text-ink-secondary hover:text-ink-primary"}`}>{p.label}</button>
                   ))}
                 </div>
               </div>
             )}
             <div className="flex items-center gap-2 opacity-60" title="The number of copies is chosen when you print, for now.">
               <span className="text-xs font-semibold text-ink-secondary">Copies</span>
-              <input type="number" value={1} disabled aria-label="Print copies" className="glass-input w-14 h-8 rounded-lg px-2 text-sm" />
+              <input type="number" value={1} disabled aria-label="Print copies" className="glass-input h-9 w-14 rounded-xl px-2 text-sm" />
               <span className="text-xs text-ink-tertiary">Chosen when you print, for now.</span>
             </div>
             <div className="relative ml-auto">
@@ -382,7 +389,7 @@ function AddDetail({ html, kind, onToggle, onClose }: { html: string; kind: DocK
     <div ref={ref} role="dialog" aria-label="Add detail" className="absolute right-0 top-10 z-30 w-80 bg-white border border-slate-200 rounded-xl shadow-drawer p-2">
       <div className="px-1 pb-1 text-xs font-semibold text-ink-tertiary">Suggested for this document</div>
       <ul>{SUGGESTED[kind].map(row)}</ul>
-      <label className="mt-2 flex items-center gap-1.5 px-2 h-8 rounded-lg border border-slate-200 focus-within:border-primary">
+      <label className="hit44 mt-2 flex items-center gap-1.5 px-2 h-8 rounded-lg border border-slate-200 focus-within:border-primary">
         <Search size={14} className="text-ink-tertiary" aria-hidden />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search all fields" aria-label="Search all fields" className="flex-1 bg-transparent text-xs outline-none text-ink-primary" />
       </label>

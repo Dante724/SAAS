@@ -173,7 +173,7 @@ async def on_received(db: AsyncSession, org_id: str, part: Part,
     # also ping the assigned technician of each unblocked job (unless their role mutes it). A job
     # waiting for parts is left to "Part arrived" (services/part_arrivals), which tells its
     # technician once, so they aren't pinged twice for one delivery. With those alerts switched off
-    # (Settings > General) this is the one the technician gets.
+    # (Settings > Job defaults) this is the one the technician gets.
     from backend.services import part_arrivals
     waiting = await part_arrivals.waiting_keys(db, org_id) if await part_arrivals.enabled(db, org_id) else set()
     for oid in unblocked_ids:

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { IconButton } from "./Button";
 import { X } from "lucide-react";
 
@@ -7,9 +7,10 @@ import { X } from "lucide-react";
 // sm 440 (a short form), md 560 (default), lg 840 (a record with tabs). Escape closes it.
 // A record with its own header (status, timer, menu) passes `header`; `flush` drops the body's
 // padding for screens that lay out their own sections (tables, tab panels).
-const WIDTH = { sm: 440, md: 560, lg: 840 } as const;
+// `form` (740) is the create form: hairlines, 28px sides, and room for an `aside` beside it.
+const WIDTH = { sm: 440, md: 560, form: 740, lg: 840 } as const;
 
-export default function Drawer({ title, sub, label, onClose, children, footer, tabs, header, flush, size = "md", z = 50 }: {
+export default function Drawer({ title, sub, label, onClose, children, footer, tabs, header, flush, size = "md", z = 50, aside }: {
   title?: ReactNode;
   sub?: ReactNode;
   label: string;          // accessible name, e.g. "Edit client"
@@ -20,9 +21,23 @@ export default function Drawer({ title, sub, label, onClose, children, footer, t
   header?: ReactNode;     // replaces the title row (the record brings its own close button)
   flush?: boolean;        // body without padding
   size?: keyof typeof WIDTH;
+  aside?: ReactNode;      // a panel to the right of the whole drawer, header to footer
   z?: number;             // lets a drawer open on top of another
 }) {
   const root = useRef<HTMLDivElement>(null);
+  // Closing puts the keyboard back on the button that opened the panel, unless focus already went elsewhere.
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => () => {
+    if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus({ preventScroll: true });
+  }, [opener]);
+  // Tab goes round inside the panel instead of out to the page behind it.
+  const round = (e: ReactKeyboardEvent) => {
+    if (e.key !== "Tab" || e.defaultPrevented || !root.current?.contains(e.target as Node)) return;
+    const all = [...root.current.querySelectorAll<HTMLElement>('a[href],button,input,select,textarea,[tabindex]')]
+      .filter((el) => el.tabIndex >= 0 && !el.hasAttribute("disabled") && el.getClientRects().length > 0);
+    const [from, to] = e.shiftKey ? [all[0], all[all.length - 1]] : [all[all.length - 1], all[0]];
+    if (to && document.activeElement === from) { e.preventDefault(); to.focus(); }
+  };
   useEffect(() => {
     // Only the top-most panel or dialog closes, so Escape in a drawer opened from another drawer
     // (a client from a job) closes just that one.
@@ -35,10 +50,12 @@ export default function Drawer({ title, sub, label, onClose, children, footer, t
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+  const form = size === "form";
   return (
-    <div ref={root} className="fixed inset-0 flex justify-end" style={{ zIndex: z }} role="dialog" aria-modal="true" aria-label={label}>
+    <div ref={root} onKeyDown={round} className="fixed inset-0 flex justify-end" style={{ zIndex: z }} role="dialog" aria-modal="true" aria-label={label}>
       <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={onClose} />
-      <div className="relative max-w-full bg-white h-full shadow-clay-drawer flex flex-col animate-drawer-in" style={{ width: WIDTH[size] }}>
+      <div className="relative flex h-full max-w-full bg-white shadow-clay-drawer animate-drawer-in">
+      <div className="flex h-full min-w-0 max-w-full flex-col" style={{ width: WIDTH[size] }}>
         {header ?? (
           <div className={`flex items-start justify-between gap-3 px-5 py-4 ${tabs ? "pb-1" : "border-b border-slate-200"}`}>
             <div className="min-w-0">
@@ -51,7 +68,9 @@ export default function Drawer({ title, sub, label, onClose, children, footer, t
         {tabs && <div className="px-5 flex-shrink-0">{tabs}</div>}
         <div className={`flex-1 overflow-y-auto ${flush ? "" : "p-5 space-y-4"}`}>{children}</div>
         {/* A soft edge above the footer, so content scrolling underneath reads as "more below". */}
-        {footer && <div className="relative px-5 py-4 border-t border-slate-200 bg-white shadow-[0_-6px_12px_-8px_rgb(15_23_42/0.12)] flex flex-wrap items-center gap-2">{footer}</div>}
+        {footer && <div className={`relative flex flex-wrap items-center border-t bg-white ${form ? "gap-2.5 border-hairline px-7 py-3.5 max-sm:px-4" : "gap-2 border-slate-200 px-5 py-4 shadow-[0_-6px_12px_-8px_rgb(15_23_42/0.12)]"}`}>{footer}</div>}
+      </div>
+      {aside}
       </div>
     </div>
   );

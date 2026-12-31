@@ -340,33 +340,52 @@ async def _appointment_to_order(bid: str, record: str, db: AsyncSession, current
     if b.order_id:
         raise HTTPException(409, "This appointment already has a linked document")
 
+    # H-50: the booking keeps the visitor's phone and email; the client made/linked here must
+    # carry both. Match an existing contact by normalised phone (find_client, the same rule the
+    # chat inbox uses), else by email, else create one with phone + email. An already-linked or
+    # matched client that is missing either gets it backfilled (never overwriting what it has).
+    from backend.services.call_contacts import find_client as _find_client
+    email = (b.client_email or "").strip() or None
     client_id = b.client_id
-    if not client_id:
-        existing = None
+    existing = None
+    if client_id:
+        existing = await db.get(Client, client_id)
+    if existing is None:
         if b.client_phone:
+            existing = await _find_client(db, current.org_id, b.client_phone)
+        if existing is None and email:
             existing = (await db.execute(select(Client).where(
                 Client.org_id == current.org_id,
-                Client.phone == b.client_phone))).scalars().first()
-        if existing:
-            client_id = existing.id
-        else:
-            # P3-07: the booking link's source when it had one
-            c = Client(org_id=current.org_id, name=b.client_name or "Appointment",
-                       phone=b.client_phone, created_from="appointment",
-                       source=b.source, campaign=b.campaign, medium=b.medium)
-            db.add(c)
-            await db.flush()
-            client_id = c.id
-        b.client_id = client_id
+                func.lower(Client.email) == email.lower()))).scalars().first()
+    if existing is not None:
+        client_id = existing.id
+        if b.client_phone and not (existing.phone or "").strip():
+            existing.phone = b.client_phone
+        if email and not (existing.email or "").strip():
+            existing.email = email
+    else:
+        # P3-07: the booking link's source when it had one
+        c = Client(org_id=current.org_id, name=b.client_name or "Appointment",
+                   phone=b.client_phone, email=email, created_from="appointment",
+                   source=b.source, campaign=b.campaign, medium=b.medium)
+        db.add(c)
+        await db.flush()
+        client_id = c.id
+    b.client_id = client_id
     from backend.services import marketing_source as mk
     if b.source:   # never overwrites a source the customer already has
         mk.carry(b, await db.get(Client, client_id))
 
+    # CLI-02: not someone who has left. A creator who sees only their own work orders stays on it
+    # when the booking is someone else's (services/creator_rule).
+    from backend.services.creator_rule import creator_on_new_order
+    _assignee, _manager = await creator_on_new_order(
+        db, current, await active_employee_id(db, current.org_id, b.employee_id) or current.id, None)
     order = Order(
         org_id=current.org_id, location_id=b.location_id or current.location_id,
         order_number=await next_number(db, current.org_id, "order"),
         client_id=client_id,
-        assigned_to_id=await active_employee_id(db, current.org_id, b.employee_id) or current.id,   # CLI-02
+        assigned_to_id=_assignee, manager_id=_manager,
         status=await initial_job_status(db, current.org_id, is_estimate=is_estimate),
         is_estimate=is_estimate,
         complaint=b.note or "Booked appointment",

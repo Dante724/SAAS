@@ -23,7 +23,9 @@ import LabelPrintDialog from "../../components/LabelPrintDialog";
 import SerialPassport from "../../components/SerialPassport";
 import SerialEntry from "../../components/SerialEntry";
 import UnitSerials from "../../components/UnitSerials";
-import { rowLabel } from "../../lib/stockBins";
+import { binsChanged, byLocation, rowLabel } from "../../lib/stockBins";
+import { BinSelect, LineBins, binsProblem, type PickedLine } from "../../components/BinPicker";
+import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
 import { fmtDay, fmtServerTime } from "../../lib/serverTime";
 import { loadFailed } from "../../lib/notice";
 import Switch from "../../components/Switch";
@@ -38,7 +40,7 @@ type Props = { kind: DrawerKind; id?: string | null; initial?: any; onClose: () 
 
 const BREADCRUMB: Record<DrawerKind, string> = { product: "Inventory › Stock", service: "Catalog › Services", asset: "Inventory › Devices & assets", bundle: "Catalog › Job kits" };
 const lbl = "block font-semibold text-ink-secondary mb-1";
-const field = "glass-input w-full h-9 px-3 rounded-xl text-ink-primary text-sm";
+const field = "glass-input h-9 w-full px-3 rounded-xl text-ink-primary text-sm";
 
 type ProdTab = "details" | "stock" | "units" | "movements" | "purchasing" | "batches";
 type Movement = { type: string; qty: number; at?: string; ref_type?: string; ref_id?: string; location?: string; unit_cost?: number };
@@ -159,8 +161,19 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   // Manual stock adjust (receive / write-off / correction) — backend: POST /inventory/parts/:id/adjust
   const [locs, setLocs] = useState<LocLite[]>([]);
   const [adjOpen, setAdjOpen] = useState(false);
+  // A refusal shows inline by the Apply button (not the drawer-foot toast, which a taller footer
+  // hides on a phone), red and announced to screen readers; it clears on the next try or a change.
+  const [adjErr, setAdjErr] = useState<string | null>(null);
   const [adjLoc, setAdjLoc] = useState(""); const [adjQty, setAdjQty] = useState(""); const [adjType, setAdjType] = useState("receive"); const [adjNote, setAdjNote] = useState(""); const [adjBusy, setAdjBusy] = useState(false);
   const [adjSerials, setAdjSerials] = useState<string[]>([]);   // QA F2: serialized stock comes in with a serial per unit
+  const binsOn = useBinsEnabled();
+  const adjBins = useLocationBins(adjLoc, binsOn && adjOpen);
+  const [adjBin, setAdjBin] = useState("");                     // stock coming in: "" = the default bin
+  // B-01 hole: an item with no saved cost needs one to be received/corrected up. Price-visible staff
+  // get an optional box (blank = average, 0 = free); others get a message they can act on.
+  const [adjCost, setAdjCost] = useState<number | "">("");
+  const [adjReload, setAdjReload] = useState(0);      // look at the shelves again after a refusal
+  const [adjPicked, setAdjPicked] = useState<PickedLine>();     // stock going out: the bins it leaves
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2000); };
   const editing = !!id;
   const canStock = can("can_manage_inventory");
@@ -248,18 +261,34 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
 
   // Serialized stock moves unit by unit: new units get a serial, a write-off names the units that leave.
   const adjNeedsSerials = !!p.serialized && Number(adjQty) > 0;
+  const adjOut = adjType === "writeoff" || Number(adjQty) < 0;
+  const adjTakes = binsOn && adjOut && !p.serialized && Number(adjQty) !== 0;   // which bins it leaves
   async function submitAdjust() {
-    if (!adjLoc || !adjQty) { flash("Pick a location and quantity"); return; }
+    setAdjErr(null);
+    if (!adjLoc || !adjQty) { setAdjErr("Pick a location and quantity"); return; }
+    const wrong = adjTakes && binsProblem([{ name: p.name || "this product", bins: adjPicked }]);
+    if (wrong) { setAdjErr(wrong); return; }
     const withSerials = adjNeedsSerials;
-    if (withSerials && adjSerials.length !== Number(adjQty)) { flash(`Scan the IMEI / serial of each unit: ${adjSerials.length} of ${Number(adjQty)} done`); return; }
+    if (withSerials && adjSerials.length !== Number(adjQty)) { setAdjErr(`Scan the IMEI / serial of each unit: ${adjSerials.length} of ${Number(adjQty)} done`); return; }
     setAdjBusy(true);
     try {
       await api.post(`/inventory/parts/${id}/adjust`, { location_id: adjLoc, qty: Number(adjQty), movement_type: adjType, note: adjNote || null,
-        ...(withSerials ? { serials: adjSerials } : {}) });
+        ...(seeCost && !adjOut && adjCost !== "" ? { unit_cost: Number(adjCost) } : {}),
+        ...(withSerials ? { serials: adjSerials } : {}), ...(adjTakes && adjPicked ? { bins: adjPicked.picks } : {}),
+        ...(!adjOut && adjBin ? { bin_id: adjBin } : {}) });
       flash("Stock adjusted");
-      setAdjOpen(false); setAdjQty(""); setAdjNote(""); setAdjSerials([]);
+      setAdjOpen(false); setAdjQty(""); setAdjNote(""); setAdjSerials([]); setAdjBin(""); setAdjCost(""); setAdjPicked(undefined);
       setStock(null); setMoves(null); setBatches(null);   // refetch affected tabs
-    } catch (e: any) { flash(e.message || "Couldn't adjust the stock"); } finally { setAdjBusy(false); }
+    } catch (e: any) {
+      // 383: a refusal shows in the drawer's red message block (setAdjErr), not a toast hidden behind
+      // the footer. 390: a missing saved cost gets the "enter a unit cost" wording, and a no-price role
+      // is told to ask someone who can set prices instead.
+      const m = e.message || "";
+      setAdjErr(/no earlier cost/i.test(m)
+        ? (seeCost ? "No saved cost yet. Enter a unit cost (0 for free stock)." : "No price set for this item yet, so it can't be received. Ask someone who can set prices to add one first.")
+        : (m || "Couldn't adjust the stock"));
+      if (binsChanged(e)) setAdjReload((n) => n + 1);
+    } finally { setAdjBusy(false); }
   }
 
   const set = (k: string, v: any) => setP((s: any) => ({ ...s, [k]: v }));
@@ -388,7 +417,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               <div className="flex items-center gap-3">
                 <img src={p.image_data} alt="Product photo" className="w-20 h-20 rounded-xl object-cover border border-slate-200" />
                 <div className="flex items-center gap-2">
-                  <label className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-ink-secondary text-xs font-medium cursor-pointer">
+                  <label className="hit44 inline-flex items-center justify-center px-2.5 min-h-8 py-1 rounded-xl border border-slate-200 hover:bg-slate-50 text-ink-secondary text-xs font-medium cursor-pointer">
                     Replace photo
                     <input type="file" accept="image/*" className="sr-only" aria-label="Replace photo" onChange={(e) => { takePhoto(e.target.files?.[0]); e.target.value = ""; }} />
                   </label>
@@ -417,13 +446,13 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               </div>
               {!readOnly && <div className="pt-1 flex items-center gap-2 flex-wrap">
                 <button type="button" onClick={() => setShowCode((v) => !v)} disabled={!p.barcode}
-                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-ink-secondary text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50">
+                  className="hit44 px-2.5 min-h-8 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-ink-secondary text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50">
                   <M n="barcode" c="text-xs" />{showCode ? "Hide code" : "Show code"}</button>
                 <button type="button" onClick={() => genCode("ean13")} disabled={codeBusy || !editing || !!p.barcode} title={!editing ? "Save first" : p.barcode ? "This product already has a barcode" : ""}
-                  className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-ink-secondary text-xs font-medium disabled:opacity-50">Generate barcode</button>
+                  className="hit44 px-2.5 min-h-8 py-1 rounded-xl border border-slate-200 hover:bg-slate-50 text-ink-secondary text-xs font-medium disabled:opacity-50">Generate barcode</button>
                 <button type="button" onClick={() => genCode("qr")} disabled={codeBusy || !editing}
                   title={!editing ? "Save first" : p.barcode ? "Adds a QR as an extra code — the current barcode stays and keeps scanning" : ""}
-                  className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-ink-secondary text-xs font-medium disabled:opacity-50">Generate QR</button>
+                  className="hit44 px-2.5 min-h-8 py-1 rounded-xl border border-slate-200 hover:bg-slate-50 text-ink-secondary text-xs font-medium disabled:opacity-50">Generate QR</button>
               </div>}
               {showCode && p.barcode && (
                 <div className="flex items-center gap-3 p-2.5 rounded-lg bg-white border border-slate-200">
@@ -459,7 +488,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                     </TeklySelect>
                     <ScanButton title="Scan a barcode" onScan={(c) => addCode(c)} />
                     <button type="button" onClick={() => addCode()} disabled={codeBusy || !newCode.trim()}
-                      className="px-2.5 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-ink-secondary text-xs font-medium disabled:opacity-50 whitespace-nowrap">Add</button>
+                      className="hit44 px-2.5 min-h-9 py-1 rounded-xl border border-slate-200 hover:bg-slate-50 text-ink-secondary text-xs font-medium disabled:opacity-50 whitespace-nowrap">Add</button>
                   </div>}
                 </div>
               )}
@@ -479,7 +508,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                   {/* Turning serials on needs "Track serial numbers"; without it the switch is left out (like Orderry) */}
                   {(p.serialized || can("can_track_serials")) && <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Serial-number tracking{!readOnly && <span className="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-100 text-ink-secondary">can't be turned off</span>}</span>{readOnly ? onOff(p.serialized) : <Switch size="sm" label="Serial-number tracking" on={!!p.serialized} onChange={(v) => set("serialized", v)} />}</div>}
 
-                  <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Min stock (reorder at)</span><input type="number" min={0} aria-label="Min stock" value={p.min_stock ?? 0} onChange={(e) => set("min_stock", Number(e.target.value))} className="glass-input w-20 px-3 py-2 rounded-xl text-xs text-right tabular-nums" /></div>
+                  <div className="flex items-center justify-between"><span className="text-ink-secondary font-medium">Min stock (reorder at)</span><input type="number" min={0} aria-label="Min stock" value={p.min_stock ?? 0} onChange={(e) => set("min_stock", Number(e.target.value))} className="glass-input h-9 w-20 px-3 rounded-xl text-xs text-right tabular-nums" /></div>
                 </div>
               </> },
               pricing: { el: <>
@@ -525,27 +554,42 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
 
           {kind === "product" && ptab === "stock" && (<>
             <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-semibold text-ink-tertiary">Stock by location and bin</span>
-              {canStock && <button type="button" onClick={() => setAdjOpen((o) => !o)} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-100 transition-colors"><M n={adjOpen ? "close" : "tune"} c="text-sm" />{adjOpen ? "Cancel" : "Adjust stock"}</button>}
+              <span className="text-xs font-semibold text-ink-tertiary">{binsOn ? "Stock by location and bin" : "Stock by location"}</span>
+              {canStock && <button type="button" onClick={() => { setAdjErr(null); setAdjOpen((o) => !o); }} className="hit44 flex items-center gap-1 px-2.5 min-h-8 py-1 rounded-xl bg-blue-50 text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-100 transition-colors"><M n={adjOpen ? "close" : "tune"} c="text-sm" />{adjOpen ? "Cancel" : "Adjust stock"}</button>}
             </div>
             {adjOpen && canStock && (
               <div className="mb-3 rounded-2xl bg-slate-50/70 border border-slate-200/80 p-3.5 space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Location</label>
-                    <div className="relative"><TeklySelect value={adjLoc} onChange={(e) => setAdjLoc(e.target.value)} className="glass-input bg-none block w-full h-9 px-3 pr-8 text-sm font-semibold text-ink-primary rounded-xl appearance-none">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect><M n="expand_more" c="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none text-sm" /></div></div>
+                    <div className="relative"><TeklySelect value={adjLoc} onChange={(e) => { setAdjErr(null); setAdjLoc(e.target.value); setAdjBin(""); }} className="glass-input h-9 bg-none block w-full px-3 pr-8 text-sm font-semibold text-ink-primary rounded-xl appearance-none">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect><M n="expand_more" c="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none text-sm" /></div></div>
                   <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Type</label>
-                    <div className="relative"><TeklySelect value={adjType} onChange={(e) => setAdjType(e.target.value)} className="glass-input bg-none block w-full h-9 px-3 pr-8 text-sm font-semibold text-ink-primary rounded-xl appearance-none"><option value="receive">Receive (+)</option><option value="writeoff">Write off (damaged or lost)</option><option value="adjust">Correction</option></TeklySelect><M n="expand_more" c="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none text-sm" /></div></div>
+                    <div className="relative"><TeklySelect value={adjType} onChange={(e) => { setAdjErr(null); setAdjType(e.target.value); }} className="glass-input h-9 bg-none block w-full px-3 pr-8 text-sm font-semibold text-ink-primary rounded-xl appearance-none"><option value="receive">Receive (+)</option><option value="writeoff">Write off (damaged or lost)</option><option value="adjust">Correction</option></TeklySelect><M n="expand_more" c="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none text-sm" /></div></div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Quantity</label><input type="number" value={adjQty} onChange={(e) => setAdjQty(e.target.value)} className="glass-input font-mono block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="0" /></div>
-                  <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Note</label><input value={adjNote} onChange={(e) => setAdjNote(e.target.value)} className="glass-input block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="Reason (optional)" /></div>
+                  <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Quantity</label><input type="number" value={adjQty} onChange={(e) => { setAdjErr(null); setAdjQty(e.target.value); }} className="glass-input h-9 font-mono block w-full px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="0" /></div>
+                  <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Note</label><input value={adjNote} onChange={(e) => setAdjNote(e.target.value)} className="glass-input h-9 block w-full px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="Reason (optional)" /></div>
                 </div>
+                {seeCost && !adjOut && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">Unit cost (optional)</label>
+                      <input type="number" min={0} value={adjCost} onChange={(e) => setAdjCost(e.target.value === "" ? "" : Math.max(0, Number(e.target.value) || 0))} className="glass-input font-mono block w-full h-9 px-3 text-sm font-semibold text-ink-primary rounded-xl" placeholder="avg" title="Blank uses the product's average cost; 0 = free stock. Needed only for an item with no saved cost yet." /></div>
+                  </div>
+                )}
+                {!adjOut && adjBins.length > 0 && (
+                  <div className="space-y-1"><label htmlFor="adjust-into-bin" className="block text-xs font-semibold text-ink-tertiary">Into bin</label>
+                    <BinSelect id="adjust-into-bin" aria-label="Into bin" bins={adjBins} value={adjBin} onChange={setAdjBin} /></div>
+                )}
+                {adjTakes && id && (
+                  <LineBins partId={id} locationId={adjLoc} reload={adjReload} qty={Math.abs(Number(adjQty))} value={adjPicked} label={p.name || "this product"}
+                    onPicked={setAdjPicked} onQty={(n) => setAdjQty(String(Number(adjQty) < 0 ? -n : n))} />
+                )}
                 {adjNeedsSerials && (
                   <div className="space-y-1"><label className="block text-xs font-semibold text-ink-tertiary">{adjType === "writeoff" ? "IMEI / serial of each unit written off" : "IMEI / serial of each unit"}</label>
                     {adjType === "writeoff"
-                      ? <UnitSerials partId={id || ""} need={Math.floor(Number(adjQty))} value={adjSerials} onChange={setAdjSerials} label={p.name} />
+                      ? <UnitSerials partId={id || ""} need={Math.floor(Number(adjQty))} value={adjSerials} onChange={setAdjSerials} label={p.name} showBins={binsOn} />
                       : <SerialEntry value={adjSerials} onChange={setAdjSerials} target={Math.floor(Number(adjQty))} partId={id} />}</div>
                 )}
+                {adjErr && <div role="alert" className="flex items-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"><M n="error" c="text-sm mt-px shrink-0" /><span className="min-w-0">{adjErr}</span></div>}
                 <div className="flex justify-end"><button type="button" onClick={submitAdjust} disabled={adjBusy} className={buttonClass("primary", "md")}>{adjBusy ? "Saving…" : "Apply adjustment"}</button></div>
               </div>
             )}
@@ -554,15 +598,15 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               : stock.items.length === 0
                 ? <EmptyState size="inline" title="No stock at any location yet." />
                 : <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-                    <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-xs font-semibold text-ink-tertiary"><span>Location · bin</span><span className="text-right">Reserved</span><span className="text-right">In stock</span><span className="text-right">Value</span><span className="w-12" /></div>
+                    <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-xs font-semibold text-ink-tertiary"><span>{binsOn ? "Location · bin" : "Location"}</span><span className="text-right">Reserved</span><span className="text-right">In stock</span><span className="text-right">Value</span><span className="w-12" /></div>
                     <div className="divide-y divide-slate-100">
-                      {stock.items.map((s, i) => (
+                      {(binsOn ? stock.items : byLocation(stock.items)).map((s: StockRow, i) => (
                         <div key={i} className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-2.5 items-center">
-                          <span className="font-semibold text-ink-primary truncate">{s.bin ? <>{s.location} · <span className="text-primary">{s.bin}</span></> : <>{s.location}<span className="ml-1.5 text-xs font-normal text-ink-tertiary">no bin</span></>}</span>
+                          <span className="font-semibold text-ink-primary truncate">{s.bin ? <>{s.location} · <span className="text-primary">{s.bin}</span></> : <>{s.location}{binsOn && <span className="ml-1.5 text-xs font-normal text-ink-tertiary">no bin</span>}</>}</span>
                           <span className="text-right tabular-nums text-ink-secondary">{s.reserved}</span>
                           <span className="text-right tabular-nums font-semibold text-ink-primary">{s.available}</span>
                           <span className="text-right tabular-nums text-ink-secondary">{s.value == null ? "—" : money(s.value)}</span>
-                          <span className="w-12 text-right">{s.available > 0 && s.location_id && canStock && <button type="button" onClick={() => setMoveRow(s)} className="text-xs font-semibold text-primary hover:underline">Move</button>}</span>
+                          <span className="w-12 text-right">{binsOn && s.available > 0 && s.location_id && canStock && <button type="button" onClick={() => setMoveRow(s)} className="text-xs font-semibold text-primary hover:underline">Move</button>}</span>
                         </div>
                       ))}
                     </div>
@@ -578,7 +622,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
 
           {kind === "product" && ptab === "units" && (<>
             <div className="flex items-center gap-2 mb-3">
-              <button type="button" onClick={() => setUnitLabels(true)} disabled={unitSel.size === 0} className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-100 disabled:opacity-50"><M n="print" c="text-sm" />Print serial labels{unitSel.size ? ` (${unitSel.size})` : ""}</button>
+              <button type="button" onClick={() => setUnitLabels(true)} disabled={unitSel.size === 0} className="hit44 flex items-center gap-1 px-2.5 min-h-8 py-1 rounded-xl bg-blue-50 text-primary border border-blue-100 text-xs font-semibold hover:bg-blue-100 disabled:opacity-50"><M n="print" c="text-sm" />Print serial labels{unitSel.size ? ` (${unitSel.size})` : ""}</button>
               <span className="flex-1" />
               <span className="text-xs text-ink-tertiary">{(units || []).filter((u) => u.status === "in_stock").length} in stock · {(units || []).length} in all</span>
             </div>
@@ -589,14 +633,14 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                 : <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
                     <div className="grid grid-cols-[auto_1fr_auto_auto] gap-3 px-4 py-2.5 border-b border-slate-100 text-xs font-semibold text-ink-tertiary">
                       <input type="checkbox" aria-label="Select all units" checked={units.every((u) => unitSel.has(u.id))} onChange={(e) => setUnitSel(e.target.checked ? new Set(units.map((u) => u.id)) : new Set())} />
-                      <span>Serial / IMEI</span><span>Status</span><span className="text-right">Bin</span></div>
+                      <span>Serial / IMEI</span><span>Status</span><span className="text-right">{binsOn ? "Bin" : ""}</span></div>
                     <div className="divide-y divide-slate-100">
                       {units.map((u) => (
                         <div key={u.id} className="grid grid-cols-[auto_1fr_auto_auto] gap-3 px-4 py-2.5 items-center text-xs">
                           <input type="checkbox" aria-label={`Select ${u.serial_number}`} checked={unitSel.has(u.id)} onChange={() => { const n = new Set(unitSel); n.has(u.id) ? n.delete(u.id) : n.add(u.id); setUnitSel(n); }} />
                           <button type="button" onClick={() => setPassport(u.id)} className="text-left font-mono font-semibold text-primary hover:underline truncate">{u.serial_number}</button>
                           <span className={u.status === "in_stock" ? "text-emerald-700 font-semibold" : "text-ink-secondary"}>{u.status_label}</span>
-                          <span className="text-right text-ink-tertiary">{u.bin || "—"}</span>
+                          <span className="text-right text-ink-tertiary">{binsOn ? u.bin || "No bin" : ""}</span>
                         </div>
                       ))}
                     </div>
@@ -634,7 +678,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                     return <>
                       <div className="flex gap-1.5">
                         {([["all", "All"], ["in", "Inbound"], ["out", "Outbound"]] as ["all" | "in" | "out", string][]).map(([f, l]) => (
-                          <button key={f} onClick={() => setMvFilter(f)} className={`px-3 py-1 rounded-lg text-xs font-semibold border transition-colors ${mvFilter === f ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{l}</button>
+                          <button key={f} onClick={() => setMvFilter(f)} className={`hit44 px-3 min-h-8 py-1 rounded-xl text-xs font-semibold border transition-colors ${mvFilter === f ? "bg-primary text-white border-primary" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`}>{l}</button>
                         ))}
                       </div>
                       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden mt-3">
@@ -645,7 +689,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                           <div>
                             <span className="font-semibold text-ink-primary">{sentence(m.type)}</span>
                             {m.location && <span className="text-ink-tertiary"> · {m.location}</span>}
-                            {m.ref_type && <div className="text-xs text-ink-tertiary font-mono">{humanize(m.ref_type)}{m.ref_id ? ` #${String(m.ref_id).slice(0, 8)}` : ""}{m.unit_cost ? ` · ${money(m.unit_cost)}` : ""}</div>}
+                            {m.ref_type && (binsOn || m.ref_type !== "bin_transfer") && <div className="text-xs text-ink-tertiary font-mono">{humanize(m.ref_type)}{m.ref_id ? ` #${String(m.ref_id).slice(0, 8)}` : ""}{m.unit_cost ? ` · ${money(m.unit_cost)}` : ""}</div>}
                           </div>
                           <span className={`text-right tabular-nums font-semibold ${m.qty >= 0 ? "text-emerald-600" : "text-rose-600"}`}>{m.qty >= 0 ? "+" : ""}{m.qty}</span>
                           <span className="text-right text-ink-tertiary whitespace-nowrap">{fmtDate(m.at)}</span>
@@ -688,14 +732,14 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
 
           {kind === "asset" && (
             <div className="space-y-3.5">
-              <div><label className={lbl}>Device / model</label><div className="glass-input w-full px-3 py-2 rounded-xl text-ink-primary text-xs font-semibold">{[p.brand, p.model].filter(Boolean).join(" ") || "—"}</div></div>
+              <div><label className={lbl}>Device / model</label><div className="glass-input min-h-9 py-1.5 flex items-center w-full px-3 rounded-xl text-ink-primary text-xs font-semibold">{[p.brand, p.model].filter(Boolean).join(" ") || "—"}</div></div>
               <div className="grid grid-cols-2 gap-3">
-                <div><label className={lbl}>Serial / IMEI</label><div className="glass-input w-full px-3 py-2 rounded-xl font-mono text-xs">{p.imei || p.serial || "—"}</div></div>
-                <div><label className={lbl}>Ownership</label><div className="glass-input w-full px-3 py-2 rounded-xl text-xs font-semibold">{p.owner_type && p.owner_type !== "client" ? sentence(p.owner_type) : "Customer"}</div></div>
+                <div><label className={lbl}>Serial / IMEI</label><div className="glass-input min-h-9 py-1.5 flex items-center w-full px-3 rounded-xl font-mono text-xs">{p.imei || p.serial || "—"}</div></div>
+                <div><label className={lbl}>Ownership</label><div className="glass-input min-h-9 py-1.5 flex items-center w-full px-3 rounded-xl text-xs font-semibold">{p.owner_type && p.owner_type !== "client" ? sentence(p.owner_type) : "Customer"}</div></div>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <div><label className={lbl}>Condition</label><div className="glass-input w-full px-3 py-2 rounded-xl text-xs">{p.condition || "—"}</div></div>
-                <div><label className={lbl}>Status</label><div className="glass-input w-full px-3 py-2 rounded-xl text-xs">{sentence(p.asset_status || "in use")}</div></div>
+                <div><label className={lbl}>Condition</label><div className="glass-input min-h-9 py-1.5 flex items-center w-full px-3 rounded-xl text-xs">{p.condition || "—"}</div></div>
+                <div><label className={lbl}>Status</label><div className="glass-input min-h-9 py-1.5 flex items-center w-full px-3 rounded-xl text-xs">{sentence(p.asset_status || "in use")}</div></div>
               </div>
               <p className="text-xs text-ink-tertiary">Full editing opens from the Work Order → asset card. This drawer shows the registered profile.</p>
             </div>
@@ -724,7 +768,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-ink-secondary">{c.ref_type === "service" ? "Service" : "Product"}</span>
                       <span className="flex-1 text-xs font-semibold text-ink-primary truncate">{c.name || c.ref_id}{c.missing && <span className="ml-1 text-xs font-semibold text-amber-700">missing</span>}</span>
-                      <input type="number" min={1} value={c.qty} onChange={(e) => setQty(idx, Number(e.target.value))} className="w-16 glass-input px-2 py-2 text-xs rounded-xl text-center tabular-nums" aria-label="Quantity" />
+                      <input type="number" min={1} value={c.qty} onChange={(e) => setQty(idx, Number(e.target.value))} className="w-16 glass-input h-9 px-2 text-xs rounded-xl text-center tabular-nums" aria-label="Quantity" />
                       <span className="w-16 text-right tabular-nums text-xs text-ink-tertiary">{money((c.std_price || 0) * (c.qty || 1))}</span>
                       {!readOnly && <button type="button" onClick={() => removeComp(idx)} aria-label="Remove line" className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}
                     </div>
@@ -743,7 +787,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                   <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
                     {(["service", "product"] as const).map((k) => (
                       <button key={k} type="button" onClick={() => setCompKind(k)}
-                        className={`px-3 py-1 rounded-md text-xs font-semibold capitalize transition-colors ${compKind === k ? "bg-white text-primary shadow-clay-sm" : "text-ink-tertiary hover:text-ink-secondary"}`}>
+                        className={`hit44 px-3 py-1 rounded-md text-xs font-semibold capitalize transition-colors ${compKind === k ? "bg-white text-primary shadow-clay-sm" : "text-ink-tertiary hover:text-ink-secondary"}`}>
                         {k === "service" ? "Services" : "Products"}
                       </button>
                     ))}
@@ -773,7 +817,9 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
             );
           })()}
         </div>
-        {toast && <div className="absolute bottom-20 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-clay-drawer z-20">{toast}</div>}
+        {/* Info/success toast: sticks to the bottom of the scrolling body, which ends where the footer
+            begins, so it floats just above the footer at any footer height instead of hiding behind it. */}
+        {toast && <div className="sticky bottom-3 mx-auto w-fit max-w-[90%] bg-ink-primary text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-clay-drawer text-center z-20">{toast}</div>}
     </Drawer>
       {moveRow && id && moveRow.location_id && <MoveStockDialog partId={id} partName={p.name || "product"} locationId={moveRow.location_id} fromBinId={moveRow.bin_id || null}
         fromLabel={moveRow.bin ? rowLabel(moveRow) : `${moveRow.location} (no bin)`} max={moveRow.available}

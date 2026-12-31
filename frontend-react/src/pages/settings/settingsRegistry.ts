@@ -10,7 +10,7 @@ export type SectionId =
   | "general" | "billing" | "team" | "locations" | "statuses" | "checklists" | "forms"
   | "industry" | "pricing" | "finance" | "warehouses" | "directories"
   | "templates" | "feedback" | "public" | "notifications" | "integrations"
-  | "ecommerce" | "sso" | "approvals" | "memberships";
+  | "ecommerce" | "sso" | "approvals" | "memberships" | "jobs";
 
 const ALL_NAV: { id: SectionId; label: string; icon: string }[] = [
   { id: "general", label: "General", icon: "tune" },
@@ -34,6 +34,7 @@ const ALL_NAV: { id: SectionId; label: string; icon: string }[] = [
   { id: "ecommerce", label: "E-commerce", icon: "shopping_cart" },
   { id: "sso", label: "Single sign-on", icon: "lock" },
   { id: "approvals", label: "Approvals", icon: "fact_check" },
+  { id: "jobs", label: "Job defaults", icon: "build" },
 ];
 
 // E-commerce stays hidden until its sync is real (see lib/features).
@@ -50,7 +51,7 @@ export const CATS: { id: string; label: string; icon: string }[] = [
 
 export const SEC_CAT: Record<SectionId, string> = {
   general: "workspace", billing: "workspace", team: "workspace", locations: "workspace", sso: "workspace",
-  statuses: "workorders", checklists: "workorders", forms: "workorders", industry: "workorders", approvals: "workorders",
+  statuses: "workorders", checklists: "workorders", forms: "workorders", industry: "workorders", approvals: "workorders", jobs: "workorders",
   pricing: "money", finance: "money", memberships: "money",
   warehouses: "inventory",
   public: "comms", notifications: "comms", templates: "comms", feedback: "comms", directories: "comms",
@@ -59,18 +60,19 @@ export const SEC_CAT: Record<SectionId, string> = {
 
 // keywords power search (so "invoice number", "reminder", "add tech" all land)
 export const SEC_KW: Record<SectionId, string> = {
-  general: "name timezone currency language region industry logo profile sense tekly sense suggestions smart margin learning",
+  general: "name timezone currency language region logo profile duplicate phone email keep old records sense tekly sense suggestions smart margin learning",
   billing: "billing plan subscription trial upgrade solo shop pro seats team members invoice card payment tekly",
-  team: "staff employee invite role permission rbac mobile access payroll add tech person",
+  team: "staff employee invite role permission rbac mobile access payroll add tech person clock in out attendance time clock two-step 2fa sign-in devices",
   locations: "branch address hours location shop",
   sso: "sso saml oauth login security 2fa session single sign on",
   statuses: "status pipeline stage workflow color triggers invoice notification",
   checklists: "checklist diagnostic qa inspection steps",
   forms: "form custom field intake order type",
-  industry: "asset device template vin imei serial category industry",
+  industry: "asset device template vin imei serial category industry what you repair trade",
+  jobs: "job defaults timer time tracking bill labour labor comments files photos private shown to customer visibility part arrived alerts waiting for parts",
   approvals: "approval discount refund threshold limit",
   pricing: "price rate labour labor tax vat discount price list",
-  finance: "invoice number estimate numbering sequence prefix payment accounting quickbooks finance",
+  finance: "invoice number estimate numbering sequence prefix payment accounting quickbooks finance currency currencies exchange rate rounding round totals",
   warehouses: "inventory warehouse bin stock reorder moq supplier",
   public: "public online appointment booking page link branding slot window",
   notifications: "notification sms email reminder rule appointment status",
@@ -91,8 +93,11 @@ export const SEC_FEATURE: Partial<Record<SectionId, "sso" | "inventory" | "notif
 // Permission each section needs (any one of them opens it), the same codes its API checks.
 // Everything not listed needs "Manage company settings". A section the role can't use is left out
 // of the menu (owner 2026-12-17); a typed link to one explains why it won't open.
+/** Any one of these opens the people, roles and commissions parts of Team & roles. */
+export const TEAM_PERMS = ["can_manage_employees", "can_manage_roles", "can_manage_payroll"];
 const SEC_PERM: Partial<Record<SectionId, string[]>> = {
-  team: ["can_manage_employees", "can_manage_roles", "can_manage_payroll"],   // people, roles, commissions
+  // people, roles, commissions; company settings opens only its sign-in and time clock tab
+  team: [...TEAM_PERMS, "can_manage_settings"],
   checklists: ["can_manage_checklist_templates"],
   memberships: ["can_manage_membership_plans"],
   integrations: ["can_manage_settings", "can_manage_terminals"],             // card readers live here

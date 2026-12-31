@@ -55,6 +55,17 @@ export const NEUTRALS = {
   "primary-container": ["#2c72d9", "#3a80e8"],
   // the dark neutral button (bg-ink-primary) stays a dark button with white text
   "btn-neutral": ["#14213f", "#33415f"],
+  // The work order's lines: the hairline between sections and the 1px ring around a control.
+  hairline: ["#e3e8f0", "#2a3143"],
+  "control-ring": ["#d8e0eb", "#353e53"],
+  // The panel beside a form (a job's Activity): soft grey-blue so white stays for what you can use.
+  // Tertiary text is 4.7:1+ on it. Its own hairline and tile (photos, loading) show up on the tint.
+  panel: ["#eef3f9", "#11151e"],
+  "panel-line": ["#d5deea", "#2a3143"],
+  "panel-tile": ["#dbe4ef", "#242b3b"],
+  // The top of that panel while a customer waits for the shop's answer.
+  turn: ["#d3e3fa", "#182c4d"],
+  "turn-line": ["#b9d0f2", "#2c4674"],
 };
 
 // Soft accent tints: [bg-50, bg-100, border-100/200, border-300, text] in dark;
@@ -94,11 +105,15 @@ export function cssVars() {
   light["--sh-card"] = "0 1px 2px rgba(20,33,63,.05), 0 6px 16px -10px rgba(20,33,63,.10)";
   light["--sh-drawer"] = "-24px 0 48px -12px rgba(20,33,63,.22)";
   light["--sh-menu"] = "0 12px 30px -4px rgba(20,33,63,.12)";
+  light["--sh-control"] = "0 1px 1px rgba(20,33,63,.06), 0 0 0 1px rgb(var(--c-control-ring))";
+  light["--sh-control-main"] = "0 1px 1px rgba(20,33,63,.2)";
   light["--scrim"] = "20 33 63";
   dark["--sh-sm"] = "inset 0 1px 0 rgba(255,255,255,.03)";
   dark["--sh-card"] = "inset 0 1px 0 rgba(255,255,255,.03)";
   dark["--sh-drawer"] = "-16px 0 48px -8px rgba(0,0,0,.6), inset 1px 0 0 rgba(255,255,255,.05)";
   dark["--sh-menu"] = "0 8px 24px -4px rgba(0,0,0,.55), 0 0 0 1px rgb(42 49 67)";
+  dark["--sh-control"] = "0 0 0 1px rgb(var(--c-control-ring))";
+  dark["--sh-control-main"] = "none";
   dark["--scrim"] = "5 8 14";
   return { light, dark };
 }
@@ -111,7 +126,7 @@ export function themeColors() {
   const bg = { white: v("card"), canvas: v("canvas"), sidebar: v("sidebar"), raised: v("raised"),
     "ink-primary": v("btn-neutral"), primary: v("primary-fill"), "primary-container": v("primary-container"),
     slate: { 50: v("slate-50"), 100: v("slate-100"), 200: v("slate-200"), 300: v("slate-300") } };
-  const border = { slate: { 100: v("line-100"), 200: v("line-200"), 300: v("line-300") }, primary: v("primary-text") };
+  const border = { hairline: v("hairline"), slate: { 100: v("line-100"), 200: v("line-200"), 300: v("line-300") }, primary: v("primary-text") };
   const text = { "ink-primary": v("ink-primary"), "ink-secondary": v("ink-secondary"), "ink-tertiary": v("ink-tertiary"),
     "ink-placeholder": v("ink-placeholder"), "ink-disabled": v("ink-disabled"), primary: v("primary-text"),
     slate: { 400: v("text-slate-400"), 500: v("text-slate-500"), 600: v("text-slate-600"), 700: v("text-slate-700"), 800: v("text-slate-800") } };

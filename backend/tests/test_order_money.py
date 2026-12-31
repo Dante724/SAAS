@@ -18,7 +18,7 @@ async def _pay(client, h, oid, aid, amount):
 
 
 async def _refund(client, h, aid, amount, **kw):
-    return await client.post("/api/returns/refunds", headers=h, json={"account_id": aid, "amount": amount, **kw})
+    return await client.post("/api/returns/refunds", headers=h, json={"account_id": aid, "amount": amount, "reason": "Goodwill", **kw})
 
 
 @pytest.mark.asyncio

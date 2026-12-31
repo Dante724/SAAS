@@ -18,12 +18,15 @@ async def _type(client, h):
 @pytest.mark.asyncio
 async def test_layout_merges_saves_order_hide_and_required(client, tenant):
     tid = await _type(client, tenant)
-    a = (await client.post(f"/api/forms/types/{tid}/fields", json={"field_label": "Passcode", "field_type": "text"}, headers=tenant)).json()
+    a = (await client.post(f"/api/forms/types/{tid}/fields", json={"field_label": "Accessories", "field_type": "text"}, headers=tenant)).json()
     b = (await client.post(f"/api/forms/types/{tid}/fields", json={"field_label": "Water damage", "field_type": "bool"}, headers=tenant)).json()
     lay = (await client.get(f"/api/forms/layout?form=order&type_id={tid}", headers=tenant)).json()
     refs = [i["ref"] for i in lay["items"]]
     assert f"cf:{a['id']}" in refs and "sys:client" in refs and "sys:complaint" in refs
     assert any(s["label"] for s in lay["suggestions"])
+
+    # untouched, a job reads customer, item, then the type's own fields
+    assert refs[:4] == ["sys:client", "sys:asset", f"cf:{a['id']}", f"cf:{b['id']}"]
 
     # move complaint first, b before a, hide a (hidden fields can't stay required), require client
     new = ["sys:complaint", f"cf:{b['id']}", f"cf:{a['id']}"] + [r for r in refs if r not in ("sys:complaint", f"cf:{a['id']}", f"cf:{b['id']}")]

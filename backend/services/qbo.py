@@ -411,6 +411,15 @@ async def void_payments_job(org_id: str, payment_ids: list) -> None:
         await void_payments(db, org_id, payment_ids)
 
 
+async def autosync_job(org_id: str, items: list) -> None:
+    """autosync in its own session, for the job runner."""
+    from backend.db.database import AsyncSessionLocal
+    from backend.db.tenancy import set_tenant
+    async with AsyncSessionLocal() as db:
+        set_tenant(db, org_id)
+        await autosync(db, org_id, items)
+
+
 async def _query(conn: QboConnection, sql: str) -> list[dict]:
     """Run a QBO SQL-like query and return the entity records. Best-effort: []."""
     import httpx

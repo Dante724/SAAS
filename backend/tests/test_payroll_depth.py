@@ -59,7 +59,8 @@ async def test_wo_type_condition(client, tenant, db):
                 calc_type="percent", percent_basis="total", amount=10, wo_type_id=warranty)
     key = await _closed_status(client, tenant, "done-t")
 
-    o1 = await _order(client, tenant, assigned_to_id=me["id"], type_id=warranty)
+    cid = (await client.post("/api/clients", json={"name": "Ana"}, headers=tenant)).json()["id"]
+    o1 = await _order(client, tenant, assigned_to_id=me["id"], type_id=warranty, client_id=cid)
     await _labour(client, tenant, o1["id"], 100, me["id"])
     await client.patch(f"/api/orders/{o1['id']}/status", json={"status": key}, headers=tenant)
     assert await _balance(client, tenant, me["id"]) == pytest.approx(10.0)
@@ -161,7 +162,7 @@ async def test_employee_coefficient_multiplies_product_commission(client, tenant
         "name": "Widget", "sku": "W-1", "cost_price": 0, "sell_price": 100}, headers=tenant)).json()
     pid = part["id"]
     adj = await client.post(f"/api/inventory/parts/{pid}/adjust", json={
-        "location_id": loc, "qty": 5, "movement_type": "receive"}, headers=tenant)
+        "location_id": loc, "qty": 5, "movement_type": "receive", "unit_cost": 0}, headers=tenant)
     assert adj.status_code in (200, 201), adj.text
     await _rule(db, me["org_id"], name="Product 10", event="product_sold",
                 calc_type="percent", percent_basis="total", amount=10)

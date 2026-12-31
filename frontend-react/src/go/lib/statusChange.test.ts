@@ -22,6 +22,14 @@ describe("changeStatus", () => {
     expect(r).toEqual({ kind: "refused", title: "Can't move to Ready yet", message: "'Ready' requires a comment on the order first." });
   });
 
+  it("names the way out when the job owes money and has no customer", async () => {
+    const apply = vi.fn();
+    const detail = { code: "unpaid_no_customer", message: "This job still has $40.00 to pay and no customer. Add the customer or take the payment first.", can_override: false };
+    const r = await changeStatus({ ...base, apply, mutate: vi.fn().mockResolvedValue({ ok: false, queued: false, status: 409, data: { detail } }) });
+    expect(apply.mock.calls).toEqual([["ready"], ["in_repair"]]);
+    expect(r).toEqual({ kind: "refused", code: "unpaid_no_customer", title: "Add a customer first", message: detail.message });
+  });
+
   it("keeps the new status when the change is queued (offline or off the shop network)", async () => {
     const apply = vi.fn();
     const r1 = await changeStatus({ ...base, apply, mutate: vi.fn().mockResolvedValue({ ok: true, queued: true }) });

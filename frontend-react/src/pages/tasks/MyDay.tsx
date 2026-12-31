@@ -298,7 +298,7 @@ export default function MyDay({ meId, emps, isManager, person, onPerson, onOpen,
         <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
           {/* Everyone and other people's lists are for managers only; staff don't see them. */}
           <TeklySelect value={person} onChange={(e) => onPerson(e.target.value)} aria-label="Whose tasks"
-            className="glass-input h-9 py-2 px-3 text-xs rounded-xl min-w-[136px] sm:min-w-[150px]">
+            className="glass-input h-9 px-3 text-xs rounded-xl min-w-[136px] sm:min-w-[150px]">
             <option value="me">Me</option>
             {isManager && <option value="all">Everyone</option>}
             <option value="pool">Up for grabs</option>
@@ -312,7 +312,7 @@ export default function MyDay({ meId, emps, isManager, person, onPerson, onOpen,
             <M n="search" c="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" />
             <input ref={searchBox} type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && q) { e.preventDefault(); clearSearch(); } }}
               aria-label="Search all tasks" placeholder="Search all tasks…"
-              className="glass-input w-full h-9 rounded-xl pl-8 pr-3 py-2 text-xs text-ink-primary" />
+              className="glass-input h-9 w-full rounded-xl pl-8 pr-3 text-xs text-ink-primary" />
           </div>
         </div>
       </div>
@@ -723,7 +723,7 @@ function QuickAdd({ today, tz, tzFailed, meId, emps, target, mayAssign, onAdd, f
           <Tabs look="chips" label="Who" value={who} onChange={chooseWho} className="!gap-1.5"
             tabs={[{ id: "me", label: target.label }, ...(mayAssign ? [{ id: "others" as const, label: otherName ? otherName.split(/\s+/)[0] : "Others" }] : [])]} />
           <ChipPanel open={who === "others" && otherOpen} box={whoBox} label="Choose a person" onClose={() => setOtherOpen(false)}>
-            <TeklySelect value={other} onChange={(e) => { setOther(e.target.value); if (e.target.value) setOtherOpen(false); }} aria-label="Who it's for" className="glass-input w-full h-9 py-2 px-3 text-sm rounded-xl">
+            <TeklySelect value={other} onChange={(e) => { setOther(e.target.value); if (e.target.value) setOtherOpen(false); }} aria-label="Who it's for" className="glass-input h-9 w-full px-3 text-sm rounded-xl">
               <option value="">Choose a person…</option>
               {emps.filter((e) => e.id !== target.id).map((e) => <option key={e.id} value={e.id}>{e.id === meId ? `${e.name} (me)` : e.name}</option>)}
             </TeklySelect>

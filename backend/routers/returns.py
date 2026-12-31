@@ -25,6 +25,7 @@ class ReturnLineIn(BaseModel):
     qty: Qty = 1
     restock: bool = True
     serials: Optional[list[str]] = None   # QA F2: a serialized product — which units came back
+    bin_id: Optional[str] = None          # the bin it goes back into; None = the bin it left
 
 
 class ReturnIn(BaseModel):
@@ -113,7 +114,7 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
                 # back where the job took it from, onto the cost layers the job drew (not at cost 0)
                 from backend.routers.orders import _reverse_fulfillment
                 await _reverse_fulfillment(db, order, part.id, li.qty, ref_type="client_return", ref_id=ret.id,
-                                           units=units, capped=False)
+                                           units=units, capped=False, to_bin=li.bin_id)
                 from backend.services import serial_log
                 for u in units:
                     serial_log.record(db, u, "returned", ref_type="client_return", ref_id=ret.id,
@@ -125,7 +126,7 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
             restocked += 1 if li.restock else 0
             continue
         if li.restock and li.qty > 0:
-            await _restock_free_standing(db, current, ret, part, loc_id, li.qty, units, data.reason)
+            await _restock_free_standing(db, current, ret, part, loc_id, li.qty, units, data.reason, li.bin_id)
             restocked += 1
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "return", ret.id,
@@ -176,8 +177,9 @@ def _check_sale_left(sale, lines, part, qty: float) -> None:
     from backend.services import stock_rows
     if qty > MAX_RETURN_QTY:
         raise HTTPException(422, f"At most {MAX_RETURN_QTY:,} units of “{part.name}” per return line")
-    stock_rows.check_whole(part, qty)
     mine = [ln for ln in lines if ln.kind == "product" and ln.ref_id == part.id]
+    if abs(sum(_sold_left(ln) for ln in mine) - qty) > 1e-6:      # an old sale of 1.5 pieces can come back whole
+        stock_rows.check_whole(part, qty)
     num = sale.sale_number or "this sale"
     if not mine:
         raise HTTPException(409, f"“{part.name}” wasn't sold on sale {num}, so it can't come back on it")
@@ -192,9 +194,7 @@ async def _return_against_sale(db, current, ret, sale, lines, part, li, units: l
     """Spread the qty over the sale's lines for this product (each unit on the line that sold it,
     the rest oldest line first): count it as returned there and, when restocked, put it back on
     the shelf with a `return` movement and onto the cost layers that line drew."""
-    from backend.models import StockMovement
-    from backend.routers.sales import _restore_layers, _unsell_serials
-    from backend.services import stock_rows
+    from backend.routers.sales import _restore_layers, _unsell_serials, shelve_returned
     from backend.services.money import q4
     mine = [ln for ln in lines if ln.kind == "product" and ln.ref_id == part.id]
     by_line: dict = {}
@@ -221,16 +221,14 @@ async def _return_against_sale(db, current, ret, sale, lines, part, li, units: l
         if li.restock:
             back_ids = {u.id for u in back}
             draws["serials"] = [u for u in (draws.get("serials") or []) if u not in back_ids]
-            await _unsell_serials(db, current.org_id, list(back_ids), ref_type="client_return", ref_id=ret.id,
+            for u in back:          # back at the sale's shop, like a till return
+                u.location_id, u.warehouse_id, u.order_id = sale.location_id, None, None
+            landed = await shelve_returned(db, current.org_id, sale, ln, draws, q, back,
+                                           return_id=ret.id, actor_id=current.id, to_bin=li.bin_id)
+            await _unsell_serials(db, current.org_id, list(back_ids), landed, ref_type="client_return", ref_id=ret.id,
                                   label=reason or label, actor_id=current.id)
-            for u in back:          # back on the unbinned row at the sale's shop, like a till return
-                u.bin_id, u.location_id, u.warehouse_id, u.order_id = None, sale.location_id, None, None
             draws["layers"] = await _restore_layers(db, current.org_id, draws.get("layers") or [], q,
                                                     first=[u.batch_id for u in back if u.batch_id])
-            await stock_rows.add(db, part.id, sale.location_id, q)
-            db.add(StockMovement(part_id=part.id, location_id=sale.location_id, movement_type="return",
-                                 qty=q, unit_cost=ln.cost_price or 0, ref_type="client_return",
-                                 ref_id=ret.id, created_by_id=current.id))
         ln.stock_draws = draws
 
 
@@ -249,7 +247,8 @@ async def _check_free_standing(db, current, part, qty: float) -> None:
                                      "against the job, or ask a manager")
 
 
-async def _restock_free_standing(db, current, ret, part, loc_id: str, qty: float, units: list, reason) -> None:
+async def _restock_free_standing(db, current, ret, part, loc_id: str, qty: float, units: list, reason,
+                                 bin_id: Optional[str] = None) -> None:
     """INV-06 — the units come in as a receipt of the return document: on a cost layer (a returned
     unit at its own cost, else the product's valuation cost), with a `return` movement naming the
     return, through the one stock-inflow engine. The returned serial units are re-attached to it."""
@@ -262,7 +261,7 @@ async def _restock_free_standing(db, current, ret, part, loc_id: str, qty: float
     await stock_posting.apply_receipt_line(
         db, org_id=current.org_id, part=part, location_id=loc_id, qty=qty, unit_cost=float(cost),
         created_by_id=current.id, ref_type="client_return", ref_id=ret.id, movement_type="return",
-        create_batch=True, out=out)
+        create_batch=True, out=out, bin_id=bin_id)
     batch = out.get("batch")
     for u in units:
         u.status, u.location_id, u.warehouse_id, u.order_id = "in_stock", loc_id, None, None
@@ -377,6 +376,8 @@ async def create_refund(
     answer back instead of paying out again; without a key, the same refund again within a few
     seconds is refused as a double click."""
     from backend.services.idempotency import run_once
+    if not (data.reason or "").strip():
+        raise HTTPException(400, "Say why the money is going back. The reason is kept with the payout.")
     return await run_once(db, current.org_id, request, "returns.refund", data,
                           lambda: _create_refund(data, db, current, keyed=_keyed(request)))
 
@@ -470,7 +471,8 @@ async def refundable_without_discount(db, order, *, deposits: bool = True) -> fl
     from backend.services.order_money import net_paid as _net_paid
     from backend.services.money import q2
     net = await _net_paid(db, order.id) - await _credited(db, order.id)   # PR C1: a credit note gave that back
-    keep = max(0.0, net - float(order.total or 0))
+    from backend.services.ledger import overpayment_spent
+    keep = max(0.0, net - float(order.total or 0) - await overpayment_spent(db, order))
     if deposits:
         from backend.routers.orders import _is_closed
         if not order.is_estimate and not await _is_closed(db, order.org_id, order):
@@ -608,6 +610,13 @@ async def delete_refund(
         .options(selectinload(Order.lines)))).scalar_one_or_none() if refund.order_id else None
     if order is not None and order.archived:
         raise HTTPException(409, "This refund was made when the order was archived. Restore the order instead.")
+    if order is not None:
+        # Undoing it would count the earlier customer's money as paid on someone else's job.
+        from backend.services.job_customer import changed_at
+        since = await changed_at(db, order.id)
+        if since and refund.created_at and refund.created_at <= since:
+            raise HTTPException(409, "This refund went to the customer this job had before. It can't be deleted now "
+                                     "that the job is someone else's.")
     # DB-11: the refund's own Payment rows (by refund id), which are voided below, not deleted
     from backend.services.invoice_money import refund_rows, void_refund_payment
     pays = await refund_rows(db, refund, await _refund_payment(db, refund))
