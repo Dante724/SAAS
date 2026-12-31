@@ -25,8 +25,8 @@ const reply = (body: unknown, type = "application/json") => ({ ok: true, status:
 // phone + email set on both so the only "—" in a row is the balance cell (empty fields show a dash too).
 // phone/email/tier all set so the only "—" in a row is the balance cell (empty fields show a dash too).
 const CLIENTS = [
-  { id: "s", name: "SupCo", phone: "111", email: "s@x.co", loyalty_tier: "gold", balance: null },
-  { id: "c", name: "Cust", phone: "222", email: "c@x.co", loyalty_tier: "gold", balance: 500 },
+  { id: "s", name: "SupCo", client_number: 11, phone: "111", email: "s@x.co", loyalty_tier: "gold", balance: null },
+  { id: "c", name: "Cust", client_number: 12, phone: "222", email: "c@x.co", loyalty_tier: "gold", balance: 500 },
 ];
 const SUPPLIERS = [{ id: "sup1", name: "Acme Parts", balance: 9200, lead_days: 3 }];
 

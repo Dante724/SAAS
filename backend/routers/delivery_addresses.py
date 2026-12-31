@@ -2,29 +2,31 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
 from backend.models import DeliveryAddress, Employee
-from backend.services.auth import get_current_employee
+from backend.services.auth import record_scope, require_perm
 from backend.services.dates import now_utc
+from backend.services.scoping import require_client
 
-router = APIRouter(prefix="/staff/clients/{client_id}/delivery-addresses", tags=["delivery-addresses"])
+router = APIRouter(prefix="/api/clients/{client_id}/delivery-addresses", tags=["delivery-addresses"],
+                   dependencies=[Depends(record_scope)])
 
 MAX_ADDRESSES = 10
 
 
 class AddressIn(BaseModel):
-    label: str = ""
-    street: Optional[str] = None
-    city: Optional[str] = None
-    region: Optional[str] = None
-    postcode: Optional[str] = None
-    country: Optional[str] = None
+    label: str = Field("", max_length=100)
+    street: Optional[str] = Field(None, max_length=200)
+    city: Optional[str] = Field(None, max_length=120)
+    region: Optional[str] = Field(None, max_length=120)
+    postcode: Optional[str] = Field(None, max_length=20)
+    country: Optional[str] = Field(None, max_length=2)
     is_default: bool = False
-    delivery_method: Optional[str] = None
+    delivery_method: Optional[str] = Field(None, max_length=30)
 
 
 def _ser(a: DeliveryAddress) -> dict:
@@ -41,8 +43,9 @@ def _ser(a: DeliveryAddress) -> dict:
 async def list_addresses(
     client_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_view_client_info")),
 ):
+    await require_client(db, current, client_id)
     rows = (await db.execute(
         select(DeliveryAddress).where(
             DeliveryAddress.org_id == current.org_id,
@@ -57,8 +60,9 @@ async def create_address(
     client_id: str,
     data: AddressIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_create_clients")),
 ):
+    await require_client(db, current, client_id)
     count = (await db.execute(
         select(func.count()).where(
             DeliveryAddress.org_id == current.org_id,
@@ -88,7 +92,7 @@ async def update_address(
     address_id: str,
     data: AddressIn,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_create_clients")),
 ):
     a = (await db.execute(
         select(DeliveryAddress).where(
@@ -98,7 +102,7 @@ async def update_address(
         )
     )).scalar_one_or_none()
     if not a:
-        raise HTTPException(404)
+        raise HTTPException(404, "Address not found")
     if data.is_default and not a.is_default:
         await _clear_default(db, current.org_id, client_id)
     for f in ("label", "street", "city", "region", "postcode", "country", "is_default", "delivery_method"):
@@ -113,7 +117,7 @@ async def delete_address(
     client_id: str,
     address_id: str,
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_create_clients")),
 ):
     a = (await db.execute(
         select(DeliveryAddress).where(
@@ -123,7 +127,7 @@ async def delete_address(
         )
     )).scalar_one_or_none()
     if not a:
-        raise HTTPException(404)
+        raise HTTPException(404, "Address not found")
     await db.delete(a)
     await db.commit()
     return {"ok": True}

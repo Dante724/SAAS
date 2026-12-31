@@ -11,6 +11,16 @@ import re
 
 import nh3
 
+_BREAK = re.compile(r"<br\s*/?>|</(?:p|h[1-6]|blockquote|tr)>", re.I)
+
+
+def plain_text(html: str | None) -> str:
+    """The words of formatted text, a line per paragraph."""
+    from html import unescape
+    words = unescape(re.sub(r"<[^>]*>", "", _BREAK.sub("\n", html or "")))
+    return "\n".join(line.strip() for line in words.splitlines() if line.strip())
+
+
 _TAGS = {
     "a", "abbr", "address", "article", "aside", "b", "bdi", "bdo", "big", "blockquote", "br",
     "caption", "center", "cite", "code", "col", "colgroup", "dd", "del", "details", "dfn", "div",
