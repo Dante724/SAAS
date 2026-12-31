@@ -487,6 +487,7 @@ export default function InventoryHub() {
   });
   // A searched part that exists but is hidden by the availability filter (e.g. an MPN with no stock
   // yet) used to look like "no such part"; the empty state offers to show those matches instead.
+  const shownLoose = shownProducts.filter((p) => loose.has(p.id)).length;
   const hiddenByAvail = pq.trim() && avail !== "all" ? searchMatches.length - shownProducts.length : 0;
   const pAllSel = shownProducts.length > 0 && shownProducts.every((p) => psel.has(p.id));
   // Numbered pagination (50/page). Reset to page 1 when the filtered set changes, and
@@ -748,8 +749,8 @@ export default function InventoryHub() {
                   </div></div>
                 )}
             />
-            {products && !productsFailed && <TableCount total={shownProducts.length} noun="products in stock" />}
-            <Pager total={shownProducts.length} page={Math.min(pPage, pPages)} pageSize={PAGE_SIZE} onPage={setPPage} noun="products in stock" />
+            {products && !productsFailed && <TableCount total={shownProducts.length - shownLoose} noun="products in stock" note={shownLoose > 0 && `${shownLoose} not tracked`} />}
+            <Pager total={shownProducts.length} page={Math.min(pPage, pPages)} pageSize={PAGE_SIZE} onPage={setPPage} noun={shownLoose ? "products" : "products in stock"} />
           </div>
         </>)}
 

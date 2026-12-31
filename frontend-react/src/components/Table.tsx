@@ -68,10 +68,10 @@ export function useClientSort<T>(defaults?: { field: string | null; dir: SortDir
 // ---------------------------------------------------------------------------
 // TableCount — "Total — N" footer for tables without a Pager.
 // ---------------------------------------------------------------------------
-export function TableCount({ total, noun }: { total: number; noun: string }) {
+export function TableCount({ total, noun, note }: { total: number; noun: string; note?: string | false }) {
   return (
     <div className="px-5 py-2.5 bg-slate-50/60 border-t border-slate-100 text-xs text-ink-tertiary">
-      Total — <span className="font-semibold text-ink-primary tabular-nums">{total}</span> {nounFor(total, noun)}
+      Total — <span className="font-semibold text-ink-primary tabular-nums">{total}</span> {nounFor(total, noun)}{note && `, ${note}`}
     </div>
   );
 }

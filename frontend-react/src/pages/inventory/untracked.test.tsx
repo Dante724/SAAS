@@ -67,6 +67,8 @@ it("the product list says Not tracked and leaves it out of a quantity change", a
   const rowOf = async (name: string) => (await screen.findByText(name)).closest("tr")!;
   expect(within(await rowOf("Glue")).getByText("Not tracked")).toBeInTheDocument();
   expect(within(await rowOf("Glue")).queryByText("Out of stock")).toBeNull();
+  expect(screen.getByText(/^Total/)).toHaveTextContent("Total — 0 products in stock, 1 not tracked");
+  expect(screen.getByText(/^Showing/)).toHaveTextContent("Showing 1–1 of 1 product");
   const show = (v: string) => u.selectOptions(screen.getByLabelText("Availability"), v);
   for (const v of ["low", "out"]) { await show(v); expect(screen.queryByText("Glue")).toBeNull(); }
   await show("all");
