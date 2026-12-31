@@ -1,6 +1,7 @@
 import logging
 import re
 import secrets
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import List, Literal, Optional
@@ -198,22 +199,9 @@ class NewCustomerIn(BaseModel):
         return v.strip()
 
 
-class OrderIn(BaseModel):
-    client_id: Optional[str] = None
-    new_client: Optional[NewCustomerIn] = None     # instead of client_id
+class ItemFields(BaseModel):
+    """What a form says about one item: one on file (device_id), or the details of a new one."""
     device_id: Optional[str] = None
-    location_id: Optional[str] = None   # Build 144df: default to the org's first location if omitted
-    complaint: Optional[str] = None
-    priority: int = 0
-    assigned_to_id: Optional[str] = None
-    manager_id: Optional[str] = None   # 144cp: WO manager/owner (Orderry parity)
-    scheduled_for: Optional[str] = None
-    scheduled_to: Optional[str] = None
-    due_at: Optional[str] = None   # gc144g3 — promised-by date/time set at intake (drives "overdue")
-    duration_min: int = 60
-    resource_id: Optional[str] = None
-    type_id: Optional[str] = None
-    custom_data: Optional[dict] = None
     asset_serial: Optional[str] = None
     asset_imei: Optional[str] = None
     asset_vin: Optional[str] = None
@@ -226,10 +214,27 @@ class OrderIn(BaseModel):
     asset_type: Optional[str] = None
     asset_color: Optional[str] = None
     asset_condition: Optional[str] = None
-    template_key: Optional[str] = None   # industry template; defaults to the org's active one
     asset_group_id: Optional[str] = None
     asset_custom_data: Optional[dict] = None
     device_passcode: Optional[str] = None   # J3: the device's unlock code, stored encrypted on the device
+
+
+class OrderIn(ItemFields):
+    client_id: Optional[str] = None
+    new_client: Optional[NewCustomerIn] = None     # instead of client_id
+    template_key: Optional[str] = None   # industry template; defaults to the org's active one
+    location_id: Optional[str] = None   # Build 144df: default to the org's first location if omitted
+    complaint: Optional[str] = None
+    priority: int = 0
+    assigned_to_id: Optional[str] = None
+    manager_id: Optional[str] = None   # 144cp: WO manager/owner (Orderry parity)
+    scheduled_for: Optional[str] = None
+    scheduled_to: Optional[str] = None
+    due_at: Optional[str] = None   # gc144g3 — promised-by date/time set at intake (drives "overdue")
+    duration_min: int = 60
+    resource_id: Optional[str] = None
+    type_id: Optional[str] = None
+    custom_data: Optional[dict] = None
     intake_photos: Optional[List[str]] = None   # 144ak: media blob ids documenting condition at check-in
     is_estimate: bool = False
     currency_code: Optional[str] = None   # Build 122: per-document currency override
@@ -252,9 +257,16 @@ class PrepaidIn(BaseModel):
         return v
 
 
+class MoreItemIn(ItemFields):
+    """Another item on the same new job (several items per job)."""
+    complaint: Optional[str] = Field(None, max_length=4000)
+
+
 class NewOrderIn(OrderIn):
     """The app's own create form. The public API's create takes no money, so it keeps OrderIn."""
     prepayment: Optional[PrepaidIn] = None
+    item_complaint: Optional[str] = Field(None, max_length=4000)    # what's wrong with the first item, when there are several
+    more_items: List[MoreItemIn] = Field(default_factory=list, max_length=200)     # the items after the first
 
 
 class RescheduleIn(BaseModel):
@@ -1621,7 +1633,7 @@ async def create_order(
     return result
 
 
-async def _item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> None:
+async def item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> None:
     """One number, one item: a typed number the shop already knows means that item, so the job goes on
     it (with its history) instead of a copy. An item brings its owner when the job has no client. A
     number that is another client's item is refused by name, unless the item was picked on purpose."""
@@ -1701,6 +1713,112 @@ async def _item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> N
     data.device_id = item.id
 
 
+async def new_item(db: AsyncSession, current: Employee, data: OrderIn, template_key: str,
+                   type_asset_type: Optional[str] = None) -> Optional[str]:
+    """The item a job form describes, saved as a new one of the job's customer. Returns its id, or None
+    when the form says nothing about an item. Look it up first (item_on_file): one number is one item."""
+    if not (data.asset_serial or data.asset_imei or data.asset_vin or data.asset_hin or data.asset_brand
+            or data.asset_model or data.asset_image or data.asset_color or data.asset_condition or data.asset_generate):
+        return None
+    from backend.models import Device
+    from backend.routers.assets import absorb_custom_passcode
+    from backend.services import asset_catalog as _cat
+    from backend.services import identifiers as _ids
+    from backend.services import media as _media_svc
+    item = Device(
+        org_id=current.org_id,
+        client_id=data.client_id, owner_type="client",
+        asset_type=data.asset_type or type_asset_type or "Device",
+        brand=data.asset_brand, model=data.asset_model,
+        serial=data.asset_serial, imei=data.asset_imei,
+        vin=data.asset_vin, hin=data.asset_hin,
+        color=data.asset_color, condition=data.asset_condition,
+        template_key=template_key, asset_group_id=data.asset_group_id,
+        custom_data=data.asset_custom_data or {},
+        image_data=await _media_svc.inline_photo(data.asset_image),   # PERF-22: 10 MB, shrunk
+    )
+    if data.asset_generate:
+        item.given_number = data.asset_serial
+    absorb_custom_passcode(item)
+    _ids.tidy_device(item)
+    item.brand, item.model = await _cat.canonical(db, current.org_id, template_key, item.brand, item.model)
+    db.add(item)
+    await db.flush()
+    return item.id
+
+
+async def lock_item_code(db: AsyncSession, current: Employee, data: OrderIn) -> None:
+    """J3: the unlock code typed for an item after the first is kept locked on that item."""
+    if not (data.device_passcode or "").strip():
+        return
+    from backend.models import Device
+    from backend.routers.assets import typed_passcode
+    item = (await db.execute(select(Device).where(
+        Device.id == data.device_id, Device.org_id == current.org_id))).scalar_one()
+    locked_codes.lock_new(item, {}, {}, typed_passcode(data.device_passcode))
+
+
+@contextmanager
+def _about_item(n: Optional[int]):
+    """A refusal says which of the job's items it is about (0 = the first), so the form can open that one."""
+    try:
+        yield
+    except HTTPException as e:
+        if n is None:
+            raise
+        detail = e.detail if isinstance(e.detail, dict) else {"message": str(e.detail)}
+        raise HTTPException(e.status_code, {**detail, "item": n}, headers=e.headers) from e
+
+
+async def _more_items(data: NewOrderIn, db: AsyncSession, current: Employee) -> list[OrderIn]:
+    """The items after the first, each under the first one's rules. Nothing is saved as a new item yet."""
+    from backend.db import asset_numbers
+    from backend.services import identifiers as ids
+    from backend.services import multi_asset as ma
+    await ma.require_enabled(db, current.org_id)
+    if len(data.more_items) + 1 > ma.MAX_ITEMS:
+        raise HTTPException(422, f"A job can hold up to {ma.MAX_ITEMS} items")
+    more = [OrderIn(client_id=data.client_id, **m.model_dump(exclude={"complaint"})) for m in data.more_items]
+    every = [data, *more]
+    seen: dict = {}
+    for n, x in enumerate(every):
+        with _about_item(n):
+            typed = {ids.number_key(ids.normalize(k, v)) for k in asset_numbers.KINDS if (v := getattr(x, f"asset_{k}"))}
+            keys = {k for k in typed if k} if not x.device_id else set()
+            if not (x.device_id or keys or x.asset_generate):
+                raise HTTPException(422, "Enter this item's number, or tap Generate if it has none.")
+            for k in keys:
+                if k in seen:
+                    raise HTTPException(409, {"code": "number_twice", "message":
+                                              f"Item {seen[k] + 1} on this job has the same number. Each item needs its own."})
+                seen[k] = n
+    return more
+
+
+async def _several_on_file(data: NewOrderIn, more: list[OrderIn], db: AsyncSession, current: Employee) -> None:
+    """Every item that is on file is that item, and they all belong to the job's one customer."""
+    from backend.models import Device
+    every, on = [data, *more], {}
+    for n, x in enumerate(every):
+        x.client_id = data.client_id
+        with _about_item(n):
+            await item_on_file(x, db, current)
+            if x.device_id in on:
+                raise HTTPException(409, {"code": "item_twice",
+                                          "message": f"This is the same item as item {on[x.device_id] + 1} on this job."})
+            if x.device_id:
+                on[x.device_id] = n
+                owner = (await db.execute(select(Device.client_id).where(
+                    Device.id == x.device_id, Device.org_id == current.org_id))).scalar_one_or_none()
+                if n and owner and owner != x.client_id:
+                    raise HTTPException(422, "That item belongs to a different customer")
+        if x.client_id and not data.client_id:      # this item brought the customer: the earlier ones are theirs too
+            data.client_id = x.client_id
+            for e in every[:n]:
+                e.client_id = x.client_id
+                await item_on_file(e, db, current)
+
+
 async def _add_new_customer(data: OrderIn, db: AsyncSession, current: Employee) -> None:
     """The job's new customer, by the same rules as adding a contact. Not committed here: a job that
     is refused leaves no contact behind. A refusal says it is about the customer."""
@@ -1738,7 +1856,11 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
                 data.asset_brand, data.asset_model, data.asset_serial, data.asset_imei, data.asset_vin,
                 data.asset_hin, data.asset_color, data.asset_condition)
         asset_tracking.without_item(data)      # no item is made; one picked by id is still the job's
-    await _item_on_file(data, db, current)
+    more = await _more_items(data, db, current) if data.more_items else []
+    if more:
+        await _several_on_file(data, more, db, current)
+    else:
+        await item_on_file(data, db, current)
     # Build 144df: location is optional from the client — default to the org's
     # first active location, creating a "Main" one if the org has none yet, so a
     # fresh shop can raise its first work order without a setup dead-end.
@@ -1860,33 +1982,9 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
 
     # Auto-create an asset (device) if asset details given and no device_id
     device_id = data.device_id
-    if not device_id and (data.asset_serial or data.asset_imei or data.asset_vin or data.asset_hin or data.asset_brand or data.asset_model or data.asset_image or data.asset_color or data.asset_condition or data.asset_generate):
-        from backend.models import Device
-        from backend.services import media as _media_svc
-        new_asset = Device(
-            org_id=current.org_id,
-            client_id=data.client_id, owner_type="client",
-            asset_type=data.asset_type or type_asset_type or "Device",
-            brand=data.asset_brand, model=data.asset_model,
-            serial=data.asset_serial, imei=data.asset_imei,
-            vin=data.asset_vin, hin=data.asset_hin,
-            color=data.asset_color, condition=data.asset_condition,
-            template_key=order_template_key, asset_group_id=data.asset_group_id,
-            custom_data=data.asset_custom_data or {},
-            image_data=await _media_svc.inline_photo(data.asset_image),   # PERF-22: 10 MB, shrunk
-        )
-        from backend.routers.assets import absorb_custom_passcode
-        from backend.services import asset_catalog as _cat
-        from backend.services import identifiers as _ids
-        if data.asset_generate:
-            new_asset.given_number = data.asset_serial
-        absorb_custom_passcode(new_asset)
-        _ids.tidy_device(new_asset)
-        new_asset.brand, new_asset.model = await _cat.canonical(
-            db, current.org_id, order_template_key, new_asset.brand, new_asset.model)
-        db.add(new_asset)
-        await db.flush()
-        device_id = new_asset.id
+    if not device_id:
+        with _about_item(0 if more else None):
+            device_id = await new_item(db, current, data, order_template_key, type_asset_type)
 
     # J3 — the unlock code the customer gives at intake, stored encrypted on the device. One typed in
     # a field of the shop's own goes there too, never onto the job where anyone could read it.
@@ -1898,11 +1996,20 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
         _dev = (await db.execute(select(_Dev).where(
             _Dev.id == device_id, _Dev.org_id == current.org_id))).scalar_one_or_none()
         if _dev:
-            _custom = locked_codes.lock_new(_dev, _custom, _codes, typed_passcode(data.device_passcode))
+            with _about_item(0 if more else None):
+                _custom = locked_codes.lock_new(_dev, _custom, _codes, typed_passcode(data.device_passcode))
+
+    for n, x in enumerate(more, 1):
+        with _about_item(n):
+            x.client_id = data.client_id
+            x.device_id = x.device_id or await new_item(db, current, x, order_template_key, type_asset_type)
+            await lock_item_code(db, current, x)
 
     # Item 1 / Q27: optionally forbid an asset being on more than one open ticket.
     if not data.is_estimate:
-        await assert_asset_free(db, current.org_id, device_id)
+        for n, item_id in enumerate([device_id, *(x.device_id for x in more)]):
+            with _about_item(n if more else None):
+                await assert_asset_free(db, current.org_id, item_id)
     # order has no one assigned yet.
     assigned_to_id = data.assigned_to_id
     manager_id = data.manager_id
@@ -1967,6 +2074,11 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
     )
     db.add(order)
     await db.flush()
+    if more:
+        from backend.models import OrderItem
+        rows = [(device_id, data.item_complaint), *((x.device_id, m.complaint) for x, m in zip(more, data.more_items))]
+        db.add_all([OrderItem(org_id=current.org_id, order_id=order.id, asset_id=item_id, sort_order=n,
+                              complaint=(said or "").strip() or None) for n, (item_id, said) in enumerate(rows)])
     await record_job_created(db, current.org_id, current.id, order)
     log = OrderStatusLog(order_id=order.id, from_status=None, to_status=initial_status, changed_by_id=current.id)
     db.add(log)

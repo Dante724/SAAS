@@ -2,7 +2,9 @@
 
 GET    /api/orders/{id}/items             list (+ whether the feature is available / on)
 GET    /api/orders/{id}/items/candidates  the job customer's other items you could add
-POST   /api/orders/{id}/items             add an item: a customer asset, or a quick label
+POST   /api/orders/{id}/items             add an item: a customer asset, a new one, or a quick label
+POST   /api/orders/{id}/items/labels      each item's own label, as a QR code and as a barcode
+POST   /api/orders/{id}/items/{item_id}/number   give a quick-label item its own number (a real item)
 PATCH  /api/orders/{id}/items/{item_id}   complaint, label, outcome, collected, order
 DELETE /api/orders/{id}/items/{item_id}   remove (not item #1); its lines go back to "whole job"
 POST   /api/orders/{id}/items/collect     "Collect & invoice these items": bill only their lines,
@@ -24,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
 from backend.models import Device, Employee, Order, OrderItem, OrderLine, Recommendation, TimeEntry
+from backend.routers.orders import ItemFields, OrderIn, item_on_file, lock_item_code, new_item
 from backend.services import multi_asset as ma
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.dates import now_utc
@@ -132,10 +135,24 @@ async def item_candidates(order_id: str, db: AsyncSession = Depends(get_db),
     return {"items": [_asset_dict(d) for d in rows]}
 
 
-class ItemIn(BaseModel):
-    asset_id: Optional[str] = None
+class ItemIn(ItemFields):
+    asset_id: Optional[str] = None      # one on file; or the asset_ details of a new one, as on a new job
     label: Optional[str] = Field(None, max_length=200)
     complaint: Optional[str] = Field(None, max_length=4000)
+
+
+async def _new_or_known(db: AsyncSession, current: Employee, order: Order, data: ItemFields) -> Optional[str]:
+    """The item this describes, by the rules of a new job: a number on file is that item, else it is new."""
+    from backend.services.industry import normalize_template_key
+    x = OrderIn(client_id=order.client_id, **data.model_dump(include=set(ItemFields.model_fields)))
+    await item_on_file(x, db, current)
+    if not x.device_id:
+        if not (x.asset_generate or x.asset_serial or x.asset_imei or x.asset_vin or x.asset_hin):
+            return None
+        org = await ma.org_of(db, current.org_id)
+        x.device_id = await new_item(db, current, x, order.template_key or normalize_template_key(org.industry_template))
+    await lock_item_code(db, current, x)
+    return x.device_id
 
 
 @router.post("/{order_id}/items", status_code=201)
@@ -144,15 +161,17 @@ async def add_item(order_id: str, data: ItemIn, db: AsyncSession = Depends(get_d
     await ma.require_enabled(db, current.org_id)
     order = await _order(db, current, order_id)
     label = (data.label or "").strip() or None
-    if not data.asset_id and not label:
-        raise HTTPException(422, "Pick one of the customer's items or type what it is")
-    if data.asset_id:
+    data.device_id = data.asset_id or data.device_id
+    if data.device_id:
         asset = (await db.execute(select(Device).where(
-            Device.id == data.asset_id, Device.org_id == current.org_id))).scalar_one_or_none()
+            Device.id == data.device_id, Device.org_id == current.org_id))).scalar_one_or_none()
         if not asset:
             raise HTTPException(422, "That item isn't in your shop")
-        if order.client_id and asset.client_id and asset.client_id != order.client_id:
+        if order.client_id and asset.client_id and asset.client_id != order.client_id and not data.asset_new_owner:
             raise HTTPException(422, "That item belongs to a different customer")
+    data.asset_id = await _new_or_known(db, current, order, data)
+    if not data.asset_id and not label:
+        raise HTTPException(422, "Pick one of the customer's items, or enter a number or a name")
     await ma.ensure_primary(db, order)
     if data.asset_id and (await db.execute(select(OrderItem.id).where(
             OrderItem.org_id == current.org_id, OrderItem.order_id == order.id,
@@ -161,11 +180,71 @@ async def add_item(order_id: str, data: ItemIn, db: AsyncSession = Depends(get_d
     n = await ma.count(db, current.org_id, order.id)
     if n >= ma.MAX_ITEMS:
         raise HTTPException(422, f"A job can hold up to {ma.MAX_ITEMS} items")
-    it = OrderItem(org_id=current.org_id, order_id=order.id, asset_id=data.asset_id, label=label,
+    it = OrderItem(org_id=current.org_id, order_id=order.id, asset_id=data.asset_id, label=None if data.asset_id else label,
                    complaint=(data.complaint or "").strip() or None, sort_order=n)
     db.add(it)
     await db.commit()
     return {"ok": True, "id": it.id, "items": await _list(db, order)}
+
+
+class LabelsIn(BaseModel):
+    item_ids: Optional[list[str]] = Field(None, max_length=ma.MAX_ITEMS)      # None = every item
+
+
+@router.post("/{order_id}/items/labels")
+async def item_labels_for_job(order_id: str, data: LabelsIn, db: AsyncSession = Depends(get_db),
+                              current: Employee = Depends(get_current_employee)):
+    """What prints for each item: its own number as a QR code and, when it fits the label, as a barcode.
+    The screen shows these and prints these. An item that is only a name has no number and no label."""
+    from backend.db import asset_numbers
+    from backend.routers.assets import may_look_up
+    from backend.services import codes, item_labels
+    await may_look_up(db, current)
+    order = await _order(db, current, order_id)
+    org = await ma.org_of(db, current.org_id)
+    if not ma.available(org):
+        return {"items": [], "css": item_labels.CSS}
+    if ma.enabled(org):
+        await ma.ensure_primary(db, order)
+    items = (await db.execute(select(OrderItem).where(
+        OrderItem.org_id == current.org_id, OrderItem.order_id == order.id)
+        .order_by(OrderItem.sort_order, OrderItem.created_at))).scalars().all()
+    if data.item_ids is not None:
+        items = [i for i in items if i.id in set(data.item_ids)]
+    assets = {d.id: d for d in (await db.execute(select(Device).where(
+        Device.org_id == current.org_id, Device.id.in_([i.asset_id for i in items if i.asset_id])))).scalars().all()}
+    for d in assets.values():
+        await asset_numbers.ensure_number(db, d)
+    await db.commit()
+    out = []
+    for i in items:
+        d = assets.get(i.asset_id)
+        row = {"id": i.id, "asset_id": i.asset_id, "name": ma.display_name(i, d), "number": None, "qr": None, "bar": None, "code": None}
+        kind = item_labels.kind_of(d) if d else None
+        if d and getattr(d, kind):
+            value = getattr(d, kind)
+            row.update(number=value, qr=item_labels.label(org.name, d, kind), code=codes.qr_svg(value),
+                       bar=item_labels.label(org.name, d, kind, "bar") if item_labels.bar_width_mm(value) else None)
+        out.append(row)
+    return {"items": out, "css": item_labels.CSS}
+
+
+@router.post("/{order_id}/items/{item_id}/number")
+async def number_item(order_id: str, item_id: str, db: AsyncSession = Depends(get_db),
+                      current: Employee = Depends(require_perm("can_create_tickets"))):
+    """An item that was only a name becomes one of the customer's items, with a number of its own.
+    Its work, parts and result stay with it."""
+    await ma.require_enabled(db, current.org_id)
+    order = await _order(db, current, order_id)
+    it = (await db.execute(select(OrderItem).where(
+        OrderItem.id == item_id, OrderItem.org_id == current.org_id, OrderItem.order_id == order.id)
+        .with_for_update())).scalar_one_or_none()
+    if it is None:
+        raise HTTPException(422, "That item isn't on this job")
+    if not it.asset_id:         # a second tap changes nothing
+        it.asset_id = await _new_or_known(db, current, order, ItemFields(asset_model=(it.label or "")[:100], asset_generate=True))
+        await db.commit()
+    return {"ok": True, "items": await _list(db, order)}
 
 
 class ItemUpdate(BaseModel):

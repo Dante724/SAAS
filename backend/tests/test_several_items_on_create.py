@@ -1,0 +1,184 @@
+"""A new job with several items: saved in one go or not at all, each item under the first one's rules,
+and every item prints a label of its own that scans back to it."""
+import uuid
+
+import pytest
+from sqlalchemy import func, select
+
+from backend.models import AssetNumber, Client, Device, Order, OrderItem
+from backend.tests.test_multi_asset_jobs import _on, _shop
+from backend.tests.test_printed_codes_scan import _read, _scan, _svg
+
+pytestmark = pytest.mark.asyncio
+VIN = "1HGCM82633A004352"
+
+
+async def _phones(client, on=True):
+    h = await _shop(client, "mobile_phone")
+    if on:
+        await _on(client, h)
+    cid = (await client.post("/api/clients", json={"name": "Ana", "phone": "+15550001"}, headers=h)).json()["id"]
+    return h, cid
+
+
+async def _take(client, h):
+    return (await client.post("/api/assets/generate-serial", json={"asset_type": "Phone"}, headers=h)).json()["serial"]
+
+
+async def _given(client, h, model, **kw):
+    return {"asset_type": "Phone", "asset_brand": "Apple", "asset_model": model, "asset_serial": await _take(client, h),
+            "asset_generate": True, **kw}
+
+
+async def _create(client, h, body, **headers):
+    return await client.post("/api/orders", json=body, headers={**h, **headers})
+
+
+async def _counts(db):
+    return [(await db.execute(select(func.count()).select_from(m))).scalar() for m in (Client, Device, AssetNumber, Order, OrderItem)]
+
+
+async def test_six_items_each_with_its_own_number(client, db):
+    h, cid = await _phones(client)
+    first = await _given(client, h, "iPhone 1", item_complaint="Screen", complaint="Six phones", client_id=cid)
+    more = [await _given(client, h, f"iPhone {n}", complaint=f"Fault {n}", device_passcode=f"code{n}") for n in range(2, 7)]
+    r = await _create(client, h, {**first, "more_items": more}, **{"Idempotency-Key": uuid.uuid4().hex})
+    assert r.status_code == 201, r.text
+    oid = r.json()["id"]
+    items = (await client.get(f"/api/orders/{oid}/items", headers=h)).json()["items"]
+    assert [i["asset"]["model"] for i in items] == [f"iPhone {n}" for n in range(1, 7)]
+    assert [i["complaint"] for i in items] == ["Screen", *(f"Fault {n}" for n in range(2, 7))]
+    assert [i["is_primary"] for i in items] == [True] + [False] * 5
+    numbers = [i["asset"]["serial"] for i in items]
+    assert numbers == [first["asset_serial"], *(m["asset_serial"] for m in more)] and len(set(numbers)) == 6
+    assert {i["asset"]["client_id"] for i in items} == {cid}
+    for n, i in enumerate(items[1:], 2):
+        assert (await client.get(f"/api/assets/{i['asset_id']}/passcode", headers=h)).json()["passcode"] == f"code{n}"
+
+    got = (await client.post(f"/api/orders/{oid}/items/labels", json={}, headers=h)).json()
+    assert [x["number"] for x in got["items"]] == numbers
+    for x in got["items"]:
+        for text in (_read(_svg(x["qr"]), 21, "q"), _read(_svg(x["code"]), 18, "c"),
+                     _read(_svg(x["bar"]), _width(x["bar"]), "b")):
+            assert text == x["number"]
+        hit = await _scan(client, h, x["number"])
+        assert (hit["type"], hit["id"]) == ("asset", x["asset_id"])
+    some = (await client.post(f"/api/orders/{oid}/items/labels", json={"item_ids": [items[3]["id"]]}, headers=h)).json()["items"]
+    assert [x["number"] for x in some] == [numbers[3]]
+
+
+def _width(html):
+    return float(html.split("width:")[1].split("mm")[0])
+
+
+async def test_a_refused_item_leaves_nothing_behind(client, db):
+    h, cid = await _phones(client)
+    other = (await client.post("/api/clients", json={"name": "Bob", "phone": "+15550002"}, headers=h)).json()["id"]
+    bobs = (await client.post("/api/assets", json={"client_id": other, "brand": "Nokia", "imei": "352099001761481"}, headers=h)).json()["id"]
+    a, b, c = [await _given(client, h, m) for m in "ABC"]
+    before = await _counts(db)
+    new = {"new_client": {"name": "Cy", "phone": "+15550003"}, "complaint": "x"}
+    for more, status, n in [
+            ([b, {"asset_brand": "No number"}], 422, 2),
+            ([b, {**c, "asset_serial": b["asset_serial"].lower().replace("-", " ")}], 409, 2),
+            ([{**c, "asset_serial": a["asset_serial"]}], 409, 1),
+            ([b, {"asset_imei": "35-209900-176148-1"}], 409, 2),
+            ([b, {"device_id": bobs}], 422, 2),
+            ([{"device_id": "nope"}], 404, 1),
+            ([{**b, "device_passcode": "9" * 65}], 422, 1),
+            ([{"asset_serial": "S" * 120}], 422, 1)]:
+        r = await _create(client, h, {**new, **a, "more_items": more})
+        assert r.status_code == status and r.json()["detail"]["item"] == n and r.json()["detail"]["message"], r.text
+        db.expire_all()
+        assert await _counts(db) == before, more
+    r = await _create(client, h, {**new, **a, "more_items": [{"asset_generate": True}] * 50})
+    assert r.status_code == 422 and "50 items" in r.text
+
+
+async def test_items_on_file_and_who_owns_them(client, db):
+    h, cid = await _phones(client)
+    own = (await client.post("/api/assets", json={"client_id": cid, "brand": "Nokia", "serial": "N1"}, headers=h)).json()["id"]
+    # typing a number on file means that item; an item brings the customer for the ones before it
+    r = await _create(client, h, {**await _given(client, h, "A"), "complaint": "x", "more_items": [{"asset_serial": "n1"}, await _given(client, h, "C")]})
+    assert r.status_code == 201, r.text
+    assert r.json()["client"]["id"] == cid
+    items = (await client.get(f"/api/orders/{r.json()['id']}/items", headers=h)).json()["items"]
+    assert items[1]["asset_id"] == own and {i["asset"]["client_id"] for i in items} == {cid}
+    # the same item twice
+    r = await _create(client, h, {"client_id": cid, "device_id": own, "complaint": "x", "more_items": [{"device_id": own}]})
+    assert r.status_code == 409 and r.json()["detail"]["item"] == 1
+    # a new owner only when said so
+    dan = (await client.post("/api/clients", json={"name": "Dan", "phone": "+15550004"}, headers=h)).json()["id"]
+    r = await _create(client, h, {"client_id": dan, **await _given(client, h, "D"), "complaint": "x", "more_items": [{"device_id": own, "asset_new_owner": True}]})
+    assert r.status_code == 201, r.text
+    assert (await client.get(f"/api/assets/{own}", headers=h)).json()["client_id"] == dan
+
+
+async def test_only_while_it_is_on(client, db):
+    h, cid = await _phones(client, on=False)
+    assert (await client.get("/api/auth/me", headers=h)).json()["several_items"] is False
+    body = {"client_id": cid, "complaint": "x", **await _given(client, h, "A")}
+    assert (await _create(client, h, {**body, "more_items": [await _given(client, h, "B")]})).status_code == 409
+    r = await _create(client, h, body)          # one item, exactly as before
+    assert r.status_code == 201
+    assert (await db.execute(select(func.count()).select_from(OrderItem))).scalar() == 0
+    await _on(client, h)
+    assert (await client.get("/api/auth/me", headers=h)).json()["several_items"] is True
+    await client.put("/api/staff/company", json={"enable_asset_tracking": False}, headers=h)
+    assert (await client.get("/api/auth/me", headers=h)).json()["several_items"] is False
+
+
+async def test_a_retry_makes_one_job(client, db):
+    h, cid = await _phones(client)
+    body = {"client_id": cid, "complaint": "x", **await _given(client, h, "A"), "more_items": [await _given(client, h, "B")]}
+    key = {"Idempotency-Key": uuid.uuid4().hex}
+    one, two = await _create(client, h, body, **key), await _create(client, h, body, **key)
+    assert one.json()["id"] == two.json()["id"]
+    assert (await db.execute(select(func.count()).select_from(OrderItem))).scalar() == 2
+
+
+async def test_adding_items_to_an_open_job(client, db):
+    h, cid = await _phones(client)
+    oid = (await _create(client, h, {"client_id": cid, "complaint": "x", **await _given(client, h, "A")})).json()["id"]
+    b = await _given(client, h, "B", complaint="No sound", device_passcode="1234")
+    r = await client.post(f"/api/orders/{oid}/items", json=b, headers=h)
+    assert r.status_code == 201, r.text
+    it = r.json()["items"][1]
+    assert (it["asset"]["serial"], it["complaint"], it["asset"]["client_id"]) == (b["asset_serial"], "No sound", cid)
+    assert (await client.get(f"/api/assets/{it['asset_id']}/passcode", headers=h)).json()["passcode"] == "1234"
+    assert (await client.post(f"/api/orders/{oid}/items", json=b, headers=h)).status_code == 409
+    assert (await client.post(f"/api/orders/{oid}/items", json={"asset_brand": "X"}, headers=h)).status_code == 422
+
+    # only a name: no number and no label, until it is given one
+    r = (await client.post(f"/api/orders/{oid}/items", json={"label": "<b>Charger</b>"}, headers=h)).json()
+    iid = r["id"]
+    row = (await client.post(f"/api/orders/{oid}/items/labels", json={}, headers=h)).json()["items"][2]
+    assert (row["number"], row["qr"], row["bar"]) == (None, None, None)
+    line = (await client.post(f"/api/orders/{oid}/lines", json={"description": "Test", "kind": "custom", "line_type": "labour", "qty": 1,
+                                                                "unit_price": 5, "order_item_id": iid}, headers=h))
+    assert line.status_code in (200, 201), line.text
+    for _ in range(2):
+        items = (await client.post(f"/api/orders/{oid}/items/{iid}/number", headers=h)).json()["items"]
+    assert len(items) == 3 and items[2]["id"] == iid and items[2]["line_count"] == 1
+    assert items[2]["asset"]["serial"] and items[2]["asset"]["client_id"] == cid
+    row = (await client.post(f"/api/orders/{oid}/items/labels", json={}, headers=h)).json()["items"][2]
+    assert row["number"] == items[2]["asset"]["serial"] and "<b>" not in row["qr"] + row["bar"]
+
+
+async def test_a_long_number_has_no_barcode(client, db):
+    h, cid = await _phones(client)
+    r = await _create(client, h, {"client_id": cid, "complaint": "x", "asset_vin": VIN, "more_items": [{"asset_imei": "352099001761481"}, {"asset_serial": "É1"}]})
+    assert r.status_code == 201, r.text
+    vin, imei, odd = (await client.post(f"/api/orders/{r.json()['id']}/items/labels", json={}, headers=h)).json()["items"]
+    assert vin["bar"] is None and odd["bar"] is None
+    assert _read(_svg(vin["qr"]), 21, "vin") == VIN and _width(imei["bar"]) <= 50
+    assert _read(_svg(imei["bar"]), _width(imei["bar"]), "imei") == "352099001761481"
+
+
+async def test_other_shops_and_roles(client, db):
+    h, cid = await _phones(client)
+    oid = (await _create(client, h, {"client_id": cid, "complaint": "x", **await _given(client, h, "A")})).json()["id"]
+    theirs, _ = await _phones(client)
+    iid = (await client.get(f"/api/orders/{oid}/items", headers=h)).json()["items"][0]["id"]
+    assert (await client.post(f"/api/orders/{oid}/items/labels", json={}, headers=theirs)).status_code == 404
+    assert (await client.post(f"/api/orders/{oid}/items/{iid}/number", headers=theirs)).status_code == 404
