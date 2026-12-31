@@ -53,6 +53,8 @@ export function toBody(name: string, scope: string, typeIds: string[], steps: St
     steps: steps.map((st) => ({
       title: st.title.trim() || "Step", description: st.description ?? null,
       sections: [{ title: "", allow_notes: !!st.allow_notes, items: st.items.map((i) => ({
+        // Without the right to see prices the API leaves upsell_price out; the id lets it keep the one it has.
+        ...(i.raw?.id && !("upsell_price" in i.raw) ? { id: i.raw.id } : {}),
         description: i.raw?.description ?? null,
         upsell_ref_id: i.raw?.upsell_ref_id ?? null, upsell_kind: i.raw?.upsell_kind ?? null,
         upsell_price: i.raw?.upsell_price ?? null, upsell_threshold: i.raw?.upsell_threshold ?? null,

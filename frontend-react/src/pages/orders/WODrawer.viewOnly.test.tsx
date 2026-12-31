@@ -104,9 +104,9 @@ describe("WODrawer checklists for a role without Edit work orders or Fill in che
     open();
     await userEvent.click(await screen.findByRole("tab", { name: /Checklists/ }));
     expect(await screen.findByText("Fail")).toBeInTheDocument();
-    expect(screen.queryByText("Apply a checklist")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Fail" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Remove/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Fail/ })).not.toBeInTheDocument();
     expect(screen.queryByText("Attach")).not.toBeInTheDocument();
   });
 });

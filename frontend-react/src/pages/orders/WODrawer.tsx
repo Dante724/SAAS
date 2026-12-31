@@ -14,12 +14,13 @@ import LineClock from "./work/LineClock";
 import { itemName, type JobItem } from "./jobItems";
 import { PartArrivedBanner, usePartArrival } from "./PartArrived";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import Section, { sectionCard } from "../../components/Section";
+import { useNavigate } from "react-router-dom";
+import Section from "../../components/Section";
 import ActivityPanel, { newActivityDraft, unsavedActivity } from "./ActivityPanel";
 import KnowNotes, { KnowMark, closeKnow, knowCount, knowText, newKnowDraft, type Comeback } from "./KnowNotes";
 import { newDraft, useDraft, type Draft } from "../../lib/draft";
 import BillingTab from "./BillingTab";
+import ChecklistsTab, { ChecklistLine, newCheckDrafts, useChecklists } from "./ChecklistsTab";
 import { JobSummary, ShareWithCustomer } from "./JobExtras";
 import { Choice, Fact, SheetLine, SheetSection, TAG, Value } from "./jobSheet";
 import { standing, type Activity } from "./activity";
@@ -33,7 +34,6 @@ import PhotoAnnotator from "./PhotoAnnotator";
 import TagChips from "../../components/TagChips";
 import { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
-import EmptyState from "../../components/EmptyState";
 import DateField from "../../components/DateField";
 import PrintMenu from "./PrintMenu";
 import { autoPrintIfClosed } from "../../lib/autoPrint";
@@ -42,7 +42,7 @@ import SuggestedTechs from "./SuggestedTechs";
 import { Avatar, dueText } from "./look";
 import { api, openAuthedDoc } from "../../api/client";
 import { dataUrlMime, fileForUpload } from "../../lib/media";
-import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
+import { confirmDialog, promptDialog } from "../../lib/dialog";
 import AuthedImage from "../../components/AuthedImage";
 import ClientDrawer from "./ClientDrawer";
 import CustomerBox from "../../components/CustomerBox";
@@ -50,7 +50,6 @@ import { contactsServer } from "../../components/customerBox/server";
 import { jobCustomer } from "./jobCustomer";
 import AssetDrawer from "./AssetDrawer";
 import { useMe, hasFeature } from "../../context/Me";
-import CatalogPicker from "../../components/CatalogPicker";
 import StatusControl, { type FullStatus } from "../../components/StatusControl";
 import { escapeHtml, printHtmlInFrame } from "../../lib/safeHtml";
 import JobCardFields from "../../components/JobCardFields";
@@ -91,7 +90,6 @@ type Tab = "general" | "services" | "checklists" | "invoices" | "activity";
 const btnPrimary = controlClass("main", false, "max-sm:h-11");
 const btnSecondary = controlClass("plain", false, "max-sm:h-11");
 const btnGhost = "hit44 h-[34px] px-3 rounded-md text-sm font-medium text-ink-secondary hover:bg-slate-100 transition-colors";
-const houseInput = "glass-input h-9 rounded-xl px-3 text-sm";
 const menuRow = "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left hover:bg-slate-50";
 const SHEET = "px-7 max-sm:px-4";   // the drawer's own sides
 const TOUCH = "max-sm:h-11";
@@ -161,7 +159,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const pending = useRef(new Map<string, () => Promise<boolean>>());
   const setPending = (key: string, save: (() => Promise<boolean>) | null) => { if (save) pending.current.set(key, save); else pending.current.delete(key); };
   // What is being typed on this job, kept here so a tab change, a fold or a narrower window never loses it.
-  const [drafts] = useState(() => ({ activity: newActivityDraft(), team: newDraft({ text: "" }), know: newKnowDraft(), bench: newDraft<BenchDraft>({}) }));
+  const [drafts] = useState(() => ({ activity: newActivityDraft(), team: newDraft({ text: "" }), know: newKnowDraft(), bench: newDraft<BenchDraft>({}), checks: newCheckDrafts() }));
   // Bench notes saved while another tab is open: once the job holds the typed words, nothing is unsaved.
   useEffect(() => {
     const typed = drafts.bench.get();
@@ -389,9 +387,11 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       onChanged?.(); onClose();
     } finally { setSaving(false); }
   }
-  async function tryClose() {
-    if (await leaveDrafts(pending.current.size > 0)) onClose();
+  async function mayLeave() {
+    await Promise.all(drafts.checks.sending.values());   // a checklist answer saves as its box is left: wait and see
+    return leaveDrafts(pending.current.size > 0);
   }
+  async function tryClose() { if (await mayLeave()) onClose(); }
   async function del() {
     // Archiving refunds any payments taken on the job, so say so before asking for the reason.
     const reason = await promptDialog(`Any payments on ${woNum} are refunded. You can find it later under Archived.`,
@@ -563,7 +563,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // Words typed about one customer or item are never saved on another.
   useEffect(() => { drafts.know.set({ customer: null }); }, [drafts, d.client?.id]);
   useEffect(() => { drafts.know.set({ asset: null }); }, [drafts, d.device?.id]);
-  async function openEarlier() { if (await leaveDrafts(pending.current.size > 0)) { onClose(); nav(`/orders?open=${comeback!.prior_order_id}`); } }
+  async function openEarlier() { if (await mayLeave()) { onClose(); nav(`/orders?open=${comeback!.prior_order_id}`); } }
   const toKnow = knowCount(comeback, d.device, d.client);
   const know = {
     mark: toKnow ? knowText(toKnow) : undefined, reveal,
@@ -968,7 +968,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               {(d as any).profit_line && <div className="mt-7"><ProfitLine data={(d as any).profit_line} /></div>}
             </>
           )}
-          {shown === "checklists" && <ChecklistsTab orderId={order.id} typeId={(d as any).type_id} deviceId={d.device?.id} viewOnly={viewOnly} lock={checklistLock} onChanged={checklistsChanged} />}
+          {shown === "checklists" && <ChecklistsTab key={order.id} orderId={order.id} typeId={(d as any).type_id} deviceId={d.device?.id} status={d.status} viewOnly={viewOnly} lock={checklistLock}
+            holds={statuses.length && !isClosed && !closedForEdit ? (isEst ? "estimate" : "job") : undefined} drafts={drafts.checks} onPending={setPending} onChanged={checklistsChanged} />}
           {shown === "invoices" && can("can_view_invoices_tab") && <BillingTab takesAdvance={!isEst && !isClosed} isEstimate={isEst} askPay={askPay} onAsked={() => setAskPay(false)} onChanged={reload}
             orderId={order.id} customer={c.name} lines={d.lines} total={d.total} paid={d.job_paid} writtenOff={(d as any).written_off || 0} nothingDone={!!(d as any).nothing_done}
             deposit={(d as any).deposit_amount} currencyCode={(d as any).currency_code} fxRate={(d as any).fx_rate} currencySymbol={(d as any).currency_symbol}
@@ -1285,52 +1286,6 @@ export function NotesEditor({ initTech, initConcl, teamNotes, draft, onSave, onP
   );
 }
 
-/* ---- Checklist rings ---- */
-const SIMPLE_LIST = "Checklist";
-// A thin progress arc: grey track, the filled share in blue, green once every check is done.
-function ProgressRing({ pct, size = 40, label = true }: { pct: number; size?: number; label?: boolean }) {
-  const sw = 3; const r = (size - sw) / 2; const len = 2 * Math.PI * r;
-  const done = pct >= 100;
-  return (
-    <span className="relative grid place-items-center flex-shrink-0" style={{ width: size, height: size }} role="img" aria-label={`${pct}% done`}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-hidden>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={sw} className="stroke-slate-200" />
-        {pct > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={sw} strokeLinecap="round"
-          strokeDasharray={len} strokeDashoffset={len * (1 - Math.min(pct, 100) / 100)} className={done ? "stroke-emerald-500" : "stroke-primary"} />}
-      </svg>
-      {(label || done) && <span className={`absolute text-xs font-semibold tabular-nums ${done ? "text-emerald-700" : "text-ink-primary"}`}>{done ? <M n="check" c={size < 36 ? "text-sm" : "text-base"} /> : `${pct}%`}</span>}
-    </span>
-  );
-}
-type ListSummary = { done: number; total: number; name: string };
-/** The job's checklists in numbers, for the tab's line and the Details row. null while it loads. */
-function useChecklists(orderId: string, key: number): ListSummary[] | null {
-  const [p, setP] = useState<ListSummary[] | null>(null);
-  useEffect(() => { setP(null); }, [orderId]);
-  useEffect(() => {
-    let live = true;
-    Promise.all([
-      api.get<any>(`/orders/${orderId}/checklists`),
-      api.get<any>(`/orders/${orderId}/checklist`).catch(() => null),   // the older simple list
-    ]).then(([r, simple]) => {
-      const cls = [...(r?.items || (Array.isArray(r) ? r : []))];
-      if (simple?.items?.length) cls.push({ title: SIMPLE_LIST, items: simple.items });
-      // The list endpoint sends a summary (items_done / items_total); older shapes carried done/total or the items.
-      if (live) setP(cls.map((c: any) => ({ done: c.items_done ?? c.done ?? c.items?.filter((i: any) => i.done).length ?? 0, total: c.items_total ?? c.total ?? c.items?.length ?? 0, name: c.title || c.name || "Checklist" })));
-    }).catch(() => { if (live) setP([]); });
-    return () => { live = false; };
-  }, [orderId, key]);
-  return p;
-}
-function ChecklistLine({ lists, onOpen, canAdd }: { lists: ListSummary[] | null; onOpen: () => void; canAdd: boolean }) {
-  const link = (text: string) => <button type="button" onClick={onOpen} className="hit44 rounded text-sm font-medium text-primary hover:underline">{text}</button>;
-  if (!lists?.length) return <SheetLine title="Checklists" action={lists && canAdd && link("Add one")} note={lists ? "No checklists on this job." : "Loading checklists…"} />;
-  return (
-    <SheetLine title="Checklists" action={link("View")}
-      note={<span className="flex flex-wrap gap-x-4 gap-y-1">{lists.map((c, i) => <span key={i}>{c.name}, <span className={`tabular-nums ${c.total > 0 && c.done >= c.total ? "text-emerald-700" : ""}`}>{c.done} of {c.total} done</span></span>)}</span>} />
-  );
-}
-
 /* ---- Intake condition photos — how the device looked at check-in (dispute protection) ---- */
 type IntakePhoto = { id: string; url: string; marked_id?: string; marked_url?: string };
 function IntakePhotos({ orderId, photos, onChanged, onFlash, readOnly = false }: {
@@ -1398,228 +1353,5 @@ function IntakePhotos({ orderId, photos, onChanged, onFlash, readOnly = false }:
       )}
       {annotate && <PhotoAnnotator src={annotate.url} onSave={(d) => saveMarkup(annotate.id, d)} onClose={() => setAnnotate(null)} />}
     </SheetLine>
-  );
-}
-
-/* ---- Checklists tab ---- */
-const ANSWER: Record<string, string> = { pass: "Pass", fail: "Fail", caution: "Caution", unknown: "Unknown", yes: "Yes", no: "No" };
-// A checklist answer as plain words, for the read-only view.
-function answerText(kind: string, v: any): string {
-  if (v == null || v === "" || (Array.isArray(v) && !v.length)) return "—";
-  if (Array.isArray(v)) return v.join(", ");
-  if (typeof v === "object") return v.name || "—";   // a picked part or service
-  if (kind === "check_result" || kind === "yes_no") return ANSWER[String(v)] || String(v);
-  if (kind === "checkbox" || typeof v === "boolean") return v ? "Yes" : "No";
-  return String(v);
-}
-// Without a control the answers show as plain text. lock: why nobody with this role can change them now.
-function ChecklistsTab({ orderId, typeId, deviceId, viewOnly = false, lock, onChanged }: {
-  orderId: string; typeId?: string; deviceId?: string; viewOnly?: boolean; lock?: string; onChanged?: () => void;
-}) {
-  const { can } = useMe();
-  // H-44 (owner rule, 22 Dec): hide what the role can't do. Each action matches the right the server
-  // enforces. Filling in needs only its own right, not "Edit work orders".
-  const readOnly = !!lock || !can("can_edit_checklist");
-  const mayApply = !lock && !viewOnly && can("can_create_checklist");
-  const mayRemove = !lock && !viewOnly && can("can_delete_checklist");
-  const [simple, setSimple] = useState<any[]>([]);
-  const [cls, setCls] = useState<any[] | null>(null);
-  const [templates, setTemplates] = useState<any[]>([]);
-  const [pick, setPick] = useState("");
-  const [busy, setBusy] = useState(false);
-  const loadSimple = () => api.get<any>(`/orders/${orderId}/checklist`).then((r) => setSimple(r.items || [])).catch(() => setSimple([]));
-  const load = () => api.get<any>(`/orders/${orderId}/checklists`).then(async (r) => {
-    const heads = r.items || r || [];
-    // list endpoint returns a summary only; pull each checklist's items for the cards
-    const full = await Promise.all(heads.map((h: any) =>
-      api.get<any>(`/orders/${orderId}/checklists/${h.id}`).then((d) => ({ ...h, ...d })).catch(() => h)));
-    setCls(full);
-  }).catch(() => setCls([]));
-  useEffect(() => { load(); loadSimple(); }, [orderId]);
-  const refresh = async () => { await load(); onChanged?.(); };
-  useEffect(() => {
-    const q = typeId ? `?type_id=${typeId}` : "";
-    api.get<any>(`/checklist-templates${q}`).then((r) => setTemplates(r.items || [])).catch(() => setTemplates([]));
-  }, [typeId]);
-
-  async function apply() {
-    if (!pick) return; setBusy(true);
-    try { await api.post(`/orders/${orderId}/checklists`, { template_id: pick }); setPick(""); await refresh(); }
-    catch (e: any) { await alertDialog(e.message || "Could not apply checklist"); }
-    finally { setBusy(false); }
-  }
-  async function fill(cid: string, iid: string, value: any) {
-    try { await api.patch(`/orders/${orderId}/checklists/${cid}/items/${iid}`, { value }); await refresh(); }
-    catch (e: any) { await alertDialog(e.message || "Could not save"); }
-  }
-  async function tick(item: any) {
-    try { await api.patch(`/orders/${orderId}/checklist/${item.id}`, { done: !item.done }); await loadSimple(); onChanged?.(); }
-    catch (e: any) { await alertDialog(e.message || "Could not save"); }
-  }
-  async function attach(cid: string, item: any, files: FileList | null) {
-    if (!files?.length) return;
-    try {
-      const ids: string[] = [...(item.file_ids || [])];
-      for (const f of Array.from(files)) {
-        const data = await fileForUpload(f);
-        const r = await api.post<any>("/media", { data, name: f.name, mime: dataUrlMime(data, f.type) });
-        ids.push(r.id);
-      }
-      await api.patch(`/orders/${orderId}/checklists/${cid}/items/${item.id}`, { file_ids: ids });
-      await refresh();
-    } catch (e: any) { await alertDialog(e.message || "Upload failed (file may be too large)"); }
-  }
-  async function detach(cid: string, item: any, id: string) {
-    try { await api.patch(`/orders/${orderId}/checklists/${cid}/items/${item.id}`, { file_ids: (item.file_ids || []).filter((x: string) => x !== id) }); await refresh(); }
-    catch (e: any) { await alertDialog(e.message || "Could not remove the file"); }
-  }
-  async function removeCl(cid: string) {
-    if (!(await confirmDialog("Remove this checklist from the job? Ticks on it are lost.", { title: "Remove checklist?", danger: true, confirmLabel: "Remove checklist" }))) return;
-    try { await api.del(`/orders/${orderId}/checklists/${cid}`); await refresh(); }
-    catch (e: any) { await alertDialog(e.message || "Could not remove the checklist"); }
-  }
-
-  // Result choices as a soft-tint segmented control: the chosen value takes its own tint.
-  const CHECK = [["pass", "Pass", "bg-emerald-50 text-emerald-700 ring-emerald-200"], ["fail", "Fail", "bg-rose-50 text-rose-700 ring-rose-200"], ["caution", "Caution", "bg-amber-50 text-amber-700 ring-amber-200"], ["unknown", "Unknown", "bg-slate-100 text-ink-secondary ring-slate-200"]] as const;
-  const segCls = (on: boolean, tone: string) => `px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${on ? `${tone} ring-1 ring-inset shadow-2xs` : "text-ink-secondary hover:text-ink-primary"}`;
-
-  // Pressing the chosen answer again clears it.
-  const choose = (cid: string, i: any, val: string) => fill(cid, i.id, String(i.value) === val ? null : val);
-  // One card's top: ring, name and how many are done.
-  const cardTop = (title: string, items: any[], action?: React.ReactNode) => {
-    const done = items.filter((i) => i.done).length; const pct = items.length ? Math.round((done / items.length) * 100) : 0;
-    return (
-      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-        <div className="flex items-center gap-2.5 min-w-0"><ProgressRing pct={pct} size={28} label={false} /><div className="min-w-0"><h4 className="text-sm font-semibold text-ink-primary truncate">{title}</h4><p className="text-xs text-ink-tertiary tabular-nums">{done} of {items.length} done</p></div></div>
-        <div className="flex items-center gap-2"><span className={`text-xs font-semibold tabular-nums ${pct === 100 ? "text-emerald-700" : "text-ink-tertiary"}`}>{pct}%</span>{action}</div>
-      </div>
-    );
-  };
-  const rowCls = (done: boolean) => `p-2.5 rounded-lg border ${done ? "bg-emerald-50/60 border-emerald-100" : "bg-slate-50 border-slate-200"}`;
-
-  return (
-    <div className="space-y-5">
-      {lock && (can("can_edit_checklist") || can("can_create_checklist") || can("can_delete_checklist")) && <p className="text-xs text-ink-tertiary">{lock}</p>}
-      {/* Apply a template */}
-      {mayApply && <Section title="Apply a checklist" icon="fact_check">
-        {templates.length ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <TeklySelect value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Checklist template" className={`${houseInput} flex-1 min-w-[200px]`}>
-              <option value="">Choose a template…</option>
-              {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </TeklySelect>
-            <button onClick={apply} disabled={!pick || busy} className={btnPrimary}>Apply</button>
-          </div>
-        ) : (
-          <EmptyState size="inline" title={<>
-            No checklist templates yet. <Link to="/settings?section=checklists" className="font-semibold text-primary hover:underline">Create one in Settings › Checklists</Link>
-          </>} />
-        )}
-      </Section>}
-
-      {cls === null && <p className="text-xs text-ink-tertiary">Loading checklists…</p>}
-      {cls?.length === 0 && !simple.length && <EmptyState size="inline" title="No checklists on this job yet." />}
-      {cls?.map((c: any) => {
-        const items = c.items || [];
-        return (
-          <div key={c.id} className={`${sectionCard} p-4 space-y-3.5`}>
-            {cardTop(c.title || c.name || "Checklist", items, mayRemove && <button aria-label="Remove" onClick={() => removeCl(c.id)} title="Remove" className="w-7 h-7 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-sm" /></button>)}
-            <div className="space-y-2 text-xs font-medium text-ink-primary">
-              {items.map((i: any) => {
-                const v = i.value;
-                return (
-                  <div key={i.id} className={rowCls(i.done)}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5">{i.label}{i.required && <span className="text-rose-500">*</span>}</span>
-                      {readOnly && <span className="text-sm font-semibold text-ink-primary text-right">{i.field_kind === "file" && i.file_ids?.length ? "Added" : answerText(i.field_kind, v)}</span>}
-                      {!readOnly && i.field_kind === "check_result" && (
-                        <div role="group" aria-label={`${i.label} result`} className="inline-flex gap-0.5 p-0.5 rounded-lg bg-white border border-slate-200 flex-shrink-0">{CHECK.map(([val, lbl, tone]) => (
-                          <button key={val} aria-pressed={String(v) === val} onClick={() => choose(c.id, i, val)} className={segCls(String(v) === val, tone)}>{lbl}</button>
-                        ))}</div>
-                      )}
-                      {!readOnly && i.field_kind === "yes_no" && (
-                        <div role="group" aria-label={`${i.label} answer`} className="inline-flex gap-0.5 p-0.5 rounded-lg bg-white border border-slate-200 flex-shrink-0">{[["yes", "Yes"], ["no", "No"]].map(([val, lbl]) => (
-                          <button key={val} aria-pressed={String(v) === val} onClick={() => choose(c.id, i, val)} className={segCls(String(v) === val, "bg-primary/10 text-primary ring-primary/30")}>{lbl}</button>
-                        ))}</div>
-                      )}
-                    </div>
-                    {!readOnly && i.field_kind === "date" && (
-                      <DateField className="mt-2 w-48" value={String(v ?? "")} onChange={(d) => d !== (v ?? "") && fill(c.id, i.id, d)} label={i.label || "Date"} />
-                    )}
-                    {!readOnly && ["text", "textarea", "number"].includes(i.field_kind) && (
-                      <input type={i.field_kind === "number" ? "number" : "text"} defaultValue={v ?? ""} onBlur={(e) => e.target.value !== (v ?? "") && fill(c.id, i.id, e.target.value)}
-                        aria-label={i.label} className={`${houseInput} w-full mt-2`} placeholder="Enter value…" />
-                    )}
-                    {/* Templates save "dropdown" (pick one) and "multiselect" (pick several); older ones "select". */}
-                    {!readOnly && (i.field_kind === "select" || i.field_kind === "dropdown") && (
-                      <TeklySelect aria-label={i.label} value={v ?? ""} onChange={(e) => fill(c.id, i.id, e.target.value)} className={`${houseInput} w-full mt-2`}>
-                        <option value="">Choose…</option>{(i.options || []).map((o: string) => <option key={o} value={o}>{o}</option>)}
-                      </TeklySelect>
-                    )}
-                    {!readOnly && i.field_kind === "multiselect" && (
-                      <div role="group" aria-label={`${i.label} options`} className="flex flex-wrap gap-1.5 mt-2">
-                        {(i.options || []).map((o: string) => {
-                          const picked: string[] = Array.isArray(v) ? v : [];
-                          const on = picked.includes(o);
-                          return (
-                            <button key={o} type="button" aria-pressed={on}
-                              onClick={() => fill(c.id, i.id, on ? picked.filter((x) => x !== o) : [...picked, o])}
-                              className={`hit44 inline-flex items-center gap-1 whitespace-nowrap px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${on ? "bg-primary/10 text-primary border-primary/30" : "bg-white text-ink-secondary border-slate-200 hover:text-ink-primary"}`}>
-                              {on && <M n="check" c="text-xs" />}{o}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {!readOnly && i.field_kind === "catalog_pick" && (v ? (
-                      <div className="flex items-center gap-2 mt-2">
-                        <span className="min-w-0 truncate text-sm font-semibold text-ink-primary">{answerText(i.field_kind, v)}</span>
-                        <button type="button" onClick={() => fill(c.id, i.id, null)} aria-label={`Clear ${i.label}`} title="Clear" className="hit44 w-7 h-7 flex-shrink-0 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="close" c="text-sm" /></button>
-                      </div>
-                    ) : (
-                      <div className="mt-2">
-                        <CatalogPicker kits={false} deviceId={deviceId} label={i.label} placeholder="Search parts and services…"
-                          onPick={(p) => fill(c.id, i.id, { kind: p.kind, ref_id: p.ref_id })} />
-                      </div>
-                    ))}
-                    {/* Attachments — photos / files / videos (like Orderry) */}
-                    {(!readOnly || (i.file_ids || []).length > 0) && <div className="flex flex-wrap items-center gap-3 mt-2 pt-1">
-                      {(i.file_ids || []).map((fid: string) => (
-                        <span key={fid} className="relative group">
-                          <AuthedImage src={`/api/media/${fid}`} alt="attachment" onClick={() => openAuthedDoc(`/api/media/${fid}`)} className="w-12 h-12 rounded-lg object-cover border border-slate-200 bg-slate-100 cursor-pointer" />
-                          {!readOnly && <button onClick={() => detach(c.id, i, fid)} aria-label="Remove attachment" title="Remove" className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white text-ink-secondary border border-slate-200 shadow-sm grid place-items-center hover:text-rose-600 hover:border-rose-200"><M n="close" c="text-sm" /></button>}
-                        </span>
-                      ))}
-                      {!readOnly && <label className="flex items-center gap-1 text-xs font-semibold text-primary cursor-pointer px-2 py-1 rounded-lg border border-dashed border-slate-300 hover:bg-slate-50">
-                        <M n="attach_file" c="text-sm" />Attach
-                        <input type="file" multiple accept="image/*,video/*,application/pdf" className="hidden" onChange={(e) => { attach(c.id, i, e.target.files); e.currentTarget.value = ""; }} />
-                      </label>}
-                    </div>}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
-      {/* The older simple list, still filled by the phone apps: its required items hold up closing too. */}
-      {simple.length > 0 && (
-        <div className={`${sectionCard} p-4 space-y-3.5`}>
-          {cardTop(SIMPLE_LIST, simple)}
-          <div className="space-y-2 text-xs font-medium text-ink-primary">
-            {simple.map((i) => {
-              const label = <span>{i.label}{i.required && <span className="text-rose-500 ml-1.5">*</span>}</span>;
-              return readOnly ? (
-                <div key={i.id} className={`${rowCls(i.done)} flex items-center justify-between gap-2`}>{label}<span className="text-sm font-semibold text-ink-primary">{i.done ? "Done" : "Not done"}</span></div>
-              ) : (
-                <label key={i.id} className={`${rowCls(i.done)} hit44 flex items-center gap-2.5 cursor-pointer`}>
-                  <input type="checkbox" checked={i.done} onChange={() => tick(i)} className="h-4 w-4 flex-shrink-0 accent-primary" />{label}
-                </label>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
   );
 }
