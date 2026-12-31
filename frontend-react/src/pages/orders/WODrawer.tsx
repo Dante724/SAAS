@@ -17,6 +17,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Section, { sectionCard } from "../../components/Section";
 import ActivityPanel, { newActivityDraft, unsavedActivity } from "./ActivityPanel";
+import KnowNotes, { closeKnow, knowCount, knowText, newKnowDraft, type Comeback } from "./KnowNotes";
 import { newDraft, useDraft, type Draft } from "../../lib/draft";
 import BillingTab from "./BillingTab";
 import { JobSummary, ShareWithCustomer } from "./JobExtras";
@@ -160,7 +161,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const pending = useRef(new Map<string, () => Promise<boolean>>());
   const setPending = (key: string, save: (() => Promise<boolean>) | null) => { if (save) pending.current.set(key, save); else pending.current.delete(key); };
   // What is being typed on this job, kept here so a tab change, a fold or a narrower window never loses it.
-  const [drafts] = useState(() => ({ activity: newActivityDraft(), team: newDraft({ text: "" }), bench: newDraft<BenchDraft>({}) }));
+  const [drafts] = useState(() => ({ activity: newActivityDraft(), team: newDraft({ text: "" }), know: newKnowDraft(), bench: newDraft<BenchDraft>({}) }));
   // Bench notes saved while another tab is open: once the job holds the typed words, nothing is unsaved.
   useEffect(() => {
     const typed = drafts.bench.get();
@@ -193,7 +194,6 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
   }, [menuOpen]);
-  const [watchEditing, setWatchEditing] = useState(false);   // the watch-out editor in the alert area
   // A warning (e.g. "saved, but not sent: set up text messages") stays up longer than a plain "Saved".
   const flash: Flash = (m, tone) => {
     setToast({ m, tone });
@@ -210,7 +210,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const staleReload = (e: any) => { if (!isStaleOrder(e)) return false; flash(e.message, "warn"); void reload(); return true; };
   useEffect(() => { void fetchJob(); }, [order.id]);
   // 144bl Comeback Shield: flag a device that's back soon after a prior visit (gated by role).
-  const [comeback, setComeback] = useState<{ is_comeback?: boolean; count?: number; days_since?: number | null; prior_order_number?: string } | null>(null);
+  const [comeback, setComeback] = useState<Comeback | null>(null);
   useEffect(() => { if (can("can_view_comeback_alerts")) api.get<any>(`/orders/${order.id}/comeback`).then(setComeback).catch(() => setComeback(null)); /* eslint-disable-next-line */ }, [order.id]);
   const [incomingPo, setIncomingPo] = useState<{ po_number?: string; status?: string; expected_at?: string | null; parts: { part: string; outstanding: number }[] }[]>([]);
   const loadIncomingPo = () => api.get<any>(`/orders/${order.id}/incoming-po`).then((r) => setIncomingPo(r.items || [])).catch(loadFailed("incoming parts orders"));
@@ -543,7 +543,33 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const canOpenAsset = can("can_view_asset_info");
   const canArchive = can("can_delete_orders") || can("can_delete_tickets");
   const showTiming = !!timing && !timing.is_terminal && (timing.stalled || timing.typical_min != null || !!timing.predicted_ready_at);
-  const hasWatch = watchEditing || !!(d.device?.watch_out || d.client?.watch_out);
+  // What to know before starting (back soon after an earlier job, notes on the customer and the item) is
+  // pinned in the Activity. Editing opens it there, wherever the job is being read.
+  const [reveal, setReveal] = useState(0);
+  const editKnow = () => { drafts.know.set({ open: true, fresh: true }); setReveal((n) => n + 1); if (!wide) setTab("activity"); };
+  const saved = { asset: d.device?.watch_out || "", customer: d.client?.watch_out || "" };
+  const typedKnow = useDraft(drafts.know, (k) => (k.asset !== null && k.asset !== saved.asset) || (k.customer !== null && k.customer !== saved.customer));
+  async function saveKnow() {
+    const { asset, customer } = drafts.know.get();
+    drafts.know.set({ busy: true });
+    try {
+      if (d.client?.id && customer !== null && customer !== saved.customer) await api.patch(`/clients/${d.client.id}`, { watch_out: customer.trim() || null });
+      if (d.device?.id && asset !== null && asset !== saved.asset) await api.put(`/assets/${d.device.id}`, { watch_out: asset.trim() || null });
+      closeKnow(drafts.know); flash("Saved"); void reload(); return true;
+    } catch (e: any) { flash(e.message || "That didn't save. Try again."); return false; }
+    finally { drafts.know.set({ busy: false }); }
+  }
+  useEffect(() => { setPending("know", typedKnow ? saveKnow : null); });
+  // Words typed about one customer or item are never saved on another.
+  useEffect(() => { drafts.know.set({ customer: null }); }, [drafts, d.client?.id]);
+  useEffect(() => { drafts.know.set({ asset: null }); }, [drafts, d.device?.id]);
+  async function openEarlier() { if (await leaveDrafts(pending.current.size > 0)) { onClose(); nav(`/orders?open=${comeback!.prior_order_id}`); } }
+  const toKnow = knowCount(comeback, d.device, d.client);
+  const know = {
+    mark: toKnow ? knowText(toKnow) : undefined, reveal,
+    notes: (touch: boolean) => <KnowNotes comeback={comeback} asset={d.device} customer={d.client} draft={drafts.know} readOnly={viewOnly} touch={touch}
+      onEdit={editKnow} onSave={saveKnow} onOpenJob={comeback?.prior_order_id ? () => void openEarlier() : undefined} />,
+  };
   // P3-05: the job's part came in while it was waiting. Re-checked when the status changes (moving on clears it).
   const arrival = usePartArrival(order.id, d.status);
   const hasArrival = !!arrival.data?.alert;
@@ -566,13 +592,13 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       .catch(() => { /* the tab shows no line */ });
     return () => { live = false; };
   }, [order.id, wide, activityKey, tz]);
-  const ALL_TABS: { id: Tab; label: string; sub?: string; warn?: string }[] = [
+  const ALL_TABS: { id: Tab; label: string; sub?: string; warn?: string; mark?: { text: string; say: string } }[] = [
     { id: "general", label: "Details", sub: !c.id ? "No customer yet" : wide ? "Customer, asset, notes" : "Customer, asset" },
     { id: "services", label: "Work & parts", sub: lineCount ? `${plural(lineCount, "item")}${onOrder ? `, ${onOrder} on order` : ""}` : "Nothing yet" },
     { id: "checklists", label: "Checklists", sub: checks === null ? undefined : checkTotal ? `${checkDone} of ${checkTotal} done` : checks.length ? plural(checks.length, "checklist") : "None yet", warn: d.checklists_pending ? "a required check isn't done" : undefined },
     { id: "invoices", label: "Billing", warn: owedNow ? "still to pay" : undefined, sub: owedNow && Number(d.job_due) > 0.004 ? `${money(d.job_due || 0)} due`
       : paidHere === null ? (owedNow ? "Still to pay" : undefined) : paidHere > 0.004 ? `${money(paidHere)} paid` : "Nothing paid yet" },
-    ...(wide ? [] : [{ id: "activity" as Tab, label: "Activity", sub: turn }]),
+    ...(wide ? [] : [{ id: "activity" as Tab, label: "Activity", sub: turn, mark: toKnow ? { text: knowText(toKnow), say: "about this job" } : undefined }]),
   ];
   const TABS = ALL_TABS.filter((t) => t.id !== "invoices" || can("can_view_invoices_tab"));
   const shown: Tab = tab === "activity" && wide ? "general" : tab;   // beside the job there is no Activity tab
@@ -611,7 +637,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             </Fact>
           </div>
         {/* Alerts: one area above the tabs, holding only the alerts this job has right now. */}
-        {(gate || showTiming || comeback?.is_comeback || hasWatch || hasArrival) && (
+        {(gate || showTiming || hasArrival) && (
           <div className={`form-sheet shrink-0 space-y-2 bg-white pb-4 ${SHEET}`}>
             {gate && (
               <div role="region" aria-label={gate.kind === "comment" ? "Comment needed" : "Still to pay"}
@@ -670,15 +696,6 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 )}
               </div>
             )}
-
-            {comeback?.is_comeback && (
-              <div className="rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2 flex items-start gap-2 text-label text-amber-900">
-                <M n="replay" c="shrink-0 text-sm mt-px text-amber-700" />
-                <span><b className="font-semibold">Possible comeback.</b> This device was here {comeback.days_since != null ? `${comeback.days_since} day${comeback.days_since === 1 ? "" : "s"} ago` : "recently"} ({comeback.prior_order_number}){comeback.count && comeback.count > 1 ? ` · ${comeback.count} visits in 45 days` : ""}. Check the earlier fix before promising.</span>
-              </div>
-            )}
-            <WatchOutBanner readOnly={viewOnly} device={d.device} client={d.client} editing={watchEditing} setEditing={setWatchEditing}
-              onChanged={reload} onFlash={flash} onPending={(f) => setPending("watchout", f)} />
           </div>
         )}
 
@@ -713,7 +730,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   return (
     <>
     <Drawer label={`Work order ${d.order_number || ""}`.trim()} onClose={tryClose} size="form" z={40} flush
-      aside={wide ? <ActivityPanel orderId={order.id} layout="rail" draft={drafts.activity} refreshKey={activityKey} onChanged={() => { void fetchJob(); }} /> : undefined}
+      aside={wide ? <ActivityPanel orderId={order.id} layout="rail" draft={drafts.activity} know={know} refreshKey={activityKey} onChanged={() => { void fetchJob(); }} /> : undefined}
       header={<>
 
         {/* A thin edge in the job's own status colour (from Settings) says where it stands at a glance;
@@ -764,7 +781,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                     </button>
                   )}
                   {!viewOnly && (d.device?.id || d.client?.id) && (
-                    <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); setWatchEditing(true); }} className={menuRow}>
+                    <button role="menuitem" type="button" onClick={() => { setMenuOpen(false); editKnow(); }} className={menuRow}>
                       <M n="warning" c="text-base text-ink-tertiary" />
                       <span className="text-sm text-ink-primary">{d.device?.watch_out || d.client?.watch_out ? "Edit watch-outs" : "Add watch-out"}</span>
                     </button>
@@ -952,7 +969,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             orderId={order.id} customer={c.name} lines={d.lines} total={d.total} paid={d.job_paid} writtenOff={(d as any).written_off || 0} nothingDone={!!(d as any).nothing_done}
             deposit={(d as any).deposit_amount} currencyCode={(d as any).currency_code} fxRate={(d as any).fx_rate} currencySymbol={(d as any).currency_symbol}
             onCurrencyChange={(code, rate, symbol) => setD({ ...d, currency_code: code, fx_rate: rate, currency_symbol: symbol } as any)} onFlash={flash} />}
-          {shown === "activity" && <ActivityPanel orderId={order.id} layout="tab" draft={drafts.activity} refreshKey={activityKey} onChanged={() => { void fetchJob(); }} />}
+          {shown === "activity" && <ActivityPanel orderId={order.id} layout="tab" draft={drafts.activity} know={know} refreshKey={activityKey} onChanged={() => { void fetchJob(); }} />}
         </div>
 
         {toast && <div role="status" className={`absolute bottom-20 left-1/2 -translate-x-1/2 max-w-[90%] text-label font-medium px-4 py-2 rounded-md shadow-menu z-20 ${toast.tone === "warn" ? "bg-amber-50 text-amber-900 border border-amber-300 flex items-start gap-1.5" : "bg-ink-primary text-white"}`}>{toast.tone === "warn" && <M n="info" c="text-sm" />}{toast.m}</div>}
@@ -1307,56 +1324,6 @@ function ChecklistLine({ lists, onOpen, canAdd }: { lists: ListSummary[] | null;
   return (
     <SheetLine title="Checklists" action={link("View")}
       note={<span className="flex flex-wrap gap-x-4 gap-y-1">{lists.map((c, i) => <span key={i}>{c.name}, <span className={`tabular-nums ${c.total > 0 && c.done >= c.total ? "text-emerald-700" : ""}`}>{c.done} of {c.total} done</span></span>)}</span>} />
-  );
-}
-
-/* ---- Watch-out banner — prominent handling warnings for the asset + the customer ---- */
-// Shown in the drawer's alert area only when there is a warning, or while editing one
-// ("Add watch-out" lives in the header's ⋯ menu).
-function WatchOutBanner({ device, client, editing, setEditing, onChanged, onFlash, onPending, readOnly = false }: {
-  device?: { id?: string; watch_out?: string | null } | null;
-  client?: { id?: string; name?: string; watch_out?: string | null } | null;
-  editing: boolean; setEditing: (v: boolean) => void;
-  onChanged: () => void; onFlash: (m: string) => void;
-  onPending?: (save: (() => Promise<boolean>) | null) => void;
-  readOnly?: boolean;
-}) {
-  const [dev, setDev] = useState(device?.watch_out || "");
-  const [cli, setCli] = useState(client?.watch_out || "");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { setDev(device?.watch_out || ""); setCli(client?.watch_out || ""); }, [device?.watch_out, client?.watch_out, device?.id, client?.id]);
-  const hasAny = !!(device?.watch_out || client?.watch_out);
-  async function save() {
-    setBusy(true);
-    try {
-      if (client?.id && (cli || "") !== (client.watch_out || "")) await api.patch(`/clients/${client.id}`, { watch_out: cli || null });
-      if (device?.id && (dev || "") !== (device.watch_out || "")) await api.put(`/assets/${device.id}`, { watch_out: dev || null });
-      onFlash("Warnings saved"); setEditing(false); onChanged(); return true;
-    } catch (e: any) { onFlash(e.message || "Could not save"); return false; } finally { setBusy(false); }
-  }
-  const dirty = editing && ((cli || "") !== (client?.watch_out || "") || (dev || "") !== (device?.watch_out || ""));
-  useEffect(() => { onPending?.(dirty ? save : null); }, [dirty, cli, dev]);   // eslint-disable-line react-hooks/exhaustive-deps
-  if (!hasAny && !editing) return null;
-  return (
-    <div className="rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2.5">
-      {editing ? (
-        <div className="space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900"><M n="warning" c="text-sm" />Watch-outs</div>
-          {device?.id && <input value={dev} onChange={(e) => setDev(e.target.value)} aria-label="Asset warning" placeholder="Battery swollen, handle with care" className={`${houseInput} w-full`} />}
-          {client?.id && <input value={cli} onChange={(e) => setCli(e.target.value)} aria-label="Customer warning" placeholder={`Customer warning${client.name ? ` for ${client.name}` : ""}`} className={`${houseInput} w-full`} />}
-          <div className="flex gap-2"><button onClick={save} disabled={busy} className={btnPrimary}>Save</button><button onClick={() => { setEditing(false); setDev(device?.watch_out || ""); setCli(client?.watch_out || ""); }} className={btnGhost}>Cancel</button></div>
-        </div>
-      ) : (
-        <div className="flex items-start gap-2">
-          <M n="warning" c="text-base text-amber-600 mt-0.5" />
-          <div className="flex-1 space-y-0.5 text-label">
-            {device?.watch_out && <div className="text-amber-900"><span className="font-semibold">Asset:</span> {device.watch_out}</div>}
-            {client?.watch_out && <div className="text-amber-900"><span className="font-semibold">Customer:</span> {client.watch_out}</div>}
-          </div>
-          {!readOnly && <button onClick={() => setEditing(true)} className="text-xs font-semibold text-amber-800 hover:text-amber-950">Edit</button>}
-        </div>
-      )}
-    </div>
   );
 }
 

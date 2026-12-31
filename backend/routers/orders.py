@@ -7516,8 +7516,11 @@ async def comeback_check(
         return {"is_comeback": False, "count": 0}
     last = priors[0]
     days = (ref - last.created_at).days if last.created_at else None
+    from backend.services import scoping
+    # The earlier job is a link only for someone who may open it; its number is said either way.
+    opens = await scoping.can_view_order(db, current, last)
     return {"is_comeback": True, "count": len(priors), "days_since": days,
-            "prior_order_id": last.id, "prior_order_number": last.order_number}
+            "prior_order_id": last.id if opens else None, "prior_order_number": last.order_number}
 
 
 class ThreadMsgIn(BaseModel):
