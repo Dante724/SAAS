@@ -61,10 +61,11 @@ export default function LineRow({ line: l, kit, emps, items, bins, locked, close
       </Choice></span>
     : <span key="for">For: {tagged ? itemName(tagged) : "whole job"}</span>);
 
+  const struck = prices && onPlan && discount > 0;     // the price before the plan, beside the notes under the total
   return (
     <div data-line={l.id} style={style} className={`${grid} items-start gap-y-1 border-b border-hairline py-4 text-sm`}>
       <h4 className="min-w-0 break-words pr-3 font-medium text-ink-primary" title={full}>{displayName(full, kit?.name)}</h4>
-      <div className="text-right max-sm:col-start-2 max-sm:row-start-2 max-sm:self-center">
+      <div className="text-right max-sm:col-start-2 max-sm:row-start-2">
         {editable ? (
           <button type="button" data-qty-anchor={l.id} onClick={() => setQtyOpen(!qtyOpen)} aria-haspopup="dialog" aria-expanded={qtyOpen}
             aria-label={`Change quantity${canDiscount ? " or discount" : ""} for ${full}`} title={canDiscount ? "Change quantity or discount" : "Change quantity"}
@@ -81,7 +82,7 @@ export default function LineRow({ line: l, kit, emps, items, bins, locked, close
         <div className={`whitespace-nowrap text-right tabular-nums max-sm:hidden ${kit?.fixed ? "text-ink-tertiary" : "text-ink-secondary"}`}>{money(l.unit_price)}</div>
         <div className="whitespace-nowrap text-right tabular-nums max-sm:col-span-2 max-sm:col-start-2 max-sm:row-start-1">
           <span className={`font-medium ${quiet}`}>{money(l.total)}</span>
-          {onPlan && discount > 0 && <s className="block text-label text-ink-tertiary">{money(qty * (l.unit_price ?? 0))}</s>}
+          {struck && <s className="block text-label sm:-mb-6 text-ink-tertiary">{money(qty * (l.unit_price ?? 0))}</s>}
         </div>
       </>}
       {remove && (
@@ -92,7 +93,7 @@ export default function LineRow({ line: l, kit, emps, items, bins, locked, close
           )}
         </div>
       )}
-      {notes.length > 0 && <div className="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1 text-label text-ink-secondary max-sm:col-start-1 max-sm:row-start-2 max-sm:pr-3 sm:col-span-full sm:pr-10">{notes}</div>}
+      {notes.length > 0 && <div className={`flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1 text-label text-ink-secondary max-sm:col-start-1 max-sm:row-start-2 max-sm:pr-3 sm:col-span-full ${struck ? "sm:pr-[calc(var(--money)+40px)]" : "sm:pr-10"}`}>{notes}</div>}
       {clock}
     </div>
   );
