@@ -14,7 +14,7 @@ vi.mock("../../components/CatalogPicker", () => ({
   default: ({ onPick }: any) => <button onClick={() => onPick({ kind: "service", ref_id: "s1", name: "Screen fit", price: 40 })}>pick Screen fit</button>,
 }));
 
-import { ServicesTab } from "./WODrawer";
+import ServicesTab from "./work/ServicesTab";
 import { NO_CONNECTION } from "../../api/client";
 
 const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;

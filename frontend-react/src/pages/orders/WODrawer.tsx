@@ -3,13 +3,13 @@ import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import Drawer from "../../components/Drawer";
-import { PlanBanner } from "../memberships/WOPlan";
-import RecommendationsPanel from "./RecommendationsPanel";
 import ProfitLine from "./ProfitLine";
-import { DeferredWork, MarginNote, ReadyWhy, ServiceDue, TogetherChips } from "../../components/sense/Sense";
+import { ReadyWhy } from "../../components/sense/Sense";
 import PartsPOPanel from "./PartsPOPanel";
+import ServicesTab from "./work/ServicesTab";
+import { isLabour, type Line } from "./work/line";
+import { itemName, type JobItem } from "./jobItems";
 import { PartArrivedBanner, usePartArrival } from "./PartArrived";
-import { humanize } from "../../lib/humanize";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Section, { sectionCard } from "../../components/Section";
@@ -31,13 +31,12 @@ import { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
 import EmptyState from "../../components/EmptyState";
 import DateField from "../../components/DateField";
-import FloatingMenu from "../../components/FloatingMenu";
 import PrintMenu from "./PrintMenu";
 import { autoPrintIfClosed } from "../../lib/autoPrint";
 import { Order, deviceName, money } from "./types";
 import SuggestedTechs from "./SuggestedTechs";
 import { Avatar, dueText } from "./look";
-import { api, idempotencyKey, openAuthedDoc } from "../../api/client";
+import { api, openAuthedDoc } from "../../api/client";
 import { dataUrlMime, fileForUpload } from "../../lib/media";
 import { confirmDialog, alertDialog, promptDialog } from "../../lib/dialog";
 import AuthedImage from "../../components/AuthedImage";
@@ -47,23 +46,14 @@ import { contactsServer } from "../../components/customerBox/server";
 import { jobCustomer } from "./jobCustomer";
 import AssetDrawer from "./AssetDrawer";
 import { useMe, hasFeature } from "../../context/Me";
-import CatalogPicker, { type CatalogItem } from "../../components/CatalogPicker";
+import CatalogPicker from "../../components/CatalogPicker";
 import StatusControl, { type FullStatus } from "../../components/StatusControl";
 import { escapeHtml, printHtmlInFrame } from "../../lib/safeHtml";
 import JobCardFields from "../../components/JobCardFields";
-import LineQtyEditor from "./LineQtyEditor";
-import KitGroupHeader from "./KitGroupHeader";
 import EstimateTerms, { startRevision } from "./EstimateTerms";
 import JobTasks from "./JobTasks";
-import { groupKitLines } from "../../lib/kitGroups";
-import { binsChanged, chosen, fitPicks, heldAt, pickedQty, pickProblem, type BinPick, type BinStockRow, type HeldBin } from "../../lib/stockBins";
-import { useBinsEnabled } from "../../hooks/useBins";
-import BinPicker from "../../components/BinPicker";
-import UnitSerials from "../../components/UnitSerials";
 import { loadFailed, saveFailed } from "../../lib/notice";
-import { clickable } from "../../lib/clickable";
 import { jobTypeLabel, type WOTypeRef } from "./jobType";
-import { Badge } from "../../components/Card";
 import TeamNotes from "../../components/TeamNotes";
 import SourceField, { describeSource } from "../../components/SourceField";
 import { hueText } from "../../lib/tint";
@@ -71,8 +61,6 @@ import { rememberJob } from "../../lib/recentJob";
 import { isStaleOrder, patchOrderHeader, rememberOrderVersion } from "./orderVersion";
 
 type Emp = { id: string; name: string; in_managers?: boolean; in_assignees?: boolean };
-type Line = { id: string; kind?: string; line_type?: string; description?: string; qty?: number; unit_price?: number; discount?: number; discount_type?: string; technician_id?: string | null; work_share?: number; booked_hours?: number; co_technicians?: { employee_id: string; share: number }[]; total?: number; in_stock?: boolean; order_item_id?: string | null; bins?: string[];
-  bundle_group_id?: string | null; bundle_name?: string | null; bundle_print_mode?: string | null; bundle_price_locked?: number | null; bundle_qty?: number | null };
 type Detail = Order & {
   complaint?: string; tech_notes?: string; conclusion?: string;   // diagnosis ("Manager notes") is no longer shown here: team notes replaced it
   warranty_until?: string | null; due_at?: string | null;
@@ -443,6 +431,19 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   }
   // 144au — job timer rollup for the header pill + Services-tab per-line clock-in.
   const byEmp = labor?.by_employee || [];
+  const lineClock = (l: Line) => {
+    if (!isLabour(l)) return null;
+    const sec = (labor?.by_line || []).find((b: any) => b.order_line_id === l.id)?.total_seconds || 0;
+    const running = (labor?.entries || []).some((e: any) => e.running && e.order_line_id === l.id);
+    if (viewOnly && !sec && !running) return null;
+    return (
+      <div className="col-span-full mt-1.5 flex items-center gap-3 text-label text-ink-secondary">
+        {running ? <span className="font-medium text-emerald-700">Running</span>
+          : !viewOnly && <ControlButton className={TOUCH} aria-label={`Clock in to ${l.description || "this line"}`} icon={<M n="play_arrow" c="text-base text-ink-tertiary" />} onClick={() => startTimer(l.id)}>Clock in</ControlButton>}
+        {sec > 0 && <span className="tabular-nums">{secHM(sec)} worked</span>}
+      </div>
+    );
+  };
   const timerRunning = byEmp.some((b: any) => b.running);
   const timerTotalSec = byEmp.reduce((n: number, b: any) => n + (b.total_seconds || 0), 0);
   async function stopAllTimers() {
@@ -955,12 +956,12 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
           </>)}
 
           {shown === "services" && (
-            <div className="space-y-4">
+            <>
               <ServicesTab orderId={order.id} locationId={(d as any).location_id} deviceId={d.device?.id} lines={d.lines} total={d.total} tax={d.tax} onFlash={flash} onChanged={reload}
-                labor={labor} onClockIn={viewOnly ? undefined : (lineId) => startTimer(lineId)} isEstimate={isEst} emps={emps}
-                locked={!!linesLock} lockNote={linesLock} recsLocked={closedToMe || statusLock} />
-              {(d as any).profit_line && <ProfitLine data={(d as any).profit_line} />}
-            </div>
+                isEstimate={isEst} emps={emps} locked={!!linesLock} closed={isClosed} lockNote={linesLock} recsLocked={closedToMe || statusLock}
+                clockFor={isEst ? undefined : lineClock} canBuy={canBuy} onOpenParts={() => setPartsOpen(true)} />
+              {(d as any).profit_line && <div className="mt-7"><ProfitLine data={(d as any).profit_line} /></div>}
+            </>
           )}
           {shown === "checklists" && <ChecklistsTab orderId={order.id} typeId={(d as any).type_id} deviceId={d.device?.id} viewOnly={viewOnly} lock={checklistLock} onChanged={checklistsChanged} />}
           {shown === "invoices" && can("can_view_invoices_tab") && <BillingTab takesAdvance={!isEst && !isClosed} isEstimate={isEst} askPay={askPay} onAsked={() => setAskPay(false)} onChanged={reload}
@@ -1046,11 +1047,7 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readO
 }
 
 /* ---- several items per job ---- */
-type JobItem = { id: string; asset_id?: string | null; asset?: { id: string; brand?: string; model?: string; serial?: string; imei?: string } | null;
-  label?: string | null; complaint?: string | null; outcome: string; collected_at?: string | null; is_primary?: boolean; line_count: number; total: number;
-  unbilled_lines?: number; unbilled_total?: number };
 type JobLink = { id: string; order_number: string };
-const itemName = (it: JobItem) => (it.asset ? [it.asset.brand, it.asset.model].filter(Boolean).join(" ") || it.asset.serial || "Item" : it.label || "Item");
 const OUTCOMES: [string, string][] = [["open", "Open"], ["fixed", "Fixed"], ["cant_fix", "Can't fix"], ["declined", "Declined"]];
 const OUT_TONE: Record<string, string> = { fixed: "bg-emerald-50 text-emerald-700 ring-emerald-200", cant_fix: "bg-amber-50 text-amber-700 ring-amber-200", declined: "bg-slate-100 text-ink-secondary ring-slate-200", open: "bg-white text-ink-primary ring-slate-300" };
 
@@ -1446,513 +1443,6 @@ function IntakePhotos({ orderId, photos, onChanged, onFlash, readOnly = false }:
       )}
       {annotate && <PhotoAnnotator src={annotate.url} onSave={(d) => saveMarkup(annotate.id, d)} onClose={() => setAnnotate(null)} />}
     </SheetLine>
-  );
-}
-
-/* ---- Custom line (3): not in the catalog — optionally saved to it as a product or service ---- */
-function CustomLineForm({ orderId, forItem, kitId, onFlash, onClose, onAdded }: { orderId: string; forItem: string; kitId?: string; onFlash: (m: string) => void; onClose: () => void; onAdded: () => void }) {
-  const { can } = useMe();
-  const canProduct = can("can_add_custom_product"), canService = can("can_add_custom_service");
-  const [type, setType] = useState<"product" | "service">(canProduct ? "product" : "service");
-  const [name, setName] = useState(""); const [qty, setQty] = useState(1);
-  const [price, setPrice] = useState(""); const [cost, setCost] = useState("");
-  const [save, setSave] = useState(false); const [sku, setSku] = useState(""); const [barcode, setBarcode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const lineKey = useRef(idempotencyKey());   // council M13: a retried add lands once
-  const canSave = type === "product" ? can("can_create_products") : can("can_edit_labors");
-  const canCost = can("can_set_cost_price");
-  async function submit() {
-    if (!name.trim()) { onFlash("Give the item a name"); return; }
-    setBusy(true);
-    try {
-      const r = await api.postOnce<any>(`/orders/${orderId}/lines`, {
-        description: name.trim(), kind: "custom", line_type: type === "product" ? "part" : "labour",
-        qty, unit_price: Number(price) || 0, ...(canCost ? { cost_price: Number(cost) || 0 } : {}),
-        ...(forItem ? { order_item_id: forItem } : {}),
-        // only catalog items can go inside a kit, so a one-off line stays an extra
-        ...(kitId && save && canSave ? { bundle_group_id: kitId } : {}),
-        ...(save && canSave ? { save_to_catalog: true, catalog_kind: type,
-          ...(type === "product" ? { catalog_sku: sku.trim() || null, catalog_barcode: barcode.trim() || null } : {}) } : {}),
-      }, lineKey.current);
-      rememberOrderVersion(orderId, r?.updated_at);   // N6
-      lineKey.current = idempotencyKey();
-      onFlash(save && canSave ? `Added and saved to the catalog${r?.margin_warning ? `. ${r.margin_warning}` : ""}` : (r?.margin_warning ? `Added. ${r.margin_warning}` : "Line added"));
-      onAdded();
-    } catch (e: any) { onFlash(e.message || "Could not add line"); setBusy(false); }
-  }
-  const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
-  const inp = "glass-input h-9 w-full px-2 rounded-xl text-xs";
-  return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between">
-        <div role="radiogroup" aria-label="Item type" className="inline-flex p-0.5 rounded-lg bg-slate-100 border border-slate-200">
-          {canProduct && <button type="button" role="radio" aria-checked={type === "product"} onClick={() => setType("product")} className={`hit44 px-2.5 py-1 rounded-md text-xs font-semibold ${type === "product" ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary"}`}>Product</button>}
-          {canService && <button type="button" role="radio" aria-checked={type === "service"} onClick={() => setType("service")} className={`hit44 px-2.5 py-1 rounded-md text-xs font-semibold ${type === "service" ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary"}`}>Service</button>}
-        </div>
-        <button type="button" aria-label="Close custom item" onClick={onClose} className="text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button>
-      </div>
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="flex-1 min-w-[180px]"><label className={lbl}>Name</label><input autoFocus aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} placeholder={type === "product" ? "Ribbon cable 30 cm" : "Water damage clean"} className={inp} /></div>
-        <div className="w-16"><label className={lbl}>Qty</label><input type="number" min={1} aria-label="Qty" value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))} className={inp} /></div>
-        <div className="w-24"><label className={lbl}>Price</label><input type="number" min={0} aria-label="Price" value={price} onChange={(e) => setPrice(e.target.value)} className={`${inp} text-right`} /></div>
-        {canCost && <div className="w-24"><label className={lbl}>Cost</label><input type="number" min={0} aria-label="Cost" value={cost} onChange={(e) => setCost(e.target.value)} className={`${inp} text-right`} /></div>}
-      </div>
-      {canSave && (
-        <label className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">
-          <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />
-          Save to catalog so it can be picked next time
-        </label>
-      )}
-      {save && canSave && type === "product" && (
-        <div className="flex flex-wrap gap-2">
-          <div className="w-40"><label className={lbl}>SKU (optional)</label><input aria-label="SKU" value={sku} onChange={(e) => setSku(e.target.value)} className={`${inp} font-mono`} /></div>
-          <div className="w-44"><label className={lbl}>Barcode (optional)</label><input aria-label="Barcode" value={barcode} onChange={(e) => setBarcode(e.target.value)} className={`${inp} font-mono`} /></div>
-        </div>
-      )}
-      <div className="flex justify-end gap-2">
-        <button type="button" onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-        <button type="button" onClick={submit} disabled={busy || !name.trim()} className={buttonClass("primary", "md")}>{busy ? "Adding…" : save && canSave ? "Add and save" : "Add"}</button>
-      </div>
-    </div>
-  );
-}
-
-/* ---- Services tab ---- */
-// A line's kind in plain words: parts are products, labour is a service, a bundle is a kit.
-const LINE_KIND: Record<string, string> = { part: "Product", product: "Product", labour: "Service", labor: "Service", service: "Service", custom: "Custom", bundle: "Kit", membership: "Plan" };
-// A line inside its kit is stored as "Screen replacement labour (Screen Replacement Kit)". Under the
-// kit's header the suffix only repeats the header, so the row shows it without. Display only —
-// the description itself (API, prints, aria-labels, the "By technician" view) keeps the full name.
-export function displayName(description: string, kitName?: string | null): string {
-  if (!kitName) return description;
-  const suffix = ` (${kitName})`;
-  return description.endsWith(suffix) && description.length > suffix.length ? description.slice(0, -suffix.length) : description;
-}
-const lineKindLabel = (l: Line) => LINE_KIND[(l.kind || l.line_type || "").toLowerCase()] || humanize(l.kind || l.line_type) || "Item";
-export function ServicesTab({ orderId, locationId, deviceId, lines, total, tax, onFlash, onChanged, labor, onClockIn, isEstimate, emps, locked, lockNote, recsLocked }: { orderId: string; locationId?: string; deviceId?: string; lines?: Line[]; total?: number; tax?: number; onFlash: (m: string) => void; onChanged?: () => void; labor?: any; onClockIn?: (lineId: string) => void; isEstimate?: boolean; emps?: { id: string; name: string }[]; locked?: boolean; lockNote?: string; recsLocked?: boolean }) {
-  const { can } = useMe();
-  const seePrices = can("can_view_item_prices");   // off: the API leaves line prices out
-  const [recsVersion, setRecsVersion] = useState(0);   // bumped when a deferred item becomes a draft
-  const _runningLine = (lineId: string) => (labor?.entries || []).some((e: any) => e.running && e.order_line_id === lineId);
-  // 144av: per-line actual clocked hours (from /labor by_line), employee-name lookup, and the
-  // grouping toggle — flat (Orderry default) vs technician swimlanes (council: a lens, not home).
-  const empName = (id?: string | null) => (emps || []).find((e) => e.id === id)?.name || "Unassigned";
-  const empAvatarName = (id?: string | null) => (id ? (emps || []).find((e) => e.id === id)?.name : undefined);
-  const _lineActualH = (lineId: string) => { const bl = (labor?.by_line || []).find((b: any) => b.order_line_id === lineId); return (bl?.total_seconds || 0) / 3600; };
-  const [groupBy, setGroupBy] = useState(false);               // false = flat list (default)
-  const [assignOpen, setAssignOpen] = useState<string | null>(null);  // line id whose picker is open
-  const [qtyOpen, setQtyOpen] = useState<string | null>(null);   // the line whose quantity/discount editor is open
-  const [splitRatio, setSplitRatio] = useState(0.5);                   // 144ax G8 — primary's share
-  const [splitOpen, setSplitOpen] = useState(false);                   // split choices folded until asked for
-  const [techQuery, setTechQuery] = useState("");                      // filter, shown for bigger teams
-  async function patchLine(lineId: string, body: any) {
-    try { const r = await api.patch<any>(`/orders/${orderId}/lines/${lineId}`, body); rememberOrderVersion(orderId, r?.updated_at); onChanged?.(); }
-    catch (e: any) { onFlash(e.message || "Could not update line"); }
-  }
-  // Removing a line or a whole kit goes through the server, which returns stock for parts, re-spreads
-  // a fixed kit price over what's left, and refuses lines already on an invoice. Same right as adding.
-  const canRemove = (l: Line) => !locked && (l as any).kind !== "membership"
-    && (kindOf(l).includes("serv") || kindOf(l).includes("lab") ? can("can_add_services") : can("can_add_products"));
-  async function removeLine(l: Line) {
-    if (!(await confirmDialog(`Remove "${l.description || "this line"}" from the job?${kindOf(l).includes("prod") || kindOf(l).includes("part") ? " Parts taken from stock go back." : ""}`,
-      { title: "Remove line?", confirmLabel: "Remove", danger: true }))) return;
-    try { await api.del(`/orders/${orderId}/lines/${l.id}`); onFlash("Line removed"); onChanged?.(); }
-    catch (e: any) { onFlash(e.message || "Could not remove the line"); }
-  }
-  async function removeKit(name: string, kitLines: Line[]) {
-    if (!(await confirmDialog(`Remove ${name} and its ${kitLines.length} ${kitLines.length === 1 ? "item" : "items"} from the job? Parts taken from stock go back.`,
-      { title: "Remove kit?", confirmLabel: "Remove kit", danger: true }))) return;
-    // One call: the whole kit goes or none of it does (never half a kit with its price re-spread).
-    const gid = (kitLines[0] as any)?.bundle_group_id;
-    try { await api.del(`/orders/${orderId}/kits/${gid}`); onFlash(`${name} removed`); }
-    catch (e: any) { onFlash(e.message || `Couldn't remove ${name}. Try again.`); }
-    finally { onChanged?.(); }
-  }
-  // Several items per job: which item a line is for ("" = whole job). Shown only when the shop has it on.
-  const [jobItems, setJobItems] = useState<JobItem[]>([]);
-  const [itemsOn, setItemsOn] = useState(false);
-  const [forItem, setForItem] = useState("");
-  useEffect(() => { api.get<any>(`/orders/${orderId}/items`).then((r) => { setItemsOn(!!r.enabled); setJobItems(r.items || []); }).catch(loadFailed("job items")); }, [orderId, lines]);
-  const tagging = itemsOn && jobItems.length > 1;
-  const [filter, setFilter] = useState("All");
-  const [adding, setAdding] = useState(false);
-  // Council M13: one key per item until its add has gone through, so a double click or a retry
-  // after a timeout can't add it twice (and take stock twice).
-  const addKeys = useRef<Record<string, string>>({});
-  const [custom, setCustom] = useState(false);     // 3: a line that isn't in the catalog (yet)
-  const [intoKit, setIntoKit] = useState<{ id: string; name: string } | null>(null);   // add the pick inside this kit
-  const binsOn = useBinsEnabled();
-  // A product waiting for its bins, or for the serial of the unit going in.
-  const [taking, setTaking] = useState<{ pick: CatalogItem; held: HeldBin[]; picks: BinPick[]; serialized: boolean; mustName: boolean; serials: string[] } | null>(null);
-  // Picking from search adds the line straight away with quantity 1; quantity and discount are
-  // changed on the line itself (LineQtyEditor). Stock shows in the search results before picking.
-  // A product in one bin comes from it; one in several places first asks where to take it from.
-  async function pickItem(pick: CatalogItem) {
-    if (adding) return;
-    setTaking(null);
-    let picks: BinPick[] = [];
-    if (binsOn && locationId && pick.kind === "product" && pick.ref_id && !isEstimate) {
-      let s: { serialized?: boolean; items: BinStockRow[] } | null = null;
-      try { s = await api.get(`/inventory/parts/${pick.ref_id}/stock`); } catch { /* silent: no stock detail, so the server picks the bin */ }
-      const held = heldAt(s?.items || [], locationId);
-      picks = fitPicks(undefined, held, 1);
-      if (pickedQty(picks) < 1) picks = [];      // less than one here: the line is still for 1, and the server says what's short
-      let named = 0;      // units here with a recorded serial: stock counted in before serials were on has none
-      if (s?.serialized && held.length) {
-        try {
-          const r = await api.get<{ items: { status: string; location_id?: string | null }[] }>(`/serials?part_id=${encodeURIComponent(pick.ref_id)}&status=in_stock&limit=500`);
-          named = (r.items || []).filter((u) => u.status === "in_stock" && (!u.location_id || u.location_id === locationId)).length;
-        } catch (e) { loadFailed("serials")(e); }
-      }
-      if (named || (picks.length && held.length > 1)) {
-        setTaking({ pick, held, picks, serialized: named > 0, mustName: named >= held.reduce((n, h) => n + h.available, 0), serials: [] }); return;
-      }
-    }
-    await addLine(pick, picks);
-  }
-  const takeProblem = !taking ? null : taking.serialized ? (taking.serials.length || !taking.mustName ? null : "Scan or choose the unit first.")
-    : taking.picks.length ? pickProblem(taking.held, taking.picks, pickedQty(taking.picks)) : "Enter how many to take.";
-  async function addLine(pick: CatalogItem, picks: BinPick[] = [], serial?: string) {
-    if (adding) return;
-    setAdding(true);
-    try {
-      const key = (addKeys.current[pick.ref_id] ||= idempotencyKey());
-      const r = await api.postOnce<any>(`/orders/${orderId}/lines`, {
-        description: pick.name, kind: pick.kind,
-        line_type: pick.kind === "service" ? "labour" : "part",
-        ref_id: pick.ref_id, qty: pickedQty(picks) || 1, unit_price: pick.price || 0,
-        ...(tagging && forItem ? { order_item_id: forItem } : {}),
-        ...(intoKit && pick.kind !== "bundle" ? { bundle_group_id: intoKit.id } : {}),
-        ...(serial ? { serial_number: serial } : picks.length ? { bins: picks } : {}),
-      }, key);
-      rememberOrderVersion(orderId, r?.updated_at);   // N6
-      delete addKeys.current[pick.ref_id];
-      const short = pick.kind === "product" && pick.available != null && pick.available < (pickedQty(picks) || 1);
-      const out = !short ? "" : pick.available! <= 0 ? ". It's out of stock: order or transfer it" : `. Only ${pick.available} in stock: order or transfer the rest`;
-      const inKitNow = intoKit && pick.kind !== "bundle";
-      onFlash(r?.margin_warning ? `${pick.name} added. ${r.margin_warning}` : `${inKitNow ? `Added to ${intoKit!.name}` : `${pick.name} added`}${out}`);
-      setIntoKit(null); setTaking(null);
-      onChanged?.();
-    } catch (e: any) {
-      onFlash(e.message || "Could not add line");
-      // Someone took from a chosen bin meanwhile: show what the bins hold now, so another can be picked here.
-      if (binsChanged(e) && picks.length) try {
-        const held = heldAt((await api.get<{ items: BinStockRow[] }>(`/inventory/parts/${pick.ref_id}/stock`)).items || [], locationId);
-        setTaking((t) => t && { ...t, held, picks: chosen(t.picks) ? t.picks : fitPicks(undefined, held, pickedQty(t.picks)) });
-      } catch { /* silent: the refusal is already on screen */ }
-    }
-    finally { setAdding(false); }
-  }
-
-  const kindOf = (l: Line) => (l.kind || l.line_type || "item").toLowerCase();
-  // Which filter tab a line belongs to. Lines carry kind (service/product/custom) and line_type
-  // (labour/part): a custom labour line is a service. Kit items are ordinary lines tagged with a kit.
-  const lineGroup = (l: Line): "Services" | "Products" => {
-    const k = kindOf(l); const t = String((l as any).line_type || "").toLowerCase();
-    return k.includes("prod") || k.includes("part") || (!k.includes("serv") && t === "part") ? "Products" : "Services";
-  };
-  const inKit = (l: Line) => !!(l as any).bundle_group_id || kindOf(l).includes("bundle");
-  const matches = (l: Line, f: string) => f === "All" || (f === "Kits" ? inKit(l) : lineGroup(l) === f);
-  const countFor = (f: string) => f === "Kits"   // kits, not the items inside them
-    ? new Set((lines || []).filter(inKit).map((l) => (l as any).bundle_group_id || l.id)).size
-    : (lines || []).filter((l) => matches(l, f)).length;
-  const shown = (lines || []).filter((l) => matches(l, filter));
-  // 144av #4 — flat by default; "By technician" groups into swimlanes (council: a lens, opt-in).
-  const groups: Record<string, Line[]> = {};
-  if (groupBy) shown.forEach((l) => { const k = l.technician_id || "Unassigned"; (groups[k] ||= []).push(l); });
-  else groups[""] = shown;
-  const dot = ["bg-slate-400", "bg-slate-400", "bg-slate-400", "bg-slate-400"];   // neutral: names tell technicians apart, not colours
-  const [bookedEdit, setBookedEdit] = useState<string | null>(null);   // line whose booked-hours box is open
-  // One column grid for every row (and the kit header) so all amounts line up:
-  // name + meta | actions | amount | remove slot (always reserved). Rows under a kit header are
-  // indented by KitGroupHeader so their names line up with the kit name.
-  const rowGrid = "grid grid-cols-[minmax(0,1fr)_auto_88px_40px] items-center gap-x-3";
-  const hrs = (h: number) => `${+h.toFixed(2)} h`;
-
-  // 144av #1+#2+#3 — one line row; service/labour lines add assignee and booked-vs-actual.
-  // `kit` is set when the row sits under its kit header: the name drops the "(Kit name)" suffix
-  // there, and in a fixed-price kit the row amounts go quiet so the kit total reads as the price.
-  const renderLine = (l: Line, kit?: { name: string; fixed: boolean }) => {
-    const k = kindOf(l);
-    const isServ = k.includes("serv") || k.includes("lab");
-    const co = l.co_technicians || [];
-    const actualH = _lineActualH(l.id);
-    const booked = Number(l.booked_hours || 0);
-    const eff = booked > 0 && actualH > 0 ? Math.round((booked / actualH) * 100) : null;
-    const openPick = assignOpen === l.id;
-    const full = l.description || "Item";
-    const qtyN = Number(l.qty ?? 1);
-    const onPlan = !!(l as any).membership_id;
-    const discTxt = l.discount && !onPlan ? (l.discount_type === "pct" ? `−${l.discount}%` : `−${money(Number(l.discount))}`) : "";
-    const amountTxt = [seePrices ? `${qtyN} × ${money(l.unit_price)}` : `Qty ${qtyN}`, seePrices ? discTxt : ""].filter(Boolean).join(" · ");
-    const editable = !locked && (l as any).kind !== "membership" && !onPlan;
-    const taggable = !locked && (l as any).kind !== "membership" && !(l as any).bundle_group_id;   // a kit's lines stay with the kit
-    const tagged = jobItems.find((it) => it.id === l.order_item_id);
-    const techName = <>
-      {co.length > 1 ? (
-        <span className="flex -space-x-1.5">{co.map((c) => <span key={c.employee_id} className="rounded-full ring-1 ring-white"><Avatar name={empAvatarName(c.employee_id)} personId={c.employee_id} size={18} /></span>)}</span>
-      ) : (
-        <Avatar name={empAvatarName(l.technician_id)} personId={l.technician_id} size={18} />
-      )}
-      <span className="font-medium text-ink-secondary">{co.length > 1 ? `${co.length} techs · split` : empName(l.technician_id)}</span>
-    </>;
-    return (
-      <div key={l.id} className={`group/row ${rowGrid} px-4 py-3 min-h-[56px] gap-y-1.5 hover:bg-slate-50/50 transition-colors`}>
-        <div className="min-w-0">
-          <h5 className="text-sm font-medium text-ink-primary truncate" title={full}>{displayName(full, kit?.name)}</h5>
-          <p className="text-xs text-ink-secondary tabular-nums">{lineKindLabel(l)}{" · "}
-            {editable ? <span {...clickable(() => setQtyOpen(l.id))} className="cursor-pointer hover:text-ink-primary">{amountTxt}</span> : amountTxt}
-            {binsOn && !!l.bins?.length && ` · From ${l.bins.join(", ")}`}
-            {onPlan && (l as any).kind !== "membership" && <Badge tone="info" size="sm" className="ml-1.5 gap-1"><M n="workspace_premium" c="text-xs" />{Number(l.discount) >= 100 ? "Covered by plan" : `Plan ${l.discount}% off`}</Badge>}</p>
-          {tagging && !taggable && <p className="text-xs text-ink-secondary">For: {tagged ? itemName(tagged) : "whole job"}</p>}
-          {tagging && taggable && (
-            <TeklySelect value={l.order_item_id || ""} onChange={(e) => patchLine(l.id, { order_item_id: e.target.value })} aria-label={`Which item ${l.description || "this line"} is for`}
-              className={`mt-1.5 max-w-[240px] ${houseInput}`}>
-              <option value="">For: whole job</option>{jobItems.map((it) => <option key={it.id} value={it.id}>For: {itemName(it)}</option>)}
-            </TeklySelect>
-          )}
-        </div>
-        <div className="flex items-center">
-          {!isEstimate && onClockIn && isServ && (
-            _runningLine(l.id)
-              ? <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />Running</span>
-              : <button type="button" onClick={() => onClockIn(l.id)} title={`Clock into ${l.description || "this line"}`}
-                  className="hit44 h-8 px-2.5 rounded-lg border border-slate-200 text-xs font-medium text-ink-secondary hover:bg-slate-50 flex items-center gap-1 whitespace-nowrap"><M n="play_arrow" c="text-sm" />Clock in</button>
-          )}
-        </div>
-        <div className="text-right">
-          {/* The price is the big, obvious target for "change quantity or discount" (the grey 1 × €12 works too). */}
-          {editable ? (
-            <button type="button" data-qty-anchor={l.id} onClick={() => setQtyOpen(qtyOpen === l.id ? null : l.id)} aria-haspopup="dialog" aria-expanded={qtyOpen === l.id}
-              aria-label={`Change quantity${can("can_set_discount") && !kit?.fixed ? " or discount" : ""} for ${full}`} title="Change quantity or discount"
-              className={`hit44 group -my-1 -mr-2 inline-flex min-h-10 min-w-[72px] items-center justify-end gap-1.5 rounded-lg border px-2 py-1 transition-colors group-hover/row:border-slate-200 group-hover/row:bg-white hover:shadow-sm ${qtyOpen === l.id ? "border-primary/40 bg-white shadow-sm" : "border-transparent"}`}>
-              <M n="edit" c="text-sm text-ink-tertiary opacity-0 transition-opacity group-hover/row:opacity-100" />
-              <span>
-                {seePrices && onPlan && Number(l.discount) > 0 && <span className="block tabular-nums text-xs text-ink-tertiary line-through">{money(qtyN * (l.unit_price ?? 0))}</span>}
-                <span className={`block tabular-nums text-sm font-medium ${kit?.fixed ? "text-ink-tertiary" : "text-ink-primary"}`}>{seePrices ? money(l.total) : `Qty ${qtyN}`}</span>
-              </span>
-            </button>
-          ) : seePrices && <>
-            {/* A plan-covered line shows what the member would have paid, struck through. */}
-            {onPlan && Number(l.discount) > 0 && <p className="tabular-nums text-xs text-ink-tertiary line-through">{money(qtyN * (l.unit_price ?? 0))}</p>}
-            <p className={`tabular-nums text-sm font-medium ${kit?.fixed ? "text-ink-tertiary" : "text-ink-primary"}`}>{money(l.total)}</p>
-          </>}
-          {qtyOpen === l.id && (
-            <LineQtyEditor lineId={l.id} label={full} qty={qtyN} discount={Number(l.discount || 0)}
-              canDiscount={can("can_set_discount") && !kit?.fixed && (l.discount_type || "pct") === "pct"}
-              onSave={(body) => patchLine(l.id, body)} onClose={() => setQtyOpen(null)} />
-          )}
-        </div>
-        <div className="w-10 h-10">
-          {canRemove(l) && (
-            <button type="button" onClick={() => removeLine(l)} aria-label={`Remove ${l.description || "line"}`} title="Remove from job"
-              className="w-10 h-10 grid place-items-center rounded-lg text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="delete" c="text-base" /></button>
-          )}
-        </div>
-        {/* 144av — assignee + booked/actual on service & labour lines only */}
-        {isServ && (
-          <div className="col-start-1 col-span-4 -mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-secondary">
-            {/* #1 assignee chip + #3 any co-techs */}
-            <div>
-              {locked ? <span className="flex items-center gap-1.5 h-8">{techName}</span> : (
-              <button type="button" data-assign-for={l.id} aria-haspopup="menu" aria-expanded={openPick} onClick={() => { setAssignOpen(openPick ? null : l.id); setSplitOpen(false); setTechQuery(""); }}
-                className="-ml-1 flex items-center gap-1.5 h-8 pl-1 pr-1.5 rounded-lg hover:bg-slate-100">
-                {techName}
-                <M n="expand_more" c="text-sm text-ink-tertiary" />
-              </button>
-              )}
-              {openPick && !locked && (
-                <FloatingMenu anchorSel={`[data-assign-for="${l.id}"]`} onClose={() => setAssignOpen(null)} width={264}>
-                  {(() => {
-                    const pickTech = (id: string | null) => { patchLine(l.id, { technician_id: id, co_technicians: [] }); setAssignOpen(null); };
-                    const q = techQuery.trim().toLowerCase();
-                    const list = (emps || []).filter((e) => !q || e.name.toLowerCase().includes(q));
-                    const row = "w-full flex items-center gap-2.5 px-2.5 h-9 rounded-lg text-left text-sm hover:bg-slate-50 focus-visible:bg-slate-100 outline-none";
-                    const check = <M n="check" c="ml-auto text-primary" />;
-                    const first = (id?: string | null) => empName(id).split(" ")[0];
-                    return (
-                      <div className="text-sm">
-                        <div className="px-2.5 pt-1 pb-1.5 text-xs font-semibold text-ink-tertiary">Technician for this line</div>
-                        {(emps || []).length > 6 && (
-                          <input autoFocus value={techQuery} onChange={(e) => setTechQuery(e.target.value)} placeholder="Search technicians"
-                            onKeyDown={(e) => { if (e.key === "Enter" && list[0]) pickTech(list[0].id); }}
-                            className="mb-1 w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-sm outline-none focus:border-primary/50 focus:bg-white" />
-                        )}
-                        {!q && (
-                          <button type="button" onClick={() => pickTech(null)} className={`${row} text-ink-secondary`}>
-                            <span className="w-6 h-6 rounded-full border border-dashed border-slate-300 grid place-items-center flex-none"><M n="person_off" c="text-xs text-ink-tertiary" /></span>
-                            Unassigned{!l.technician_id && check}
-                          </button>
-                        )}
-                        {list.map((e) => (
-                          <button type="button" key={e.id} onClick={() => pickTech(e.id)}
-                            className={`${row} ${l.technician_id === e.id && co.length < 2 ? "font-semibold text-ink-primary" : "text-ink-primary"}`}>
-                            <Avatar name={e.name} personId={e.id} size={24} />
-                            <span className="truncate">{e.name}</span>{l.technician_id === e.id && co.length < 2 && check}
-                          </button>
-                        ))}
-                        {q && list.length === 0 && <p className="px-2.5 py-2 text-ink-tertiary">No technician called “{techQuery}”.</p>}
-                        {/* #3/#8 split with a second tech at a chosen ratio — folded away until asked for */}
-                        {l.technician_id && !q && (emps || []).length > 1 && (
-                          <div className="mt-1 pt-1 border-t border-slate-100">
-                            {co.length > 1 && (
-                              <div className="flex items-center gap-2 px-2.5 h-9 text-ink-secondary">
-                                <M n="group" c="text-ink-tertiary" />
-                                <span className="truncate">{co.map((c) => `${first(c.employee_id)} ${Math.round((c.share || 0) * 100)}%`).join(" + ")}</span>
-                                <button type="button" onClick={() => { patchLine(l.id, { co_technicians: [] }); setAssignOpen(null); }} className="ml-auto text-[12px] font-semibold text-rose-600 hover:underline">Clear</button>
-                              </div>
-                            )}
-                            <button type="button" onClick={() => setSplitOpen((v) => !v)} aria-expanded={splitOpen} className={`${row} text-ink-secondary`}>
-                              <M n="group_add" c="text-lg text-ink-tertiary" />{co.length > 1 ? "Change the split" : "Split the work"}
-                              <M n={splitOpen ? "expand_less" : "expand_more"} c="ml-auto text-ink-tertiary" />
-                            </button>
-                            {splitOpen && (
-                              <div className="pb-1">
-                                <div className="flex items-center gap-1 px-2.5 py-1.5">
-                                  <span className="text-[12px] text-ink-tertiary mr-1">{first(l.technician_id)} gets</span>
-                                  {[0.5, 0.6, 0.7].map((r) => (
-                                    <button type="button" key={r} onClick={() => setSplitRatio(r)}
-                                      className={`hit44 text-[12px] font-semibold px-2 h-7 rounded-md ${splitRatio === r ? "bg-primary text-white" : "bg-slate-100 text-ink-secondary hover:bg-slate-200"}`}>{Math.round(r * 100)}%</button>
-                                  ))}
-                                </div>
-                                {(emps || []).filter((e) => e.id !== l.technician_id).map((e) => (
-                                  <button type="button" key={"sp" + e.id} onClick={() => { patchLine(l.id, { co_technicians: [{ employee_id: l.technician_id, share: splitRatio }, { employee_id: e.id, share: Math.round((1 - splitRatio) * 100) / 100 }] }); setAssignOpen(null); }}
-                                    className={`${row} text-ink-primary`}>
-                                    <Avatar name={e.name} personId={e.id} size={24} />
-                                    <span className="truncate">+ {e.name}</span><span className="ml-auto text-[12px] tabular-nums text-ink-tertiary">{Math.round((1 - splitRatio) * 100)}%</span>
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </FloatingMenu>
-              )}
-            </div>
-            {/* #2 booked vs actual — booked reads as text until clicked; the box opens on demand. */}
-            {locked ? booked > 0 && <span className="tabular-nums">Booked {hrs(booked)}</span> : bookedEdit === l.id ? (
-              <label className="flex items-center gap-1.5 text-xs text-ink-secondary">Booked
-                <span className="glass-input h-9 w-20 rounded-xl flex items-center pr-2.5 focus-within:ring-2 focus-within:ring-primary/30">
-                  <input type="number" min={0} step={0.25} defaultValue={booked || ""} placeholder="0" aria-label={`Booked hours for ${l.description || "this line"}`} autoFocus
-                    onBlur={(e) => { const v = Number(e.target.value || 0); setBookedEdit(null); if (v !== booked) patchLine(l.id, { booked_hours: v }); }}
-                    onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-                    className="w-full min-w-0 bg-transparent pl-2.5 text-xs font-medium tabular-nums text-ink-primary outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
-                  <span className="text-xs text-ink-tertiary shrink-0">h</span>
-                </span>
-              </label>
-            ) : booked > 0 ? (
-              <button type="button" onClick={() => setBookedEdit(l.id)} aria-label={`Booked ${hrs(booked)} for ${l.description || "this line"}, change`}
-                className="h-8 px-1.5 -mx-1.5 rounded-lg tabular-nums hover:bg-slate-100 hover:text-ink-primary">Booked {hrs(booked)}</button>
-            ) : (
-              <button type="button" onClick={() => setBookedEdit(l.id)} aria-label={`Set booked hours for ${l.description || "this line"}`}
-                className="h-8 px-1.5 -mx-1.5 rounded-lg text-ink-secondary hover:bg-slate-100 hover:text-ink-primary">+ Booked hours</button>
-            )}
-            {actualH > 0 && <span className="tabular-nums">Actual {hrs(actualH)}</span>}
-            {eff !== null && <span className={`tabular-nums text-xs font-semibold px-1.5 py-0.5 rounded-md ${eff >= 100 ? "text-emerald-700 bg-emerald-50" : "text-amber-700 bg-amber-50"}`}>{eff}%</span>}
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  return (
-    <div className="space-y-5">
-      {!isEstimate && <PlanBanner orderId={orderId} refreshKey={lines?.length} onChanged={onChanged} />}
-      <div className={`${sectionCard} flex flex-wrap items-center gap-3 p-3`}>
-        <div role="group" aria-label="Show" className="inline-flex items-center gap-0.5 rounded-xl bg-slate-100 p-0.5">
-          {["All", "Services", "Products", "Kits"].map((f) => (
-            <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}
-              className={`hit44 h-7 px-2.5 rounded-[10px] text-xs font-medium transition ${filter === f ? "bg-white text-ink-primary shadow-sm ring-1 ring-slate-200/70" : "text-ink-secondary hover:text-ink-primary"}`}>{f}{(lines || []).length > 0 && <span className="ml-1 tabular-nums text-ink-tertiary">{countFor(f)}</span>}</button>
-          ))}
-        </div>
-        {/* #4 swimlane toggle */}
-        <button type="button" onClick={() => setGroupBy((v) => !v)} title="Group line items by technician"
-          aria-pressed={groupBy} className={`hit44 ml-auto flex h-8 items-center gap-1.5 px-2.5 rounded-xl text-xs font-medium border ${groupBy ? "bg-slate-100 text-ink-primary border-slate-300" : "bg-white text-ink-secondary border-slate-200 hover:text-ink-primary"}`}>
-          <M n="groups" c="text-xs" />By technician</button>
-      </div>
-
-      {/* Time on the job shows in the header timer and General › Time on this job; clock into a line below. */}
-      {/* Add a line — margin guardrail (block/warn) applies on save */}
-      <div className={`${sectionCard} p-4 space-y-3`}>
-        <h4 className="text-sm font-semibold text-ink-primary flex items-center gap-2">{intoKit ? <>Add to kit: {intoKit.name}<button type="button" onClick={() => setIntoKit(null)} className="text-xs font-semibold text-primary hover:underline">Add as a separate item</button></> : "Add service or product"}</h4>
-        {taking && !locked ? (
-          <div>
-            <p className="text-sm font-medium text-ink-primary">{taking.pick.name}</p>
-            {taking.serialized
-              ? <UnitSerials partId={taking.pick.ref_id} need={1} value={taking.serials} label={taking.pick.name} showBins locationId={locationId} onChange={(serials) => setTaking({ ...taking, serials })} />
-              : <BinPicker held={taking.held} picks={taking.picks} qty={pickedQty(taking.picks)} label={taking.pick.name} onChange={(picks) => setTaking({ ...taking, picks })} />}
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => addLine(taking.pick, taking.serialized ? [] : taking.picks, taking.serials[0])} disabled={adding || !!takeProblem} className={btnPrimary}>{adding ? "Adding…" : "Add"}</button>
-              <button type="button" onClick={() => setTaking(null)} className="h-9 max-sm:h-11 px-3 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100">Cancel</button>
-              {takeProblem && (taking.serialized || !taking.picks.length) && <span className="text-xs text-ink-secondary">{takeProblem}</span>}
-            </div>
-          </div>
-        ) : locked ? (
-          <p className="text-xs text-ink-tertiary">{lockNote || "This job can't be changed."}</p>
-        ) : custom ? (
-          <CustomLineForm orderId={orderId} forItem={tagging ? forItem : ""} kitId={intoKit?.id} onFlash={onFlash} onClose={() => setCustom(false)} onAdded={() => { setCustom(false); setIntoKit(null); onChanged?.(); }} />
-        ) : (
-          <div className="flex items-center gap-2">
-            <div className="flex-1 min-w-0"><CatalogPicker key={filter} deviceId={deviceId} onPick={pickItem}
-              type={filter === "Services" ? "service" : filter === "Products" ? "product" : filter === "Kits" ? "bundle" : "all"}
-              placeholder={filter === "Services" ? "Search services…" : filter === "Products" ? "Search products…" : filter === "Kits" ? "Search kits…" : "Search services, products and kits…"} /></div>
-            {tagging && !intoKit && (
-              <TeklySelect value={forItem} onChange={(e) => setForItem(e.target.value)} aria-label="Which item new lines are for"
-                className="glass-input h-9 max-w-[180px] px-2 rounded-xl text-xs font-semibold text-ink-primary">
-                <option value="">For: whole job</option>{jobItems.map((it) => <option key={it.id} value={it.id}>For: {itemName(it)}</option>)}
-              </TeklySelect>
-            )}
-            {(can("can_add_custom_product") || can("can_add_custom_service")) && (
-              <button type="button" onClick={() => setCustom(true)} className="h-9 px-2.5 rounded-xl text-xs font-semibold text-primary hover:bg-primary/5 flex items-center gap-1.5 whitespace-nowrap"><M n="add" c="text-sm" />Custom line</button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {!locked && <TogetherChips orderId={orderId} linesKey={(lines || []).map((l) => l.description).join("|")} onFlash={onFlash} onChanged={onChanged} />}
-      {shown.length === 0 && <p className="text-xs text-ink-tertiary">{(lines || []).length === 0 ? "No line items yet. Add a service or product above."
-        : filter === "Kits" ? "No kits on this job." : `No ${filter.toLowerCase()} on this job.`}</p>}
-      {Object.entries(groups).map(([tech, ls], gi) => (
-        <div key={tech || "all"} className={`${sectionCard} overflow-hidden`}>
-          {groupBy && (
-            <div className="bg-slate-50/90 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-              <div className="flex items-center gap-2"><span className={`w-2 h-2 rounded-full ${dot[gi % dot.length]}`} /><span className="text-xs font-semibold text-ink-primary">{tech === "Unassigned" || !tech ? "Unassigned" : empName(tech)}</span><span className="text-xs text-ink-tertiary">({ls.length} line items)</span></div>
-              {seePrices && <span className="tabular-nums text-xs font-semibold text-ink-primary">Subtotal: {money(ls.reduce((s, l) => s + (l.total || 0), 0))}</span>}
-            </div>
-          )}
-          <div className="divide-y divide-slate-100">
-            {groupBy ? ls.map((l) => renderLine(l)) : groupKitLines(ls).map((seg, si) => (
-              seg.type === "line" ? renderLine(seg.line)
-                : seg.type === "extras" ? <h4 key={`extras-${si}`} className="px-4 pt-4 pb-1.5 text-xs font-medium text-ink-secondary">Other items</h4>
-                : <KitGroupHeader key={seg.groupId} orderId={orderId} groupId={seg.groupId} name={seg.name} qty={seg.qty} mode={seg.mode}
-                    locked={seg.locked} total={seg.total} count={seg.lines.length} seePrices={seePrices} closed={locked}
-                    onChanged={onChanged} onFlash={onFlash} onAddInto={(id) => setIntoKit({ id, name: seg.name })}
-                    onRemove={seg.lines.every(canRemove) ? () => removeKit(seg.name, seg.lines) : undefined}>
-                    {seg.lines.map((l) => renderLine(l, { name: seg.name, fixed: seg.locked != null }))}
-                  </KitGroupHeader>
-            ))}
-          </div>
-        </div>
-      ))}
-
-      {!recsLocked && <DeferredWork orderId={orderId} onFlash={onFlash} onChanged={() => { setRecsVersion((v) => v + 1); onChanged?.(); }} />}
-      {!recsLocked && <ServiceDue orderId={orderId} onFlash={onFlash} onChanged={() => { setRecsVersion((v) => v + 1); onChanged?.(); }} />}
-      <RecommendationsPanel locked={recsLocked} key={recsVersion} orderId={orderId} items={tagging ? jobItems.map((it) => ({ id: it.id, name: itemName(it) })) : []} onFlash={onFlash} onChanged={onChanged} />
-
-      <MarginNote orderId={orderId} refreshKey={total} />
-      <div className={`${sectionCard} p-4 space-y-2`}>
-        {/* Totals are for the whole job, whatever filter is on. No lines yet but a price on the job
-            (agreed at check-in) reads as the quoted price, not a $0 subtotal next to a real total. */}
-        {seePrices && (lines || []).length > 0 && <div className="flex justify-between text-xs text-ink-secondary"><span>Subtotal ({(lines || []).length} {(lines || []).length === 1 ? "line" : "lines"})</span><span className="tabular-nums font-semibold text-ink-primary">{money((lines || []).reduce((s, l) => s + (l.total || 0), 0))}</span></div>}
-        {/* B4: line totals already carry their tax, so show how much of the total is tax */}
-        {seePrices && !!tax && <div className="flex justify-between text-xs text-ink-secondary"><span>Tax included</span><span className="tabular-nums font-semibold text-ink-primary">{money(tax)}</span></div>}
-        <div className={`${(lines || []).length ? "pt-2 border-t border-slate-200 " : ""}flex justify-between items-baseline`}><span className="text-sm font-semibold text-ink-primary">{(lines || []).length ? "Total" : "Quoted price"}</span><span className="text-xl font-semibold tracking-tight tabular-nums text-ink-primary">{money(total)}</span></div>
-        {!(lines || []).length && !!total && <div className="text-xs text-ink-tertiary">Agreed when the job came in. Add services and parts to build the invoice.</div>}
-      </div>
-    </div>
   );
 }
 

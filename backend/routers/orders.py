@@ -3801,6 +3801,25 @@ async def order_incoming_po(
     return {"items": out}
 
 
+@router.get("/{order_id}/part-states")
+async def order_part_states(
+    order_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Where each part on the job is (services/part_states), for the words under a part line.
+    The purchase order is named only to people who work with purchase orders."""
+    from backend.services import part_states
+    order = (await db.execute(select(Order).where(
+        Order.id == order_id, Order.org_id == current.org_id)
+        .options(selectinload(Order.lines)))).scalar_one_or_none()
+    if not order:
+        raise HTTPException(404, "Order not found")
+    await _guard_order_access(db, current, order)
+    return {"items": await part_states.for_order(
+        db, order, see_orders=await has_perm(db, current, "can_manage_inventory"))}
+
+
 @router.get("/{order_id}/purchase-orders")
 async def order_purchase_orders(
     order_id: str,

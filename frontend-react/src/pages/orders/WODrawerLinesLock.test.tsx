@@ -46,7 +46,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 function expectPlainLine() {
   expect(screen.getByText("Ola", { selector: "[role=dialog] .form-sheet *" }).closest("button")).toBeNull();
-  expect(screen.getByText("Booked 1.5 h").closest("button")).toBeNull();
+  expect(screen.getByText("1 h 30 min booked").closest("button")).toBeNull();
   expect(screen.queryByRole("combobox", { name: /Which item Bench work/ })).not.toBeInTheDocument();
   expect(screen.getByText(/^For: /)).toBeInTheDocument();
 }
@@ -83,7 +83,7 @@ describe("WODrawer lines on a job that can't be changed", () => {
   it("an open job stays editable", async () => {
     await open("in_work");
     expect(screen.getByText("Ola", { selector: "[role=dialog] .form-sheet *" }).closest("button")).not.toBeNull();
-    expect(screen.getByRole("button", { name: /Booked 1.5 h/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Booked 1 h 30 min/ })).toBeInTheDocument();
     expect(screen.getByLabelText(/Which item Bench work/)).toBeInTheDocument();
     expect(recButtons()).toHaveLength(4);
   });

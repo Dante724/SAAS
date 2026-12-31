@@ -27,7 +27,7 @@ export function PlanBanner({ orderId, refreshKey, onChanged }: { orderId: string
         const services = (m.items || []).filter((i) => i.kind === "service");
         const discount = (m.items || []).find((i) => i.kind === "discount");
         return (
-          <div key={m.id} className="rounded-xl border overflow-hidden" style={{ borderColor: tint(m.color, 30) }}>
+          <div key={m.id} className="overflow-hidden rounded-md border" style={{ borderColor: tint(m.color, 30) }}>
             <div className="flex flex-wrap items-center gap-3 px-3 py-2.5" style={{ background: tint(m.color, 10) }}>
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-ink-primary">{m.plan} member{m.status === "paused" ? " · paused until paid" : ""}</div>
