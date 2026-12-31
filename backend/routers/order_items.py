@@ -43,6 +43,14 @@ async def _order(db: AsyncSession, current: Employee, order_id: str) -> Order:
     return o
 
 
+async def _locked(db: AsyncSession, current: Employee, order_id: str) -> Order:
+    """`_order`, one at a time with every other change to the job's lines."""
+    from backend.routers.orders import _lock_for_lines
+    order = await _order(db, current, order_id)
+    await _lock_for_lines(db, order)
+    return order
+
+
 def _asset_dict(d: Optional[Device]):
     if not d:
         return None
@@ -205,7 +213,7 @@ async def update_item(order_id: str, item_id: str, data: ItemUpdate, db: AsyncSe
 async def remove_item(order_id: str, item_id: str, db: AsyncSession = Depends(get_db),
                       current: Employee = Depends(require_perm("can_create_tickets"))):
     await ma.require_enabled(db, current.org_id)
-    order = await _order(db, current, order_id)
+    order = await _locked(db, current, order_id)
     it = await ma.item_for_order(db, current.org_id, order.id, item_id)
     if it.asset_id and it.asset_id == order.device_id:
         raise HTTPException(409, "The job's main item can't be removed")
@@ -231,7 +239,7 @@ async def collect_items(order_id: str, data: CollectIn, db: AsyncSession = Depen
     """The customer takes some items now: one invoice for just those items' lines (not yet
     billed), the items marked collected, and the job stays open for the rest."""
     await ma.require_enabled(db, current.org_id)
-    order = await _order(db, current, order_id)
+    order = await _locked(db, current, order_id)
     await ma.ensure_primary(db, order)
     ids = list(dict.fromkeys(data.item_ids))
     chosen = [await ma.item_for_order(db, current.org_id, order.id, i) for i in ids]
@@ -262,7 +270,8 @@ async def collect_items(order_id: str, data: CollectIn, db: AsyncSession = Depen
 async def split_item(order_id: str, item_id: str, db: AsyncSession = Depends(get_db),
                      current: Employee = Depends(require_perm("can_create_tickets"))):
     """Move one item and the lines tagged to it onto a new job for the same customer, linked
-    back to this one. Its recommendations and logged time on those lines go with it.
+    back to this one. Its recommendations and logged time on those lines go with it, and so does all
+    their stock: what was taken, held, ordered and brought back for them (services/job_split).
     Re-review N2: the new job goes through the create pipeline (services/new_job)."""
     from backend.routers.feed import log_system_event
     from backend.routers.orders import (
@@ -273,10 +282,10 @@ async def split_item(order_id: str, item_id: str, db: AsyncSession = Depends(get
         initial_job_status,
         job_number,
     )
-    from backend.services import new_job
+    from backend.services import job_split, new_job
     from backend.services.audit import record as _audit
     await ma.require_enabled(db, current.org_id)
-    order = await _order(db, current, order_id)
+    order = await _locked(db, current, order_id)
     await _guard_editable(db, order, current)
     it = await ma.item_for_order(db, current.org_id, order.id, item_id)
     if it.asset_id and it.asset_id == order.device_id:
@@ -285,8 +294,11 @@ async def split_item(order_id: str, item_id: str, db: AsyncSession = Depends(get
         raise HTTPException(409, "That item was already collected")
     if await ma.count(db, current.org_id, order.id) < 2:
         raise HTTPException(409, "It's the only item on this job")
-    line_ids = (await db.execute(select(OrderLine.id).where(
-        OrderLine.order_id == order.id, OrderLine.order_item_id == it.id))).scalars().all()
+    in_job = select(OrderLine).where(OrderLine.order_id == order.id).order_by(OrderLine.id)
+    await job_split.lock(db, order, [ln.ref_id for ln in (await db.execute(in_job)).scalars().all()
+                                     if ln.order_item_id == it.id and ln.kind == "product"])
+    lines = (await db.execute(in_job.execution_options(populate_existing=True))).scalars().all()
+    line_ids = [ln.id for ln in lines if ln.order_item_id == it.id]
     if set(line_ids) & await ma.invoiced_line_ids(db, current.org_id, order.id):
         raise HTTPException(409, "That item's work is already on an invoice")
 
@@ -309,6 +321,9 @@ async def split_item(order_id: str, item_id: str, db: AsyncSession = Depends(get
                 due_at=order.due_at, currency_code=order.currency_code, fx_rate=order.fx_rate,
                 split_from_order_id=order.id)
     await new_job.begin_new_job(db, current, new)
+    products = [ln for ln in lines if ln.kind == "product" and ln.ref_id]
+    await job_split.move_stock(db, order, new, [ln for ln in products if ln.order_item_id == it.id],
+                               [ln for ln in products if ln.order_item_id != it.id])
     it.order_id, it.sort_order = new.id, 0
     if line_ids:
         await db.execute(update(OrderLine).where(OrderLine.order_id == order.id, OrderLine.id.in_(line_ids))
