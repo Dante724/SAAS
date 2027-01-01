@@ -5,11 +5,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
-from backend.models import Bundle, BundleComponent, Part, Service, Employee
+from backend.models import Bundle, BundleComponent, Category, Part, Service, Employee
 from backend.services.audit import record as _audit
 from backend.services.auth import assert_perm, get_current_employee, require_perm
 from backend.services.kit_print import PRINT_MODES, norm_mode
-from backend.services.money import q2
+from backend.services.money import org_price_decimals, q2, round_price
+from backend.services.redact import can_see_prices, hide_prices
 
 router = APIRouter(prefix="/api/bundles", tags=["bundles"])
 
@@ -37,12 +38,23 @@ async def _ser(db, b: Bundle) -> dict:
         out.append({"id": c.id, "ref_type": c.ref_type, "ref_id": c.ref_id,
                     "name": name, "qty": c.qty, "std_price": price, "missing": missing,
                     "device_variant": bool(getattr(c, "device_variant", False))})
+    cat_name = None
+    if b.category_id:
+        cat_name = (await db.execute(select(Category.name).where(
+            Category.id == b.category_id, Category.org_id == b.org_id))).scalar_one_or_none()
     return {"id": b.id, "name": b.name, "price_mode": b.price_mode, "price": b.price,
-            "category_id": getattr(b, "category_id", None),
+            "category_id": b.category_id, "category_name": cat_name,
             "print_mode": norm_mode(getattr(b, "print_mode", None)),
             "components": out, "sum_price": q2(total_std),
             "broken": any(c["missing"] for c in out),
             "effective_price": q2(b.price if b.price_mode == "fixed" else total_std)}
+
+
+def _seen(out: dict, prices: bool) -> dict:
+    """The kit as this person may see it: selling prices are null without "View prices"."""
+    if prices:
+        return out
+    return {**hide_prices(out), "components": [hide_prices(c) for c in out["components"]]}
 
 
 async def _validate_components(db, org_id, comps) -> None:
@@ -68,12 +80,14 @@ async def list_bundles(
 ):
     q = select(Bundle).where(Bundle.org_id == current.org_id, Bundle.active == True)  # noqa: E712
     if category_id:
-        q = q.where(Bundle.category_id == category_id)
+        from backend.routers.catalog_products import category_and_below
+        q = q.where(Bundle.category_id.in_(await category_and_below(db, current.org_id, category_id)))
     rows = (await db.execute(q.order_by(Bundle.created_at))).scalars().all()
+    sees = await can_see_prices(db, current)
     from backend.models import Organisation
     from backend.services.kit_print import itemise_warning
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
-    return {"items": [await _ser(db, b) for b in rows],
+    return {"items": [_seen(await _ser(db, b), sees) for b in rows],
             "print_warning": itemise_warning(getattr(org, "country", None), getattr(org, "industry_template", None))}
 
 
@@ -132,13 +146,20 @@ async def _emit(db, org_id: str, event: str, b: Bundle) -> None:
     await emit_event(db, org_id, event, {"id": b.id, "name": b.name, "active": b.active})
 
 
-async def _check_bundle_fields(db, org_id: str, data: "BundleIn") -> None:
+def _clean_name(name: str) -> str:
+    name = (name or "").strip()
+    if not name:
+        raise HTTPException(400, "Name is required")
+    return name
+
+
+async def _check_bundle_fields(db, org_id: str, data: "BundleIn", current_category: Optional[str] = None) -> None:
     if data.price_mode not in ("sum", "fixed"):
         raise HTTPException(422, "price_mode must be sum or fixed")
-    if data.category_id:
-        from backend.models import Category
+    if data.category_id and data.category_id != current_category:
         ok = (await db.execute(select(Category.id).where(
-            Category.id == data.category_id, Category.org_id == org_id))).scalar_one_or_none()
+            Category.id == data.category_id, Category.org_id == org_id,
+            Category.entity_type == "bundle"))).scalar_one_or_none()
         if not ok:
             raise HTTPException(404, "Category not found")
 
@@ -148,12 +169,13 @@ async def create_bundle_core(db: AsyncSession, org_id: str, data: "BundleIn",
     """Shared by the staff screen and API v2. Commits and emits bundle.created."""
     if not data.components:
         raise HTTPException(400, "A bundle needs at least one component")
+    name = _clean_name(data.name)
     await _check_bundle_fields(db, org_id, data)
     await _validate_components(db, org_id, data.components)
     _check_mode(data.print_mode)
     _check_price(data.price)
-    b = Bundle(org_id=org_id, name=data.name,
-               price_mode=data.price_mode, price=data.price,
+    b = Bundle(org_id=org_id, name=name, price_mode=data.price_mode,
+               price=round_price(data.price, await org_price_decimals(db, org_id)),
                category_id=data.category_id or None, print_mode=norm_mode(data.print_mode))
     db.add(b)
     await db.flush()
@@ -180,13 +202,14 @@ async def update_bundle_core(db: AsyncSession, b: Bundle, data: "BundleIn",
     # A1: write only what was sent — a body without category_id keeps the category, and one
     # without components keeps the kit's items instead of emptying it.
     sent = data.model_fields_set
-    await _check_bundle_fields(db, b.org_id, data if "price_mode" in sent else data.model_copy(update={"price_mode": b.price_mode}))
-    b.name = data.name
+    await _check_bundle_fields(db, b.org_id, data if "price_mode" in sent else data.model_copy(update={"price_mode": b.price_mode}),
+                               current_category=b.category_id)
+    b.name = _clean_name(data.name)
     if "price_mode" in sent:
         b.price_mode = data.price_mode
     if "price" in sent:
         _check_price(data.price)
-        b.price = data.price
+        b.price = round_price(data.price, await org_price_decimals(db, b.org_id))
     if "category_id" in sent:
         b.category_id = data.category_id or None
     if "print_mode" in sent and data.print_mode is not None:
@@ -229,7 +252,8 @@ async def create_bundle(
     from backend.services.idempotency import run_once
 
     async def work():
-        return await _ser(db, await create_bundle_core(db, current.org_id, data, actor_id=current.id))
+        b = await create_bundle_core(db, current.org_id, data, actor_id=current.id)
+        return _seen(await _ser(db, b), await can_see_prices(db, current))
     return await run_once(db, current.org_id, request, "bundles.create", data.model_dump(), work)
 
 
@@ -241,7 +265,11 @@ async def update_bundle(
 ):
     await assert_perm(db, current, "can_manage_bundles")
     b = await get_bundle(db, current.org_id, bundle_id)
-    return await _ser(db, await update_bundle_core(db, b, data, actor_id=current.id))
+    sees = await can_see_prices(db, current)
+    if not sees:     # a form that showed no price can't wipe it
+        data = BundleIn(**data.model_dump(exclude_unset=True, exclude={"price"}))
+    b = await update_bundle_core(db, b, data, actor_id=current.id)
+    return _seen(await _ser(db, b), sees)
 
 
 @router.delete("/{bundle_id}")

@@ -26,6 +26,7 @@ from backend.models import (
 from backend.services import memberships as svc
 from backend.services.auth import get_current_employee, has_perm, record_scope, require_perm
 from backend.services.dates import org_today, shop_today, shop_tzname, today_in
+from backend.services.money import MAX_MONEY
 
 # PR E (isolation M2): role record scope on the {order_id} routes (the plan banner, apply, snooze)
 router = APIRouter(prefix="/api/memberships", tags=["memberships"], dependencies=[Depends(record_scope)])
@@ -50,8 +51,8 @@ class PlanIn(BaseModel):
     description: str = Field("", max_length=2000)
     template_key: Optional[str] = Field(None, max_length=30)
     asset_group_ids: list[str] = []
-    price_monthly: Optional[float] = Field(None, ge=0)
-    price_yearly: Optional[float] = Field(None, ge=0)
+    price_monthly: Optional[float] = Field(None, ge=0, lt=MAX_MONEY)     # past the column is a 422, not a 500
+    price_yearly: Optional[float] = Field(None, ge=0, lt=MAX_MONEY)
     term: Literal["rolling", "season"] = "rolling"
     season_start: Optional[str] = Field(None, max_length=5)
     season_end: Optional[str] = Field(None, max_length=5)
