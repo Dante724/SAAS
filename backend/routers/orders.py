@@ -6155,11 +6155,14 @@ async def reschedule(
     if was_to and "scheduled_to" not in sent:
         # An end time follows the start and the length, or the job would still end where it was.
         if not order.scheduled_for:
-            order.scheduled_to = None
+            if "scheduled_for" in sent:
+                order.scheduled_to = None
         elif data.duration_min is not None:
             order.scheduled_to = order.scheduled_for + timedelta(minutes=data.duration_min)
-        elif was_from and order.scheduled_for != was_from:
-            order.scheduled_to = was_to + (order.scheduled_for - was_from)
+        elif order.scheduled_for != was_from:
+            # An end that was before its start (or had none) says nothing: start again from the length.
+            span = was_to - was_from if was_from and was_to > was_from else timedelta(minutes=order.duration_min or 60)
+            order.scheduled_to = order.scheduled_for + span
     prev_assignee = order.assigned_to_id
     if reassigned:
         order.assigned_to_id = new_assignee

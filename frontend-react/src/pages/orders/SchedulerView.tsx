@@ -205,8 +205,9 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
     );
   };
 
-  // A bar is a person's whole day, wherever they work; the total is the chosen branch's own people.
-  const branch = getLocationScope(), team = workload.filter((t) => !branch || t.location_id === branch);
+  // A bar is a person's whole day, wherever they work; the total is the chosen branch's own people,
+  // and those with no branch of their own who have a job there that day.
+  const branch = getLocationScope(), team = workload.filter((t) => !branch || t.location_id === branch || (!t.location_id && (sched || []).some((o) => o.assigned_to_id === t.employee_id)));
   const totalMinutes = team.reduce((s, t) => s + t.scheduled_minutes, 0);
   const totalCapacity = team.reduce((s, t) => s + t.daily_capacity_minutes, 0);
   const overCapacity = totalCapacity > 0 && totalMinutes > totalCapacity;

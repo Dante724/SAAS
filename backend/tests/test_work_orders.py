@@ -169,6 +169,13 @@ async def test_rescheduling_moves_the_end_time_along(client, tenant):
     assert await put(scheduled_for="2026-03-03T14:00:00") == [("2026-03-03T14:00:00", "2026-03-03T15:00:00")]
     assert await put(duration_min=90) == [("2026-03-03T14:00:00", "2026-03-03T15:30:00")]
     assert await put(scheduled_for=None) == []
+    # An end left behind by an older move is put right by the next one; a save of something else keeps it.
+    await put(scheduled_for="2026-03-02T14:00:00", scheduled_to="2026-03-01T11:00:00", duration_min=45)
+    assert await put(scheduled_for="2026-03-03T09:00:00") == [("2026-03-03T09:00:00", "2026-03-03T09:45:00")]
+    await put(scheduled_for=None, scheduled_to="2026-03-01T11:00:00")
+    await put(resource_id="")
+    assert (await client.get(f"/api/orders/{o['id']}", headers=tenant)).json()["scheduled_to"]
+    assert await put(scheduled_for="2026-03-04T09:00:00") == [("2026-03-04T09:00:00", "2026-03-04T09:45:00")]
 
 
 # ── warranty ───────────────────────────────────────────────
