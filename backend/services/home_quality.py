@@ -36,7 +36,8 @@ DONE_GROUPS = ("ready", "closed")
 
 
 async def status_groups(db, org_id: str) -> dict:
-    """{key: (group, name)} of the shop's work-order statuses, the removed ones too (history has them)."""
+    """{key: (group, name)} of the shop's work-order statuses. One the shop has removed isn't in it:
+    time spent there counts as "Other"."""
     return {k: (g, n) for k, g, n in (await db.execute(select(
         OrderStatus.key, OrderStatus.status_group, OrderStatus.name).where(
         OrderStatus.org_id == org_id, OrderStatus.record_type == "work_order"))).all()}

@@ -351,6 +351,17 @@ def test_the_hours_of_a_day_the_clocks_change(monkeypatch):
         assert all(z + timedelta(microseconds=1) == a for z, (_, a, _) in zip(ends, before[1:]))
 
 
+@pytest.mark.parametrize("first,unit", [("2026-04-10", "day"), ("2025-06-11", "week")])
+async def test_the_longest_lines_end_on_the_reports_total(shop, first, unit):
+    """62 days and a whole year: the widest statements these pages send."""
+    await sold(shop, "A", 33.33, NOW - 50 * DAY, 3)
+    await sold(shop, "A", 10.01, NOW - 2 * DAY, 2)
+    rep = (await shop.get(f"/api/reports/total-profit?date_from={first}&date_to=2026-06-10"))["totals"]
+    for measure, want in (("sales", rep["revenue"]), ("profit", rep["revenue"]), ("jobs_finished", 5)):
+        got = await shop.get(f"/api/home/series?measure={measure}&period=custom&from={first}&to=2026-06-10")
+        assert got["unit"] == unit and got["total"] == want == pytest.approx(sum(p["value"] for p in got["points"]))
+
+
 def test_a_long_period_is_drawn_by_the_week(monkeypatch):
     freeze(monkeypatch)
     unit, now, before = buckets(make_period("custom", TZ, "2026-01-01", "2026-06-10"))
