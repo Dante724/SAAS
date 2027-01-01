@@ -64,7 +64,7 @@ async def still_held(db, order_id: str, part_id: str) -> float:
     return max(0.0, await used_by_job(db, order_id, part_id) - back)
 
 
-def _note_out(lines: list, out: float) -> None:
+def note_out(lines: list, out: float) -> None:
     """Note on the lines that `out` of the job's never-counted units are still with the customer."""
     back = sum(stock_consume.untracked_qty(ln) for ln in lines) - out
     for ln in lines:
@@ -77,7 +77,7 @@ def _note_out(lines: list, out: float) -> None:
 async def note_uncounted_back(db, order_id: str, part_id: str, qty: float) -> None:
     """The customer brought back `qty` of the job's never-counted units."""
     lines = await _lines(db, order_id, part_id)
-    _note_out(lines, sum(stock_consume.untracked_out(ln) for ln in lines) - qty)
+    note_out(lines, sum(stock_consume.untracked_out(ln) for ln in lines) - qty)
 
 
 async def take_off(db, order_id: str, line, qty: float, had: float) -> float:
@@ -98,7 +98,7 @@ async def take_off(db, order_id: str, line, qty: float, had: float) -> float:
     other_loose = min(rest, out - own_loose)
     other_counted = min(rest - other_loose, counted - own_counted)
     stock_consume.set_untracked(line, loose - own_loose - min(rest, loose - own_loose), 0)
-    _note_out(lines, out - own_loose - other_loose)
+    note_out(lines, out - own_loose - other_loose)
     return own_counted + other_counted
 
 
