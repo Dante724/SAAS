@@ -160,6 +160,13 @@ def chunks(ids, size: int = IN_CHUNK):
         yield ids[i:i + size]
 
 
+def plain(*cols) -> list:
+    """These figures as plain floats, straight from the database. Where every row's are turned into floats
+    anyway, making an exact number of each first took a third of the time of a year's figures."""
+    from sqlalchemy import Float, type_coerce
+    return [type_coerce(c, Float) for c in cols]
+
+
 async def job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) -> dict:
     """See _job_figures. A long id list is worked in chunks (each job's figures only read its own
     rows, so the chunks are independent)."""
@@ -190,7 +197,7 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
 
     org_of = None
     for oid, status, org, total, wo in (await db.execute(
-            select(Order.id, Order.status, Order.org_id, Order.total, Order.written_off)
+            select(Order.id, Order.status, Order.org_id, *plain(Order.total, Order.written_off))
             .where(_ids_cond(Order.id, orders)))).all():
         f = fig(oid)
         f["status"], f["total"], f["written_off"] = status, float(total or 0), float(wo or 0)
@@ -204,9 +211,9 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
     is_part = (OrderLine.line_type == "part") | (OrderLine.kind == "product")
     rate = func.coalesce(OrderLine.tax_rate, 0)
     for oid, gross, net, cost in (await db.execute(
-            select(OrderLine.order_id, func.sum(OrderLine.total),
-                   func.sum(OrderLine.total / (1 + rate / 100.0)),
-                   func.sum(case((is_part, func.coalesce(OrderLine.cost_price, 0) * OrderLine.qty), else_=0)))
+            select(OrderLine.order_id, *plain(
+                func.sum(OrderLine.total), func.sum(OrderLine.total / (1 + rate / 100.0)),
+                func.sum(case((is_part, func.coalesce(OrderLine.cost_price, 0) * OrderLine.qty), else_=0))))
             .where(_ids_cond(OrderLine.order_id, orders),
                    # A refund's own line (returns.REFUND_LINE_KIND) lowers what the customer owes on
                    # the job screen; for revenue the job keeps its sold value and the refund comes
@@ -256,9 +263,9 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
         f = fig(oid)
         f["credit_net"], f["credited_gross"] = float(sub or 0), float(tot or 0)
     for oid, paid, back in (await db.execute(
-            select(Payment.order_id,
-                   func.sum(case((Payment.kind.in_(MONEY_IN), Payment.amount), else_=0)),
-                   func.sum(case((Payment.kind == "refund", func.abs(Payment.amount)), else_=0)))
+            select(Payment.order_id, *plain(
+                func.sum(case((Payment.kind.in_(MONEY_IN), Payment.amount), else_=0)),
+                func.sum(case((Payment.kind == "refund", func.abs(Payment.amount)), else_=0))))
             .where(_ids_cond(Payment.order_id, orders)).group_by(Payment.order_id))).all():
         f = fig(oid)
         f["paid"], f["refunded"] = float(paid or 0), float(back or 0)
