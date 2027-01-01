@@ -8,7 +8,7 @@ from datetime import date as date_cls
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 
 from backend.models import (
     Account,
@@ -41,34 +41,38 @@ SALE_STATUSES = ("paid", "unpaid", "refunded", "deleted")
 
 
 # ── where ────────────────────────────────────────────────────────────────────────────────────────
+def _may_sell_in(role, current, location_id: str) -> bool:
+    """The person's own branch, or one whose stock their role may also use."""
+    return scoping.may_use_location(role, location_id) and (
+        location_id == current.location_id or scoping.may_use_warehouse(role, location_id))
+
+
 async def branches(db, current) -> list[Location]:
-    """The branches this person may sell in, the first one created first."""
-    allowed = scoping.allowed_locations(await scoping.role_for(db, current))
-    q = select(Location).where(Location.org_id == current.org_id, Location.active == True)  # noqa: E712
-    if allowed is not None:
-        q = q.where(Location.id.in_(allowed))
-    return list((await db.execute(q.order_by(Location.created_at, Location.id))).scalars().all())
+    """The open branches this person may sell in, the first one created first."""
+    role = await scoping.role_for(db, current)
+    rows = (await db.execute(select(Location).where(
+        Location.org_id == current.org_id, Location.active == True)  # noqa: E712
+        .order_by(Location.created_at, Location.id))).scalars().all()
+    return [x for x in rows if _may_sell_in(role, current, x.id)]
 
 
 async def selling_branch(db, current, wanted: Optional[str] = None) -> str:
     """The branch a sale is made in: the one asked for when this person may use it, else their own,
     else the first they may use."""
-    role = await scoping.role_for(db, current)
     if wanted:
-        known = (await db.execute(select(Location.id).where(
-            Location.id == wanted, Location.org_id == current.org_id))).scalar_one_or_none()
+        known = (await db.execute(select(Location.name, Location.active).where(
+            Location.id == wanted, Location.org_id == current.org_id))).one_or_none()
         if known is None:
             raise HTTPException(404, "Branch not found")
-        if not scoping.may_use_location(role, wanted) or (
-                wanted != current.location_id and not scoping.may_use_warehouse(role, wanted)):
+        if not _may_sell_in(await scoping.role_for(db, current), current, wanted):
             raise HTTPException(403, "Your role is not allowed to sell in this branch")
+        if known.active is False:
+            raise HTTPException(409, f"{known.name} is closed, so nothing can be sold there.")
         return wanted
-    if current.location_id and scoping.may_use_location(role, current.location_id):
-        return current.location_id
-    mine = await branches(db, current)
+    mine = [x.id for x in await branches(db, current)]
     if not mine:
         raise HTTPException(400, "No location is set up for this sale")
-    return mine[0].id
+    return current.location_id if current.location_id in mine else mine[0]
 
 
 # ── money ────────────────────────────────────────────────────────────────────────────────────────
@@ -230,22 +234,27 @@ async def items(db, current, location_id: str, *, kind: Optional[str] = None, q:
 
 
 # ── the list of sales ────────────────────────────────────────────────────────────────────────────
-def _money_went_back():
+# Every condition on a sale's other rows is "its id is among these", never a look-up per sale: with no
+# statistics to go by, a database ran that look-up over the whole table for each of 20,000 sales.
+def _money_went_back(org_id: str):
     """This sale gave money back: out of a cashbox, onto a gift card, or through the card reader."""
     return or_(
-        exists().where(ClientReturn.sale_id == Sale.id, Refund.return_id == ClientReturn.id, Refund.voided_at.is_(None)),
-        exists().where(GiftCardLedger.ref_type == "sale_return", GiftCardLedger.ref_id == Sale.id),
-        exists().where(TerminalCharge.sale_id == Sale.id, TerminalCharge.status == "succeeded",
-                       TerminalCharge.refunded_amount > 0))
+        Sale.id.in_(select(ClientReturn.sale_id).join(Refund, Refund.return_id == ClientReturn.id).where(
+            ClientReturn.org_id == org_id, ClientReturn.sale_id.is_not(None), Refund.voided_at.is_(None))),
+        Sale.id.in_(select(GiftCardLedger.ref_id).where(
+            GiftCardLedger.org_id == org_id, GiftCardLedger.ref_type == "sale_return", GiftCardLedger.ref_id.is_not(None))),
+        Sale.id.in_(select(TerminalCharge.sale_id).where(
+            TerminalCharge.org_id == org_id, TerminalCharge.sale_id.is_not(None), TerminalCharge.status == "succeeded",
+            TerminalCharge.refunded_amount > 0)))
 
 
-def status_cond(status: str):
+def status_cond(status: str, org_id: str):
     if status == "deleted":
         return Sale.voided_at.is_not(None)
     if status == "live":                # every sale that still counts
         return Sale.voided_at.is_(None)
     if status == "refunded":
-        return and_(Sale.voided_at.is_(None), _money_went_back())
+        return and_(Sale.voided_at.is_(None), _money_went_back(org_id))
     return and_(Sale.voided_at.is_(None), Sale.paid == (status == "paid"))
 
 
@@ -267,48 +276,62 @@ async def sales_query(db, current, *, location_id=None, q="", date_from=None, da
     if client_id:
         sel = sel.where(Sale.client_id == client_id)
     if account_id:
-        sel = sel.where(exists().where(Transaction.ref_type == "sale", Transaction.ref_id == Sale.id,
-                                       Transaction.account_id == account_id, Transaction.txn_type == "income"))
+        sel = sel.where(Sale.id.in_(select(Transaction.ref_id).where(
+            Transaction.org_id == current.org_id, Transaction.account_id == account_id, Transaction.ref_type == "sale",
+            Transaction.txn_type == "income", Transaction.ref_id.is_not(None))))
     text = " ".join((q or "").split())
     if text:
         sel = sel.where(or_(
             words_match(Sale.sale_number, text),
-            exists().where(Client.id == Sale.client_id, words_match(Client.name, text)),
-            exists().where(SaleLine.sale_id == Sale.id, words_match(SaleLine.description, text))))
+            Sale.client_id.in_(select(Client.id).where(Client.org_id == current.org_id, words_match(Client.name, text))),
+            Sale.id.in_(select(SaleLine.sale_id).where(
+                SaleLine.org_id == current.org_id, words_match(SaleLine.description, text)))))
     return sel
 
 
 async def summary(db, current, sel) -> dict:
     """The strip over the list: how many sales of each kind, and with the right to see it, the money."""
-    ids = sel.with_only_columns(Sale.id).order_by(None)
-    live = Sale.voided_at.is_(None)
-    base = select(func.count(Sale.id), func.coalesce(func.sum(Sale.total), 0)).where(Sale.id.in_(ids))
-    n, amount = (await db.execute(base.where(live))).one()
-    n_open, open_sum = (await db.execute(base.where(live, Sale.paid == False))).one()  # noqa: E712
-    n_back = (await db.execute(base.where(status_cond("refunded")))).one()[0]
-    n_gone = (await db.execute(base.where(Sale.voided_at.is_not(None)))).one()[0]
-    out = {"count": n, "paid": n - n_open, "unpaid": n_open, "refunds": n_back, "deleted": n_gone}
+    live, is_open = Sale.voided_at.is_(None), and_(Sale.voided_at.is_(None), Sale.paid == False)  # noqa: E712
+
+    def n(cond):
+        return func.coalesce(func.sum(case((cond, 1), else_=0)), 0)
+
+    def total(cond):
+        return func.coalesce(func.sum(case((cond, Sale.total), else_=0)), 0)
+    all_, n_live, n_open, n_back, amount, open_sum = (await db.execute(sel.with_only_columns(
+        func.count(Sale.id), n(live), n(is_open), n(status_cond("refunded", current.org_id)), total(live), total(is_open)))).one()
+    out = {"count": n_live, "paid": n_live - n_open, "unpaid": n_open, "refunds": n_back, "deleted": all_ - n_live}
     if await may_see_totals(db, current):
-        live_ids = select(Sale.id).where(Sale.id.in_(ids), live)
-        open_ids = live_ids.where(Sale.paid == False)  # noqa: E712
-        gift = (await db.execute(select(func.coalesce(func.sum(GiftCardLedger.amount), 0)).where(
-            GiftCardLedger.ref_type == "sale", GiftCardLedger.ref_id.in_(open_ids)))).scalar()
-        out |= {"amount": q2(amount), "due": q2(max(float(open_sum) + float(gift or 0), 0)),
-                "refunded": q2(sum((await money_back(db, live_ids)).values()))}
+        # the few sales concerned are read once, and the shop's refunds once: joined to the filters again,
+        # a database without statistics compared every refund with every sale
+        async def ids(cond):
+            return set((await db.execute(sel.where(cond).with_only_columns(Sale.id))).scalars().all())
+        gift, back = 0.0, 0.0
+        if n_open:
+            on_card = (await db.execute(select(GiftCardLedger.ref_id, func.sum(GiftCardLedger.amount)).where(
+                GiftCardLedger.org_id == current.org_id, GiftCardLedger.ref_type == "sale").group_by(GiftCardLedger.ref_id))).all()
+            waiting = await ids(is_open) if on_card else set()
+            gift = sum(float(v or 0) for sid, v in on_card if sid in waiting)
+        if n_back:
+            gave = await ids(status_cond("refunded", current.org_id))
+            back = sum(v for sid, v in (await money_back(db, org_id=current.org_id)).items() if sid in gave)
+        out |= {"amount": q2(amount), "due": q2(max(float(open_sum) + gift, 0)), "refunded": q2(back)}
     return out
 
 
-async def money_back(db, sale_ids) -> dict:
-    """Per sale (ids or a query of them), what has gone back to the customer: till returns out of a
+async def money_back(db, sale_ids=None, *, org_id: Optional[str] = None) -> dict:
+    """Per sale (these ids, or all of a shop), what has gone back to the customer: till returns out of a
     cashbox, the gift-card part put back on the card, and card reader refunds."""
+    def of(model, col):
+        return col.in_(sale_ids) if org_id is None else and_(model.org_id == org_id, col.is_not(None))
     out: dict = {}
     for stmt in (
         select(ClientReturn.sale_id, func.sum(Refund.amount)).join(ClientReturn, Refund.return_id == ClientReturn.id)
-        .where(ClientReturn.sale_id.in_(sale_ids), Refund.voided_at.is_(None)).group_by(ClientReturn.sale_id),
+        .where(of(ClientReturn, ClientReturn.sale_id), Refund.voided_at.is_(None)).group_by(ClientReturn.sale_id),
         select(GiftCardLedger.ref_id, func.sum(GiftCardLedger.amount)).where(
-            GiftCardLedger.ref_type == "sale_return", GiftCardLedger.ref_id.in_(sale_ids)).group_by(GiftCardLedger.ref_id),
+            GiftCardLedger.ref_type == "sale_return", of(GiftCardLedger, GiftCardLedger.ref_id)).group_by(GiftCardLedger.ref_id),
         select(TerminalCharge.sale_id, func.sum(TerminalCharge.refunded_amount)).where(
-            TerminalCharge.sale_id.in_(sale_ids), TerminalCharge.status == "succeeded").group_by(TerminalCharge.sale_id),
+            of(TerminalCharge, TerminalCharge.sale_id), TerminalCharge.status == "succeeded").group_by(TerminalCharge.sale_id),
     ):
         for sid, amt in (await db.execute(stmt)).all():
             out[sid] = out.get(sid, 0.0) + float(amt or 0)
@@ -372,20 +395,15 @@ async def today(db, current, location_id: Optional[str]) -> Optional[dict]:
 
 
 async def sent(db, current, key: str) -> dict:
-    """Did the sale sent with this key go through? Asked by a till that never got its answer."""
-    from backend.models import IdempotencyRecord
-    from backend.services.idempotency import NO_ANSWER, STALE_AFTER, _db_now
-    rec = (await db.execute(select(IdempotencyRecord).where(
-        IdempotencyRecord.org_id == current.org_id, IdempotencyRecord.key == key,
-        IdempotencyRecord.endpoint == "sales.create"))).scalar_one_or_none()
-    if rec is None:
-        return {"state": "none"}
-    if isinstance(rec.response, dict) and rec.response != NO_ANSWER and rec.response.get("id"):
-        mine = (await db.execute(select(Sale.id).where(
-            Sale.id == rec.response["id"], Sale.org_id == current.org_id, Sale.seller_id == current.id))).scalar_one_or_none()
-        return {"state": "done", "sale": rec.response} if mine else {"state": "none"}
-    if rec.committed_at is not None or rec.response is not None:
-        return {"state": "check"}              # its money is in, its answer was lost: it is in Recent sales
-    stale = (await db.execute(select(IdempotencyRecord.id).where(
-        IdempotencyRecord.id == rec.id, IdempotencyRecord.created_at < _db_now(db, ago=STALE_AFTER)))).first()
-    return {"state": "none" if stale else "running"}
+    """What became of the sale sent with this key? Asked by a till that never got its answer. "none"
+    is final: a request with this key that arrives later is refused (idempotency.settle)."""
+    from backend.services.idempotency import settle
+    org_id, me = current.org_id, current.id
+    state, reply = await settle(db, org_id, "sales.create", key)
+    if state != "done":
+        return {"state": state}
+    found = (await db.execute(select(Sale.voided_at).where(
+        Sale.id == reply.get("id"), Sale.org_id == org_id, Sale.seller_id == me))).one_or_none()
+    if found is None:
+        return {"state": "none"}                # somebody else's sale: nothing of it is told
+    return {"state": "done", "sale": reply, "deleted": found.voided_at is not None}

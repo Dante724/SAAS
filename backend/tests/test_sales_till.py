@@ -25,6 +25,12 @@ async def branch(db, org, name="Second"):
     return loc.id
 
 
+def ok(r):
+    """The answer of a call that has to work: a setup step that fails quietly makes the test check nothing."""
+    assert r.status_code in (200, 201, 204), r.text
+    return r.json() if r.content else None
+
+
 async def sell(client, H, acc, lines, **k):
     r = await client.post("/api/sales", json={"lines": lines, "account_id": acc, **k}, headers={**H, **key()})
     assert r.status_code == 201, r.text
@@ -111,12 +117,12 @@ async def test_items_show_this_branchs_stock_variants_and_services(client, db):
     H, org, loc = await C.shop(client)
     other = await branch(db, org)
     pid = await C.product(client, H, loc, qty=3, name="Phone case")
-    await client.post(f"/api/inventory/parts/{pid}/adjust", headers=H,
-                      json={"location_id": other, "qty": 9, "movement_type": "receive"})
+    ok(await client.post(f"/api/inventory/parts/{pid}/adjust", headers=H,
+                      json={"location_id": other, "qty": 9, "movement_type": "receive"}))
     red = await C.product(client, H, loc, qty=2, name="Phone case red")
     await db.execute(update(Part).where(Part.id == red).values(parent_id=pid))
     await db.commit()
-    await client.post("/api/catalog/services", json={"name": "Phone case fitting", "price": 12}, headers=H)
+    ok(await client.post("/api/catalog/services", json={"name": "Phone case fitting", "price": 12}, headers=H))
     rows = (await client.get("/api/sales/items?q=phone+case", headers=H)).json()
     by = {r["name"]: r for r in rows["items"]}
     assert by["Phone case"]["qty_available"] == 3 and by["Phone case red"]["qty_available"] == 2
@@ -129,7 +135,7 @@ async def test_items_show_this_branchs_stock_variants_and_services(client, db):
 @pytest.mark.asyncio
 async def test_someone_who_may_not_sell_services_is_not_offered_them(client, db):
     H, org, loc = await C.shop(client)
-    await client.post("/api/catalog/services", json={"name": "Fitting", "price": 12}, headers=H)
+    ok(await client.post("/api/catalog/services", json={"name": "Fitting", "price": 12}, headers=H))
     S, _ = await C.staff(client, H, await C.role(db, org, can_create_sales=True), location_id=loc)
     assert (await client.get("/api/sales/items", headers=S)).json()["items"] == []
     assert (await client.get("/api/sales/till", headers=S)).json()["services"] is False
@@ -139,15 +145,15 @@ async def test_someone_who_may_not_sell_services_is_not_offered_them(client, db)
 async def test_the_counter_sales_price_list_is_what_the_till_charges(client, db):
     H, org, loc = await C.shop(client)
     pid = await C.product(client, H, loc, price=30, cost=10)
-    await client.post("/api/pricing/types", json={"name": "Everyone", "markup_pct": 500, "is_default": True}, headers=H)
+    ok(await client.post("/api/pricing/types", json={"name": "Everyone", "markup_pct": 500, "is_default": True}, headers=H))
     price = lambda r: next(x for x in r.json()["items"] if x["id"] == pid)   # noqa: E731
     assert price(await client.get("/api/sales/items", headers=H))["price"] == 30       # none chosen for the counter
-    t = (await client.post("/api/pricing/types", json={"name": "Counter", "markup_pct": 50}, headers=H)).json()
-    await client.put("/api/pricing/defaults", json={"price_type_sales_id": t["id"]}, headers=H)
+    t = ok(await client.post("/api/pricing/types", json={"name": "Counter", "markup_pct": 50}, headers=H))
+    ok(await client.put("/api/pricing/defaults", json={"price_type_sales_id": t["id"]}, headers=H))
     assert price(await client.get("/api/sales/items", headers=H))["price"] == 15
     sku = price(await client.get("/api/sales/items", headers=H))["sku"]
     assert (await client.get(f"/api/sales/lookup?code={sku}", headers=H)).json()["items"][0]["sell_price"] == 15
-    q = (await client.post("/api/sales/quote", json={"lines": [line(pid, 2, 15)]}, headers=H)).json()
+    q = ok(await client.post("/api/sales/quote", json={"lines": [line(pid, 2, 15)]}, headers=H))
     assert q["list_prices"] == [15] and "approval" not in q
 
 
@@ -170,7 +176,7 @@ async def test_what_a_sale_refuses(client, db, bad):
     body = {"lines": [line(pid)]}
     if bad == "client":
         H2, _, _ = await C.shop(client, "Other")
-        body["client_id"] = (await client.post("/api/clients", json={"name": "Not ours"}, headers=H2)).json()["id"]
+        body["client_id"] = ok(await client.post("/api/clients", json={"name": "Not ours"}, headers=H2))["id"]
     elif bad == "nobody":
         body["client_id"] = str(uuid.uuid4())
     elif bad == "service":
@@ -190,7 +196,7 @@ async def test_what_a_sale_refuses(client, db, bad):
 async def test_returns_one_by_one_add_up_to_the_sale(client, db):
     from backend.models import ClientReturn, Sale
     H, org, loc = await C.shop(client)
-    await client.post("/api/taxes", json={"name": "VAT", "rate": 7, "mode": "imposed"}, headers=H)
+    ok(await client.post("/api/catalog/taxes", json={"name": "VAT", "rate": 7, "mode": "imposed"}, headers=H))
     pid = await C.product(client, H, loc, price=5, cost=3.33)
     acc = await C.account(client, H, "Till")
     made = await sell(client, H, acc, [line(pid, 3, 5)], discount=5)           # 10.00 for three
@@ -237,7 +243,7 @@ async def test_a_currency_without_cents_never_gets_any(client, db):
     pid = await C.product(client, H, loc, price=333)
     acc = await C.account(client, H, "Till")
     body = {"lines": [line(pid, 3, 333, discount=10)]}
-    q = (await client.post("/api/sales/quote", json=body, headers=H)).json()
+    q = ok(await client.post("/api/sales/quote", json=body, headers=H))
     assert q["due"] == 899                                                      # 899.1
     made = await sell(client, H, acc, body["lines"], expected_due=899)
     lid = (await client.get(f"/api/sales/{made['id']}", headers=H)).json()["lines"][0]["id"]
@@ -252,12 +258,12 @@ async def test_the_list_searches_filters_pages_and_adds_up(client, db):
     pid = await C.product(client, H, loc, qty=50)
     acc = await C.account(client, H, "Till")
     bank = await C.account(client, H, "Bank", "cashless")
-    cid = (await client.post("/api/clients", json={"name": "Maria Lopez"}, headers=H)).json()["id"]
+    cid = ok(await client.post("/api/clients", json={"name": "Maria Lopez"}, headers=H))["id"]
     one = await sell(client, H, acc, [line(pid, 2)], client_id=cid)
     two = await sell(client, H, bank, [line(pid)])
     three = await sell(client, H, None, [line(pid)])
     four = await sell(client, H, acc, [line(pid)])
-    await client.delete(f"/api/sales/{four['id']}", headers=H)
+    ok(await client.delete(f"/api/sales/{four['id']}", headers=H))
     lid = (await client.get(f"/api/sales/{one['id']}", headers=H)).json()["lines"][0]["id"]
     await give_back(client, H, one["id"], lid, 1, acc)
 
@@ -308,12 +314,12 @@ async def test_the_sale_that_went_through_is_found_by_its_key(client, db):
     pid = await C.product(client, H, loc)
     acc = await C.account(client, H, "Till")
     k = key()
-    assert (await client.get(f"/api/sales/sent/{k['Idempotency-Key']}", headers=H)).json() == {"state": "none"}
-    made = (await client.post("/api/sales", json={"lines": [line(pid)], "account_id": acc}, headers={**H, **k})).json()
-    got = (await client.get(f"/api/sales/sent/{k['Idempotency-Key']}", headers=H)).json()
+    assert (await client.post(f"/api/sales/sent/{key()['Idempotency-Key']}", headers=H)).json() == {"state": "none"}
+    made = ok(await client.post("/api/sales", json={"lines": [line(pid)], "account_id": acc}, headers={**H, **k}))
+    got = (await client.post(f"/api/sales/sent/{k['Idempotency-Key']}", headers=H)).json()
     assert got["state"] == "done" and got["sale"]["id"] == made["id"]
     S, _ = await C.staff(client, H, await C.role(db, org, **SELL), location_id=loc)
-    assert (await client.get(f"/api/sales/sent/{k['Idempotency-Key']}", headers=S)).json() == {"state": "none"}
+    assert (await client.post(f"/api/sales/sent/{k['Idempotency-Key']}", headers=S)).json() == {"state": "none"}
 
 
 @pytest.mark.asyncio
@@ -335,7 +341,7 @@ async def test_the_printed_receipt_follows_the_sales_branch(client, db):
 async def test_a_customers_contact_stays_hidden_on_the_receipt(client, db):
     H, org, loc = await C.shop(client)
     pid = await C.product(client, H, loc)
-    cid = (await client.post("/api/clients", json={"name": "M", "email": "m@t.dev", "phone": "5551234567"}, headers=H)).json()["id"]
+    cid = ok(await client.post("/api/clients", json={"name": "M", "email": "m@t.dev", "phone": "5551234567"}, headers=H))["id"]
     made = await sell(client, H, None, [line(pid)], client_id=cid)
     S, _ = await C.staff(client, H, await C.role(db, org, **SELL), location_id=loc)
     r = (await client.get(f"/api/sales/{made['id']}/receipt", headers=S)).json()

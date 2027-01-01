@@ -60,6 +60,8 @@ IN_FLIGHT = "The same request is still being processed. Try again in a moment."
 DONE_NO_ANSWER = ("This request has already been carried out, but its answer was lost. "
                   "Refresh to see the result instead of sending it again.")
 NO_ANSWER = {"__idempotency__": "committed-without-answer"}   # stored by release() after a commit
+GIVEN_UP = {"__idempotency__": "given-up"}                    # stored by settle(): this key never runs again
+GIVEN_UP_MSG = "This request was given up after its answer got lost, so it was not carried out. Send it again as a new one."
 TAKEN_OVER = ("This request took too long and was sent again; the retry was carried out instead. "
               "Refresh to see the result.")
 
@@ -233,10 +235,13 @@ async def idem_begin(db, org_id: str, request: Request, endpoint: str, *, body: 
     if existing is not None:
         if existing.endpoint != endpoint:
             raise HTTPException(422, "This Idempotency-Key was already used for a different action")
-        if digest is not None and existing.request_hash is not None and existing.request_hash != digest:
+        if digest is not None and existing.request_hash is not None and existing.request_hash != digest \
+                and existing.response != GIVEN_UP:
             raise HTTPException(422, "This Idempotency-Key was already used with a different request")
         if existing.response == NO_ANSWER:
             raise HTTPException(409, DONE_NO_ANSWER)
+        if existing.response == GIVEN_UP:
+            raise HTTPException(409, GIVEN_UP_MSG)
         if existing.response is not None:
             return Claim(replay=await _with_codes(db, org_id, existing.response))
         stale = IdempotencyRecord.created_at < _db_now(db, ago=STALE_AFTER)
@@ -275,6 +280,48 @@ async def idem_begin(db, org_id: str, request: Request, endpoint: str, *, body: 
     claim = Claim(record_id=rec_id, token=token, org_id=org_id)
     claim._watch(db)
     return claim
+
+
+async def settle(db, org_id: str, endpoint: str, key: str) -> tuple[str, Any]:
+    """What became of the request sent with this key, asked by a client that never got its answer:
+    ("done", its answer), ("check", None) when it was carried out but its answer is gone, ("running",
+    None), or ("none", None). "none" is final: the key is marked as given up in the same record the
+    request needs, so one that arrives late is refused, and one still running after STALE_AFTER
+    can't commit any more (its token is gone; see Claim._watch)."""
+    stale = IdempotencyRecord.created_at < _db_now(db, ago=STALE_AFTER)
+    for _ in range(3):
+        rec = (await db.execute(select(IdempotencyRecord).where(
+            IdempotencyRecord.org_id == org_id, IdempotencyRecord.key == key)
+            .execution_options(populate_existing=True))).scalar_one_or_none()
+        if rec is None:
+            try:
+                await db.execute(insert(IdempotencyRecord).values(
+                    id=str(uuid.uuid4()), org_id=org_id, key=key, endpoint=endpoint, response=GIVEN_UP,
+                    claim_token=uuid.uuid4().hex, created_at=_db_now(db)))
+                await db.commit()
+                return "none", None
+            except IntegrityError:           # it arrived just now: look again
+                await db.rollback()
+                continue
+        if rec.endpoint != endpoint or rec.response == GIVEN_UP:
+            return "none", None
+        if rec.response == NO_ANSWER:
+            return "check", None
+        if rec.response is not None:
+            return "done", await _with_codes(db, org_id, rec.response)
+        rec_id, committed = rec.id, rec.committed_at is not None
+        if (await db.execute(select(literal(1)).where(IdempotencyRecord.id == rec_id, stale))).first() is None:
+            return "running", None
+        if committed:
+            return "check", None
+        res = await db.execute(update(IdempotencyRecord).where(
+            IdempotencyRecord.id == rec_id, stale, IdempotencyRecord.response.is_(None),
+            IdempotencyRecord.committed_at.is_(None)).values(response=GIVEN_UP, claim_token=uuid.uuid4().hex)
+            .execution_options(synchronize_session=False))
+        await db.commit()
+        if res.rowcount == 1:
+            return "none", None              # else it committed in this very moment: look again
+    return "running", None
 
 
 async def run_once(db, org_id: str, request: Optional[Request], endpoint: str, body: Any,

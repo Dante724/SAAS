@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy import update as sa_update
@@ -429,6 +429,7 @@ async def _check_sold(db, org_id: str, data: SaleIn) -> None:
 async def open_till(
     location_id: Optional[str] = None,
     today_at: Optional[str] = Query(None, max_length=64),   # the branch the page's lists are on; "" = all
+    for_sale: Optional[str] = Query(None, max_length=64),   # the payment of a saved sale: its own branch, open or not
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_sales")),
 ):
@@ -437,7 +438,7 @@ async def open_till(
     from backend.services.auth import has_perm
     places = await till.branches(db, current)
     wanted = location_id if location_id in {x.id for x in places} else None     # a branch picked long ago may be gone
-    loc = await _sale_location(db, current, wanted)
+    loc = (await _load_sale(db, current, for_sale)).location_id if for_sale else await _sale_location(db, current, wanted)
     pay = await has_perm(db, current, "can_take_payments")
     boxes = await till.cashboxes(db, current, loc) if pay else []
     return {"location": {"id": loc, "name": next((x.name for x in places if x.id == loc), "")},
@@ -466,13 +467,14 @@ async def till_items(
                             ids=[x for x in ids.split(",") if x][:200] if ids is not None else None, limit=_paging.clamp(limit))
 
 
-@router.get("/sent/{key}")
+@router.post("/sent/{key}")
 async def sale_sent(
-    key: str,
+    key: str = Path(max_length=80),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_sales")),
 ):
-    """After a lost reply: did this person's sale with this Idempotency-Key go through?"""
+    """After a lost reply: did this person's sale with this Idempotency-Key go through? If it didn't, it
+    never will: the key is given up, so the cart can safely be charged again with another one."""
     return await till.sent(db, current, key)
 
 
@@ -587,12 +589,13 @@ async def list_sales(
     limit = _paging.clamp(limit)
     every = await till.sales_query(db, current, location_id=location_id, q=q, date_from=date_from, date_to=date_to,
                                    seller_id=seller_id, account_id=account_id, client_id=client_id)
-    sel = every.where(till.status_cond(status)) if status else every
+    sel = every.where(till.status_cond(status, current.org_id)) if status else every
     total = (await db.execute(select(func.count()).select_from(sel.subquery()))).scalar() or 0
     rows = (await db.execute(sel.order_by(Sale.created_at.desc(), Sale.id).offset(skip).limit(limit))).scalars().all()
+    from backend.services import scoping
+    mine = scoping.scope_sales(select(Sale.seller_id).where(Sale.org_id == current.org_id), await scoping.role_for(db, current))
     people = (await db.execute(select(Employee.id, Employee.name).where(
-        Employee.org_id == current.org_id, Employee.id.in_(
-            select(Sale.seller_id).where(Sale.org_id == current.org_id))).order_by(Employee.name))).all()
+        Employee.org_id == current.org_id, Employee.id.in_(mine)).order_by(Employee.name, Employee.id))).all()
     return {"items": await till.sale_rows(db, current, list(rows)), "total": total, "skip": skip, "limit": limit,
             "summary": await till.summary(db, current, every), "sellers": [{"id": i, "name": n} for i, n in people]}
 
@@ -1004,7 +1007,8 @@ async def get_sale(
         "marketing": {"source": sale.source or None, "campaign": sale.campaign, "medium": sale.medium},   # P3-06
         "gift_card": await sale_gift_card_paid(db, sale.id), "due": await sale_amount_due(db, sale),
         "payments": await sale_payments(db, sale),     # one per method (split payment)
-        "returns": await _sale_returns(db, sale), "voided_by": await _name(db, sale.voided_by_id),
+        "returns": await _sale_returns(db, sale), "left": await _left_to_return(db, sale),
+        "whole_units": await till.rounder(db, current.org_id) is not q2, "voided_by": await _name(db, sale.voided_by_id),
         "created_at": utc_iso(sale.created_at),
         "lines": [{"id": ln.id, "kind": ln.kind, "ref_id": ln.ref_id, "description": ln.description,
                    "qty": ln.qty, "unit_price": ln.unit_price, "discount": ln.discount, "total": ln.total,
@@ -1044,10 +1048,32 @@ async def _sale_returns(db, sale: Sale) -> list[dict]:
             Refund.return_id.in_([x.id for x, _n in rets])).order_by(Refund.created_at, Refund.id))).all():
         legs.setdefault(r.return_id, []).append({"id": r.id, "amount": r.amount, "account_name": name,
                                                  "voided": r.voided_at is not None})
-    owed = await return_to_pay(db, sale)
+    owed, pays = await return_to_pay(db, sale), await sale_payments(db, sale)
     return [{"id": x.id, "created_at": utc_iso(x.created_at), "by": name, "amount": x.amount,
              "reason": (x.reason or "").removeprefix(f"Sale {sale.sale_number}").removeprefix(": ") or None,
-             "refunds": legs.get(x.id, []), "to_pay": owed.get(x.id, 0.0)} for x, name in rets]
+             "refunds": legs.get(x.id, []), "to_pay": q2(sum(owed.get(x.id, {}).values())),
+             "to_pay_by": [{"account_id": p["account_id"], "account_name": p["account_name"], "amount": owed[x.id][p["account_id"]],
+                            "room": p["room"]} for p in pays if owed.get(x.id, {}).get(p["account_id"])]}
+            for x, name in rets]
+
+
+async def _left_to_return(db, sale: Sale) -> dict:
+    """What returns of this sale can still give back: its worth, and of that the gift card's and the money's part."""
+    from backend.models import ClientReturn
+    from backend.services.terminal import sale_money_kept
+    given = float((await db.execute(select(func.coalesce(func.sum(ClientReturn.amount), 0)).where(
+        ClientReturn.sale_id == sale.id))).scalar() or 0)
+    gift = await sale_gift_card_paid(db, sale.id) - await _gift_card_returned(db, sale.id)
+    return {"value": q2(max(float(sale.total or 0) - given, 0)), "gift_card": q2(max(gift, 0)),
+            "money": await sale_money_kept(db, sale)}
+
+
+def _assert_refund_box(sale: Sale, acc, pays: list) -> None:
+    """Money goes back out of the sale's own branch, a cashbox every branch shares, or the one that
+    took it. Out of another branch's drawer, that drawer would close short."""
+    if acc.location_id and acc.location_id != sale.location_id and acc.id not in {p["account_id"] for p in pays}:
+        raise HTTPException(422, f"“{acc.name}” belongs to another branch. Give the money back out of the sale's "
+                                 "own branch or a company-wide cashbox.")
 
 
 async def _load_sale(db, current, sale_id, lock=False) -> Sale:
@@ -1315,17 +1341,21 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
     gift_paid = await sale_gift_card_paid(db, sale.id)
     gift_back = rnd(value * gift_paid / float(sale.total)) if sale.total else 0.0
     tax_back = rnd(value * float(sale.tax or 0) / float(sale.total)) if sale.total else 0.0
-    # The last items back take what is left, so returns made one by one add up to the sale exactly
+    # Never more than is left of the sale and of its gift card: ten items for 6 yen each gave 1 back.
+    # The last items back take all that is left, so returns made one by one add up to the sale exactly
     # (10.00 for three came back as 3.33 three times, and a cent stayed in the till).
-    coming = {r.line_id: float(r.qty) for r in data.lines}
-    if all(float(ln.qty or 0) - _returned(ln) - coming.get(ln.id, 0.0) <= 1e-9 for ln in lines.values()):
-        before = (await db.execute(select(ClientReturn.amount, ClientReturn.tax, ClientReturn.cost).where(
-            ClientReturn.sale_id == sale.id))).all()
-        if all(x is not None for row in before for x in row):
-            value = q2(max(float(sale.total or 0) - sum(float(x[0]) for x in before), 0))
-            tax_back = q2(max(float(sale.tax or 0) - sum(float(x[1]) for x in before), 0))
-            cost_back = max(float(sale.total_cost or 0) - sum(float(x[2]) for x in before), 0)
-            gift_back = q2(min(max(gift_paid - await _gift_card_returned(db, sale.id), 0), value))
+    gift_back = min(gift_back, q2(max(gift_paid - await _gift_card_returned(db, sale.id), 0)))
+    before = (await db.execute(select(ClientReturn.amount, ClientReturn.tax, ClientReturn.cost).where(
+        ClientReturn.sale_id == sale.id))).all()
+    if all(x is not None for row in before for x in row):
+        left = [q2(max(float(of or 0) - sum(float(x[i]) for x in before), 0))
+                for i, of in enumerate((sale.total, sale.tax, sale.total_cost))]
+        coming = {r.line_id: float(r.qty) for r in data.lines}
+        if all(float(ln.qty or 0) - _returned(ln) - coming.get(ln.id, 0.0) <= 1e-9 for ln in lines.values()):
+            value, tax_back, cost_back = left
+            gift_back = q2(max(gift_paid - await _gift_card_returned(db, sale.id), 0))
+        value, tax_back, cost_back = min(value, left[0]), min(tax_back, left[1]), min(cost_back, left[2])
+    gift_back = min(gift_back, value)
     money_back = q2(value - gift_back)
     # B3 recheck: a card reader refund may already have given this money back (and a till return
     # must not give it back a second time). The items still come back; the money stops at what is
@@ -1356,6 +1386,7 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
             Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if not acc:
             raise HTTPException(404, "Cashbox not found")
+        _assert_refund_box(sale, acc, pays)
         # PR C1: the right for this payment type, cash back only for a cash sale (else a manager's
         # PIN), and an open drawer where this location uses drawers.
         from backend.services import refunds
@@ -1442,34 +1473,51 @@ async def _gift_card_returned(db, sale_id: str) -> float:
 
 
 async def return_to_pay(db, sale: Sale) -> dict:
-    """Per return of a sale, money it owes the customer that isn't paid out: its refund was deleted.
+    """Per return of a sale, the money it owes the customer because its refund was deleted: {return:
+    {cashbox: amount}}. What was refunded when the items came back is what is owed, not that share worked
+    out again (which a currency without decimals rounds another way), less what was paid again since.
     Never more than what the shop still holds of the sale, across all its returns."""
     from backend.models import ClientReturn, Refund
     from backend.services.terminal import sale_money_kept
     if sale.voided_at or not sale.paid:
         return {}
-    rets = (await db.execute(select(ClientReturn).where(ClientReturn.sale_id == sale.id)
-                             .order_by(ClientReturn.created_at, ClientReturn.id))).scalars().all()
-    paid: dict = {}
-    dropped = set()
-    for rid, amount, voided in (await db.execute(select(Refund.return_id, Refund.amount, Refund.voided_at).where(
-            Refund.return_id.in_([r.id for r in rets])))).all():
-        if voided:
-            dropped.add(rid)
-        else:
-            paid[rid] = paid.get(rid, 0.0) + float(amount or 0)
-    if not dropped:
-        return {}
-    gone = await _refunded_by_sale(db, [sale.id])
-    left = q2(max(sum(float(r.amount or 0) for r in rets) - gone.get(sale.id, 0.0), 0))
-    left = min(left, await sale_money_kept(db, sale))
-    share = 1 - (await sale_gift_card_paid(db, sale.id) / float(sale.total) if sale.total else 0)
-    out = {}
-    for r in rets:
-        owed = q2(min(max(float(r.amount or 0) * share - paid.get(r.id, 0.0), 0), left)) if r.id in dropped else 0.0
-        if owed > 0:
-            out[r.id] = owed
-            left = q2(left - owed)
+    rows: dict = {}
+    for r in (await db.execute(select(Refund).join(ClientReturn, Refund.return_id == ClientReturn.id).where(
+            ClientReturn.sale_id == sale.id).order_by(ClientReturn.created_at, ClientReturn.id, Refund.created_at,
+                                                      Refund.id))).scalars().all():
+        rows.setdefault(r.return_id, []).append(r)
+    left, room, out = await sale_money_kept(db, sale), None, {}
+    for rid, refunds in rows.items():
+        gone = [r.voided_at for r in refunds if r.voided_at]
+        if not gone:
+            continue
+        # the return's own refunds: nothing is paid again before the first of them was deleted
+        own = [r for r in refunds if r.created_at <= min(gone)]
+        live: dict = {}
+        for r in refunds:
+            if not r.voided_at:
+                live[r.account_id] = live.get(r.account_id, 0.0) + float(r.amount or 0)
+        owed = q2(min(max(sum(float(r.amount or 0) for r in own) - sum(live.values()), 0), left))
+        if owed <= 0:
+            continue
+        left = q2(left - owed)
+        if room is None:
+            room = {p["account_id"]: p["room"] for p in await sale_payments(db, sale)}
+        want: dict = {}                       # each way of paying what it still owes, then wherever there is room
+        for r in own:
+            want[r.account_id] = want.get(r.account_id, 0.0) + float(r.amount or 0)
+        out[rid] = {}
+        for most in ([(a, v - live.get(a, 0.0)) for a, v in want.items()], list(room.items())):
+            for a, m in most:
+                part = q2(min(max(m, 0), owed, room.get(a, owed if len(room) < 2 else 0.0)))
+                if part > 0:
+                    out[rid][a] = q2(out[rid].get(a, 0.0) + part)
+                    owed = q2(owed - part)
+                    if a in room:
+                        room[a] = q2(room[a] - part)
+        if owed > 0:                          # no cashbox of the sale has room for it: still owed, out of any
+            a = next(iter(want))
+            out[rid][a] = q2(out[rid].get(a, 0.0) + owed)
     return out
 
 
@@ -1484,12 +1532,13 @@ async def refund_sale_return(db, current, ret, acc, amount: float, *, reason: st
     await db.execute(sa_update(Sale).where(Sale.id == sale.id).values(paid=Sale.paid)     # two refunds queue up here
                      .execution_options(synchronize_session=False))
     await db.refresh(sale)
-    owed = (await return_to_pay(db, sale)).get(ret.id, 0.0)
+    owed = q2(sum((await return_to_pay(db, sale)).get(ret.id, {}).values()))
     if amount > owed + 0.005:
         raise HTTPException(400, f"At most {group_amount(owed)} of this return is still to be paid back." if owed
                             else "This return is already paid back.")
-    await refunds.require_drawer(db, current.org_id, acc, sale.location_id)
     pays = await sale_payments(db, sale)
+    _assert_refund_box(sale, acc, pays)
+    await refunds.require_drawer(db, current.org_id, acc, sale.location_id)
     approval = None
     if len(pays) > 1:
         room = next((p["room"] for p in pays if p["account_id"] == acc.id), 0.0)
