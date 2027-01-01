@@ -73,7 +73,7 @@ class HomeLayout(BaseModel):
     @field_validator("hidden", "shown", "order")
     @classmethod
     def _once(cls, ids):
-        if len(set(ids)) != len(ids):
+        if ids is not None and len(set(ids)) != len(ids):   # null: back to the default (HomeChange)
             raise ValueError("each block once")
         return ids
 
