@@ -75,7 +75,7 @@ export default function RecentSales({ onNew, onFlash, readerOk }: { onNew: () =>
             {(sellers.length > 1 || seller) && <div className="w-36 max-sm:w-[124px] max-sm:shrink-0"><TeklySelect aria-label="Sold by" value={seller} onChange={(e) => put({ seller: e.target.value })} className="glass-input w-full">
               <option value="">Everyone</option>{sellers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </TeklySelect></div>}
-            <div className="max-sm:min-w-0 max-sm:flex-1"><SearchBox value={q} onChange={setQ} label="Search sales" placeholder="Number, customer or item" /></div>
+            <div className="max-sm:min-w-0 max-sm:flex-1"><SearchBox value={q} onChange={setQ} label="Search sales" placeholder="Sale, name or item" /></div>
           </div>
         </div>
       </Toolbar>
