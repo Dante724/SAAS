@@ -190,7 +190,7 @@ def footer(current=""):
     return f'''<footer class="foot">
   <div class="wrap">
     <div class="foot-grid">
-      <div><a href="/" class="wordmark" aria-label="Teckli home"><svg viewBox="0 0 3990 1037" aria-hidden="true"><use href="#logo"/></svg></a><span class="tagline">All-in-One Business Management</span><p class="foot-about">Repair shop software, from the first complaint to the final payment.</p></div>
+      <div><a href="/" class="wordmark" aria-label="Teckli home"><svg viewBox="0 0 1062 280" aria-hidden="true"><use href="#logo"/></svg></a><span class="tagline">All-in-One Business Management</span><p class="foot-about">Repair shop software, from the first complaint to the final payment.</p></div>
       <div><h2 class="foot-h">Product</h2><ul><li><a href="/product/">Product tour</a></li><li><a href="/pricing/">Pricing</a></li><li><a href="/product/#features">All features</a></li></ul></div>
       <div><h2 class="foot-h">Software for</h2><ul>{nav_links(current)}</ul></div>
       <div><h2 class="foot-h">Compare</h2><ul>{"".join(f'<li><a href="/compare/teckli-vs-{c["slug"]}/">Teckli vs {e(c["name"])}</a></li>' for c in COMPETITORS)}<li><a href="/compare/">All comparisons</a></li><li><a href="/guides/choose-repair-shop-software/">How to choose</a></li></ul></div>
