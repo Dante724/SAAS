@@ -68,7 +68,7 @@ async def test_only_chosen_people_see_the_brief_and_money_follows_their_rights(c
     db.add(Invoice(org_id=org_id, invoice_number="I-1", status="issued", total=300, amount_paid=0,
                    due_at=datetime.utcnow() - timedelta(days=2)))
     await db.commit()
-    T = await _staff(client, H, {"can_view_finance": False, "can_create_tickets": True})
+    T = await _staff(client, H, {"can_view_finance": False, "can_create_tickets": True, "can_view_invoices": True})
     assert (await client.get("/api/sense/brief", headers=T)).json() == {"enabled": False}   # QA low #10: off, not a 403
 
     tid = await _emp_id(client, T)
@@ -278,7 +278,7 @@ async def test_a_recipient_who_left_drops_off_without_locking_the_owner_out(clie
 async def test_a_reader_without_finance_gets_no_amounts_by_email(client, db, outbox):
     from backend.models import Employee, Invoice
     H, org_id = await _register(client)
-    T = await _staff(client, H, {"can_view_finance": False, "can_create_tickets": True})
+    T = await _staff(client, H, {"can_view_finance": False, "can_create_tickets": True, "can_view_invoices": True})
     tid = await _emp_id(client, T)
     db.add(Invoice(org_id=org_id, invoice_number="I-7", status="issued", total=777, amount_paid=0,
                    due_at=datetime.utcnow() - timedelta(days=2)))

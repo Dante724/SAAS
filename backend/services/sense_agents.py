@@ -25,6 +25,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import settings
 from backend.models import Client, ConsentLog, Invoice, NotificationLog, Order, Organisation
+from backend.services import revenue as money_rules
+from backend.services.quick_filters import quote_open, quote_waiting
 
 log = logging.getLogger("tekly.sense.agents")
 
@@ -190,16 +192,21 @@ def _money(org, v) -> str:
     return format_money(v, getattr(org, "currency", None) or symbol_for(code, ""), code)
 
 
+def _owed(inv) -> float:
+    """What is left to pay: total less payments less credit notes (revenue.invoice_owed)."""
+    return round(float(inv.total or 0) - float(inv.amount_paid or 0) - float(inv.credited or 0), 2)
+
+
 async def _candidates(db: AsyncSession, org: Organisation, agent: str, cfg: dict, now: datetime) -> list[tuple]:
     """(entity id, client, order id or None, subject, body) for one agent, oldest need first."""
     out = []
     if agent == "collections":
-        owed = Invoice.total - func.coalesce(Invoice.amount_paid, 0)
         rows = (await db.execute(
             # the person who pays (when someone else pays for the job), else the customer
             select(Invoice, Client).join(Client, Client.id == func.coalesce(Invoice.payer_client_id, Invoice.client_id))
             .where(Invoice.org_id == org.id, Client.org_id == org.id,
-                   Invoice.status.notin_(("paid", "cancelled", "draft")), owed > 0,
+                   *money_rules.unpaid_invoice_conds(org.id, await money_rules.dropped_keys(db, org.id),
+                                                     every_job_live=True),
                    Invoice.due_at <= now - timedelta(days=int(cfg["wait_days"])),
                    Invoice.due_at >= now - INVOICE_MAX_AGE)
             .order_by(Invoice.due_at).limit(500))).all()
@@ -209,7 +216,7 @@ async def _candidates(db: AsyncSession, org: Organisation, agent: str, cfg: dict
             locs = dict((await db.execute(select(Order.id, Order.location_id).where(
                 Order.org_id == org.id, Order.id.in_(oids)))).all())
         for inv, c in rows:
-            due = float(inv.total or 0) - float(inv.amount_paid or 0)
+            due = _owed(inv)
             body = (f"Hi {_first(c.name)}, a friendly reminder from {org.name}: invoice {inv.invoice_number} "
                     f"for {_money(org, due)} is now due. Reply here if you have any questions.")
             out.append((inv.id, c, inv.order_id, f"Invoice {inv.invoice_number} from {org.name}", body,
@@ -217,11 +224,8 @@ async def _candidates(db: AsyncSession, org: Organisation, agent: str, cfg: dict
     elif agent == "quote_followup":
         rows = (await db.execute(
             select(Order, Client).join(Client, Client.id == Order.client_id)
-            .where(Order.org_id == org.id, Client.org_id == org.id, Order.is_estimate == True,  # noqa: E712
-                   Order.archived == False, Order.estimate_approved_at.is_(None),  # noqa: E712
-                   Order.converted_order_id.is_(None),
-                   Order.created_at <= now - timedelta(days=int(cfg["wait_days"])),
-                   Order.created_at >= now - QUOTE_MAX_AGE)
+            .where(Order.org_id == org.id, Client.org_id == org.id,
+                   *quote_waiting(org.id, now, int(cfg["wait_days"]), QUOTE_MAX_AGE.days))
             .order_by(Order.created_at).limit(500))).all()
         for o, c in rows:
             body = (f"Hi {_first(c.name)}, just checking in on your quote {o.order_number} from {org.name}. "
@@ -243,7 +247,7 @@ async def _candidates(db: AsyncSession, org: Organisation, agent: str, cfg: dict
         for c, _ in rows:
             body = (f"Hi {_first(c.name)}, it's been a while since we saw you at {org.name}. "
                     "If anything needs a look, reply here and we'll fit you in.")
-            out.append((c.id, c, None, f"It's been a while — {org.name}", body, await only_location(db, org.id)))
+            out.append((c.id, c, None, f"{org.name}: it's been a while", body, await only_location(db, org.id)))
     return out
 
 
@@ -350,14 +354,18 @@ async def _config(db: AsyncSession, org_id: str) -> dict:
 async def _still_due(db: AsyncSession, org_id: str, agent: str, entity: str) -> tuple[bool, Optional[str]]:
     """Is the reason for this message still true? Returns (yes/no, location for opening hours)."""
     if agent == "collections":
-        inv = (await db.execute(select(Invoice).where(Invoice.id == entity, Invoice.org_id == org_id))).scalar_one_or_none()
-        if inv is None or inv.status in ("paid", "cancelled", "draft") or float(inv.total or 0) - float(inv.amount_paid or 0) <= 0:
+        # the same rule it was written under: still owed after credit notes, no dropped or deleted job
+        inv = (await db.execute(select(Invoice).where(Invoice.id == entity, *money_rules.unpaid_invoice_conds(
+            org_id, await money_rules.dropped_keys(db, org_id), every_job_live=True)))).scalar_one_or_none()
+        if inv is None:
             return False, None
         loc = (await db.execute(select(Order.location_id).where(Order.id == inv.order_id))).scalar_one_or_none() if inv.order_id else None
         return True, loc or await only_location(db, org_id)
     if agent == "quote_followup":
-        o = (await db.execute(select(Order).where(Order.id == entity, Order.org_id == org_id))).scalar_one_or_none()
-        if o is None or o.archived or o.estimate_approved_at or o.converted_order_id:
+        # however old it is by now: only an answer, or closing the quote, ends the follow-up
+        o = (await db.execute(select(Order).where(
+            Order.id == entity, Order.org_id == org_id, *quote_open(org_id)))).scalar_one_or_none()
+        if o is None:
             return False, None
         return True, o.location_id
     return True, await only_location(db, org_id)
@@ -378,6 +386,12 @@ async def send_check(db: AsyncSession, org_id: str, msg: NotificationLog, now: d
     if not still:
         return "stop", "No longer needed (paid, answered or removed)"
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one()
+    if agent == "collections":
+        # part of it was paid or credited since: a wrong amount is never sent (a new one is drafted)
+        inv = (await db.execute(select(Invoice).where(Invoice.id == entity, Invoice.org_id == org_id))).scalar_one()
+        said = re.search(r" for (\S.*?) is now due\.", msg.body or "")
+        if said and said.group(1) != _money(org, _owed(inv)):
+            return "stop", "The amount owed changed since this was written"
     when = await next_open(db, org, now, location_id, marketing=agent == "win_back")
     if when > now:
         return "later", when
