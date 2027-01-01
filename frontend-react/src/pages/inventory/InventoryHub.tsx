@@ -129,7 +129,8 @@ export default function InventoryHub() {
   const term = useTerminology();
   const keepsAssets = useAssets();
   const { can, me } = useMe();
-  const [tab, setTab] = useState<Tab>("stock");
+  const [sp, setSp] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() => TABS.find((t) => t.id === sp.get("tab"))?.id || "stock");   // a link opens its tab at once
   // Devices tab pages on the server (the API serves at most 200 rows per request).
   const [aq, setAq] = useState("");
   const daq = useDebounced(aq.trim());
@@ -260,6 +261,9 @@ export default function InventoryHub() {
     (t.id !== "transfers" || hasFeature(me, "multi_location")));
   const moreTabs = visibleTabs.filter((t) => !PRIMARY.includes(t.id));
   const inMore = moreTabs.find((t) => t.id === tab);
+  // A link to a tab this person doesn't have shows the stock (bins and reservations wait for the settings above).
+  const noTab = !!me && tab !== "bins" && tab !== "reservations" && !visibleTabs.some((t) => t.id === tab);
+  useEffect(() => { if (noTab) setTab("stock"); }, [noTab]);
 
   function loadServices() { api.get<{ items: Service[] }>("/catalog/services").then((r) => setServices(r.items || [])).catch(() => setServices([])); }
   const [allBins, setAllBins] = useState<Bin[]>([]);
@@ -284,7 +288,6 @@ export default function InventoryHub() {
   const pl = useServerPage<Product, { matches?: number }>("/catalog/products",
     { ...pFilter, sort: pSort.sort.field || "name", dir: pSort.sort.dir || "asc" }, { pageSize: PAGE_SIZE, enabled: tab === "stock" });
   // deep-open from a scan (?open=<part id>, or ?tab=bins&open=<bin id>), also when already on this page; then clear the params
-  const [sp, setSp] = useSearchParams();
   const openParam = sp.get("open"), tabParam = sp.get("tab");
   const [scannedBin, setScannedBin] = useState<string | null>(null);
   useEffect(() => {

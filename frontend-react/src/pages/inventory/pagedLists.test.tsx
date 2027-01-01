@@ -74,6 +74,7 @@ describe("records", () => {
     await userEvent.type(screen.getByRole("searchbox", { name: "Search transfers" }), "T-299");
     await waitFor(() => expect(screen.queryByText("T-0")).toBeNull());
     expect(await screen.findByText("T-299")).toBeInTheDocument();
+    expect(urls.filter((u) => u.startsWith("/catalog/products"))).toEqual([]);      // the stock list isn't on screen
     expect(urls.some((u) => u.startsWith("/transfers") && u.includes("search=T-299"))).toBe(true);
   });
 });
