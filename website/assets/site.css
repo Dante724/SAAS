@@ -1323,7 +1323,140 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .legacy .h-section.h-section, .legacy .h-display.h-display { font-weight: 500; letter-spacing: -.04em; }
 @media (max-width: 1024px) { .cta-grid { grid-template-columns: minmax(0, 1fr); } .cta-grid > * { min-width: 0; max-width: 100%; } }
 
-/* Home: the real app screen, and the joined problems list */
-.app-shot img { display: block; width: 100%; height: auto; border-radius: .875rem; box-shadow: 0 0 0 1px var(--line), 0 24px 48px -28px rgba(7, 22, 51, .28); }
-@media (max-width: 639px) { .app-shot picture { display: block; max-width: 22rem; margin-inline: auto; } }
-@media (min-width: 1025px) { .probs { min-height: 37rem; } }
+/* Home: problems list */
+@media (min-width: 1025px) { .probs { min-height: 33rem; } }
+
+/* Home: "see it in the app" and the check-in / time clock stages.
+   Uses the site's own tokens (--navy, --sky, --line, --t-*, --r-lg). Everything is prefixed see-.
+   Picture sizes are in cqw, so each composition scales with its stage and not the window. */
+
+/* ── Tabs: plain words on a hairline ── */
+.see-tabs { display: flex; gap: 2.25rem; margin-bottom: 1.5rem; border-bottom: 1px solid var(--line); }
+.see-tab { position: relative; padding: .75rem 0 1rem; border: 0; background: none; color: var(--muted); font-size: var(--t-head); line-height: 1.2; letter-spacing: -.02em; font-weight: 500; cursor: pointer; transition: color .18s; }
+.see-tab:hover { color: var(--ink); }
+.see-tab::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: transparent; }
+.see-tab[aria-selected="true"] { color: var(--ink); }
+.see-tab[aria-selected="true"]::after { background: var(--ink); }
+/* A wider gap and a rule mark where screens end and trades begin */
+#see-t-boats { margin-left: 2.25rem; }
+#see-t-boats::before { content: ""; position: absolute; left: -2.25rem; top: .875rem; height: 1.25rem; width: 1px; background: var(--line-2); }
+
+/* ── Stage ── */
+.see-stage { container: see-stage / inline-size; background: var(--navy); color: #fff; border-radius: var(--r-lg); overflow: hidden; }
+.see-panel { position: relative; }
+.see-panel:focus-visible { outline: 2px solid #fff; outline-offset: -6px; border-radius: var(--r-lg); }
+.see-copy { display: grid; gap: .75rem; align-content: start; justify-items: start; }
+.see-copy .h3 { font-size: calc(var(--t-head) * 1.25); }
+.see-copy p { line-height: 1.5; text-wrap: pretty; }
+.see-stage .see-copy p, .see-desk-navy .see-copy p { color: var(--on-navy); }
+.see-copy .see-plan { font-size: var(--t-small); font-weight: 500; }
+.see-stage .see-copy .see-plan, .see-desk-navy .see-copy .see-plan { color: #fff; }
+.see-link { display: inline-flex; align-items: center; gap: .5rem; padding: .25rem 0; color: #fff; font-weight: 500; text-decoration: underline; text-decoration-color: rgba(255,255,255,.35); text-underline-offset: .25em; }
+.see-link:hover { text-decoration-color: #fff; }
+.see-link .arr { width: .75rem; height: .75rem; flex: none; }
+.see-stage :is(a):focus-visible { outline-color: #fff; }
+
+.see-main, .see-zoom { display: block; overflow: hidden; background: #fff; }
+.see-main img, .see-zoom img { width: 100%; height: auto; }
+.see-main { border-radius: .75rem; }
+.see-zoom { border-radius: .625rem; box-shadow: 0 0 0 1px rgba(7,22,51,.1), 0 1.5rem 3rem -1rem rgba(7,22,51,.5); }
+
+/* Wide: copy top left, close-up bottom left, the screen large on the right and running off the stage */
+@container see-stage (min-width: 62rem) {
+  .see-panel { height: clamp(40rem, 54cqw, 56rem); }
+  .see-copy { position: absolute; left: 3.5cqw; top: 3.5cqw; width: 27cqw; }
+  .see-main { position: absolute; right: 3.5cqw; top: 3.5cqw; width: 60cqw; border-radius: .75rem .75rem 0 0; }
+  .see-zoom { position: absolute; left: 3.5cqw; bottom: 3.5cqw; width: 34.5cqw; } /* laps the screen's white margin only, never its words */
+
+  /* Several items on one job: a larger close-up, a smaller screen */
+  :is(.see-panel-tools, .see-panel-phones) .see-main { width: 54cqw; }
+  :is(.see-panel-tools, .see-panel-phones) .see-zoom { width: 40cqw; }
+  :is(.see-panel-tools, .see-panel-phones) .see-copy { width: 34cqw; }
+
+  /* The list is wide, so it runs the full stage and the close-up sits above it */
+  .see-panel-jobs .see-copy { width: 40cqw; }
+  .see-panel-jobs .see-main { left: 3.5cqw; right: auto; top: auto; bottom: 0; width: 93cqw; border-radius: .75rem .75rem 0 0; }
+  .see-panel-jobs .see-zoom { left: auto; right: 5.2cqw; bottom: 32cqw; width: 34cqw; }
+
+  .see-panel-schedule .see-copy { width: 40cqw; }
+  .see-panel-schedule .see-main { left: 3.5cqw; right: auto; top: 15.5rem; width: 69.5cqw; border-radius: .75rem 0 0 0; }
+  .see-panel-schedule .see-zoom { left: auto; right: 3.5cqw; top: 3.5cqw; bottom: auto; width: 24.1cqw; }
+}
+/* Middle: copy on top. The screen keeps its heading strip and the close-up hangs from it. */
+@container see-stage (max-width: 61.99rem) {
+  .see-copy { padding: 5.2cqw 5.2cqw 0; max-width: 42rem; }
+  .see-art { position: relative; margin-top: 2rem; padding: 0 5.2cqw 5.2cqw; }
+  .see-main { aspect-ratio: 1480 / 432; border-bottom-right-radius: 0; }
+  .see-zoom { position: relative; width: 70cqw; margin: -.75rem 0 0 auto; }
+  .see-panel-boats .see-zoom { width: 54cqw; }
+  .see-panel-jobs .see-art { height: 50cqw; }
+  .see-panel-jobs .see-main { position: absolute; left: 5.2cqw; top: 8cqw; width: 110cqw; aspect-ratio: auto; }
+  .see-panel-jobs .see-zoom { position: absolute; right: 0; top: 0; width: 34cqw; margin: 0; border-radius: .625rem 0 0 .625rem; }
+  .see-panel-schedule .see-art { height: 52cqw; }
+  .see-panel-schedule .see-main { position: absolute; left: 5.2cqw; top: 0; width: 78.8cqw; aspect-ratio: auto; }
+  .see-panel-schedule .see-zoom { position: absolute; right: 5.2cqw; top: 5cqw; width: 29cqw; margin: 0; }
+}
+
+/* ── Phones: one pale stage for the customer, one navy stage for the team ── */
+.see-duo { display: grid; gap: var(--gutter); }
+.see-desk { container: see-desk / inline-size; background: var(--sky); border-radius: var(--r-lg); overflow: hidden; }
+.see-desk-navy { background: var(--navy); color: #fff; }
+.see-desk:not(.see-desk-navy) .see-copy p { color: var(--ink-2); }
+.see-desk-in { position: relative; height: 100%; }
+/* A plain handset, cut off by the edge of the stage */
+.see-phone { --bz: .625rem; padding: var(--bz) var(--bz) 0; background: #0b1324; border-radius: 2.75rem 2.75rem 0 0; }
+.see-desk-navy .see-phone { background: #24365c; }
+.see-scr { position: relative; padding-top: 1.75rem; background: #f7f8fd; border-radius: 2.125rem 2.125rem 0 0; overflow: hidden; }
+.see-scr::before { content: ""; position: absolute; top: .625rem; left: 50%; width: 5rem; height: 1.375rem; margin-left: -2.5rem; border-radius: 1rem; background: #0b1324; }
+.see-scr img { width: 100%; height: auto; }
+
+@media (min-width: 1100px) {
+  .see-duo { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .see-desk { height: clamp(40rem, 47.5vw, 55rem); }
+}
+@container see-desk (min-width: 40rem) {
+  .see-desk-in { min-height: 72cqw; }
+  .see-copy { position: absolute; left: 5.3cqw; top: 3rem; width: 37cqw; }
+  .see-phone-form { position: absolute; left: 5.3cqw; bottom: 0; width: 35cqw; }
+  .see-phone-queue { position: absolute; right: 5.3cqw; bottom: 0; width: 49cqw; }
+  .see-desk-navy .see-desk-in { min-height: 58cqw; }
+  .see-phone-clock { position: absolute; right: 5.3cqw; bottom: 0; width: 43cqw; }
+}
+@container see-desk (max-width: 39.99rem) {
+  .see-desk-in { display: flex; flex-direction: column; }
+  .see-copy { padding: 3rem 2.5rem 0; }
+  .see-phone-clock { margin: auto 2.5rem 0; }
+}
+
+/* ── Phone screens: stages run edge to edge, closer crops ── */
+@media (max-width: 639px) {
+  .see-tabs { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 0; }
+  .see-tab { min-height: 3rem; padding: .75rem 0; text-align: left; font-size: var(--t-body); }
+  #see-t-schedule { grid-column: 2 / -1; justify-self: start; }
+  #see-t-jobs, #see-t-boats { margin: 0; justify-self: start; }
+  #see-t-boats::before { left: 0; top: 0; width: calc(100vw - 2rem); height: 1px; background: var(--line); }
+  .see-stage, .see-desk { margin-inline: -1rem; border-radius: 0; }
+  .see-panel:focus-visible { border-radius: 0; }
+  .see-copy { padding: 2rem 1rem 0; }
+  .see-art, .see-panel .see-art { height: auto; margin-top: 1.75rem; padding: 0 1rem 2rem; }
+  .see-panel .see-main { position: static; width: auto; aspect-ratio: auto; border-radius: .75rem .75rem 0 .75rem; }
+  .see-panel-schedule .see-main { border-radius: .75rem; }
+  .see-panel .see-zoom { position: relative; inset: auto; width: 84cqw; margin: -1.25rem 0 0 auto; border-radius: .625rem; }
+  /* Item rows need the width to stay readable, so these two run to the right edge */
+  :is(.see-panel-tools, .see-panel-phones) :is(.see-main, .see-zoom) { width: auto; margin: 0 -1rem 0 0; border-radius: .625rem 0 0 .625rem; }
+  :is(.see-panel-tools, .see-panel-phones) .see-zoom { margin-top: .625rem; }
+  .see-panel .see-zoom-wide { display: none; }
+  .see-duo { gap: 0; }
+  .see-phone { margin-top: 2rem; }
+  .see-phone-form { width: 78cqw; margin-inline: auto; }
+  .see-phone-queue { position: relative; width: 91cqw; margin: -1.25rem auto 0; }
+  .see-phone-clock { width: 88cqw; margin: 2rem auto 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .see-panel:not([hidden]) .see-art { animation: see-in .28s ease both; }
+  @keyframes see-in { from { opacity: 0; } }
+}
+.see-copy .h3 { font-weight: 500; }
+.see-sec-phones { padding-top: 0; }
+.see { scroll-margin-top: calc(var(--hdr-h) + 1rem); }
+.tpl-see { justify-self: start; align-self: flex-start; margin: .25rem 0 .75rem; }

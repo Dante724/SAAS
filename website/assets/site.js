@@ -220,6 +220,28 @@ if (more) {
   new IntersectionObserver(es => { seen = es[es.length - 1].isIntersecting; plan(); }).observe(more);
 }
 
+/* ── Home: real app screens. Tabs by click, arrows, Home and End; a trade card opens its own job here. ── */
+const see = $("[data-see]");
+if (see) {
+  const tabs = $$('[role="tab"]', see);
+  const pick = (t, focus) => {
+    tabs.forEach(x => { const on = x === t; x.setAttribute("aria-selected", String(on)); x.tabIndex = on ? 0 : -1; document.getElementById(x.getAttribute("aria-controls")).hidden = !on; });
+    if (focus) t.focus({ preventScroll: true });
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener("click", () => pick(t));
+    t.addEventListener("keydown", e => {
+      const n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (n === undefined) return;
+      e.preventDefault(); pick(tabs[(n + tabs.length) % tabs.length], true);
+    });
+  });
+  $$("[data-see-open]").forEach(b => b.addEventListener("click", () => {
+    pick(document.getElementById("see-t-" + b.dataset.seeOpen), true);
+    see.scrollIntoView({ behavior: REDUCED ? "auto" : "smooth", block: "start" });
+  }));
+}
+
 /* ── Parallax: the hero photo drifts down, ghost words slide apart. Geometry is measured on resize, not per frame. ── */
 const plate = $("#heroPlate"), ghosts = $$("[data-ghost]");
 if (!REDUCED && (plate || ghosts.length)) {

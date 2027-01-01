@@ -157,7 +157,7 @@ PAGES = [
         "og_desc": "Jobs, customers, stock, staff and payments in one place, for repair shops, tailors, jewelers and service businesses. From $29 a month.",
         "hero_preload": True,
         "ld": [ORG, WEBSITE, APP, HOME_FAQ],
-        "body": lambda: section("hero") + section("home-app") + section("intro") + section("home-problems") + "".join(section(n) for n in ["industries", "home-switch", "home-pricing", "home-faq"]),
+        "body": lambda: section("hero") + section("home-app") + section("home-checkin") + section("intro") + section("home-problems") + "".join(section(n) for n in ["industries", "home-switch", "home-pricing", "home-faq"]),
     },
     {
         "path": "/product/", "out": "product/index.html", "nav": "/product/",
