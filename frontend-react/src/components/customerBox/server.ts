@@ -13,9 +13,12 @@ export type NewCustomer = { name: string; phone: string; email: string };
 export type FullDraft = { form: Record<string, any>; auto: Record<string, any> | null; typed: string[]; has: string[] };
 /** Someone being added. Every form and button that sends them uses the same `key`, so the server knows
  *  them again when a reply was lost: they stay one contact, with what was typed since. `sent` is the
- *  last request and its Idempotency-Key. */
-export type Person = { key: string; sent: { sig: string; key: string } | null };
-export const newPerson = (): Person => ({ key: idempotencyKey(), sent: null });
+ *  last request and its Idempotency-Key. `saved`: in Contacts, or maybe (the reply was lost). `last`:
+ *  the name and number last sent. */
+export type Person = { key: string; sent: { sig: string; key: string } | null; saved?: "yes" | "maybe"; last?: { name: string; phone: string } };
+export const newPerson = (): Person => ({ key: idempotencyKey(), sent: null, saved: undefined, last: undefined });
+/** The reply never came or the server broke off: they may be saved. */
+export const maybeSaved = (p: Person, e: unknown) => { const { status } = refusalOf(e); if (!p.saved && (!status || status >= 500)) p.saved = "maybe"; };
 export type PhoneOwner = { match: { id: string; name: string; phone?: string | null } | null; in_use: boolean };
 
 export type Needs = { email: boolean; more: string[] };
@@ -47,19 +50,26 @@ export type JobLink = {
 };
 
 /** A contact as the server takes it: the quick fields, and the rest of the full form when there is any. */
-export const contactBody = (c: NewCustomer, f: FullDraft["form"] | undefined, person: Person) => ({
+export const contactBody = (c: NewCustomer, f: FullDraft["form"] | undefined, person: Person) => {
+  // One of the two corrected is the same person; another name with another number is the next one.
+  if (person.last?.phone && c.phone && person.last.phone !== c.phone && person.last.name !== c.name) Object.assign(person, newPerson());
+  person.last = { name: c.name, phone: c.phone };
+  return {
   add_key: person.key,
   name: c.name, client_type: f?.client_type || "person", phone: c.phone || null, email: c.email || null,
   ...(f ? { ...(hasParts(f) ? addressPayload(f) : {}), source: f.source || null, loyalty_tier: f.loyalty_tier, discount_card: f.discount_card || null,
     notes: f.notes || null, custom_data: f.custom_data || {}, currency_code: f.currency_code || null } : {}),
-});
+  };
+};
 
 export async function addContact(c: NewCustomer, f: FullDraft["form"] | undefined, person: Person): Promise<Customer> {
   const body = contactBody(c, f, person), sig = JSON.stringify(body);
   if (person.sent?.sig !== sig) person.sent = { sig, key: idempotencyKey() };
-  const r = await api.postOnce<{ id: string; name?: string }>("/clients", body, person.sent.key);
-  // The reply names only the contact; the rest is what was just typed.
-  return { id: r.id, name: r.name || c.name, phone: c.phone || null, email: c.email || null };
+  const r = await api.postOnce<{ id: string; name?: string; phone?: string | null; email?: string | null }>("/clients", body, person.sent.key)
+    .catch((e) => { maybeSaved(person, e); throw e; });
+  person.saved = "yes";
+  // The reply names only the contact, and the rest is what was just typed, unless it says otherwise.
+  return { id: r.id, name: r.name || c.name, phone: (r.phone === undefined ? c.phone : r.phone) || null, email: (r.email === undefined ? c.email : r.email) || null };
 }
 
 export const contactsServer: ContactsServer = {

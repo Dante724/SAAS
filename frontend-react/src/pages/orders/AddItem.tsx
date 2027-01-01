@@ -49,7 +49,7 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
   }, []);
   const clear = () => { setFull(false); setD((was) => ({ ...withDefaults(blankItem(), defaults.current), id: was.id, full: was.full, group: was.group, wrong: was.wrong, passcode: was.passcode })); };
   const pick = (m: ItemMatch, p?: ItemDraft) => { clear(); set({ item: m, brand: m.brand || "", model: m.model || "", ...(p ? { newOwner: p.newOwner, passcode: p.passcode, full: p.full } : {}) }); };
-  const extra = extras(d, box.kind), also = item ? [] : alsoSaved(d, numberFields(term, group), layout);
+  const extra = extras(d, box.kind, layout), also = item ? [] : alsoSaved(d, numberFields(term, group), layout);
 
   function problem(): string | null {
     if (nameOnly) return name.trim() ? null : "Type what it is";
@@ -60,7 +60,7 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
     if (busy) return false;
     const wrong = problem(); if (wrong) { setErr(wrong); return false; }
     setBusy(true); setErr(kept.err = null);
-    const { device_id: _on, ...fresh } = itemBody(d, group, true);
+    const { device_id: _on, ...fresh } = itemBody(d, group, true, layout);
     const details = nameOnly ? { label: name.trim() }
       : item ? { asset_id: item.id, ...(d.newOwner ? { asset_new_owner: true } : {}), ...(d.passcode.trim() ? { device_passcode: d.passcode.trim() } : {}) } : fresh;
     const bad = await onAdd({ ...details, complaint: d.wrong.trim() || null });

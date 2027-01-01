@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { itemNumber, type ItemMatch } from "../../../components/ItemNumberBox";
 import { api } from "../../../api/client";
 import { identifierFields, type IdentifierField } from "../../../lib/assetIdentifiers";
+import { isVisible } from "../../../components/CustomFields";
 import { has, missingRequired, type LayoutItem } from "../../../lib/formLayout";
 import type { Terminology } from "../../../lib/useTerminology";
 
@@ -53,13 +54,16 @@ export function closed(r: ItemDraft, began: ItemDraft, d: ItemDraft): ItemDraft 
   if (!d.item && r.taken !== began.taken) for (const k of NUMBERS) out[k] = d[k];     // a generated number came while it was open: the form took it, or has its own
   return changed ? { ...out, before, full: r.full + 1 } : out;
 }
+/** The shop's own fields as the form shows them: one a "show when" rule hides is not part of the item, whatever it holds. */
+export const shownCustom = (custom: Record<string, any>, layout: LayoutItem[] | null): Record<string, any> =>
+  Object.fromEntries(Object.entries(custom).filter(([k]) => { const f = layout?.find((i) => i.kind === "custom" && i.key === k)?.field; return !f || isVisible(f, custom); }));
 /** What `closed` put on the item that the short form has no box for, by name. */
 export function alsoSaved(r: ItemDraft, fields: IdentifierField[], layout: LayoutItem[] | null): string[] {
   const { before } = r;
   if (!before || r.item) return [];
   const names = [...fields.slice(1).filter((f) => r[f.kind].trim() && differs(r[f.kind], before[f.kind])).map((f) => f.label),
     r.condition && differs(r.condition, before.condition) && "Condition", r.color.trim() && differs(r.color, before.color) && "Color",
-    ...Object.keys(r.custom).filter((k) => has(r.custom[k]) && r.custom[k] !== false && differs(r.custom[k], before.custom[k]))
+    ...Object.keys(shownCustom(r.custom, layout)).filter((k) => has(r.custom[k]) && r.custom[k] !== false && differs(r.custom[k], before.custom[k]))
       .map((k) => layout?.find((i) => i.kind === "custom" && i.key === k)?.label || "Other details")];
   return [...new Set(names.filter((n): n is string => !!n))];
 }
@@ -115,7 +119,7 @@ export function shopNeeds(layout: LayoutItem[] | null, r: ItemDraft): { text: st
 }
 
 /** One item as the server takes it. */
-export function itemBody(r: ItemDraft, group: string | null, owner: boolean) {
+export function itemBody(r: ItemDraft, group: string | null, owner: boolean, layout: LayoutItem[] | null) {
   const own = r.serial.trim() ? "" : r.taken;
   return {
     device_id: r.item?.id || null,
@@ -125,13 +129,13 @@ export function itemBody(r: ItemDraft, group: string | null, owner: boolean) {
     asset_brand: r.brand || null, asset_model: r.model || null, asset_serial: r.serial || own || null,
     asset_imei: r.imei || null, asset_vin: r.vin || null, asset_hin: r.hin || null,
     asset_color: r.color || null, asset_condition: r.condition || null,
-    asset_custom_data: group ? r.custom : {},
+    asset_custom_data: group ? shownCustom(r.custom, layout) : {},
     ...(r.passcode.trim() ? { device_passcode: r.passcode.trim() } : {}),
   };
 }
 
 /** The details its full form added, for the line beside "More details": what the short form doesn't show. */
-export const extras = (r: ItemDraft, shown: IdentifierField["kind"]) => [
+export const extras = (r: ItemDraft, shown: IdentifierField["kind"], layout: LayoutItem[] | null) => [
   r.condition, r.color, ...(["imei", "serial", "vin", "hin"] as const).filter((k) => k !== shown).map((k) => r[k]),
-  ...(JSON.stringify(r.custom) === r.filled ? [] : Object.values(r.custom).flat()).filter((v) => typeof v === "string"),
+  ...(JSON.stringify(r.custom) === r.filled ? [] : Object.values(shownCustom(r.custom, layout)).flat()).filter((v) => typeof v === "string"),
 ].map((v) => String(v).trim()).filter(Boolean).join(", ");

@@ -81,8 +81,8 @@ type FinderProps = {
   active: number; onActive: (i: number) => void;
   onPick: (h: Hit) => void;
   onAdd?: () => void;          // absent for a role that can't create contacts
-  /** Someone half typed in: the add row goes on with them. */
-  resume?: string;
+  /** Someone half typed in: a row of their own goes on with them. */
+  resume?: { name: string; run: () => void };
   busy?: string;            // what is happening to the pick, said in the list
   touch?: boolean;
   /** In a form: the list floats over the fields below, as wide as the row, with each person's devices. */
@@ -99,9 +99,10 @@ export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
   const typed = q.trim();
   // The add row waits for the first answer: if it showed at once, a match would land under the pointer a moment later.
   const adds = !!onAdd && !!typed && !(state === "loading" && !hits.length);
-  const count = hits.length + (adds ? 1 : 0);
+  const goes = !!resume && adds;
+  const count = hits.length + (goes ? 1 : 0) + (adds ? 1 : 0);
   const shown = open && !!typed;
-  const choose = (i: number) => { if (busy) return; if (i < hits.length) onPick(hits[i]); else onAdd?.(); };
+  const choose = (i: number) => { if (busy) return; if (i < hits.length) onPick(hits[i]); else if (goes && i === hits.length) resume!.run(); else onAdd?.(); };
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Escape") { if (shown) { e.stopPropagation(); onOpen(false); } return; }
@@ -155,12 +156,12 @@ export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
                   <span className="shrink-0 text-label text-ink-tertiary">{pastJobs(h.order_count)}</span></>}
                 </li>
               ))}
-              {adds && (
-                <li id={`${id}-${hits.length}`} role="option" aria-selected={active >= hits.length} onMouseMove={() => active < hits.length && onActive(hits.length)} onClick={() => choose(hits.length)}
-                  className={`flex min-h-[44px] cursor-pointer items-center gap-2 px-3.5 py-2 text-sm font-medium text-primary ${hits.length || status ? "mt-1.5 border-t border-slate-200" : ""} ${active >= hits.length ? on : ""}`}>
-                  <Plus size={16} className="shrink-0" aria-hidden /><span className="min-w-0 break-words">{resume ? `Go on adding ${resume}` : addLabel(q)}</span>
+              {[...(goes ? [`Go on adding ${resume!.name}`] : []), ...(adds ? [addLabel(q)] : [])].map((label, n) => { const i = hits.length + n; return (
+                <li key={n} id={`${id}-${i}`} role="option" aria-selected={i === active} onMouseMove={() => i !== active && onActive(i)} onClick={() => choose(i)}
+                  className={`flex min-h-[44px] cursor-pointer items-center gap-2 px-3.5 py-2 text-sm font-medium text-primary ${!n && (hits.length || status) ? "mt-1.5 border-t border-slate-200" : ""} ${i === active ? on : ""}`}>
+                  <Plus size={16} className="shrink-0" aria-hidden /><span className="min-w-0 break-words">{label}</span>
                 </li>
-              )}
+              ); })}
             </ul>
           )}
         </div>

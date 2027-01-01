@@ -14,6 +14,7 @@ vi.mock("../../lib/autoPrint", () => ({ autoPrintForJob: async () => {} }));
 vi.mock("../../components/AutoPrintPicker", () => ({ default: () => null }));
 vi.mock("../../lib/itemSticker", () => ({ autoPrintSticker: async () => true, autoPrintLabels: async () => 1 }));
 import CreateOrderDrawer from "./CreateOrderDrawer";
+import { alsoSaved, blankItem, itemBody } from "./create/items";
 
 const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 const ANA = { id: "c1", name: "Ana Ruiz" };
@@ -214,8 +215,23 @@ describe("the full customer form", () => {
     await u.click(screen.getByRole("button", { name: "Cancel" })); await u.click(await screen.findByRole("button", { name: "Keep editing" })); expect(onClose).not.toHaveBeenCalled();
     await u.type(box(), "S-5"); await u.tab(); await save(u);
     expect(await screen.findByText("Create without Ro?")).toBeInTheDocument(); expect(bodies).toHaveLength(0);
-    await u.click(screen.getByRole("button", { name: "Keep editing" })); await u.click(region().getByRole("button", { name: "Go on" }));
+    await u.click(screen.getByRole("button", { name: "Keep editing" })); expect(region().getByText("Not on this work order yet: Ro")).toBeInTheDocument(); await u.click(region().getByRole("button", { name: "Customer" }));
     await u.type(region().getByLabelText(/^Phone/), "5550199"); await save(u); await waitFor(() => expect(bodies[0]?.new_client).toMatchObject({ name: "Ro", phone: "5550199" }));
+  });
+});
+
+describe("what stays out of sight", () => {
+  it("someone half typed in is still shown after an item brought its owner", async () => {
+    const { u } = start(null), region = () => within(screen.getAllByRole("region", { name: "Customer" })[0]);
+    await u.click(region().getByRole("button", { name: "Customer" })); await u.type(region().getByLabelText(/^Name/), "Ro"); await u.keyboard("{Escape}");
+    await u.type(box(), "N-1"); await u.click(await screen.findByRole("option", { name: /Nokia/ }));
+    expect(await region().findByText(/Ana Ruiz/)).toBeInTheDocument(); expect(region().getByText("Not on this work order yet: Ro")).toBeInTheDocument();
+  });
+  it("a detail hidden by a show-when rule is neither named nor saved", async () => {
+    const custom = (key: string, label: string, on?: string) => ({ ref: `cf:${key}`, kind: "custom", key, label, visible: true, required: false, field: { id: key, field_key: key, field_label: label, field_type: "text", required: false, ...(on ? { show_when_field_key: on, show_when_op: "filled" } : {}) } });
+    const layout: any = [custom("a", "A"), custom("b", "B", "a"), custom("c", "C")], row: any = { ...blankItem(), serial: "S-1", before: { custom: {} } };
+    row.custom = { a: "1", b: "2", c: "3" }; expect(alsoSaved(row, [], layout)).toEqual(["A", "B", "C"]);
+    row.custom = { a: "", b: "2", c: "3" }; expect(alsoSaved(row, [], layout)).toEqual(["C"]); expect(itemBody(row, "g", true, layout).asset_custom_data).toEqual({ a: "", c: "3" });
   });
 });
 

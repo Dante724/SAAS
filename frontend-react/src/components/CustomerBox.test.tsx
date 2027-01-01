@@ -4,7 +4,7 @@ import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApiError } from "../api/client";
 import CustomerBox from "./CustomerBox";
-import type { ChangeCheck, ContactsServer, Customer, JobLink } from "./customerBox/server";
+import { contactBody, newPerson, type ChangeCheck, type ContactsServer, type Customer, type JobLink } from "./customerBox/server";
 
 vi.mock("./NewClientDrawer", () => ({ default: ({ prefillName, prefillPhone, onClose, onCreated, person, draft }: any) => <div>
   <div data-testid="full-form">{prefillName}|{prefillPhone}|</div>
@@ -307,7 +307,7 @@ describe("adding someone new in the card", () => {
     await u.click(screen.getByRole("button", { name: "More details" })); const key = screen.getByTestId("full-key").textContent;
     await u.click(screen.getByRole("button", { name: "Save panel" }));
     await screen.findByText("Down."); await u.click(screen.getByRole("button", { name: "Back" }));
-    await u.click(screen.getByRole("button", { name: "Go on" }));
+    expect(screen.queryByRole("button", { name: "Go on" })).toBeNull(); await u.click(screen.getByRole("button", { name: "Customer" }));
     expect(screen.getByLabelText(/^Phone/)).toHaveValue("9812345670");
     await u.click(screen.getByRole("button", { name: "Add customer" }));
     await waitFor(() => expect(server.create).toHaveBeenCalledTimes(1)); expect(server.create.mock.calls[0][1].key).toBe(key);
@@ -315,16 +315,50 @@ describe("adding someone new in the card", () => {
 
   it.each(["Back", "Escape"])("%s keeps what was typed for the next + Customer; Discard and picking someone drop it", async (how) => {
     noCustomer(); const pending = vi.fn(), u = userEvent.setup(); show(null, { onPending: pending }); await openAdd(u);
-    await u.type(screen.getByLabelText(/^Phone/), "98123"); expect(pending).toHaveBeenLastCalledWith(expect.any(Function));
+    await u.type(screen.getByLabelText(/^Phone/), "98123"); expect(pending).toHaveBeenLastCalledWith(expect.any(Function), false);
     const away = () => (how === "Back" ? u.click(screen.getByRole("button", { name: "Back" })) : u.keyboard("{Escape}"));
-    await away(); expect(screen.getByText("Not added yet: Rohan Mehta")).toBeInTheDocument(); expect(pending).toHaveBeenLastCalledWith(expect.any(Function));
+    await away(); expect(screen.getByText("Not on this job yet: Rohan Mehta")).toBeInTheDocument(); expect(pending).toHaveBeenLastCalledWith(null, true);
     await u.click(screen.getByRole("button", { name: "Customer" }));
     expect(screen.getByLabelText(/^Name/)).toHaveValue("Rohan Mehta"); expect(screen.getByLabelText(/^Phone/)).toHaveValue("98123");
-    await away(); await u.click(screen.getByRole("button", { name: "Discard" })); expect(pending).toHaveBeenLastCalledWith(null);
+    await away(); await u.click(screen.getByRole("button", { name: "Discard" })); expect(pending).toHaveBeenLastCalledWith(null, false);
     await u.click(screen.getByRole("button", { name: "Customer" })); expect(screen.getByLabelText(/^Name/)).toHaveValue("");
     await u.type(screen.getByLabelText(/^Name/), "Zed"); await away();
     await u.type(find(), "Rohan"); await u.click(await screen.findByRole("option", { name: /Rohan Das/ }));
-    await waitFor(() => expect(job.attach).toHaveBeenCalledWith("c3", false)); expect(pending).toHaveBeenLastCalledWith(null);
+    await waitFor(() => expect(job.attach).toHaveBeenCalledWith("c3", false)); expect(pending).toHaveBeenLastCalledWith(null, false);
+  });
+
+  it("with someone waiting, the search offers both: going on with them, and someone else, asked first", async () => {
+    server.search.mockResolvedValue([]);
+    const u = userEvent.setup(); show(null); await u.click(screen.getByRole("button", { name: "Customer" }));
+    await u.type(screen.getByLabelText(/^Name/), "Al"); await u.type(screen.getByLabelText(/^Phone/), "98123"); await u.click(screen.getByRole("button", { name: "Back" }));
+    const other = async () => { await u.clear(find()); await u.type(find(), "Bob"); await u.click(await screen.findByRole("option", { name: "Add a customer named Bob" })); };
+    await u.type(find(), "Bob"); await u.click(await screen.findByRole("option", { name: "Go on adding Al" })); expect(screen.getByLabelText(/^Name/)).toHaveValue("Al");
+    await u.click(screen.getByRole("button", { name: "Back" }));
+    await other(); await u.click(await screen.findByRole("button", { name: "Keep Al" })); expect(screen.getByText("Not on this job yet: Al")).toBeInTheDocument();
+    await other(); await u.click(await screen.findByRole("button", { name: "Discard and add" }));
+    expect(await screen.findByLabelText(/^Name/)).toHaveValue("Bob"); expect(screen.getByLabelText(/^Phone/)).toHaveValue("");
+  });
+
+  it("Discard of someone who was saved already says they are in Contacts", async () => {
+    const u = userEvent.setup(); show(ANANYA); await u.click(screen.getByRole("button", { name: "Change" })); await u.click(await screen.findByRole("button", { name: "Customer" }));
+    await u.type(screen.getByLabelText(/^Name/), "Al"); await u.type(screen.getByLabelText(/^Phone/), "98123"); await u.click(screen.getByRole("button", { name: "Add customer" }));
+    await screen.findByRole("heading", { name: /Change customer to/ }); expect(screen.queryByText(/Not on this job yet/)).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Back" })); expect(screen.getByText("Not on this job yet: Al")).toBeInTheDocument(); expect(screen.queryByText(/Not added/)).toBeNull();
+    await u.click(screen.getByRole("button", { name: "Discard" })); expect(screen.getByText("Al stays in Contacts.")).toBeInTheDocument(); expect(screen.queryByText(/Not on this job/)).toBeNull();
+  });
+
+  it("the next person never goes under the last one's key: after Discard, emptied fields, or another name and number", async () => {
+    server.create.mockRejectedValue(new ApiError(500, JSON.stringify({ detail: "Down." })));
+    const u = userEvent.setup(); show(null); await u.click(screen.getByRole("button", { name: "Customer" }));
+    const name = () => screen.getByLabelText(/^Name/), phone = () => screen.getByLabelText(/^Phone/), keys: string[] = [];
+    const send = async () => { const n = server.create.mock.calls.length; await u.click(screen.getByRole("button", { name: "Add customer" })); await waitFor(() => expect(server.create).toHaveBeenCalledTimes(n + 1)); await screen.findByText("Down."); keys.push(server.create.mock.calls[n][1].key); };
+    await u.type(name(), "Al"); await u.type(phone(), "98123"); await send();
+    await u.type(phone(), "4"); await send(); expect(keys[1]).toBe(keys[0]);      // a corrected number is the same person
+    await u.clear(name()); await u.clear(phone()); await u.tab(); await u.type(name(), "Bo"); await u.type(phone(), "55501"); await send(); expect(keys[2]).not.toBe(keys[0]);
+    await u.click(screen.getByRole("button", { name: "Back" })); await u.click(screen.getByRole("button", { name: "Discard" })); await u.click(screen.getByRole("button", { name: "Customer" }));
+    await u.type(name(), "Cy"); await u.type(phone(), "55502"); await send(); expect(new Set(keys).size).toBe(3);
+    const p = newPerson(), a = contactBody({ name: "Al", phone: "1234", email: "" }, undefined, p).add_key;
+    expect(contactBody({ name: "Alan", phone: "1234", email: "" }, undefined, p).add_key).toBe(a); expect(contactBody({ name: "Bo", phone: "5678", email: "" }, undefined, p).add_key).not.toBe(a);
   });
 
   it("a reply after the job was closed chooses nobody", async () => {
@@ -538,6 +572,16 @@ describe("a job with a customer", () => {
     await u.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.queryByLabelText(/^Name/)).toBeNull();
     expect(find()).toBeInTheDocument();
+  });
+});
+
+describe("someone typed in and closed again on a job with a customer", () => {
+  it("is shown on the card, waits, and goes on or goes away", async () => {
+    const pending = vi.fn(), u = userEvent.setup(); show(ANANYA, { onPending: pending });
+    await u.click(screen.getByRole("button", { name: "Change" })); await u.click(await screen.findByRole("button", { name: "Customer" }));
+    await u.type(screen.getByLabelText(/^Name/), "Al"); await u.keyboard("{Escape}{Escape}");
+    expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument(); expect(screen.getByText("Not on this job yet: Al")).toBeInTheDocument(); expect(pending).toHaveBeenLastCalledWith(null, true);
+    await u.click(screen.getByRole("button", { name: "Discard" })); expect(screen.queryByText(/Not on this/)).toBeNull(); expect(pending).toHaveBeenLastCalledWith(null, false); expect(server.create).not.toHaveBeenCalled();
   });
 });
 

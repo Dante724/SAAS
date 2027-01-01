@@ -459,7 +459,7 @@ export default function Job() {
         <div className="px-2 pb-1">
           {customerOpen?.why && <p className="mb-4 text-go-sub text-amber-800">{customerOpen.why}</p>}
           <CustomerBox touch frame="none" customer={order.client ? { id: order.client.id, name: order.client.name, phone: order.client.phone } : null}
-            canEdit={mayEdit} canCreate={can("can_create_clients")} infoHidden={!can("can_view_client_info")} server={contactsServer} job={customerJob} onPending={(f) => { customerTyped.current = !!f; }}
+            canEdit={mayEdit} canCreate={can("can_create_clients")} infoHidden={!can("can_view_client_info")} server={contactsServer} job={customerJob} onPending={(f, waits) => { customerTyped.current = !!f || waits; }}
             onChanged={async (c) => { setCustomerOpen(null); haptic(); toast({ title: "Customer added", body: c.name }); announceChange("jobs"); await load(); }}
             onStale={load} />
         </div>

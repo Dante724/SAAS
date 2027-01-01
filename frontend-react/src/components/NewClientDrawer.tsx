@@ -150,7 +150,7 @@ export default function NewClientDrawer({ prefillName, prefillPhone, prefillEmai
         <ControlButton variant="main" className="max-sm:h-11 max-sm:px-4" busy={busy} onClick={save}>{busy ? "Adding…" : `Add ${noun}`}</ControlButton>
         <ControlButton className="max-sm:h-11" disabled={busy} onClick={leave}>Cancel</ControlButton>
       </>}>
-      <div ref={body} className="form-sheet">
+      <div ref={body} className="form-sheet" onBlur={() => { const v = typed(); if (!lock.current && !v.name && !v.phone && !v.email && !rest()) { if (person) Object.assign(person, newPerson()); own.current = null; } }}>
         <div className={`grid grid-cols-2 ${GAP} sm:grid-cols-3`}>
           {basic("name", f.client_type === "company" ? "Company name" : "Name", <span className="text-rose-600" aria-hidden> *</span>, { autoFocus: true, autoCapitalize: "words", "aria-required": true })}
           {shows("phone") && basic("phone", "Phone", star("phone"), { type: "tel", inputMode: "tel" })}

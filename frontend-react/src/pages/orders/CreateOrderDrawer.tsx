@@ -7,7 +7,7 @@ import Tabs from "../../components/Tabs";
 import { M } from "../../components/Shell";
 import DateField from "../../components/DateField";
 import CustomerBox, { type CustomerBoxHandle, type Draft } from "../../components/CustomerBox";
-import { contactBody, contactsServer, refusalOf, type Customer } from "../../components/customerBox/server";
+import { contactBody, contactsServer, maybeSaved, refusalOf, type Customer } from "../../components/customerBox/server";
 import { api, idempotencyKey } from "../../api/client";
 import { autoPrintForJob } from "../../lib/autoPrint";
 import AutoPrintPicker from "../../components/AutoPrintPicker";
@@ -367,9 +367,9 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         manager_id: managerId || null,
         scheduled_for: scheduled || null,
         duration_min: duration || 60,
-        ...itemBody(sent[0], itemGroup(sent[0]), !!(fresh || client)),
+        ...itemBody(sent[0], itemGroup(sent[0]), !!(fresh || client), deviceLayout),
         ...(sent.length === 1 && said && reported !== said ? { item_complaint: said } : {}),
-        ...(sent.length > 1 ? { item_complaint: said || null, more_items: sent.slice(1).map((r) => ({ ...itemBody(r, itemGroup(r), !!(fresh || client)), complaint: r.wrong.trim() || null })) } : {}),
+        ...(sent.length > 1 ? { item_complaint: said || null, more_items: sent.slice(1).map((r) => ({ ...itemBody(r, itemGroup(r), !!(fresh || client), deviceLayout), complaint: r.wrong.trim() || null })) } : {}),
         ...(checks.length ? { checklist_template_ids: checks.map((c) => c.id) } : {}),
         intake_photos: intakePhotos.map((p) => p.id),
         is_estimate: estimate,
@@ -401,6 +401,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
       setComplaint(""); setPriority(0); setAssigneeId(""); setDuration(null); setIntakePhotos([]);
       setPrepay((p) => ({ ...p, amount: "", bad: false })); setLines([]); setChecks([]); setWoCustom({}); autofilled.current = "{}"; setTab("details");
     } catch (e: any) {
+      if (fresh) maybeSaved(fresh.person, e);
       if (fresh && refusalOf(e).about === "customer") { setTab("details"); customerBox.current?.refused(e); return; }
       const about = sent.length > 1 ? sent[refusalOf(e).item ?? -1] : undefined;
       if (about) { openItem(about.id); showField("asset"); }
@@ -519,7 +520,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
 
   const itemFor = typedNew ? { id: "", name: draft?.name.trim() || "The new customer" } : client ? { id: client.id, name: client.name } : null;
   const codeMark = codeField?.required && !item?.has_passcode ? <Star /> : codeField?.require === "close" ? closeTag : null;
-  const extra = extras(cur, primaryId.kind), also = alsoSaved(cur, numberFields(term, group), deviceLayout);
+  const extra = extras(cur, primaryId.kind, deviceLayout), also = alsoSaved(cur, numberFields(term, group), deviceLayout);
   /** The full form is done: its item goes back on the row it was opened on, or gives way to the one on file. */
   function fromPanel(d: ItemDraft) {
     setPanelFor(null); setErr(null);
