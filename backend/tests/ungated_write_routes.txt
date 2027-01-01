@@ -187,6 +187,7 @@ PATCH /api/orders/{order_id}/schedule [staff]  # inline _guard_order_access + _g
 POST /api/orders/{order_id}/status/check [staff]  # dry run of the status gates, saves nothing
 PATCH /api/orders/{order_id}/type [staff]  # inline _guard_order_access + _guard_editable
 # prefs
+PATCH /api/prefs/{pref_key} [staff]  # self-service: the caller's own UI preference
 PUT /api/prefs/{pref_key} [staff]  # self-service: the caller's own UI preference
 # pricing
 POST /api/pricing/margin-check [staff]  # read-only margin preview, saves nothing
