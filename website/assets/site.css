@@ -1311,3 +1311,14 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 @media (min-width: 640px) and (max-width: 1099px) { .hdr-in { padding-inline: 1.5rem; } .hero-4 .hero-body { padding-inline: 1.5rem; } }
 @media (max-width: 639px) { .hero-4 .hero-body { padding-inline: 1rem; } }
 @media (min-width: 1280px) { :root { --side: 2.5rem; } }
+
+/* ── Refined type: sentence-case headline, medium weights, more air ── */
+.hero-4 .hero-words { text-transform: none; font-weight: 500; letter-spacing: -.045em; line-height: 1; }
+.h2, h1#pageTitle, .cta-copy h2, .price-line h2, .legacy h2 { font-weight: 500; letter-spacing: -.04em; line-height: 1.08; }
+.hero-4 .hero-tag { font-weight: 400; letter-spacing: -.01em; line-height: 1.4; }
+.lede { line-height: 1.6; }
+.tpl h3, .plan h3, .multi-head h3, .new-card h3, .belief h3, .fx-group h3 { font-weight: 550; letter-spacing: -.025em; }
+.price .a, .stat b { font-weight: 500; }
+@media (min-width: 1025px) { .hero-4 .hero-words { font-size: clamp(3.5rem, 5.8vw, 6.75rem); } }
+.legacy .h-section.h-section, .legacy .h-display.h-display { font-weight: 500; letter-spacing: -.04em; }
+@media (max-width: 1024px) { .cta-grid { grid-template-columns: minmax(0, 1fr); } .cta-grid > * { min-width: 0; max-width: 100%; } }
