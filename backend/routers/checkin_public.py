@@ -395,8 +395,8 @@ async def submit_checkin(token: str, data: CheckinIn, request: Request, db: Asyn
         allowed = (group or {}).get("identifier", {}).get("allowed") or svc.IDENTIFIER_KINDS
         ident_kind = data.identifier_kind if data.identifier_kind in allowed else (
             ids.guess_kind(data.identifier) if ids.guess_kind(data.identifier) in allowed else allowed[0])
-        ident_value = (ids.normalize(ident_kind, data.identifier) if ident_kind in ids.KINDS
-                       else data.identifier.strip().upper())[:100]
+        ident_value = ((ids.normalize(ident_kind, data.identifier) if ident_kind in ids.KINDS
+                        else data.identifier.strip().upper()) or "")[:100] or None      # "N/A": no number
     answers = svc.clean_answers(form, job_type_id, data.answers)
     if not data.agree or not (data.signature or "").startswith("data:image/png;base64,"):
         raise HTTPException(422, "Sign to agree to the shop's terms")

@@ -91,7 +91,7 @@ async def _item(db: AsyncSession, org: str, code: str, serial: str | None):
         found += await asset_numbers.find(db, org, text)
         conds = [col == v for kind, col in (("serial", Device.serial), ("imei", Device.imei), ("vin", Device.vin),
                                             ("hin", Device.hin))
-                 if not (kind == "imei" and any(c.isalpha() for c in text)) and (v := _ids.normalize(kind, text))]
+                 if (v := _ids.normalize(kind, text))]
         if conds:
             found += (await db.execute(select(Device).where(Device.org_id == org, or_(*conds))
                                        .order_by(Device.created_at, Device.id))).scalars().all()

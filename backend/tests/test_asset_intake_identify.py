@@ -24,6 +24,25 @@ def test_normalize_problem_and_guess():
     assert ids.guess_kind("C02XL0GTJGH5") == "serial"
 
 
+@pytest.mark.parametrize("typed,kept", [
+    ("ONFILE77", "ONFILE77"), ("on-file 77", "ONFILE77"),             # was saved as "77"
+    ("a1000009 2968f2", "A10000092968F2"),                            # an MEID: letters belong to it
+    ("IMEI: 35-209900-176148-1", "352099001761481"), ("IMEI1 352099001761481", "352099001761481"),
+    ("imei 2: 352099001761481", "352099001761481"), ("IMEI-1: 352099001761481", "352099001761481"),
+    ("IMEI No. 352099001761481", "352099001761481"), ("IMEI 1234", "1234"),
+    ("pending", None), ("IMEI", None), ("N/A", None), ("\u00b2", None),
+])
+def test_an_imei_keeps_its_letters(typed, kept):
+    assert ids.normalize("imei", typed) == kept
+    assert kept is None or ids.normalize("imei", kept) == kept        # tidying twice changes nothing
+
+
+def test_letters_in_an_imei_are_pointed_out():
+    assert "has letters" in ids.problem("imei", "ONFILE77")
+    assert ids.problem("imei", "A10000092968F2") is None
+    assert "has letters" in ids.problem("imei", "35209900176148\u00b2")   # not a crash
+
+
 async def _client(client, h, name):
     return (await client.post("/api/clients", json={"name": name, "phone": "+1555" + name}, headers=h)).json()["id"]
 
@@ -94,3 +113,36 @@ async def test_scan_matches_regardless_of_how_it_was_typed(client, tenant):
     await client.post("/api/orders", json={"client_id": cid, "asset_vin": "1hgcm82633a004352"}, headers=tenant)
     r = (await client.post("/api/scan/resolve", json={"code": "1HGCM82633A004352"}, headers=tenant)).json()
     assert r["matched"] and r["type"] == "asset"
+
+
+@pytest.mark.asyncio
+async def test_an_imei_with_letters_is_saved_shown_and_found_as_typed(client, tenant):
+    cid = await _client(client, tenant, "901")
+    r = await client.post("/api/orders", json={"client_id": cid, "complaint": "x", "asset_brand": "Nokia",
+                                               "asset_imei": "onfile-77"}, headers=tenant)
+    assert r.status_code in (200, 201), r.text
+    dev = r.json()["device"]
+    assert dev["imei"] == "ONFILE77"
+    # "77" and another phone that ends the same are other numbers: neither is taken or found
+    for other in ("77", "BOXED77"):
+        r = await client.post("/api/assets", json={"client_id": cid, "brand": "Nokia", "imei": other}, headers=tenant)
+        assert r.status_code == 201, r.text
+    # the same number again is refused, and a search, a scan and the intake check all find this phone
+    r = await client.post("/api/assets", json={"client_id": cid, "brand": "Nokia", "imei": "ONFILE 77"}, headers=tenant)
+    assert r.status_code == 409 and r.json()["detail"]["asset_id"] == dev["id"]
+    hit = (await client.get("/api/assets/lookup", params={"q": "onfile77", "kind": "imei"}, headers=tenant)).json()
+    assert [i["id"] for i in hit["items"]] == [dev["id"]]
+    scan = (await client.post("/api/scan/resolve", json={"code": "ONFILE77"}, headers=tenant)).json()
+    assert scan.get("id") == dev["id"]
+    seen = (await client.post("/api/assets/identify", json={"value": "onfile-77", "kind": "imei"}, headers=tenant)).json()
+    assert seen["normalized"] == "ONFILE77" and "has letters" in seen["problem"]
+    assert [m["id"] for m in seen["matches"]] == [dev["id"]]
+
+
+@pytest.mark.asyncio
+async def test_a_vin_is_not_taken_for_an_imei_with_the_same_digits(client, tenant):
+    cid = await _client(client, tenant, "902")
+    r = await client.post("/api/assets", json={"client_id": cid, "brand": "Nokia", "imei": "182633004352"}, headers=tenant)
+    assert r.status_code == 201, r.text
+    seen = (await client.post("/api/assets/identify", json={"value": "1HGCM82633A004352"}, headers=tenant)).json()
+    assert seen["kind"] == "vin" and seen["matches"] == []
