@@ -561,10 +561,10 @@ describe("the server's newer answers", () => {
     answers["/home/series"] = () => ({ ...series(), shop_costs_left_out: 42000 });
     show();
     await u.click(await screen.findByRole("button", { name: "Profit" }));
-    expect(await screen.findByText(/Costs that belong to no location are left out: ₹42,000/)).toBeTruthy();
+    expect(await screen.findByText(/Shop-wide costs are left out: ₹42,000\./)).toBeTruthy();
     await u.click(screen.getByRole("tab", { name: "Business" }));
     await screen.findByText(/^Profit is/);
-    expect(screen.getByText(/Costs that belong to no location are left out: ₹42,000/)).toBeTruthy();
+    expect(screen.getByText(/Shop-wide costs are left out: ₹42,000\./)).toBeTruthy();
   });
   it("nothing left out (0) says nothing", async () => {
     const u = userEvent.setup();
