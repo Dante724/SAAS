@@ -61,13 +61,17 @@ export default function HomePage() {
   const forTab = (t: Tab, ok = true) => (tab === t && ok && q ? q : null);
 
   const overview = useLoad<Overview>(forTab("overview") && `overview|${q}`, () => api.get(`/home/overview?${q}`));
-  const o = overview.data, own = o?.covers === "own";
+  const o = overview.data;
+  // What the first answer said about this person stays known on the other tabs (their answers don't repeat it).
+  const [known, setKnown] = useState<{ tabs?: Overview["tabs"]; own: boolean } | null>(null);
+  useEffect(() => { if (o) setKnown((k) => (k && k.own === (o.covers === "own") && String(k.tabs) === String(o.tabs) ? k : { tabs: o.tabs, own: o.covers === "own" })); }, [o]);
+  const own = o ? o.covers === "own" : !!known?.own, serverTabs = o?.tabs || known?.tabs;
   // The server says which tabs this person may open. Until its first answer the rights decide, so a
   // tab remembered from last time opens straight away.
-  const mayBusiness = !!me && (o?.tabs ? o.tabs.includes("business") : can("can_view_finance"));
-  const mayTeam = !!me && (o?.tabs ? o.tabs.includes("team") : can("can_view_reports"));
+  const mayBusiness = !!me && (serverTabs ? serverTabs.includes("business") : can("can_view_finance"));
+  const mayTeam = !!me && (serverTabs ? serverTabs.includes("team") : can("can_view_reports"));
   // Someone who sees only their own jobs has their numbers on Overview already.
-  const mayMine = !!me && !own && (o?.tabs ? o.tabs.includes("mine") : tab === "mine");
+  const mayMine = !!me && !own && (serverTabs ? serverTabs.includes("mine") : tab === "mine");
   const tabs = useMemo(() => {
     const t: { id: Tab; label: string }[] = [{ id: "overview", label: "Overview" }];
     if (own) { if (hasFeature(me, "time_clock")) t.push({ id: "my_work", label: "My work" }); return t; }
@@ -229,7 +233,7 @@ export default function HomePage() {
   }
 
   return (
-    <div className="grid content-start gap-3.5 px-7 pb-4 pt-2 max-sm:px-3">
+    <div className="grid grid-cols-1 content-start gap-3.5 px-7 pb-4 pt-2 max-sm:px-3">
       <HomeHeader tabs={tabs} tab={tab} onTab={pickTab} range={range} onRange={pickRange} onCustomize={() => setCustomize(true)} reportsLink={!own && can("can_view_reports") && hasFeature(me, "reports")}
         onOrder={!own && me && can("can_create_tickets") ? () => setCreating(true) : undefined} />
       {!q ? <Card label="Dates" className="px-5 py-6 text-sm text-ink-secondary">Choose a start and an end date to see this period.</Card>

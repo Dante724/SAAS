@@ -16,7 +16,7 @@ export default function HomeHeader<T extends string>({ tabs, tab, onTab, range, 
 }) {
   const date = "glass-input h-[34px] rounded-md px-2 text-sm max-sm:order-5 max-sm:h-11 max-sm:min-w-0 max-sm:flex-1";
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-hairline max-sm:border-0">
+    <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-hairline max-sm:border-0">
       {onOrder && <ControlButton variant="main" onClick={onOrder} icon={<Plus aria-hidden className="h-4 w-4" />} className="my-1.5 max-sm:order-2 max-sm:my-0 max-sm:h-11 max-sm:flex-1">Order</ControlButton>}
       <ControlButton onClick={onCustomize} icon={<SlidersHorizontal aria-hidden className="h-4 w-4" />} className="my-1.5 max-sm:order-4 max-sm:my-0 max-sm:h-11 max-sm:w-11 max-sm:px-0"><span className="max-sm:sr-only">Customize</span></ControlButton>
       {tabs.length > 1 && <><span aria-hidden className="mx-2 h-5 w-px bg-slate-200 max-sm:hidden" />
