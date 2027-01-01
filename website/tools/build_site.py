@@ -157,7 +157,7 @@ PAGES = [
         "og_desc": "Jobs, customers, stock, staff and payments in one place, for repair shops, tailors, jewelers and service businesses. From $29 a month.",
         "hero_preload": True,
         "ld": [ORG, WEBSITE, APP, HOME_FAQ],
-        "body": lambda: section("hero") + section("home-app") + section("home-checkin") + section("intro") + section("home-problems") + "".join(section(n) for n in ["industries", "home-switch", "home-pricing", "home-faq"]),
+        "body": lambda: section("hero") + section("home-checkin") + section("home-app") + section("intro") + section("home-problems") + "".join(section(n) for n in ["home-switch", "home-pricing", "home-faq"]),
     },
     {
         "path": "/product/", "out": "product/index.html", "nav": "/product/",
@@ -257,13 +257,20 @@ def mark_current(markup, nav):
     return re.sub(rf'(<a (?:class="[^"]*" )?href="{re.escape(nav)}")(?=[ >])', r'\1 aria-current="page"', markup) if nav else markup
 
 
+def closing(p):
+    """The closing call to action. The home page already shows the customer's view, so there the brand symbol takes its place."""
+    c = section("cta")
+    mark = '    <svg class="cta-mark" viewBox="0 0 1120 1120" aria-hidden="true"><use href="#mark"/></svg>\n'
+    return re.sub(r"<!--card-->.*?<!--/card-->\n", lambda m: mark, c, flags=re.S) if p["path"] == "/" else re.sub(r"<!--/?card-->\n", "", c)
+
+
 def render(p, body=None):
     """A whole page: shared head, header, floating bar, footer, menu and demo form around `body`."""
     hdr = mark_current(read("partials/hdr.html"), p.get("nav", ""))
     body = body if body is not None else p["body"]()
     out = (head(p).replace("<body>", '<body class="has-subnav">' if "data-subnav" in body else "<body>")
            + read("partials/sprite.html") + "\n" + hdr + "\n<main id=\"main\">\n\n"
-           + body + section("cta") + "</main>\n\n" + read("partials/modal.html")
+           + body + closing(p) + "</main>\n\n" + read("partials/modal.html")
            + '''<script defer src="/site.config.js"></script>
 <script defer src="/marketing.js"></script>
 <script type="module" src="/assets/site.js?v=''' + ver("assets/site.js") + '''"></script>

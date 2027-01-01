@@ -28,7 +28,7 @@
   <link rel="preload" href="/assets/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" as="image" type="image/webp" href="/assets/photos/bench-hero-tall-750.webp" fetchpriority="high">
   <link rel="modulepreload" href="/assets/site.js?v=a56790b2">
-  <link rel="stylesheet" href="/assets/site.css?v=403f6860">
+  <link rel="stylesheet" href="/assets/site.css?v=71825033">
   <script>document.documentElement.classList.add("js")</script>
   <script type="application/ld+json">
 [
@@ -419,12 +419,40 @@
 </section>
 </div>
 
+<!-- ════════ ONE JOB, FROM CHECK-IN TO PAID (real captures of one sample job, WO-00018) ════════ -->
+<section class="card-sec story-sec" id="one-job" aria-labelledby="storyTitle">
+  <div class="sec-head">
+    <div>
+      <h2 class="h2" id="storyTitle" data-reveal>One job, from check-in to paid.</h2>
+      <p class="lede" data-rise>Chris brings in a wet iPhone. These are the real screens Chris and your team see along the way, with sample data.</p>
+    </div>
+  </div>
+  <ol class="story" data-rise tabindex="0" aria-label="One job in four steps">
+    <li class="story-step">
+      <div class="story-copy"><p class="story-who">Your customer</p><h3 class="h3">They check in.</h3><p>They scan a code, say what's wrong and get their place in the queue.</p></div>
+      <div class="see-phone"><div class="see-scr"><img src="/assets/app/job-checkin-780.webp" srcset="/assets/app/job-checkin-468.webp 468w, /assets/app/job-checkin-780.webp 780w" sizes="(max-width: 639px) 66vw, (max-width: 1099px) 18rem, 20vw" width="780" height="880" alt="The customer's phone after web check-in: checked in, number 1, next in about 10 minutes" loading="lazy" decoding="async"></div></div>
+    </li>
+    <li class="story-step">
+      <div class="story-copy"><p class="story-who">Your customer</p><h3 class="h3">They approve the price.</h3><p>They untick anything they don't want, then sign on their phone.</p></div>
+      <div class="see-phone"><div class="see-scr"><img src="/assets/app/job-approve-780.webp" srcset="/assets/app/job-approve-468.webp 468w, /assets/app/job-approve-780.webp 780w" sizes="(max-width: 639px) 66vw, (max-width: 1099px) 18rem, 20vw" width="780" height="880" alt="The estimate on the customer's phone: $482, with Review and sign and Decline buttons" loading="lazy" decoding="async"></div></div>
+    </li>
+    <li class="story-step is-team">
+      <div class="story-copy"><p class="story-who">Your team</p><h3 class="h3">You clock in and start.</h3><p>Shifts and job time, from one screen. On Shop and Pro.</p></div>
+      <div class="see-phone"><div class="see-scr"><img src="/assets/app/job-clock-780.webp" srcset="/assets/app/job-clock-468.webp 468w, /assets/app/job-clock-780.webp 780w" sizes="(max-width: 639px) 66vw, (max-width: 1099px) 18rem, 20vw" width="780" height="880" alt="The staff clock on a phone: a shift with a clock out button, and a timer running on the same job, WO-00018" loading="lazy" decoding="async"></div></div>
+    </li>
+    <li class="story-step">
+      <div class="story-copy"><p class="story-who">Your customer</p><h3 class="h3">They pay and pick up.</h3><p>The same link tells them it's ready, and shows it's paid.</p></div>
+      <div class="see-phone"><div class="see-scr"><img src="/assets/app/job-paid-780.webp" srcset="/assets/app/job-paid-468.webp 468w, /assets/app/job-paid-780.webp 780w" sizes="(max-width: 639px) 66vw, (max-width: 1099px) 18rem, 20vw" width="780" height="880" alt="The same job on the customer's phone: ready for pickup, $482, paid in full" loading="lazy" decoding="async"></div></div>
+    </li>
+  </ol>
+</section>
+
 <!-- ════════ SEE IT IN THE APP (real captures with sample data; tabs swap the picture) ════════ -->
 <section class="card-sec see-sec" id="see-app" aria-labelledby="seeAppTitle">
   <div class="sec-head see-head">
     <div>
       <h2 class="h2" data-reveal id="seeAppTitle">See it in the app.</h2>
-      <p class="lede" data-rise>Pick a screen, or a trade to open one of its jobs. Real screens, sample data.</p>
+      <p class="lede" data-rise>Pick a screen, or open a job from one of the trades. Real screens, sample data.</p>
     </div>
   </div>
   <div class="see" data-see data-rise>
@@ -462,8 +490,8 @@
       <div class="see-panel see-panel-boats" role="tabpanel" id="see-p-boats" aria-labelledby="see-t-boats" tabindex="0" hidden>
         <div class="see-copy">
           <h3 class="h3">An engine service, line by line.</h3>
-          <p>Labor and parts sit on one job. Each line of work has a name on it and its own button to clock in.</p>
-          <p class="see-plan">Time clock on Shop and Pro</p>
+          <p>Labor and parts sit on one job, and each line of work has a name on it.</p>
+          <p class="see-asks"><b>Asked at check-in</b>Hull ID, engine serial, length</p>
           <a class="see-link" href="/marine-repair-software/">Marine repair software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
         </div>
         <div class="see-art">
@@ -475,6 +503,7 @@
         <div class="see-copy">
           <h3 class="h3">Labor and parts, one total.</h3>
           <p>The inspection, the caliper service and the pads and rotors are all priced on the same job.</p>
+          <p class="see-asks"><b>Asked at check-in</b>VIN, plate, mileage</p>
           <a class="see-link" href="/auto-repair-shop-software/">Auto repair software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
         </div>
         <div class="see-art">
@@ -486,7 +515,7 @@
         <div class="see-copy">
           <h3 class="h3">Three tools in, one job.</h3>
           <p>A drill, a saw and a battery from the same customer. Each has its own serial number, problem, result and price.</p>
-          <p class="see-plan">Several items on one job: phones, computers, tools and small engines</p>
+          <p class="see-asks"><b>Asked at check-in</b>Serial number, voltage, warranty</p>
           <a class="see-link" href="/small-engine-repair-software/">Small engine and tool software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
         </div>
         <div class="see-art">
@@ -498,7 +527,7 @@
         <div class="see-copy">
           <h3 class="h3">A phone and a tablet, one job.</h3>
           <p>Both come in together and stay together. Mark each one fixed or collected on its own.</p>
-          <p class="see-plan">Several items on one job: phones, computers, tools and small engines</p>
+          <p class="see-asks"><b>Asked at check-in</b>IMEI, passcode, storage</p>
           <a class="see-link" href="/phone-repair-software/">Phone repair software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
         </div>
         <div class="see-art">
@@ -508,37 +537,16 @@
       </div>
     </div>
   </div>
-</section>
-
-<!-- ════════ CHECK-IN AND TIME CLOCK (three phone screens) ════════ -->
-<section class="card-sec see-sec see-sec-phones" id="see-phones" aria-labelledby="seePhTitle">
-  <div class="sec-head see-head">
-    <div>
-      <h2 class="h2" data-reveal id="seePhTitle">Customers check in. Your team clocks in.</h2>
-      <p class="lede" data-rise>Each on their own phone. Check-ins become jobs, and job time lands on them.</p>
-    </div>
-  </div>
-  <div class="see-duo" data-rise>
-    <div class="see-desk">
-      <div class="see-desk-in">
-        <div class="see-copy">
-          <h3 class="h3">Their place in the queue, on their phone.</h3>
-          <p>Customers scan a code, say what's wrong and sign. They see where they are in the queue, and your staff turn the check-in into a job.</p>
-        </div>
-        <figure class="see-phone see-phone-form"><div class="see-scr"><img src="/assets/app/checkin-780.webp" width="780" height="880" alt="Customer check-in form on a phone, with a wait of about 10 minutes and the problem typed in" loading="lazy" decoding="async"></div></figure>
-        <figure class="see-phone see-phone-queue"><div class="see-scr"><img src="/assets/app/queue-780.webp" srcset="/assets/app/queue-780.webp 780w, /assets/app/queue-960.webp 960w" sizes="(max-width: 639px) 80vw, 34vw" width="780" height="880" alt="Confirmation on the customer's phone: checked in, number 1, next in about 10 minutes" loading="lazy" decoding="async"></div></figure>
-      </div>
-    </div>
-    <div class="see-desk see-desk-navy">
-      <div class="see-desk-in">
-        <div class="see-copy">
-          <h3 class="h3">Hours and job time, from one screen.</h3>
-          <p>Staff clock in and out in the phone app and time the job they are on. The time lands on the job.</p>
-          <p class="see-plan">Time clock on Shop and Pro</p>
-        </div>
-        <figure class="see-phone see-phone-clock"><div class="see-scr"><img src="/assets/app/clock-780.webp" width="780" height="880" alt="The staff clock on a phone: a shift clocked in at 7:41 AM with a clock out button, and a job timer running on WO-00004" loading="lazy" decoding="async"></div></figure>
-      </div>
-    </div>
+  <div class="trades" id="industries" data-rise>
+    <h3 class="h3">Built for whatever comes through your door.</h3>
+    <ul class="trades-list">
+      <li><b>Phones &amp; computers</b><span>Phones, tablets, laptops and desktops</span><a class="link" href="/phone-repair-software/" data-spring="nudge">Phone repair software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
+      <li><b>Vehicles</b><span>Cars, trucks, RVs and bikes</span><a class="link" href="/auto-repair-shop-software/" data-spring="nudge">Auto repair shop software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
+      <li><b>Tools &amp; small engines</b><span>Power tools, mowers, saws and generators</span><a class="link" href="/small-engine-repair-software/" data-spring="nudge">Small engine repair software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
+      <li><b>Marine</b><span>Outboards, inboards, hulls and trailers</span><a class="link" href="/marine-repair-software/" data-spring="nudge">Marine repair software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></li>
+      <li><b>Everything else</b><span>Watches, jewelry, tailoring and more start from a general template</span></li>
+    </ul>
+    <p class="trades-more"><a class="link" href="/multi-location-repair-shop-software/" data-spring="nudge">Two or more locations? See how it works <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></p>
   </div>
 </section>
 
@@ -558,7 +566,7 @@
   <div class="sec-head">
     <div>
       <h2 class="h2" id="probTitle" data-reveal>The small things that cost you the day.</h2>
-      <p class="lede" data-rise>Five everyday problems, and how Teckli settles each one.</p>
+      <p class="lede" data-rise>Four everyday problems, and how Teckli settles each one.</p>
     </div>
   </div>
   <div class="probs" id="probs" data-rise>
@@ -602,103 +610,15 @@
         </div>
       </div>
     </div>
-    <div class="prob">
-      <h3><button type="button" aria-expanded="false" aria-controls="pb-approve">Did the customer agree to that price?<svg aria-hidden="true"><use href="#plus"/></svg></button></h3>
-      <div class="prob-a" id="pb-approve">
-        <p>Send the estimate to their phone. They approve it line by line and sign, and nothing is added without a yes. <span class="prob-plan">On every plan</span></p>
-        <div class="ui screen app prob-ui" role="group" aria-label="WO-1060 · Estimate, sample screen">
-          <div class="ui-top"><span class="ui-t">WO-1060 · Estimate</span><span class="tag">Sample data</span></div>
-          <ul class="pb-list"><li><div class="job-who"><b>Take in jacket sides</b><span>$45.00</span></div><span class="pill sm" data-tone="done"><i></i><span>Approved</span></span></li><li><div class="job-who"><b>Shorten sleeves</b><span>$40.00</span></div><span class="pill sm" data-tone="done"><i></i><span>Approved</span></span></li><li><div class="job-who"><b>Hem pants</b><span>$18.00</span></div><span class="pill sm" data-tone="late"><i></i><span>Declined</span></span></li></ul><div class="pb-foot"><div class="job-who"><b>Approved total</b><span>Signed by Sam, 12:05 pm</span></div><b class="tnum">$85.00</b></div>
-        </div>
-      </div>
-    </div>
   </div>
   <div class="tour-cta" data-rise><a class="link" href="/product/" data-spring="nudge">See a job from start to finish <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></div>
-</section>
-
-<!-- ════════ EVERY REPAIR BUSINESS (trade cards; a swipeable row below 1025px) ════════ -->
-<section class="card-sec tint" id="industries" aria-labelledby="indTitle">
-  <div class="ind-head">
-    <div>
-      <p class="eyebrow">Every kind of business</p>
-      <h2 class="h2" id="indTitle" data-reveal>Built for whatever comes through your door.</h2>
-      <p class="lede" data-rise>If your business takes in jobs, Teckli fits. Repair trades get their own check-in fields: IMEI, VIN, hull ID or serial number. Tailors, jewelers and everyone else start from a general template.</p>
-      <p class="note" data-rise>Pick a job type on any card to see an example job and what Teckli asks for at check-in.</p>
-    </div>
-    <div class="car-ctrl">
-      <button class="circ" type="button" id="carPrev" aria-label="Previous template" data-spring="pop"><svg aria-hidden="true"><use href="#arl"/></svg></button>
-      <button class="circ" type="button" id="carNext" aria-label="Next template" data-spring="pop"><svg aria-hidden="true"><use href="#arr"/></svg></button>
-    </div>
-  </div>
-  <div class="car" id="car" aria-roledescription="carousel" aria-label="Templates">
-    <div class="car-track" id="tradesGrid">
-    <article class="tpl" role="group" aria-roledescription="slide" aria-label="Electronics, 1 of 4">
-      <div class="tile" data-tile><img src="/assets/photos/iphone-mat-600.webp" srcset="/assets/photos/iphone-mat-600.webp 600w, /assets/photos/iphone-mat-960.webp 960w" sizes="(max-width: 639px) 85vw, 31rem" width="960" height="640" alt="An iPhone opened up for repair on a blue work mat" loading="lazy" decoding="async" draggable="false" class="on"><div class="board"><div class="board-h"><span>Example job</span><span class="board-n">1 of 4</span></div><div class="board-win"><ol class="board-list"><li data-k="0" data-fields='[[&quot;Device&quot;, &quot;iPhone 14 Pro&quot;], [&quot;IMEI&quot;, &quot;35 291811 402177 3&quot;], [&quot;Passcode&quot;, &quot;•••••• encrypted&quot;], [&quot;Storage&quot;, &quot;256 GB&quot;]]'><div><b>Phones · Apple iPhone 14 Pro</b><span>Dropped in the pool, won&#x27;t charge · $482</span></div><em class="st st-repair">In repair</em></li><li data-k="1" data-fields='[[&quot;Device&quot;, &quot;iPad Air (5th gen)&quot;], [&quot;Serial&quot;, &quot;DMPH2LL7Q1GC&quot;], [&quot;Passcode&quot;, &quot;•••••• encrypted&quot;], [&quot;Accessories&quot;, &quot;Case, pencil&quot;]]'><div><b>Tablets · iPad Air (5th gen)</b><span>Charges only at an angle · $129</span></div><em class="st st-parts">Waiting parts</em></li><li data-k="2" data-fields='[[&quot;Device&quot;, &quot;MacBook Air M2&quot;], [&quot;Serial number&quot;, &quot;C02FK3XYQ6L4&quot;], [&quot;Password&quot;, &quot;•••••• encrypted&quot;], [&quot;Charger&quot;, &quot;Received&quot;]]'><div><b>Laptops · MacBook Air M2</b><span>Coffee on the keyboard, keys sticking · $349</span></div><em class="st st-approved">Approved</em></li><li data-k="3" data-fields='[[&quot;Device&quot;, &quot;Custom tower, RTX 4070&quot;], [&quot;Serial&quot;, &quot;Self-built&quot;], [&quot;Password&quot;, &quot;Not needed&quot;], [&quot;Accessories&quot;, &quot;Power cable&quot;]]'><div><b>Desktops · Custom gaming PC</b><span>No display after a GPU swap · $89</span></div><em class="st st-diag">Diagnosing</em></li></ol></div></div></div>
-      <div class="tpl-icons"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg></div>
-      <h3>Electronics</h3>
-      <p class="tpl-desc">One template for every device on the bench.</p>
-      <ul class="tpl-covers" aria-label="Show a sample job for"><li><button type="button" class="cv on" aria-pressed="true" data-k="0">Phones</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="1">Tablets</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="2">Laptops</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="3">Desktops</button></li></ul>
-      <div class="tpl-form" aria-label="Example intake"><div class="tpl-form-h"><span>New job · intake</span><span class="tpl-form-k">Phones</span></div><dl><div><dt>Device</dt><dd>iPhone 14 Pro</dd></div><div><dt>IMEI</dt><dd>35 291811 402177 3</dd></div><div><dt>Passcode</dt><dd>•••••• encrypted</dd></div><div><dt>Storage</dt><dd>256 GB</dd></div></dl></div>
-      <p class="tpl-smart">Asks for the IMEI on phones and tablets, and the serial number on computers.</p>
-      <button class="btn btn-outline btn-sm tpl-see" type="button" data-see-open="phones">See a phone job</button>
-      <a class="link" href="/phone-repair-software/" data-spring="nudge">Phone repair software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
-    </article>
-    <article class="tpl" role="group" aria-roledescription="slide" aria-label="Vehicles, 2 of 4">
-      <div class="tile" data-tile><img src="/assets/photos/motorcycle-600.webp" srcset="/assets/photos/motorcycle-600.webp 600w, /assets/photos/motorcycle-960.webp 960w" sizes="(max-width: 639px) 85vw, 31rem" width="960" height="640" alt="A mechanic working on a motorcycle in a garage" loading="lazy" decoding="async" draggable="false" class="on"><div class="board"><div class="board-h"><span>Example job</span><span class="board-n">1 of 4</span></div><div class="board-win"><ol class="board-list"><li data-k="0" data-fields='[[&quot;Vehicle&quot;, &quot;2019 Honda CR-V&quot;], [&quot;VIN&quot;, &quot;2HKRW2H5…KH604117&quot;], [&quot;Plate&quot;, &quot;8KXM 214&quot;], [&quot;Mileage&quot;, &quot;61,240 mi&quot;]]'><div><b>Cars · 2019 Honda CR-V EX</b><span>Grinding noise when braking · $429</span></div><em class="st st-repair">In repair</em></li><li data-k="1" data-fields='[[&quot;Vehicle&quot;, &quot;2021 Ford F-150&quot;], [&quot;VIN&quot;, &quot;1FTFW1E5…MFA21877&quot;], [&quot;Unit&quot;, &quot;Fleet 14&quot;], [&quot;Mileage&quot;, &quot;48,915 mi&quot;]]'><div><b>Trucks · 2021 Ford F-150 XLT</b><span>Check engine light, rough idle when cold · $612</span></div><em class="st st-parts">Waiting parts</em></li><li data-k="2" data-fields='[[&quot;Vehicle&quot;, &quot;2018 Winnebago Vista&quot;], [&quot;VIN&quot;, &quot;1F66F5DY…J0A06612&quot;], [&quot;Plate&quot;, &quot;RV 4471&quot;], [&quot;Generator&quot;, &quot;612 hrs&quot;]]'><div><b>RVs · 2018 Winnebago Vista 31B</b><span>Slide-out won&#x27;t retract · $1,240</span></div><em class="st st-approved">Approved</em></li><li data-k="3" data-fields='[[&quot;Bike&quot;, &quot;Commuter e-bike&quot;], [&quot;Frame serial&quot;, &quot;WTU294C3318K&quot;], [&quot;Battery&quot;, &quot;500 Wh&quot;], [&quot;Odometer&quot;, &quot;1,840 mi&quot;]]'><div><b>Bikes · Commuter e-bike, 500 Wh</b><span>Cuts out on hills, battery drops to zero · $118</span></div><em class="st st-ready">Ready</em></li></ol></div></div></div>
-      <div class="tpl-icons"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15l2-5a2 2 0 0 1 2-1.5h10a2 2 0 0 1 2 1.5l2 5v2H3z"/><circle cx="7.5" cy="18" r="1.8"/><circle cx="16.5" cy="18" r="1.8"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="12" height="9" rx="1"/><path d="M14 10h4l3 3v3h-7"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="16.5" r="3"/><circle cx="18.5" cy="16.5" r="3"/><path d="M5.5 16.5l4-6h4l2 3h3M13.5 10.5l-2-3h-2"/></svg></div>
-      <h3>Vehicles</h3>
-      <p class="tpl-desc">From a family hatchback to a fleet truck or an RV.</p>
-      <ul class="tpl-covers" aria-label="Show a sample job for"><li><button type="button" class="cv on" aria-pressed="true" data-k="0">Cars</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="1">Trucks</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="2">RVs</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="3">Bikes</button></li></ul>
-      <div class="tpl-form" aria-label="Example intake"><div class="tpl-form-h"><span>New job · intake</span><span class="tpl-form-k">Cars</span></div><dl><div><dt>Vehicle</dt><dd>2019 Honda CR-V</dd></div><div><dt>VIN</dt><dd>2HKRW2H5…KH604117</dd></div><div><dt>Plate</dt><dd>8KXM 214</dd></div><div><dt>Mileage</dt><dd>61,240 mi</dd></div></dl></div>
-      <p class="tpl-smart">Every visit stays on the vehicle's history, found by VIN or plate.</p>
-      <button class="btn btn-outline btn-sm tpl-see" type="button" data-see-open="cars">See a car job</button>
-      <a class="link" href="/auto-repair-shop-software/" data-spring="nudge">Auto repair shop software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
-    </article>
-    <article class="tpl" role="group" aria-roledescription="slide" aria-label="Tools &amp; small engine, 3 of 4">
-      <div class="tile" data-tile><img src="/assets/photos/generator-red-600.webp" srcset="/assets/photos/generator-red-600.webp 600w, /assets/photos/generator-red-960.webp 960w" sizes="(max-width: 639px) 85vw, 31rem" width="960" height="640" alt="A portable gas generator" loading="lazy" decoding="async" draggable="false" class="on"><div class="board"><div class="board-h"><span>Example job</span><span class="board-n">1 of 4</span></div><div class="board-win"><ol class="board-list"><li data-k="0" data-fields='[[&quot;Item&quot;, &quot;DeWalt 20V drill&quot;], [&quot;Serial&quot;, &quot;2203 1145&quot;], [&quot;Voltage&quot;, &quot;20 V&quot;], [&quot;Warranty&quot;, &quot;In warranty&quot;]]'><div><b>Power tools · DeWalt 20V hammer drill</b><span>Won&#x27;t hold a charge, chuck slips · $64</span></div><em class="st st-repair">In repair</em></li><li data-k="1" data-fields='[[&quot;Item&quot;, &quot;21-inch push mower&quot;], [&quot;Serial&quot;, &quot;2214 0938 7712&quot;], [&quot;Engine&quot;, &quot;OHV 163 cc&quot;], [&quot;Hours&quot;, &quot;212&quot;]]'><div><b>Mowers · 21-inch push mower</b><span>Hard to start, surges at full throttle · $96</span></div><em class="st st-ready">Ready</em></li><li data-k="2" data-fields='[[&quot;Item&quot;, &quot;Stihl MS 250&quot;], [&quot;Serial&quot;, &quot;1823 4471&quot;], [&quot;Engine&quot;, &quot;45.4 cc&quot;], [&quot;Hours&quot;, &quot;96&quot;]]'><div><b>Saws · Stihl MS 250 chainsaw</b><span>Chain won&#x27;t oil, bogs under load · $142</span></div><em class="st st-parts">Waiting parts</em></li><li data-k="3" data-fields='[[&quot;Item&quot;, &quot;7,500 W portable&quot;], [&quot;Serial&quot;, &quot;GN75-0912&quot;], [&quot;Engine&quot;, &quot;420 cc&quot;], [&quot;Hours&quot;, &quot;338&quot;]]'><div><b>Generators · 7,500 W portable generator</b><span>Surges under load · $185</span></div><em class="st st-approved">Approved</em></li></ol></div></div></div>
-      <div class="tpl-icons"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h11l3 2v2l-3 2H8z"/><path d="M8 14l-2 6h4l1-6M17 11h4"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15h14l2-5h-5l-2 2H5z"/><circle cx="7" cy="18" r="2"/><circle cx="16" cy="18" r="2"/><path d="M19 10l2-6"/></svg></div>
-      <h3>Tools &amp; small engine</h3>
-      <p class="tpl-desc">Workshop gear and outdoor power equipment in one template.</p>
-      <ul class="tpl-covers" aria-label="Show a sample job for"><li><button type="button" class="cv on" aria-pressed="true" data-k="0">Power tools</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="1">Mowers</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="2">Saws</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="3">Generators</button></li></ul>
-      <div class="tpl-form" aria-label="Example intake"><div class="tpl-form-h"><span>New job · intake</span><span class="tpl-form-k">Power tools</span></div><dl><div><dt>Item</dt><dd>DeWalt 20V drill</dd></div><div><dt>Serial</dt><dd>2203 1145</dd></div><div><dt>Voltage</dt><dd>20 V</dd></div><div><dt>Warranty</dt><dd>In warranty</dd></div></dl></div>
-      <p class="tpl-smart">Captures voltage for tools and engine hours for small engines.</p>
-      <button class="btn btn-outline btn-sm tpl-see" type="button" data-see-open="tools">See a tool job</button>
-      <a class="link" href="/small-engine-repair-software/" data-spring="nudge">Small engine repair software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
-    </article>
-    <article class="tpl" role="group" aria-roledescription="slide" aria-label="Marine, 4 of 4">
-      <div class="tile" data-tile><img src="/assets/photos/outboard-students-600.webp" srcset="/assets/photos/outboard-students-600.webp 600w, /assets/photos/outboard-students-960.webp 960w" sizes="(max-width: 639px) 85vw, 31rem" width="960" height="640" alt="Technicians servicing an outboard motor on a test stand" loading="lazy" decoding="async" draggable="false" class="on"><div class="board"><div class="board-h"><span>Example job</span><span class="board-n">1 of 4</span></div><div class="board-win"><ol class="board-list"><li data-k="0" data-fields='[[&quot;Vessel&quot;, &quot;19 ft center console&quot;], [&quot;HIN&quot;, &quot;ABC12345D707&quot;], [&quot;Engine serial&quot;, &quot;1B3L-401229&quot;], [&quot;Length&quot;, &quot;19 ft&quot;]]'><div><b>Outboards · 150 hp four-stroke outboard</b><span>Won&#x27;t idle, stalls shifting into gear · $590</span></div><em class="st st-repair">In repair</em></li><li data-k="1" data-fields='[[&quot;Vessel&quot;, &quot;21 ft bowrider&quot;], [&quot;HIN&quot;, &quot;XYZ45021J818&quot;], [&quot;Engine serial&quot;, &quot;5.7-B88231&quot;], [&quot;Hours&quot;, &quot;410&quot;]]'><div><b>Inboards · 5.7 L sterndrive</b><span>Overheats above 3,000 rpm · $780</span></div><em class="st st-parts">Waiting parts</em></li><li data-k="2" data-fields='[[&quot;Vessel&quot;, &quot;19 ft center console&quot;], [&quot;HIN&quot;, &quot;ABC12345D707&quot;], [&quot;Material&quot;, &quot;Fiberglass&quot;], [&quot;Length&quot;, &quot;19 ft&quot;]]'><div><b>Hulls · 19 ft center console</b><span>Gelcoat crack at the transom · $640</span></div><em class="st st-approved">Approved</em></li><li data-k="3" data-fields='[[&quot;Trailer&quot;, &quot;Single-axle, 2,000 lb&quot;], [&quot;VIN&quot;, &quot;4M8BS1218…&quot;], [&quot;Plate&quot;, &quot;TR 7720&quot;], [&quot;Carries&quot;, &quot;19 ft center console&quot;]]'><div><b>Trailers · Single-axle boat trailer</b><span>Lights out, bearing noise · $165</span></div><em class="st st-ready">Ready</em></li></ol></div></div></div>
-      <div class="tpl-icons"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15h18l-2.5 4.5h-13z"/><path d="M12 15V4l6 9h-6"/></svg></div>
-      <h3>Marine</h3>
-      <p class="tpl-desc">Built for boatyards, from winterizing to a full repower.</p>
-      <ul class="tpl-covers" aria-label="Show a sample job for"><li><button type="button" class="cv on" aria-pressed="true" data-k="0">Outboards</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="1">Inboards</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="2">Hulls</button></li><li><button type="button" class="cv" aria-pressed="false" data-k="3">Trailers</button></li></ul>
-      <div class="tpl-form" aria-label="Example intake"><div class="tpl-form-h"><span>New job · intake</span><span class="tpl-form-k">Outboards</span></div><dl><div><dt>Vessel</dt><dd>19 ft center console</dd></div><div><dt>HIN</dt><dd>ABC12345D707</dd></div><div><dt>Engine serial</dt><dd>1B3L-401229</dd></div><div><dt>Length</dt><dd>19 ft</dd></div></dl></div>
-      <p class="tpl-smart">Records the hull ID and the engine serial.</p>
-      <button class="btn btn-outline btn-sm tpl-see" type="button" data-see-open="boats">See a boat job</button>
-      <a class="link" href="/marine-repair-software/" data-spring="nudge">Marine repair software <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
-    </article>
-    </div>
-  </div>
-  <div class="car-foot"><div class="dots" id="carDots" role="group" aria-label="Choose template"></div><span>Drag, swipe or use the arrows.</span></div>
-  <div class="multi" data-rise>
-    <div class="multi-head">
-      <h3>One account for every repair business you run.</h3>
-      <p>Fix phones at one counter and outboards at another? Run two shops across town? Teckli keeps every trade and every location in one place.</p>
-      <a class="link" href="/multi-location-repair-shop-software/" data-spring="nudge">Two or more locations? See what it costs <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
-    </div>
-    <ul class="multi-list">
-      <li><b>Your trade, your fields</b><span>Pick your trade when you sign up. Change it in Settings and existing jobs keep their own details.</span></li>
-      <li><b>Add locations as you grow</b><span>Shop adds locations at $49 each and Pro at $79. Team members are shared across them: 4 on Shop, 8 on Pro.</span></li>
-      <li><b>Stock that moves between sites</b><span>Multi-location stock, bins and serial numbers, with transfers between locations on Pro.</span></li>
-      <li><b>Numbers for each location</b><span>Profit per job, per technician and per location is always current, with roles that limit who sees what.</span></li>
-    </ul>
-  </div>
 </section>
 
 <!-- ════════ HOME: SWITCHING ════════ -->
 <section class="card-sec dense" id="switching" aria-labelledby="swTitle">
   <div class="sec-head">
-    <h2 class="h2" id="swTitle" data-reveal>Switching from RepairDesk, Shopmonkey or spreadsheets?</h2>
-    <p class="lede" data-rise>Bring your records with you, and take your first job the day you sign up.</p>
+    <h2 class="h2" id="swTitle" data-reveal>Switching is the easy part.</h2>
+    <p class="lede" data-rise>Coming from RepairDesk, Shopmonkey, a spreadsheet or paper? Bring your records with you, and take your first job the day you sign up.</p>
   </div>
   <ul class="switch-grid">
     <li data-rise><b>We move your data, free</b><span>Send us an export from your current system or spreadsheets. We bring customers, devices and stock across as part of onboarding, on every plan.</span></li>
@@ -757,25 +677,11 @@
         <li><span>20:00</span>Moving your data, pricing, questions</li>
       </ol>
     </div>
-    <div data-rise>
-      <div class="ui track" aria-label="Customer tracking page preview" data-spring="lift">
-        <div class="ui-top"><span class="ui-t">Your repair · WO-1042</span><span class="tag" style="background:#e5f6ee;color:var(--ok)">Ready</span></div>
-        <p class="track-h">Your iPhone 14 Pro is ready for pickup.</p>
-        <ol class="tl">
-          <li><b>Checked in</b><span>Mon 9:12 am · 3 photos</span></li>
-          <li><b>Diagnosed</b><span>Mon 11:40 am</span></li>
-          <li><b>You approved $482</b><span>Mon 12:05 pm · signed</span></li>
-          <li><b>Parts arrived</b><span>Tue 2:14 pm</span></li>
-          <li class="is-now"><b>Ready for pickup</b><span>Open until 6:00 pm today</span></li>
-        </ol>
-        <div class="track-pay"><span>Balance due</span><b class="tnum">$482.00</b><span class="tag">Pay at pickup</span></div>
-      </div>
-      <p class="media-cap" style="color:#8d9bb8">What your customer sees · sample data</p>
-    </div>
+    <svg class="cta-mark" viewBox="0 0 1120 1120" aria-hidden="true"><use href="#mark"/></svg>
   </div>
 
   <footer class="foot">
-    <div><a href="/" class="wordmark" aria-label="Teckli home"><svg viewBox="0 0 3990 1037" aria-hidden="true"><use href="#logo"/></svg></a><span class="tagline">All-in-One Business Management</span><p class="about-f">Repair shop software, from the first complaint to the final payment.</p></div>
+    <div><a href="/" class="wordmark" aria-label="Teckli home"><svg viewBox="0 0 3990 1037" aria-hidden="true"><use href="#logo"/></svg></a><span class="tagline">All-in-One Business Management</span><p class="about-f">Jobs, customers, stock, staff and payments in one place.</p></div>
     <div><p class="foot-h">Product</p><ul><li><a href="/product/">Product tour</a></li><li><a href="/product/#features">All features</a></li><li><a href="/pricing/">Pricing</a></li><li><a href="/changelog/">What's new</a></li></ul></div>
     <div><p class="foot-h">Industries</p><ul><li><a href="/phone-repair-software/">Phone &amp; computer repair</a></li><li><a href="/auto-repair-shop-software/">Auto repair</a></li><li><a href="/small-engine-repair-software/">Small engine &amp; tools</a></li><li><a href="/marine-repair-software/">Marine repair</a></li><li><a href="/multi-location-repair-shop-software/">Several locations</a></li></ul></div>
     <div><p class="foot-h">Compare</p><ul><li><a href="/compare/teckli-vs-repairdesk/">Teckli vs RepairDesk</a></li><li><a href="/compare/teckli-vs-shopmonkey/">Teckli vs Shopmonkey</a></li><li><a href="/compare/teckli-vs-repairshopr/">Teckli vs RepairShopr</a></li><li><a href="/compare/teckli-vs-tekmetric/">Teckli vs Tekmetric</a></li><li><a href="/compare/teckli-vs-orderry/">Teckli vs Orderry</a></li></ul></div>

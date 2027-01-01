@@ -1462,3 +1462,43 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .tpl-see { justify-self: start; align-self: start; }
 /* Very small phones: feature rows shrink with the screen */
 @media (max-width: 1024px) { .feat, .sense-grid { grid-template-columns: minmax(0, 1fr); } :is(.feat, .sense-grid) > * { min-width: 0; } }
+
+/* Home: one job in four steps. A row on wide screens, a strip you swipe on smaller ones. */
+.story { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; margin: 0; padding: 0; list-style: none; }
+.story-step { display: grid; grid-template-rows: auto 1fr; gap: 2.25rem; padding: 2rem 1.5rem 0; background: var(--sky); border-radius: var(--r-lg); overflow: hidden; }
+.story-copy { display: grid; gap: .5rem; align-content: start; }
+.story-copy p { color: var(--ink-2); line-height: 1.5; text-wrap: pretty; }
+.story-copy .h3 { font-weight: 500; }
+.story-copy .story-who { font-size: var(--t-small); font-weight: 500; color: var(--sapphire); }
+.story-step.is-team { background: var(--navy); color: #fff; }
+.story-step.is-team .story-copy p { color: var(--on-navy); }
+.story-step.is-team .story-copy .story-who { color: #7fa8ff; }
+.story .see-phone { --bz: .5rem; align-self: end; margin: 0; border-radius: 2.25rem 2.25rem 0 0; }
+.story .see-scr { padding-top: 1.5rem; border-radius: 1.75rem 1.75rem 0 0; }
+.story .see-scr::before { top: .5rem; width: 4rem; height: 1.125rem; margin-left: -2rem; }
+.story .is-team .see-phone { background: #24365c; }
+@media (max-width: 1099px) {
+  .story { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 20rem; margin-inline: calc(var(--side) * -1); padding-inline: var(--side); overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: var(--side); scrollbar-width: none; }
+  .story::-webkit-scrollbar { display: none; }
+  .story-step { scroll-snap-align: start; }
+}
+@media (max-width: 639px) { .story { grid-auto-columns: min(80vw, 19rem); gap: .75rem; margin-inline: -1rem; padding-inline: 1rem; scroll-padding-inline: 1rem; } .story-step { padding: 1.5rem 1.25rem 0; gap: 1.75rem; } }
+
+/* Home: what each trade is asked at check-in, and the trades in one row */
+.see-copy .see-asks { display: grid; gap: .125rem; font-size: .9375rem; }
+.see-asks b { font-size: var(--t-small); font-weight: 500; color: #7fa8ff; }
+.trades { margin-top: 4rem; scroll-margin-top: calc(var(--hdr-h) + 2rem); }
+.trades .h3 { font-weight: 500; }
+.trades-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2rem 1.5rem; margin: 1.5rem 0 0; padding: 0; list-style: none; }
+.trades-list li { display: grid; gap: .375rem; grid-template-rows: auto 1fr auto; padding-top: 1rem; border-top: 1px solid var(--line-2); }
+.trades-list b { font-weight: 550; letter-spacing: -.015em; }
+.trades-list span { font-size: .9375rem; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+.trades-list .link { margin-top: .5rem; font-size: .9375rem; }
+@media (max-width: 1099px) { .trades-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 639px) { .trades { margin-top: 3rem; } .trades-list { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; } }
+
+/* Home: the brand symbol, large and quiet, beside the closing call to action */
+.cta-foot { overflow: hidden; }
+.cta-mark { width: 100%; height: auto; max-width: 34rem; justify-self: end; opacity: .16; }
+@media (max-width: 1024px) { .cta-mark { display: none; } }
+.trades-more { margin-top: 2rem; }
