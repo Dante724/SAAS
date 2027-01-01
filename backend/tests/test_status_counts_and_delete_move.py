@@ -99,3 +99,36 @@ async def test_removing_a_status_never_finishes_its_jobs(client, tenant, target,
     assert (await client.delete(url + "diagnosed", headers=tenant)).status_code == 200
     # with no jobs in it, any target will do
     assert (await client.delete(f"/api/statuses/{st['waiting_parts']['id']}?move_to={target}", headers=tenant)).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key,group,says", [
+    ("done", "ready", "1 finished job is in 'Done'. Changing the stage of this status would reopen it. Move it to "
+                      "another finished status first, or add a separate status for that stage."),
+    ("done", "dropped", "would drop it"), ("dropped", "closed", "1 dropped job is"), ("in_repair", "closed", "would finish it"),
+])
+async def test_a_status_with_jobs_keeps_its_stage(client, tenant, key, group, says):
+    """A finished job whose status became an open one would be in no list: open ones have no closing day."""
+    o = await _new_order(client, tenant)
+    r = await client.patch(f"/api/orders/{o['id']}/status", json={"status": key, "reason": "x"}, headers=tenant)
+    assert r.status_code == 200, r.text
+    st = (await _by_key(client, tenant))[key]
+
+    async def put(**kw):
+        return await client.put(f"/api/statuses/{st['id']}", headers=tenant, json={
+            "name": st["name"], "color": st["color"], "status_group": st["status_group"], **kw})
+    r = await put(status_group=group, name="Renamed")
+    assert r.status_code == 409 and says in r.json()["detail"], r.text
+    now = (await _by_key(client, tenant))[key]
+    assert (now["name"], now["status_group"]) == (st["name"], st["status_group"])
+    assert (await put(name="Renamed")).status_code == 200                       # anything else can change
+    if key == "in_repair":
+        assert (await put(status_group="ready")).status_code == 200             # from open to open
+
+
+@pytest.mark.asyncio
+async def test_a_status_without_jobs_can_change_stage(client, tenant):
+    st = (await _by_key(client, tenant))["delivered"]
+    r = await client.put(f"/api/statuses/{st['id']}", headers=tenant, json={
+        "name": st["name"], "color": st["color"], "status_group": "ready"})
+    assert r.status_code == 200 and r.json()["status_group"] == "ready"
