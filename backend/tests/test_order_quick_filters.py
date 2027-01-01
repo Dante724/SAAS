@@ -38,6 +38,9 @@ async def test_each_number_is_the_length_of_its_list(client, tenant, db):
             assert {o["id"] for o in r["items"]} == {ids[i] for i in want[k]}, k
             assert r["total"] == (c["owed_jobs"] if k == "owed" else c[k]) == len(want[k]), k
         assert (c["same_day"], c["unassigned"], c["owed"], c["owed_on_jobs"]) == (1, 3, 120, 120)
+        # what the bars under the numbers are made of
+        assert sum(c["open_statuses"].values()) == 3 and "done" not in c["open_statuses"]
+        assert (c["late_week"], c["owed_finished"]) == (0, 70) and c["oldest_late_days"] in (2, 3, 4)
     rows = (await client.get("/api/orders?quick=owed", headers=tenant)).json()["items"]
     assert {o["id"]: o["owed"] for o in rows} == {ids[0]: 50, ids[3]: 70}
     assert "owed" not in (await client.get("/api/orders", headers=tenant)).json()["items"][0]
@@ -64,7 +67,7 @@ async def test_what_customers_owe_needs_the_money_rights(client, tenant, db):
     await db.commit()
     assert not await qf.may_see_owed(db, staff)
     c = await qf.counts(db, staff, role, None)
-    assert c["owed"] is None and c["owed_jobs"] is None and c["open"] == 3
+    assert c["owed"] is None and c["owed_jobs"] is None and c["owed_finished"] is None and c["open"] == 3
     from fastapi import HTTPException
 
     from backend.routers.orders import _quick

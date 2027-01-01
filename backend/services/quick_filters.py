@@ -78,6 +78,7 @@ async def owed_by_order(db, org_id: str, ids: list) -> dict:
 async def counts(db, current: Employee, role, location_id: Optional[str]) -> dict:
     """The figures on the filters, for the jobs this person may see (and one branch, when chosen)."""
     from backend.services import revenue, scoping
+    from backend.services.dates import wall_now_for
     from backend.services.order_money import balances_due
     org_id = current.org_id
 
@@ -89,22 +90,31 @@ async def counts(db, current: Employee, role, location_id: Optional[str]) -> dic
         return func.coalesce(func.sum(case((cond, 1), else_=0)), 0)
 
     late = await _by_branch_clock(db, org_id, lambda now: Order.due_at < now)
+    late_week = await _by_branch_clock(db, org_id, lambda now: Order.due_at < now - timedelta(days=7))
     today = await _by_branch_clock(db, org_id, lambda now: and_(
         Order.due_at >= now, Order.due_at < now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)))
     row = (await db.execute(scoped(select(
         func.count(Order.id), n_if(Order.assigned_to_id.is_(None)), n_if(Order.priority >= 1),
-        n_if(Order.priority >= 2), n_if(late), n_if(today))).where(_open(org_id)))).one()
-    out = dict(zip(("open", "unassigned", "urgent", "same_day", "late", "due_today"), (int(v) for v in row)))
-    out.update(owed=None, owed_jobs=None, owed_on_jobs=None)
+        n_if(Order.priority >= 2), n_if(late), n_if(late_week), n_if(today),
+        func.min(case((late, Order.due_at))))).where(_open(org_id)))).one()
+    out = dict(zip(("open", "unassigned", "urgent", "same_day", "late", "late_week", "due_today"), (int(v) for v in row)))
+    shop_now = (await wall_now_for(db, org_id))(location_id)
+    out["oldest_late_days"] = max(0, (shop_now.date() - row[-1].date()).days) if row[-1] else None
+    # open jobs per status, for the bar under Open jobs (the page draws it in the statuses' colours)
+    out["open_statuses"] = {k: int(n) for k, n in (await db.execute(scoped(
+        select(Order.status, func.count(Order.id))).where(_open(org_id)).group_by(Order.status))).all()}
+    out.update(owed=None, owed_jobs=None, owed_on_jobs=None, owed_finished=None)
     if await may_see_owed(db, current):
         due = balances_due(org_id)
-        n, total = (await db.execute(scoped(
-            select(func.count(Order.id), func.coalesce(func.sum(due.c.owed), 0))
+        finished = Order.status.in_(_keys(org_id, "ready", "closed"))
+        n, total, done = (await db.execute(scoped(
+            select(func.count(Order.id), func.coalesce(func.sum(due.c.owed), 0),
+                   func.coalesce(func.sum(case((finished, due.c.owed), else_=0)), 0))
             .select_from(Order).join(due, due.c.order_id == Order.id)
             .where(*[_job(), Order.status.not_in(_keys(org_id, "dropped")), due.c.owed > 0])))).one()
         on_jobs = round(float(total or 0), 2)
         # the whole shop's figure also holds invoices made without a job, as on Home
         whole = not location_id and (await scoping.scope_for(db, current)).locations is None
         out.update(owed=float(await revenue.receivables(db, org_id)) if whole else on_jobs,
-                   owed_jobs=int(n), owed_on_jobs=on_jobs)
+                   owed_jobs=int(n), owed_on_jobs=on_jobs, owed_finished=round(float(done or 0), 2))
     return out

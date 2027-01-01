@@ -313,7 +313,7 @@ export default function WorkOrdersHub() {
     { key: "due", label: "Due", sortField: "due_at", width: 100, render: (o) => {
       const urg = urgency(o);
       if (!urg) return o.due_at ? <span className="whitespace-nowrap text-label text-ink-secondary">{fmtDay(o.due_at)}</span> : null;
-      return <span className={`flex items-center gap-1 whitespace-nowrap text-label font-medium ${urg === "overdue" ? "text-rose-700" : "text-amber-700"}`}><M n="schedule" c="text-sm" />{dueText(o.due_at, true)?.[0]}</span>;
+      return <span className={`flex items-center gap-1 whitespace-nowrap text-label font-medium ${urg === "overdue" ? "text-rose-700" : "text-amber-700"}`}><M n="schedule" c="text-sm shrink-0" />{dueText(o.due_at, true)?.[0]}</span>;
     } },
     { key: "estimate", label: "Total", sortField: "total", num: true, width: 94, render: (o) => <><span className="block tabular-nums font-medium text-ink-primary">{money(o.total)}</span>{o.owed != null && o.owed !== o.total && <span className="block text-xs text-ink-tertiary">{money(o.owed)} left</span>}</> },
   ];
@@ -339,7 +339,7 @@ export default function WorkOrdersHub() {
   return (
     <Shell title="Work orders">
       <div className="flex-1 space-y-4 overflow-y-auto px-6 pb-6 pt-5 max-sm:px-4">
-        <QuickFilters counts={counts} value={view === "scheduler" ? "" : quick} onChange={pickQuick} />
+        <QuickFilters counts={counts} statuses={statuses} value={view === "scheduler" ? "" : quick} onChange={pickQuick} />
 
         {/* Toolbar: actions on the left (main one first), the view switch, then search and filters on the right. */}
         <div className="space-y-3">
