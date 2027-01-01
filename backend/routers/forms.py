@@ -10,7 +10,7 @@ from typing import Optional, List, Union
 from backend.db.database import get_db
 from backend.models import WorkOrderType, CustomField, Device, Employee, FormLayout
 from backend.services.auth import get_current_employee, require_perm
-from backend.services import asset_tracking, locked_codes
+from backend.services import addresses, asset_tracking, locked_codes
 from backend.services.owned import get_owned_or_404
 
 router = APIRouter(prefix="/api/forms", tags=["forms-editor"])
@@ -826,7 +826,7 @@ _NO_REQUIRE = {"order": {"priority"}, "client": {"loyalty_tier"}, "device": {"as
                "lead": {"phone", "email", "lead_type", "device", "serial", "inquiry"}}
 # Built-in key → which create-payload attributes fill it (any non-empty one counts).
 _ENTITY_SYS_ATTRS = {
-    "client": {"phone": ("phone",), "email": ("email",), "address": ("address",), "source": ("source",),
+    "client": {"phone": ("phone",), "email": ("email",), "address": ("address", *addresses.PARTS), "source": ("source",),
                "discount_card": ("discount_card",), "notes": ("notes",)},
     "device": {"condition": ("condition",), "brand": ("brand",), "model": ("model",),
                "identifiers": ("serial", "imei", "vin", "hin", "generate_number"), "color": ("color",)},

@@ -172,6 +172,9 @@ async def can_view_order(db, current: Employee, order: Order) -> bool:
     return order_visible(await scope_for(db, current), order)
 
 
+OUT_OF_SCOPE_CONTACT = "You can only act on contacts within your access"
+
+
 async def guard_record_scope(request, db, current: Employee) -> None:
     """Router-level guard: on any route whose path names an `{order_id}` or `{client_id}`,
     refuse (403) when the caller's role scope ("own orders/contacts only", allowed
@@ -192,7 +195,7 @@ async def guard_record_scope(request, db, current: Employee) -> None:
             Client.id == pp["client_id"], Client.org_id == current.org_id))).scalar_one_or_none()
         if client is not None and not await can_view_client(db, current, client):
             from fastapi import HTTPException
-            raise HTTPException(403, "You can only act on contacts within your access")
+            raise HTTPException(403, OUT_OF_SCOPE_CONTACT)
 
 
 # ── Security fix wave, PR E: one access scope per request ──────────────────────────────────────

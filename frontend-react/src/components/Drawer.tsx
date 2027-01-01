@@ -58,16 +58,16 @@ export default function Drawer({ title, sub, label, onClose, children, footer, t
       <div className="relative flex h-full max-w-full bg-white shadow-clay-drawer animate-drawer-in">
       <div className="flex h-full min-w-0 max-w-full flex-col" style={{ width: WIDTH[size] }}>
         {header ?? (
-          <div className={`flex items-start justify-between gap-3 px-5 py-4 ${tabs ? "pb-1" : "border-b border-slate-200"}`}>
+          <div className={form ? "flex items-start justify-between gap-3 px-7 pb-4 pt-5 max-sm:px-4" : `flex items-start justify-between gap-3 px-5 py-4 ${tabs ? "pb-1" : "border-b border-slate-200"}`}>
             <div className="min-w-0">
-              <h2 className="text-title font-semibold text-ink-primary truncate">{title}</h2>
-              {sub && <div className="text-xs text-ink-tertiary mt-0.5">{sub}</div>}
+              <h2 className={form ? "truncate text-[22px] font-semibold leading-8 tracking-tight text-ink-primary" : "text-title font-semibold text-ink-primary truncate"}>{title}</h2>
+              {sub && <div className={`mt-0.5 text-ink-tertiary ${form ? "text-label" : "text-xs"}`}>{sub}</div>}
             </div>
             <IconButton label="Close" onClick={onClose} icon={<X size={18} aria-hidden />} />
           </div>
         )}
         {tabs && <div className="px-5 flex-shrink-0">{tabs}</div>}
-        <div className={`flex-1 overflow-y-auto ${flush ? "" : "p-5 space-y-4"}`}>{children}</div>
+        <div className={`flex-1 overflow-y-auto ${flush ? "" : form ? "px-7 pb-6 pt-1 max-sm:px-4" : "p-5 space-y-4"}`}>{children}</div>
         {/* A soft edge above the footer, so content scrolling underneath reads as "more below". */}
         {footer && <div className={`relative flex flex-wrap items-center border-t bg-white ${form ? "gap-2.5 border-hairline px-7 py-3.5 max-sm:px-4" : "gap-2 border-slate-200 px-5 py-4 shadow-[0_-6px_12px_-8px_rgb(15_23_42/0.12)]"}`}>{footer}</div>}
       </div>

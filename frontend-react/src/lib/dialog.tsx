@@ -81,7 +81,7 @@ export function promptDialog(message: string, opts: PromptOpts = {}): Promise<st
           <input autoFocus defaultValue={val} placeholder={opts.placeholder} type={opts.type || "text"}
             autoComplete={opts.type === "password" ? "current-password" : undefined}
             onChange={(e) => { val = e.target.value; }}
-            onKeyDown={(e) => { if (e.key === "Enter") done(val); if (e.key === "Escape") done(null); }}
+            onKeyDown={(e) => { if (e.key === "Enter") done(val); if (e.key === "Escape") { e.stopPropagation(); done(null); } }}
             className="glass-input h-9 w-full rounded-xl px-3 text-sm" />
         </Dialog>
       );

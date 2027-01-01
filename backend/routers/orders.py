@@ -186,10 +186,24 @@ class LineIn(BaseModel):
         return self
 
 class NewCustomerIn(BaseModel):
-    """Someone new, typed on the job: added to Contacts in the same transaction as the job."""
+    """Someone new, typed on the job: added to Contacts in the same transaction as the job. Beyond
+    the first three, what the full contact form sends, named and checked as in ClientIn."""
     name: str = Field(min_length=1, max_length=200)
     phone: Optional[str] = Field(None, max_length=40)
     email: Optional[str] = Field(None, max_length=254)
+    client_type: str = "person"
+    addr_street: Optional[str] = None
+    addr_city: Optional[str] = None
+    addr_region: Optional[str] = None
+    addr_postcode: Optional[str] = None
+    addr_country: Optional[str] = None
+    source: Optional[str] = None
+    loyalty_tier: str = "standard"
+    discount_card: Optional[str] = None
+    notes: Optional[str] = None
+    custom_data: Optional[dict] = None
+    currency_code: Optional[str] = None
+    add_key: Optional[str] = Field(None, max_length=80)     # NewClientIn
 
     @field_validator("name")
     @classmethod
@@ -1837,11 +1851,12 @@ async def _add_new_customer(data: OrderIn, db: AsyncSession, current: Employee) 
     is refused leaves no contact behind. A refusal says it is about the customer."""
     if data.client_id:
         raise HTTPException(422, "Send either client_id or new_client, not both")
-    from backend.routers.clients import ClientIn, add_client
+    from backend.routers.clients import ClientIn, _guard_standing_discount, add_client
     await assert_perm(db, current, "can_create_clients")
     try:
-        client = await add_client(ClientIn(name=data.new_client.name, phone=data.new_client.phone,
-                                           email=data.new_client.email, client_type="person"), db, current)
+        who = ClientIn(**data.new_client.model_dump(exclude_unset=True, exclude={"add_key"}))
+        await _guard_standing_discount(db, current, None, who.model_dump())
+        client, _ = await add_client(who, db, current, add_key=data.new_client.add_key)
     except HTTPException as e:
         detail = e.detail if isinstance(e.detail, dict) else {"message": str(e.detail)}
         raise HTTPException(e.status_code, {**detail, "about": "customer"})

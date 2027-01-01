@@ -32,7 +32,7 @@ import { selectOnFocus } from "../../lib/numberField";
 
 type Product = { id: string; name?: string; sku?: string; sell_price?: number; qty_available?: number; image_data?: string | null; low_stock?: boolean; track_inventory?: boolean; serialized?: boolean; bins?: HeldBin[] };
 type Service = { id: string; name?: string; price?: number; duration_min?: number };
-type ClientLite = { id: string; name?: string; phone?: string };
+type ClientLite = { id: string; name?: string; phone?: string | null };
 type Account = { id: string; name?: string; payment_option?: string; currency_code?: string | null };
 // F1: what GET /sales/lookup returns for a scanned code.
 type Match = { id: string; name: string; sku?: string | null; barcode?: string | null; code?: string | null; mpn?: string | null; sell_price: number; qty_available: number; track_inventory?: boolean; matched_on?: string | null;
@@ -745,7 +745,7 @@ export default function SalesPOS() {
       {receiptFor && <ReceiptSheet saleId={receiptFor.id} change={receiptFor.change} paid={receiptFor.paid} onClose={() => setReceiptFor(null)} onFlash={flash} />}
       {returnFor && <ReturnSheet saleId={returnFor} accounts={allAccounts} onClose={() => setReturnFor(null)}
         onDone={(m) => { flash(m); setReturnFor(null); setRecentKey((k) => k + 1); loadProducts(); }} />}
-      {newClient && <NewClientDrawer prefillName={clientQ.trim()} onClose={() => setNewClient(false)} onCreated={(c) => { setClient(c); setNewClient(false); setClientQ(""); flash(`Customer "${c.name}" added to the sale`); }} />}
+      {newClient && <NewClientDrawer asks prefillName={clientQ.trim()} onClose={() => setNewClient(false)} onUse={(c) => { setClient(c); setNewClient(false); setClientQ(""); }} onCreated={(c) => { setClient(c); setNewClient(false); setClientQ(""); flash(`Customer "${c.name}" added to the sale`); }} />}
     </Shell>
   );
 }

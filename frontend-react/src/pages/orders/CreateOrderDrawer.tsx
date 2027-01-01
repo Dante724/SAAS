@@ -7,7 +7,7 @@ import Tabs from "../../components/Tabs";
 import { M } from "../../components/Shell";
 import DateField from "../../components/DateField";
 import CustomerBox, { type CustomerBoxHandle, type Draft } from "../../components/CustomerBox";
-import { contactsServer, refusalOf, type Customer } from "../../components/customerBox/server";
+import { contactBody, contactsServer, maybeSaved, refusalOf, type Customer } from "../../components/customerBox/server";
 import { api, idempotencyKey } from "../../api/client";
 import { autoPrintForJob } from "../../lib/autoPrint";
 import AutoPrintPicker from "../../components/AutoPrintPicker";
@@ -19,7 +19,7 @@ import { money } from "./types";
 import CustomFields, { HELD, isVisible } from "../../components/CustomFields";
 import { useCurrencies } from "../../hooks/useCurrencies";
 import { useTerminology } from "../../lib/useTerminology";
-import { identifierFields } from "../../lib/assetIdentifiers";
+import { reqStar, useFormLayout } from "../../lib/formLayout";
 import { useMe, hasFeature } from "../../context/Me";
 import { useAssets, useAssetsCheck } from "../../hooks/useAssets";
 import ItemNumberBox, { itemNumber, type ItemMatch } from "../../components/ItemNumberBox";
@@ -28,7 +28,9 @@ import NameSuggestInput from "../../components/NameSuggestInput";
 import { loadFailed, showDone } from "../../lib/notice";
 import { fmtDay } from "../../lib/serverTime";
 import { JobSuggestions } from "../../components/sense/Sense";
-import { blankItem, draftName, draftNumber, isBlank, sameNumber, type ItemDraft } from "./create/items";
+import { alsoSaved, blankItem, closed, discarded, draftName, draftNumber, extras, isBlank, itemBody, itemDefaults, numberFields, numberProblem, sameNumber, shopNeeds, useNumberMoves, withDefaults, type ItemDraft } from "./create/items";
+import { KeptLine } from "../../components/customerBox/parts";
+import ItemPanel, { PasscodeInput } from "./create/ItemPanel";
 import ItemRow from "./create/ItemRow";
 import WorkTab, { lineId, type LineDraft } from "./create/WorkTab";
 import ChecklistPick, { useTemplates, type Template } from "./create/ChecklistPick";
@@ -102,7 +104,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const customerBox = useRef<CustomerBoxHandle>(null);
   const [draft, setDraft] = useState<Draft | null>(null);      // someone new being typed in
   // Someone being typed in is who the job is for, even with a customer already chosen before them.
-  const typedNew = !!draft && !!(draft.name + draft.phone + draft.email).trim();
+  const halfTyped = !!draft && (!!(draft.name + draft.phone + draft.email).trim() || !!draft.more.length);
+  const typedNew = halfTyped && draft.open;      // with the fields closed, they wait for + Customer
   const chosen = typedNew ? null : client;
   const known = useCustomerHistory(chosen?.id || null);
   const [folded, setFolded] = useState(readFold);
@@ -129,11 +132,23 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const [openId, setOpenId] = useState(rows[0].id);
   const cur = rows.find((r) => r.id === openId) || rows[rows.length - 1];
   const many = rows.length > 1;
-  // Bound to the item it was drawn for: a number that arrives late still lands on the right one.
-  const set = (p: Partial<ItemDraft>) => setRows((all) => all.map((r) => (r.id === cur.id ? { ...r, ...p } : r)));
-  const { brand, model, serial, imei, vin, hin, color, condition, moreOpen, passcode, item, taken, newOwner, custom: assetCustom } = cur;
+  // Bound to the item it was drawn for: a number that arrives late still lands on the right one, and
+  // never over what its full form has filled in since.
+  const set = (p: Partial<ItemDraft>) => setRows((all) => all.map((r) => (r.id === cur.id && r.full === cur.full ? { ...r, ...p } : r)));
+  const { brand, model, serial, passcode, item, taken, newOwner } = cur;
   const group = groupOf(cur);
-  const [showPass, setShowPass] = useState(false);
+  // The whole item form, over this one, for the item it was opened on.
+  const [panelFor, setPanelFor] = useState<string | null>(null);
+  const deviceLayout = useFormLayout("device", assets);
+  const defaults = useRef<Record<string, any>>({});      // what the shop's rules fill in on a new item
+  const newItem = (): ItemDraft => withDefaults(blankItem(), defaults.current);
+  useEffect(() => {
+    if (!assets) return;
+    itemDefaults().then((v) => {
+      defaults.current = v;
+      setRows((all) => all.map((x) => withDefaults(x, v)));
+    }).catch(() => { /* silent: a filled-in value is only a suggestion */ });
+  }, [assets]);
   const deviceId = item?.id || null;       // an item the shop already has: the job goes on it, with its history
   const given = serial.trim() ? "" : taken;    // a serial typed under More details is the item's own
   const [wrongFor, setWrongFor] = useState("");      // the item whose problem was typed: its box stays while it is the only one left
@@ -142,31 +157,32 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   // An item brought the customer, and none of the items left is theirs: the customer goes with it.
   const broughtBy = (left: ItemDraft[]) => itemsClient && !left.some((r) => r.item?.client && r.item.client.id === client?.id);
   function letGo(left: ItemDraft[]) { if (broughtBy(left)) { setClient(null); setItemsClient(false); } }
-  function pickExisting(m: ItemMatch) {
+  function pickExisting(m: ItemMatch, panel?: ItemDraft) {
     const twin = rows.findIndex((r) => r.id !== cur.id && r.item?.id === m.id);
     if (twin >= 0) { setErr(`${draftName(rows[twin])} is already item ${twin + 1} on this ${noun}.`); return; }
     const keep = typedNew || (!!client && !broughtBy(others(cur.id)));    // a customer staff chose, or is typing in, is kept
-    clearItem(); set({ item: m, brand: m.brand || "", model: m.model || "" });
+    clearItem(); set({ item: m, brand: m.brand || "", model: m.model || "", ...(panel ? { newOwner: panel.newOwner, passcode: panel.passcode, full: panel.full } : {}) });
     if (!keep && m.client) { setClient({ id: m.client.id, name: m.client.name, phone: m.client.phone || undefined }); setItemsClient(true); }
   }
   function clearItem() {
+    setPanelFor(null);
     letGo(others(cur.id));
-    const { id, group: _g, passcode: _p, moreOpen: _m, wrong: _w, ...details } = blankItem();
+    const { id, group: _g, passcode: _p, full: _f, wrong: _w, ...details } = newItem();
     set(details);
   }
   // Going to another item leaves an empty one behind.
-  function openItem(id: string) { setRows((all) => all.filter((r) => r.id === id || !isBlank(r))); setOpenId(id); setShowPass(false); setErr(null); focusItem(); }
+  function openItem(id: string) { setRows((all) => all.filter((r) => r.id === id || !isBlank(r))); setOpenId(id); setErr(null); focusItem(); }
   // The keyboard goes on from the item that is open now, or from "Another" when one is left.
   const focusItem = () => { setTimeout(() => (sheet.current?.querySelector<HTMLElement>("[data-item-head]") || sheet.current?.querySelector<HTMLElement>("[data-item-add] button"))?.focus()); };
   function addItem() {
     const bad = itemProblem(cur); if (bad) { complain(bad, true); return; }
-    const next = blankItem();
-    setRows((all) => [...all, next]); setOpenId(next.id); setShowPass(false); setErr(null); showField("asset");
+    const next = newItem();
+    setRows((all) => [...all, next]); setOpenId(next.id); setErr(null); showField("asset");
   }
   function removeItem(id: string) {
     const left = others(id);
     letGo(left);
-    setRows(left); if (id === cur.id) { setOpenId(left[left.length - 1].id); setShowPass(false); }
+    setRows(left); if (id === cur.id) setOpenId(left[left.length - 1].id);
     setErr(null); focusItem();
   }
   function pickCustomer(c: Customer) { setClient(c); setRows((all) => all.map((r) => ({ ...r, newOwner: false }))); setItemsClient(false); setErr(null); }
@@ -276,7 +292,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
 
   // ---- Leaving with something typed ----
   const start = useRef({ client: prefillClient?.id || null, assignee: prefillAssignee || "", scheduled: prefillScheduledFor || "" });
-  const dirty = (client?.id || null) !== start.current.client || !!(draft && (draft.name + draft.phone + draft.email).trim())
+  const dirty = (client?.id || null) !== start.current.client || halfTyped
     || !!complaint.trim() || many || !isBlank(cur)
     || prepay.amount !== "" || prepay.bad || lines.length > 0 || checks.length > 0 || intakePhotos.length > 0 || priority !== 0 || !!managerId
     || assigneeId !== start.current.assignee || scheduled !== start.current.scheduled
@@ -316,21 +332,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     if (p.item && p.item !== cur.id) openItem(p.item);
     missingErr.current = p.text; oneItem.current = only; setErr(p.text); showField(p.field);
   }
-  /** One item as the server takes it. */
-  const itemBody = (r: ItemDraft, owner: boolean) => {
-    const own = r.serial.trim() ? "" : r.taken;
-    return {
-      device_id: r.item?.id || null,
-      ...(r.item && r.newOwner && owner ? { asset_new_owner: true } : {}),
-      ...(!r.item && assets ? { asset_type: groupOf(r) } : {}),
-      ...(!r.item && own ? { asset_generate: true } : {}),
-      asset_brand: r.brand || null, asset_model: r.model || null, asset_serial: r.serial || own || null,
-      asset_imei: r.imei || null, asset_vin: r.vin || null, asset_hin: r.hin || null,
-      asset_color: r.color || null, asset_condition: r.condition || null,
-      asset_custom_data: assets ? r.custom : {},
-      ...(r.passcode.trim() ? { device_passcode: r.passcode.trim() } : {}),
-    };
-  };
+  const itemGroup = (r: ItemDraft) => (assets ? groupOf(r) : null);
 
   async function submit(reopen: boolean) {
     if (sending.current) return;
@@ -344,12 +346,19 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     // Someone new is saved by the server together with the job, so a refused job leaves nobody behind.
     const fresh = typedNew ? customerBox.current?.readDraft() || null : null;
     if (typedNew && !fresh) { setTab("details"); return; }    // the box says what to fix
+    if (halfTyped && !typedNew) {      // closed again before they were added: nobody goes missing unasked
+      const who = draft?.name.trim() || "the new customer";
+      sending.current = true;
+      const go = await confirmDialog(`${draft?.name.trim() || "The new customer"} isn't on this ${noun}, and what you typed about them will be lost.`, { title: `Create without ${who}?`, confirmLabel: "Create without them", cancelLabel: "Keep editing" });
+      sending.current = false;
+      if (!go) return;
+    }
     sending.current = true;
     setBusy(true); setErr(null);
     try {
       const created = await api.postOnce<any>("/orders", {
         client_id: fresh ? null : client?.id || null,
-        ...(fresh ? { new_client: { name: fresh.name, phone: fresh.phone, email: fresh.email || null } } : {}),
+        ...(fresh ? { new_client: contactBody(fresh, fresh.full, fresh.person) } : {}),
         type_id: typeId,
         custom_data: woCustom,
         complaint: reported,
@@ -358,9 +367,9 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         manager_id: managerId || null,
         scheduled_for: scheduled || null,
         duration_min: duration || 60,
-        ...itemBody(sent[0], !!(fresh || client)),
+        ...itemBody(sent[0], itemGroup(sent[0]), !!(fresh || client), deviceLayout),
         ...(sent.length === 1 && said && reported !== said ? { item_complaint: said } : {}),
-        ...(sent.length > 1 ? { item_complaint: said || null, more_items: sent.slice(1).map((r) => ({ ...itemBody(r, !!(fresh || client)), complaint: r.wrong.trim() || null })) } : {}),
+        ...(sent.length > 1 ? { item_complaint: said || null, more_items: sent.slice(1).map((r) => ({ ...itemBody(r, itemGroup(r), !!(fresh || client), deviceLayout), complaint: r.wrong.trim() || null })) } : {}),
         ...(checks.length ? { checklist_template_ids: checks.map((c) => c.id) } : {}),
         intake_photos: intakePhotos.map((p) => p.id),
         is_estimate: estimate,
@@ -387,33 +396,23 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
       onCreated();
       if (!reopen) { closeRef.current(); return; }
       // The next one is usually for the same person: keep the customer, clear the rest.
-      const who: ClientLite | null = fresh ? { ...fresh, id: created.client?.id, name: created.client?.name || fresh.name } : client;
-      const next = blankItem(); setRows([next]); setOpenId(next.id); setItemsClient(false); setClient(who); start.current = { client: who?.id || null, assignee: "", scheduled };
-      setComplaint(""); setPriority(0); setAssigneeId(""); setDuration(null); setIntakePhotos([]); setShowPass(false);
+      const who: ClientLite | null = fresh ? { id: created.client?.id, name: created.client?.name || fresh.name, phone: fresh.phone, email: fresh.email } : client;
+      const next = newItem(); setRows([next]); setOpenId(next.id); setItemsClient(false); setClient(who); start.current = { client: who?.id || null, assignee: "", scheduled };
+      setComplaint(""); setPriority(0); setAssigneeId(""); setDuration(null); setIntakePhotos([]);
       setPrepay((p) => ({ ...p, amount: "", bad: false })); setLines([]); setChecks([]); setWoCustom({}); autofilled.current = "{}"; setTab("details");
     } catch (e: any) {
+      if (fresh) maybeSaved(fresh.person, e);
       if (fresh && refusalOf(e).about === "customer") { setTab("details"); customerBox.current?.refused(e); return; }
       const about = sent.length > 1 ? sent[refusalOf(e).item ?? -1] : undefined;
       if (about) { openItem(about.id); showField("asset"); }
+      if (/Idempotency-Key was already used/.test(e.message || "")) { setErr(`This ${noun} may be saved already: the last answer was lost and something here has changed since. Check the ${noun} list before making it again.`); return; }
       setErr(about ? `Item ${sent.indexOf(about) + 1}: ${refusalOf(e).message}` : e.message || "Couldn't create it. Check the fields and try again."); } finally { sending.current = false; setBusy(false); }
   }
 
-  // Identifier fields are template-driven: a phone shows IMEI/Serial, a vehicle VIN,
-  // a vessel HIN — never a fixed set. Primary shows up top; the rest live under "+ More details".
-  const idState: Record<string, [string, (v: string) => void]> = { serial: [serial, (v) => set({ serial: v })], imei: [imei, (v) => set({ imei: v })], vin: [vin, (v) => set({ vin: v })], hin: [hin, (v) => set({ hin: v })] };
-  // The selected group can narrow identifiers further than the template (e.g. Jet Ski → HIN).
-  const idRule = term.groups.find((g) => g.label === group)?.identifier || term.identifier;
-  const idFields = identifierFields(idRule?.allowed, idRule?.primary);
-  const primaryId = idFields[0];
-  const moreIds = idFields.slice(1);
-  // Another group can use another kind of number: what was typed moves with the box.
-  const shownKind = useRef({ id: cur.id, kind: primaryId.kind });
-  useEffect(() => {
-    const { id, kind: was } = shownKind.current;
-    shownKind.current = { id: cur.id, kind: primaryId.kind };
-    if (id !== cur.id || was === primaryId.kind) return;
-    if (idState[was][0] && !idState[primaryId.kind][0]) { idState[primaryId.kind][1](idState[was][0]); idState[was][1](""); }
-  }, [cur.id, primaryId.kind]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // The number follows the shop's kind of work: a phone shows IMEI, a vehicle VIN, a boat HIN. The
+  // others an item can have are in its full form.
+  const primaryId = numberFields(term, group)[0];
+  useNumberMoves(cur, primaryId.kind, set);
 
   const rule = (k: string) => (layout || []).find((i) => i.kind === "system" && i.key === k && i.visible);
   const isShown = (k: string) => (k !== "asset" || assets) && (!layout || !!rule(k));
@@ -440,14 +439,14 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     if (!isShown("asset")) return null;
     // An item on the form always has a number: its own, or one Tekly gives. Shops that don't
     // track items hide this part of the form (Customize form).
-    if (!r.item && !draftNumber(r)) {
-      const its = term.groups.find((g) => g.label === groupOf(r))?.identifier || term.identifier;
-      const box = identifierFields(its?.allowed, its?.primary)[0], n = box.kind === "serial" ? box.label.toLowerCase() : box.label;
-      return { text: `Enter the ${n}, or tap Generate if it has none`, field: "asset", item: r.id };
-    }
+    const none = numberProblem(r, numberFields(term, groupOf(r))[0]);
+    if (none) return { text: none, field: "asset", item: r.id };
     const twin = many ? rows.findIndex((x) => x.id !== r.id && sameNumber(x, r)) : -1;
-    if (twin >= 0) return { text: `Item ${Math.min(twin, rows.indexOf(r)) + 1} on this ${noun} has the same number. Each item needs its own.`, field: "asset", item: r.id };
+    if (twin >= 0) return { text: `Item ${Math.min(twin, rows.findIndex((x) => x.id === r.id)) + 1} on this ${noun} has the same number. Each item needs its own.`, field: "asset", item: r.id };
     if (many && codeField?.required && isVisible(codeField.field, woCustom) && !codeOf(r)) return { text: `Fill in ${codeField.label}`, field: "passcode", item: r.id };
+    // What the shop's own item form requires. Brand and model are here; the rest is in the full form.
+    const need = shopNeeds(deviceLayout, r);
+    if (need) return { text: need.key === "brand" || need.key === "model" ? need.text : `${need.text} under More details`, field: need.key === "brand" || need.key === "model" ? need.key : "more", item: r.id };
     return null;
   }
 
@@ -519,50 +518,47 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     </ul>
   );
 
+  const itemFor = typedNew ? { id: "", name: draft?.name.trim() || "The new customer" } : client ? { id: client.id, name: client.name } : null;
+  const codeMark = codeField?.required && !item?.has_passcode ? <Star /> : codeField?.require === "close" ? closeTag : null;
+  const extra = extras(cur, primaryId.kind, deviceLayout), also = alsoSaved(cur, numberFields(term, group), deviceLayout);
+  /** The full form is done: its item goes back on the row it was opened on, or gives way to the one on file. */
+  function fromPanel(d: ItemDraft) {
+    setPanelFor(null); setErr(null);
+    if (d.item) { pickExisting(d.item, d); return; }
+    setRows((all) => all.map((r) => (r.id === d.id ? d : r)));
+  }
+
   const itemBlock = (ids?: string[]) => (
     <Grid>
       <div data-field="asset" className={FULL}>
-        <ItemNumberBox key={cur.id} label={primaryId.label} kind={primaryId.kind} placeholder={primaryId.placeholder}
-          value={idState[primaryId.kind][0]} onChange={idState[primaryId.kind][1]} client={typedNew ? { id: "", name: draft?.name.trim() || "The new customer" } : client ? { id: client.id, name: client.name } : null}
-          picked={item} onPick={pickExisting} onClear={clearItem} given={given} onGiven={(n) => set({ taken: n })} onWaiting={(on) => set({ waiting: on })} type={group}
-          newOwner={newOwner} onNewOwner={(on) => set({ newOwner: on })} />
+        <ItemNumberBox key={cur.id} offer={panelFor === cur.id} label={primaryId.label} kind={primaryId.kind} placeholder={primaryId.placeholder}
+          value={cur[primaryId.kind]} onChange={(v) => set({ [primaryId.kind]: v })} client={itemFor}
+          picked={item} onPick={(m) => pickExisting(m)} onClear={clearItem} given={given} onGiven={(n) => set({ taken: n })} onWaiting={(on) => set({ waiting: on })} type={group}
+          newOwner={newOwner} onNewOwner={(on) => set({ newOwner: on })} more={{ label: `Open the full ${term.asset.toLowerCase()} form`, open: () => setPanelFor(cur.id) }} />
       </div>
       <Cell name="group" className={THIRD} label="Group" htmlFor="item-group">
         {item ? <input id="item-group" readOnly value={item.asset_type || group} className={INPUT} />
           : select("item-group", group, (g) => set({ group: g }), groups.map((g) => <option key={g}>{g}</option>))}</Cell>
-      <Cell name="brand" className="col-span-1 sm:col-span-2" label="Brand" htmlFor="item-brand">
+      <Cell name="brand" className="col-span-1 sm:col-span-2" label="Brand" mark={!item && reqStar(deviceLayout, "brand")} htmlFor="item-brand">
         {item ? <input id="item-brand" readOnly value={brand} className={INPUT} />
           : <NameSuggestInput key={cur.id} id="item-brand" field="brand" group={group} template={term.key} value={brand} onChange={(v) => set({ brand: v })} className={INPUT} placeholder="Samsung" />}</Cell>
-      <Cell name="model" className="col-span-1 sm:col-span-2" label="Model" htmlFor="item-model">
+      <Cell name="model" className="col-span-1 sm:col-span-2" label="Model" mark={!item && reqStar(deviceLayout, "model")} htmlFor="item-model">
         {item ? <input id="item-model" readOnly value={model} className={INPUT} />
           : <NameSuggestInput key={cur.id} id="item-model" field="model" brand={brand} group={group} template={term.key} value={model} onChange={(v) => set({ model: v })} className={INPUT} placeholder="Galaxy S24 Ultra" />}</Cell>
       {(many || !!cur.wrong || wrongFor === cur.id) && <Cell name="wrong" className={FULL} label="What's wrong with it" htmlFor="item-wrong">
         <input id="item-wrong" value={cur.wrong} maxLength={4000} onChange={(e) => { set({ wrong: e.target.value }); setWrongFor(cur.id); }} className={INPUT} placeholder="Screen cracked" /></Cell>}
       <Cell name="passcode" className={HALF} label={`${term.asset === "Asset" ? "Device" : term.asset} passcode`} htmlFor="intake-passcode"
-        mark={codeField?.required && !item?.has_passcode ? <Star /> : codeField?.require === "close" ? closeTag : null}>
-        <div className="relative">
-          <M n="lock" c="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base text-ink-tertiary" />
-          <input id="intake-passcode" type={showPass ? "text" : "password"} autoComplete="off" value={passcode} onChange={(e) => set({ passcode: e.target.value })}
-            aria-describedby="intake-passcode-note" title="Kept locked on the item. Only staff who are allowed can see it." className={`${INPUT} !pl-9 ${passcode ? "!pr-10" : ""}`} placeholder="So the technician can test it" />
-          <span id="intake-passcode-note" className="sr-only">Kept locked on the item. Only staff who are allowed can see it.</span>
-          {passcode && <button type="button" onClick={() => setShowPass((v) => !v)} aria-label={showPass ? "Hide passcode" : "Show passcode"} title={showPass ? "Hide" : "Show"}
-            className="hit44 absolute right-1 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded text-ink-tertiary hover:text-ink-primary"><M n={showPass ? "visibility_off" : "visibility"} c="text-base" /></button>}
-        </div>
+        mark={codeMark}>
+        <PasscodeInput key={cur.id} id="intake-passcode" value={passcode} onChange={(v) => set({ passcode: v })} />
       </Cell>
       {!many && ownFields("fields", ids)}
-      {!item && moreOpen && <>
-        <Cell name="condition" className={HALF} label="Condition" htmlFor="item-condition">
-          {select("item-condition", condition, (v) => set({ condition: v }), <><option value="">Not set</option>{["New", "Good", "Fair", "Poor", "For parts"].map((c) => <option key={c}>{c}</option>)}</>, !condition)}</Cell>
-        <Cell name="color" className={HALF} label="Color" htmlFor="item-color"><input id="item-color" value={color} onChange={(e) => set({ color: e.target.value })} className={INPUT} placeholder="Titanium Black" /></Cell>
-        {moreIds.map((f) => <Cell key={f.kind} name={f.kind} className={HALF} label={f.label} htmlFor={`item-${f.kind}`}>
-          <input id={`item-${f.kind}`} value={idState[f.kind][0]} onChange={(e) => idState[f.kind][1](e.target.value)} className={INPUT} placeholder={f.placeholder} /></Cell>)}
-      </>}
-      {!item && <CustomFields key={cur.id} entity="device" value={assetCustom} onChange={(v) => set({ custom: v })} creating cells="all"
-        onAutofill={(v) => set({ custom: v, filled: JSON.stringify(v) })} />}
       <div className={`${FULL} flex flex-wrap items-center gap-x-6 gap-y-2`}>
         {!many && addPhotos}
         {!many && ownFields("checks", ids)}
-        {!item && <button type="button" aria-expanded={moreOpen} onClick={() => set({ moreOpen: !moreOpen })} className="hit44 rounded text-sm font-medium text-primary hover:underline">{moreOpen ? "Fewer details" : "More details"}</button>}
+{!item && <span data-field="more" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <button type="button" onClick={() => setPanelFor(cur.id)} className="hit44 rounded text-sm font-medium text-primary hover:underline">More details</button>
+          {extra && !also.length && <span className="min-w-0 truncate text-label text-ink-tertiary">{extra}</span>}
+          {!!also.length && <KeptLine names={also} onDiscard={() => { set(discarded(cur, numberFields(term, group))); showField("more"); }} />}</span>}
       </div>
       {!many && photoList}
     </Grid>
@@ -661,7 +657,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   return (
     <>
     <Drawer label={`New ${noun}`} onClose={leave} size="form" z={45} flush
-      aside={<HistoryPanel known={known} draft={chosen ? null : draft} name={chosen?.name} deviceId={deviceId} used={onJob} onUse={isShown("asset") ? useDevice : undefined} folded={folded} onFold={fold} />}
+      aside={<HistoryPanel known={known} draft={chosen || !draft?.open ? null : draft} name={chosen?.name} deviceId={deviceId} used={onJob} onUse={isShown("asset") ? useDevice : undefined} folded={folded} onFold={fold} />}
       header={
         <header className="shrink-0 px-7 pt-5 max-sm:px-4">
           <div className="mb-5 flex items-center justify-between gap-3">
@@ -706,6 +702,10 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
             <ChecklistPick templates={templates} picked={checks} onPicked={setChecks} noun={estimate ? "estimate" : "job"} canSetUp={canCustomize} /></div>}
         </div>
     </Drawer>
+    {panelFor === cur.id && !item && (
+      <ItemPanel start={cur} group={group} groups={groups} layout={deviceLayout} client={itemFor} passcodeMark={codeMark}
+        check={(d) => itemProblem(d)?.text || null} onSave={fromPanel} onClose={(began, left) => { setPanelFor(null); setRows((all) => all.map((r) => (r.id === began.id ? closed(r, began, left) : r))); }} />
+    )}
     {annoPhoto && <PhotoAnnotator src={annoPhoto.url} onSave={(d) => saveMarkup(annoPhoto.id, d)} onClose={() => setAnnoPhoto(null)} />}
     {historyOpen && chosen && (
       <Drawer title={chosen.name} label="Customer history" onClose={() => setHistoryOpen(false)} size="sm" z={55} flush>

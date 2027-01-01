@@ -25,6 +25,7 @@ import { checkFinish } from "../lib/finish";
 import { finishTarget, money } from "../lib/pay";
 import { NO_CUSTOMER_UNPAID, refusal } from "../lib/statusChange";
 import CustomerBox from "../../components/CustomerBox";
+import { confirmDialog } from "../../lib/dialog";
 import { contactsServer } from "../../components/customerBox/server";
 import { jobCustomer } from "../../pages/orders/jobCustomer";
 import { goQueue } from "../lib/offlineQueue";
@@ -91,6 +92,11 @@ export default function Job() {
   const [finishing, setFinishing] = useState(false);
   // The customer sheet, and the server's sentence when a status change sent the user there.
   const [customerOpen, setCustomerOpen] = useState<null | { why?: string }>(null);
+  const customerTyped = useRef(false);      // someone new is half typed in there
+  const closeCustomer = async () => {
+    if (customerTyped.current && !(await confirmDialog("What you typed will be lost.", { title: "Leave without adding the customer?", confirmLabel: "Discard", cancelLabel: "Keep editing", danger: true }))) return;
+    customerTyped.current = false; setCustomerOpen(null);
+  };
   const customerJob = useMemo(() => jobCustomer(id), [id]);
   const mayEdit = !!me && can("can_edit_tickets");
   /** A refused status change: unpaid with no customer opens the customer sheet (for those who may add one). */
@@ -449,11 +455,11 @@ export default function Job() {
         onPaid={(left) => { setBalance(left); if (left <= 0.009 && finishAfterPay.current && !isClosed) { finishAfterPay.current = false; closeJob(); } else load(); }} />
       <MessageSheet open={open === "msg"} onClose={() => setOpen(null)} orderId={order.id} customerId={order.client?.id}
         onRead={() => setOrder((o) => (o ? { ...o, client_msg_unread: 0 } : o))} />
-      <Sheet open={!!customerOpen} onClose={() => setCustomerOpen(null)} title={customerOpen?.why ? "Add a customer first" : "Customer"}>
+      <Sheet open={!!customerOpen} onClose={closeCustomer} title={customerOpen?.why ? "Add a customer first" : "Customer"}>
         <div className="px-2 pb-1">
           {customerOpen?.why && <p className="mb-4 text-go-sub text-amber-800">{customerOpen.why}</p>}
           <CustomerBox touch frame="none" customer={order.client ? { id: order.client.id, name: order.client.name, phone: order.client.phone } : null}
-            canEdit={mayEdit} canCreate={can("can_create_clients")} infoHidden={!can("can_view_client_info")} server={contactsServer} job={customerJob}
+            canEdit={mayEdit} canCreate={can("can_create_clients")} infoHidden={!can("can_view_client_info")} server={contactsServer} job={customerJob} onPending={(f, waits) => { customerTyped.current = !!f || waits; }}
             onChanged={async (c) => { setCustomerOpen(null); haptic(); toast({ title: "Customer added", body: c.name }); announceChange("jobs"); await load(); }}
             onStale={load} />
         </div>
