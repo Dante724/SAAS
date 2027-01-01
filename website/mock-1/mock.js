@@ -59,7 +59,7 @@
   };
   /* The chip's photo flies across into the work order */
   const fly = (k, to) => {
-    const from = $(`.chip[data-job=${k}] img`), home = $(".hero"); job.classList.remove("fly"); if (!moving || !from) return;
+    const from = $(`.chip[data-job=${k}] img`), home = $("#door"); job.classList.remove("fly"); if (!moving || !from) return;
     const h = home.getBoundingClientRect(), a = from.getBoundingClientRect(), b = to.getBoundingClientRect(), g = from.cloneNode();
     g.className = "flyer"; Object.assign(g.style, { left: b.left - h.left + "px", top: b.top - h.top + "px", width: b.width + "px", height: b.height + "px", objectPosition: JOBS[k].pos || "50% 50%" });
     home.append(g); job.classList.add("fly");
@@ -85,6 +85,19 @@
   pickers.forEach(b => b.addEventListener("click", () => show(b.dataset.job)));
   send.addEventListener("click", () => { if (send.classList.contains("is-done")) return; timers.forEach(clearTimeout); timers = []; cur.style.opacity = 0; sent(); });
   if (still) wait(0, perform);
+
+  /* ── Home screen views ── */
+  const dtabs = $$(".dtabs button"), views = $$(".dv");
+  const openView = (i, focus) => {
+    dtabs.forEach((t, n) => { t.setAttribute("aria-selected", n === i); t.tabIndex = n === i ? 0 : -1; views[n].hidden = n !== i; views[n].classList.toggle("play", n === i); });
+    if (focus) dtabs[i].focus({ preventScroll: true });
+    if (moving) $$(".ring b", views[i]).forEach(b => { const n = +b.dataset.n, pc = b.textContent.includes("%") ? "%" : "", t0 = performance.now(), id = b.run = {}; const step = t => { if (b.run !== id) return; const k = Math.min(1, Math.max(0, (t - t0) / 1300)); b.textContent = Math.round(n * (1 - Math.pow(1 - k, 3))) + pc; if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); });
+  };
+  dtabs.forEach((t, i) => {
+    t.addEventListener("click", () => openView(i));
+    t.addEventListener("keydown", e => { const k = { ArrowRight: i + 1, ArrowLeft: i + 2, Home: 0, End: 2 }[e.key]; if (k !== undefined) { e.preventDefault(); openView(k % 3, true); } });
+  });
+  openView(0);
 
   /* ── Job flow tabs ── */
   const tabs = $$("[data-tabs] [role=tab]"), panels = tabs.map(t => $("#" + t.getAttribute("aria-controls")));
@@ -246,10 +259,69 @@
     const ro = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting && e.boundingClientRect.top > 0) return; e.target.classList.add("in"); ro.unobserve(e.target); setTimeout(() => e.target.classList.remove("rv", "rw"), 2200); }), { rootMargin: "0px 0px -12% 0px" });
     $$(".rv,.rw").forEach(e => ro.observe(e));
 
-    /* Hero: every trade takes a turn */
+    /* Hero: cards fly into the home screen, its numbers change, and the team clears the list */
+    {
+      const dme = actor($(".dash"), "Alex"), money = n => "$" + Math.round(n).toLocaleString("en-US"), big = matchMedia("(min-width:1100px)"), shown = e => e && e.getClientRects().length > 0;
+      const ov = $("#v0"), nums = { ahead: $(".num em", ov), goal: $(".gs>div", ov), due: $(".st4 p:last-child b", ov) }, todo = $$(".need li", ov), est = $$("#v1 .c2")[3], alex = $$(".tb li")[1].children;
+      const keep = [...todo, $(".donut", est), $(".key", est)].map(e => [e, e.innerHTML, e.className]);
+      const arc = (c, r, from, pc) => {
+        const len = 2 * Math.PI * r, gap = r === 40 ? 1.2 : 0;
+        c.setAttribute("stroke-dasharray", (len * pc / 100 - gap).toFixed(2) + " " + len.toFixed(2));
+        if (gap) c.setAttribute("stroke-dashoffset", (-len * from / 100).toFixed(2));
+      };
+      const setSales = v => {
+        const up = v - 51262, b = $(".ring b", nums.goal), p = up ? 69 : 68;
+        $("#dSales").tw = 0; $("#dSales").textContent = money(v);
+        nums.ahead.textContent = money(9423 + up) + " ahead of last month"; nums.due.textContent = money(48414 - up);
+        $(".ring+div em", nums.goal).textContent = money(23738 - up) + " to go";
+        b.run = 0; b.dataset.n = p; b.textContent = p + "%"; arc($(".v", nums.goal), 26, 0, p);
+      };
+      const pop = e => e.animate([{}, { transform: "scale(1.14)" }, {}], { duration: 520, easing: OUT });
+      const cards = $$(".fc"), rests = c => big.matches && !c.matches(".f2");
+      const back = c => { if (!c.fly) return; c.fly.cancel(); c.fly = 0; if (rests(c)) an(c, { opacity: 0, transform: "translateY(2.5rem) scale(.8)" }, 0, 900); };
+      const fly = async (w, c, to) => {
+        if (!shown(to)) return false;
+        if (!rests(c)) { c.fly = c.animate([{ opacity: 0, transform: "translateY(3rem) scale(.8)" }, { opacity: 1, transform: "none" }], { duration: 600, easing: OUT, fill: "forwards" }); await w(1500); }
+        const a = c.getBoundingClientRect(), b = to.getBoundingClientRect(), x = b.left + b.width / 2 - a.left - a.width / 2, y = b.top + b.height / 2 - a.top - a.height / 2;
+        const at = (k, s) => "translate(" + x * k + "px," + y * k + "px) scale(" + s + ")";
+        if (c.fly) c.fly.cancel();
+        c.fly = c.animate([{ opacity: 1, transform: "none", easing: OUT }, { opacity: 1, transform: "translateY(-1.25rem) scale(1.05)", offset: .3, easing: IO }, { opacity: 1, transform: at(.92, .38), offset: .9 }, { opacity: 0, transform: at(1, .2) }], { duration: 1250, fill: "forwards" });
+        await w(1130); return true;
+      };
+      const tick = async (w, li, text, label) => {
+        if (!shown($("span", li))) return;
+        await dme.press(w, $("span", li)); li.className = "grn"; $("b", li).textContent = text; $("span", li).textContent = label; pop($("span", li)); await w(1100);
+      };
+      const reset = () => { dme.hide(); keep.forEach(([e, h, c]) => { e.innerHTML = h; e.className = c; }); alex[1].textContent = "4"; alex[3].textContent = "16"; setSales(51262); };
+      let fresh = true;
+      scene($("#dash"), [$("#dash")], async w => {
+        openView(0);
+        if (fresh) { fresh = false; tween($("#dSales"), 0, 51262, 2000, money); }
+        for (;;) {
+          await w(2900);
+          if (await fly(w, cards[0], $("#dSales"))) { setSales(51744); tween($("#dSales"), 51262, 51744, 700, money); pop($("#dSales")); pop(nums.due); }
+          await w(1100); dme.name("Sam"); await tick(w, todo[0], "8 work orders reassigned", "Done"); await tick(w, todo[2], "7 customers told", "Sent");
+          dme.name("Alex"); await dme.press(w, dtabs[1], .55); openView(1); back(cards[0]); await w(500); dme.hide(); await w(1900);
+          if (await fly(w, cards[1], $(".donut", est))) {
+            const c = $$("circle", est), k = $$(".key b", est);
+            arc(c[0], 40, 0, 63); arc(c[1], 40, 63, 22.2); arc(c[2], 40, 85.2, 14.8);
+            $(".donut b", est).textContent = "63%"; k[0].textContent = "17"; k[1].textContent = "6"; pop($(".donut", est)); pop(k[0]);
+          }
+          await w(2000); await dme.press(w, dtabs[2], .55); openView(2); back(cards[1]); await w(500); dme.hide(); await w(1700);
+          if (await fly(w, cards[2], alex[3])) { alex[3].textContent = "17"; alex[1].textContent = "3"; pop(alex[3]); pop(alex[1]); }
+          await w(2400); await dme.press(w, dtabs[0], .55); reset(); openView(0); back(cards[2]); await w(500);
+        }
+      }, () => { reset(); cards.forEach(back); }, .2);
+      $(".hero").addEventListener("pointermove", e => {
+        if (!moving || e.pointerType !== "mouse") return;
+        const f = $(".flo"); f.style.setProperty("--mx", (e.clientX / innerWidth - .5) * 2); f.style.setProperty("--my", (e.clientY / innerHeight - .5) * 2);
+      });
+    }
+
+    /* Every trade takes a turn */
     const order = ["phone", "car", "boat", "engine", "suit", "watch"], bars = {}; $$(".chip").forEach(c => bars[c.dataset.job] = bar(c));
     let first = true; const rows = () => $$(".bl-r");
-    scene($(".hero"), [$("#chips"), $("#heroList"), send], async w => {
+    scene($("#door"), [$("#chips"), $("#heroList"), send], async w => {
       job.setAttribute("aria-live", "off");
       if (first) { first = false; bars.phone(6600); await w(1500); timers.forEach(clearTimeout); timers = []; perform(); await w(5100); }
       for (;;) {
