@@ -293,6 +293,10 @@ tr.urg-soon    { box-shadow: inset 3px 0 0 0 #f59e0b; }
 .sheet-table tbody tr { border-color: rgb(var(--c-hairline)); }
 .sheet-table tbody tr:last-child { border-bottom: 0; }
 .sheet-table th:first-child, .sheet-table tbody td:first-child { padding-left: 1rem; }
+.sheet-table th:last-child, .sheet-table tbody td:last-child { padding-right: 1rem; }
+.sheet-tight tbody td { height: 48px; padding-top: .375rem; padding-bottom: .375rem; }
+.sheet-table tfoot td { height: 48px; padding: 0 .75rem; border-top: 1px solid rgb(var(--c-hairline)); font-weight: 500; }
+.sheet-table tfoot td:first-child { padding-left: 1rem; }
 
 /* Task rich text editor (tiptap) */
 .task-rich-editor p { margin: 0.3em 0; }

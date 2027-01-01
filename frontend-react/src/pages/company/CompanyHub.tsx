@@ -1,25 +1,18 @@
 import SkeletonRows from "../../components/SkeletonRows";
-import TeklySelect from "../../components/TeklySelect";
-import { buttonClass } from "../../components/Button";
 import PageSummary, { type SummaryStat } from "../../components/PageSummary";
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { Link, useNavigate } from "react-router-dom";
 import { useMe } from "../../context/Me";
 import Shell, { M } from "../../components/Shell";
 import { TableEmpty } from "../../components/EmptyState";
 import { api } from "../../api/client";
 import { AgentDraftsCard, MorningBriefCard, WatchdogPanel } from "../../components/sense/Sense";
-import { Product, Service, Bundle, money } from "../inventory/types";
+import { money } from "../inventory/types";
 import { accountSymbol } from "../orders/types";
 import { shopTodayDate, useShopTz } from "../../lib/shopTime";
-import CategoryManager from "../../components/CategoryManager";
 import Pager from "../../components/Pager";
 import { useServerPage } from "../../hooks/useServerPage";
 import { useVisibleInterval } from "../../hooks/useVisibleInterval";
-import { inputCls } from "../invoices/billing";
-import { clickable, clickableRow } from "../../lib/clickable";
-import ImportDrawer from "../../components/ImportDrawer";
 import { theadRowClass } from "../../components/Table";
 import { fmtServerTime } from "../../lib/serverTime";
 import { humanize } from "../../lib/humanize";
@@ -29,50 +22,6 @@ import { Panel, onClock, type OnClock } from "../timesheets/parts";
 
 const CO_PAGE = 50;
 
-// Catalog toolbar look: a filter that is set reads as active in the primary tint.
-const filterCls = (on: boolean) => `h-9 text-xs font-semibold rounded-xl border px-3 cursor-pointer ${on ? "bg-primary/10 text-primary border-primary/30" : "bg-white text-ink-secondary border-slate-200 hover:bg-slate-50"}`;
-const primaryBtn = buttonClass("primary", "md");
-const ghostBtn = buttonClass("secondary", "md");
-
-export type RowMenuItem = { label: string; icon: string; onClick: () => void; danger?: boolean };
-/* The "⋮" at the end of a row. The row itself opens the record; this holds the extra actions.
-   The menu is fixed to the viewport so a scrolling table never clips it. */
-export function RowMenu({ items, label = "More actions" }: { items: RowMenuItem[]; label?: string }) {
-  const [at, setAt] = useState<{ top?: number; bottom?: number; right: number } | null>(null);
-  useEffect(() => {
-    if (!at) return;
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") setAt(null); };
-    const close = () => setAt(null);
-    window.addEventListener("keydown", k); window.addEventListener("resize", close);
-    return () => { window.removeEventListener("keydown", k); window.removeEventListener("resize", close); };
-  }, [at]);
-  return (
-    <span onClick={(e) => e.stopPropagation()} className="inline-flex">
-      <button type="button" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={!!at}
-        onClick={(e) => {
-          if (at) { setAt(null); return; }
-          const r = e.currentTarget.getBoundingClientRect();
-          const right = Math.max(8, window.innerWidth - r.right);
-          setAt(r.bottom + 48 * items.length + 24 > window.innerHeight ? { bottom: window.innerHeight - r.top + 4, right } : { top: r.bottom + 4, right });
-        }}
-        className={`hit44 w-8 h-8 -my-1.5 inline-grid place-items-center rounded-lg text-ink-tertiary hover:text-ink-primary hover:bg-slate-100 ${at ? "bg-slate-100 text-ink-primary" : ""}`}>
-        <M n="more_vert" c="text-base" />
-      </button>
-      {at && createPortal(
-        <div onClick={(e) => e.stopPropagation()}>
-          <div className="fixed inset-0 z-40" aria-hidden="true" onClick={() => setAt(null)} />
-          <div role="menu" style={{ top: at.top, bottom: at.bottom, right: at.right }} className="fixed z-50 w-48 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 text-left">
-            {items.map((it) => (
-              <button key={it.label} role="menuitem" type="button" onClick={() => { setAt(null); it.onClick(); }}
-                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm hover:bg-slate-50 ${it.danger ? "text-rose-600" : "text-ink-primary"}`}>
-                <M n={it.icon} c={`text-base ${it.danger ? "" : "text-ink-tertiary"}`} />{it.label}
-              </button>
-            ))}
-          </div>
-        </div>, document.body)}
-    </span>
-  );
-}
 
 type Dash = {
   today?: { work_orders?: number; revenue?: number; paid?: number; refunds?: number };
@@ -365,217 +314,6 @@ export function EmployeeHours() {
         </div>
         {entries && ep.total > 0 && <Pager total={ep.total} page={ep.page} pageSize={CO_PAGE} onPage={ep.setPage} noun="time entries" sheet />}
       </Panel>
-    </div>
-  );
-}
-
-/* ── Services tab ──────────────────────────────────────────────── */
-export function Services({ onOpen, refresh }: { onOpen: (s?: Service) => void; refresh?: number }) {
-  const [items, setItems] = useState<Service[] | null>(null);
-  const [q, setQ] = useState("");
-  const [cat, setCat] = useState(false);
-  const [page, setPage] = useState(1);
-  const [catFilter, setCatFilter] = useState("");
-  const [cats, setCats] = useState<{ id: string; name: string; depth: number }[]>([]);
-  const loadCats = () => {
-    const flat: { id: string; name: string; depth: number }[] = [];
-    const walk = (ns: any[], d: number) => (ns || []).forEach((n) => { flat.push({ id: n.id, name: n.name, depth: d }); if (n.children?.length) walk(n.children, d + 1); });
-    api.get<any>("/catalog/categories?entity_type=service").then((r) => { walk(r.tree || [], 0); setCats(flat); }).catch(() => setCats([]));
-  };
-  const { can } = useMe();
-  const [importing, setImporting] = useState(false);
-  const [err, setErr] = useState(false);
-  const load = () => { setErr(false); api.get<{ items: Service[] }>("/catalog/services").then((r) => setItems(r.items || [])).catch(() => { setItems([]); setErr(true); }); };
-  useEffect(() => { load(); loadCats(); }, [refresh]); // eslint-disable-line
-  const rows = (items ?? []).filter((s) =>
-    (!q || (s.name || "").toLowerCase().includes(q.toLowerCase())) &&
-    (!catFilter || s.category_id === catFilter));
-  useEffect(() => { setPage(1); }, [q, catFilter]);
-  const pages = Math.max(1, Math.ceil(rows.length / CO_PAGE));
-  const pageRows = rows.slice((Math.min(page, pages) - 1) * CO_PAGE, Math.min(page, pages) * CO_PAGE);
-  return (
-    <div className="space-y-4">
-      {cat && <CategoryManager entity="service" onClose={() => setCat(false)} onChanged={() => { load(); loadCats(); }} />}
-      {importing && <ImportDrawer kind="services" onClose={() => setImporting(false)} onDone={() => { load(); loadCats(); }} />}
-      <div className="flex items-center gap-3 flex-wrap">
-        <button aria-label="New service" onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Service</button>
-        {can("can_edit_labors") && <button onClick={() => setImporting(true)} className={ghostBtn}><M n="upload" c="text-sm" />Import</button>}
-        <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>
-        <TeklySelect aria-label="Category" value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className={filterCls(!!catFilter)}>
-          <option value="">Category: All</option>
-          {cats.map((c) => <option key={c.id} value={c.id}>{`${"  ".repeat(c.depth)}${c.name}`}</option>)}
-        </TeklySelect>
-        <div className="relative flex-1 min-w-[240px] max-w-md">
-          <M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search services…" aria-label="Search services" className={`${inputCls} pl-9`} />
-        </div>
-      </div>
-      <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
-        <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] text-left border-collapse">
-          <thead><tr className={theadRowClass}>
-            <th className="py-3 px-5">Service</th><th className="py-3 px-3">Category</th><th className="py-3 px-3 text-right">Duration</th><th className="py-3 px-3 text-right">Price</th><th className="py-3 pr-4 w-12"><span className="sr-only">Actions</span></th>
-          </tr></thead>
-          <tbody className="divide-y divide-slate-100 text-xs">
-            {!items && <SkeletonRows cols={5} />}
-            {items && err && <tr><td colSpan={5} className="py-6 px-5 text-rose-600">Couldn't load services. <button onClick={load} className="font-semibold underline">Try again</button></td></tr>}
-            {items && !err && rows.length === 0 && (items.length
-              ? <TableEmpty cols={5} icon={<M n="search_off" c="text-lg" />} title="No services match" body="Try another name, or clear the category filter." />
-              : <TableEmpty cols={5} icon={<M n="handyman" c="text-lg" />} title="No services yet" body="Services are the work you charge for. Add one to put it on jobs, sales and online booking."
-                  action={<button aria-label="New service" onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />Service</button>} />)}
-            {pageRows.map((s) => (
-              <tr key={s.id} className="hover:bg-slate-50 cursor-pointer" {...clickableRow(() => onOpen(s))}>
-                <td className="py-3 px-5">
-                  <span className="font-semibold text-ink-primary">{s.name}</span>
-                  {s.bookable === false && <span title="Customers can't pick this service when they book online" className="block text-xs text-ink-tertiary mt-0.5">Not bookable online</span>}
-                </td>
-                <td className="py-3 px-3 text-ink-secondary">{s.category_name || s.category || <span className="text-ink-tertiary">—</span>}</td>
-                <td className="py-3 px-3 text-right text-ink-secondary tabular-nums">{s.duration_min ? `${s.duration_min} min` : "—"}</td>
-                <td className="py-3 px-3 text-right font-semibold text-ink-primary tabular-nums">{money(s.price)}</td>
-                <td className="py-3 pr-4 text-right"><RowMenu label={`More actions for ${s.name}`} items={[
-                  { label: "Edit", icon: "edit", onClick: () => onOpen(s) },
-                  { label: "Duplicate", icon: "content_copy", onClick: () => onOpen({ ...s, id: undefined as unknown as string, name: `${s.name || ""} (copy)` }) },
-                ]} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        </div>
-        {items && rows.length > 0 && <Pager total={rows.length} page={Math.min(page, pages)} pageSize={CO_PAGE} onPage={setPage} noun="services" />}
-      </div>
-    </div>
-  );
-}
-
-/* ── Products tab ──────────────────────────────────────────────── */
-export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; refresh?: number }) {
-  const [items, setItems] = useState<Product[] | null>(null);
-  const [q, setQ] = useState("");
-  const [page, setPage] = useState(1);
-  const [catFilter, setCatFilter] = useState("");          // selected category_id ("" = all)
-  const [cat, setCat] = useState(false);                   // Categories manager open
-  const [cats, setCats] = useState<{ id: string; name: string; depth: number }[]>([]);
-  const loadCats = () => {
-    const flat: { id: string; name: string; depth: number }[] = [];
-    const walk = (ns: any[], d: number) => (ns || []).forEach((n) => { flat.push({ id: n.id, name: n.name, depth: d }); if (n.children?.length) walk(n.children, d + 1); });
-    api.get<any>("/catalog/categories?entity_type=product").then((r) => { walk(r.tree || [], 0); setCats(flat); }).catch(() => setCats([]));
-  };
-  const { can } = useMe();
-  // Products and categories are saved through /catalog/products and /catalog/categories, which need
-  // "Manage inventory" on the server: without it the role reads the list, nothing more (owner rule).
-  const canEdit = can("can_manage_inventory");
-  const [importing, setImporting] = useState(false);
-  const [err, setErr] = useState(false);
-  const load = () => { setErr(false); api.get<{ items: Product[] }>("/catalog/products").then((r) => setItems(r.items || [])).catch(() => { setItems([]); setErr(true); }); };
-  useEffect(() => { load(); loadCats(); }, [refresh]); // eslint-disable-line
-  const catName = Object.fromEntries(cats.map((c) => [c.id, c.name]));
-  const ql = q.toLowerCase();
-  const rows = (items ?? []).filter((p) =>
-    (!q || [p.name, p.sku, p.code, p.mpn, p.barcode].some((v) => (v || "").toLowerCase().includes(ql))) &&
-    (!catFilter || p.category_id === catFilter));
-  useEffect(() => { setPage(1); }, [q, catFilter]);
-  const pages = Math.max(1, Math.ceil(rows.length / CO_PAGE));
-  const pageRows = rows.slice((Math.min(page, pages) - 1) * CO_PAGE, Math.min(page, pages) * CO_PAGE);
-  return (
-    <div className="space-y-4">
-      {cat && <CategoryManager entity="product" onClose={() => setCat(false)} onChanged={loadCats} />}
-      {importing && <ImportDrawer kind="products" onClose={() => setImporting(false)} onDone={() => { load(); loadCats(); }} />}
-      <div className="flex items-center gap-3 flex-wrap">
-        {canEdit && <button aria-label="New product" onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Product</button>}
-        {(can("can_create_products") || can("can_edit_products") || can("can_manage_inventory")) && <button onClick={() => setImporting(true)} className={ghostBtn}><M n="upload" c="text-sm" />Import</button>}
-        {canEdit && <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>}
-        <TeklySelect aria-label="Category" value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className={filterCls(!!catFilter)}>
-          <option value="">Category: All</option>
-          {cats.map((c) => <option key={c.id} value={c.id}>{`${"  ".repeat(c.depth)}${c.name}`}</option>)}
-        </TeklySelect>
-        <div className="relative flex-1 min-w-[240px] max-w-md">
-          <M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search products, SKU, MPN…" aria-label="Search products" className={`${inputCls} pl-9`} />
-        </div>
-      </div>
-      <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
-        <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px] text-left border-collapse">
-          <thead><tr className={theadRowClass}>
-            <th className="py-3 px-5">Product</th><th className="py-3 px-3">Category</th><th className="py-3 px-3">SKU</th><th className="py-3 px-3">MPN</th><th className="py-3 px-3 text-right">Cost</th><th className="py-3 px-3 text-right">Sell price</th><th className="py-3 px-3 text-right">In stock</th><th className="py-3 pr-4 w-12"><span className="sr-only">Actions</span></th>
-          </tr></thead>
-          <tbody className="divide-y divide-slate-100 text-xs">
-            {!items && <SkeletonRows cols={8} />}
-            {items && err && <tr><td colSpan={8} className="py-6 px-5 text-rose-600">Couldn't load products. <button onClick={load} className="font-semibold underline">Try again</button></td></tr>}
-            {items && !err && rows.length === 0 && (items.length
-              ? <TableEmpty cols={8} icon={<M n="search_off" c="text-lg" />} title="No products match" body="Search by name, SKU, MPN or barcode, or clear the category filter." />
-              : canEdit
-                ? <TableEmpty cols={8} icon={<M n="inventory_2" c="text-lg" />} title="No products yet" body="Products are the parts and items you sell. Add one to use it on jobs and at the till."
-                    action={<button aria-label="New product" onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />Product</button>} />
-                : <TableEmpty cols={8} icon={<M n="inventory_2" c="text-lg" />} title="No products yet" body="Products are the parts and items the shop sells. They show here once they're added." />)}
-            {pageRows.map((p) => (
-              <tr key={p.id} className="hover:bg-slate-50 cursor-pointer" {...clickableRow(() => onOpen(p))}>
-                <td className="py-3 px-5 font-semibold text-ink-primary">{p.name}</td>
-                <td className="py-3 px-3 text-ink-secondary">{p.category_id ? (catName[p.category_id] || "—") : <span className="text-ink-tertiary">Uncategorized</span>}</td>
-                <td className="py-3 px-3 text-ink-secondary font-mono">{p.sku || p.code || "—"}</td>
-                <td className="py-3 px-3 text-ink-tertiary font-mono">{p.mpn || "—"}</td>
-                <td className="py-3 px-3 text-right text-ink-secondary tabular-nums">{money(p.cost_price)}</td>
-                <td className="py-3 px-3 text-right font-semibold text-ink-primary tabular-nums">{money(p.sell_price)}</td>
-                <td className={`py-3 px-3 text-right tabular-nums ${(p.qty_available ?? 0) <= 0 || p.track_inventory === false ? "text-ink-tertiary" : p.low_stock ? "text-amber-700 font-semibold" : "text-ink-primary"}`}>{p.track_inventory === false ? "Not tracked" : p.qty_available ?? 0}</td>
-                <td className="py-3 pr-4 text-right">{canEdit && <RowMenu label={`More actions for ${p.name}`} items={[
-                  { label: "Edit", icon: "edit", onClick: () => onOpen(p) },
-                  { label: "Duplicate", icon: "content_copy", onClick: () => onOpen({ ...p, id: undefined as unknown as string, name: `${p.name || ""} (copy)`, sku: undefined, code: undefined, barcode: undefined, mpn: undefined }) },
-                ]} />}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        </div>
-        {items && rows.length > 0 && <Pager total={rows.length} page={Math.min(page, pages)} pageSize={CO_PAGE} onPage={setPage} noun="products" />}
-      </div>
-    </div>
-  );
-}
-
-/* ── Bundles tab ───────────────────────────────────────────────── */
-export function Bundles({ onOpen, refresh }: { onOpen: (b?: Bundle) => void; refresh?: number }) {
-  const { can } = useMe();
-  // Kits save through /bundles ("Manage job kits" and "Manage company settings" on the server);
-  // categories through /catalog/categories ("Manage inventory"). What a role can't do is left out.
-  const canEdit = can("can_manage_bundles") && can("can_manage_settings");
-  const canCats = can("can_manage_inventory");
-  const [items, setItems] = useState<Bundle[] | null>(null);
-  const [cat, setCat] = useState(false);
-  const [page, setPage] = useState(1);
-  const load = () => api.get<{ items: Bundle[] }>("/bundles").then((r) => setItems(r.items || [])).catch(() => setItems([]));
-  useEffect(() => { load(); }, [refresh]); // eslint-disable-line
-  const rows = items ?? [];
-  const pages = Math.max(1, Math.ceil(rows.length / CO_PAGE));
-  const pageRows = rows.slice((Math.min(page, pages) - 1) * CO_PAGE, Math.min(page, pages) * CO_PAGE);
-  return (
-    <div className="space-y-4">
-      {cat && <CategoryManager entity="bundle" onClose={() => setCat(false)} onChanged={load} />}
-      {/* Same buttons in the same spots as Services and Products; Import is greyed here (kits can't be imported) so nothing slides.
-          A role that can't make kits gets no greyed Import either: it would sit alone, holding no spot. */}
-      {(canEdit || canCats) && <div className="flex items-center gap-3 flex-wrap">
-        {canEdit && <button aria-label="New job kit" onClick={() => onOpen()} className={`${primaryBtn} min-w-[8.5rem] justify-center`}><M n="add" c="text-sm" />Job kit</button>}
-        {canEdit && <button disabled title="Job kits can't be imported" className={`${ghostBtn} disabled:opacity-40 disabled:cursor-not-allowed`}><M n="upload" c="text-sm" />Import</button>}
-        {canCats && <button onClick={() => setCat(true)} className={ghostBtn}><M n="inventory" c="text-sm" />Categories</button>}
-      </div>}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-6 space-y-3">
-        {!items && <p className="text-xs text-ink-tertiary">Loading job kits…</p>}
-        {items?.length === 0 && (
-          <div className="flex flex-col items-start gap-3">
-            <p className="text-xs text-ink-tertiary">No job kits yet. A job kit sells a set of parts and services together at one price, like "Screen replacement".</p>
-            {canEdit && <button onClick={() => onOpen()} className={primaryBtn}><M n="add" c="text-sm" />Create your first job kit</button>}
-          </div>
-        )}
-        {pageRows.map((bd) => (
-          <div key={bd.id} {...clickable(() => onOpen(bd))} className="border border-slate-200/80 rounded-xl p-4 bg-white flex items-center justify-between shadow-clay-sm hover:border-primary/40 cursor-pointer transition-all">
-            <div><div className="font-semibold text-ink-primary text-sm flex items-center gap-1.5">{bd.name}{bd.broken && <span className="text-xs font-semibold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">Needs fixing</span>}</div><div className="text-xs text-ink-tertiary">{(bd.components || []).length} components{bd.broken ? " · an item no longer exists" : ""}</div></div>
-            <div className="text-right">
-              <span className="tabular-nums font-semibold text-ink-primary text-sm">{money(bd.price)}</span>
-              {bd.total_std && bd.total_std > (bd.price || 0) && <span className="text-xs text-emerald-600 block font-semibold">Save {money(bd.total_std - (bd.price || 0))}</span>}
-            </div>
-          </div>
-        ))}
-        {items && rows.length > 0 && <Pager total={rows.length} page={Math.min(page, pages)} pageSize={CO_PAGE} onPage={setPage} noun="job kits" />}
-      </div>
     </div>
   );
 }

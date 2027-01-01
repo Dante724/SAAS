@@ -4,14 +4,18 @@
 import { useMemo, useState } from "react";
 import Dialog from "../../components/Dialog";
 import { money } from "../orders/types";
-import { buttonClass } from "../../components/Button";
+import ControlButton from "../../components/ControlButton";
+import { LABEL } from "../orders/jobSheet";
 
 const DENOMS: Record<string, number[]> = {
   INR: [2000, 500, 200, 100, 50, 20, 10, 5, 2, 1],
-  USD: [100, 50, 20, 10, 5, 1, 0.25, 0.1, 0.05, 0.01],
-  EUR: [500, 200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1],
-  GBP: [50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05],
-  AED: [1000, 500, 200, 100, 50, 20, 10, 5, 1],
+  USD: [100, 50, 20, 10, 5, 2, 1, 0.5, 0.25, 0.1, 0.05, 0.01],
+  CAD: [100, 50, 20, 10, 5, 2, 1, 0.25, 0.1, 0.05],
+  AUD: [100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05],
+  NZD: [100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1],
+  EUR: [500, 200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01],
+  GBP: [50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01],
+  AED: [1000, 500, 200, 100, 50, 20, 10, 5, 1, 0.5, 0.25],
 };
 const DEFAULT_SET = [100, 50, 20, 10, 5, 1];
 
@@ -29,7 +33,10 @@ export default function DenomCountModal({
   const set = DENOMS[(currencyCode || "").toUpperCase()] || DEFAULT_SET;
   const [counts, setCounts] = useState<Record<string, string>>({});
 
-  const total = useMemo(() => set.reduce((s, d) => s + d * (parseInt(counts[fmtDenom(d)] || "0", 10) || 0), 0), [counts, set]);
+  // Coins this list doesn't have, or a bag of change counted as one sum.
+  const [loose, setLoose] = useState("");
+  const extra = Math.max(0, Number(loose) || 0);
+  const total = useMemo(() => Math.round((set.reduce((s, d) => s + d * Math.max(0, parseInt(counts[fmtDenom(d)] || "0", 10) || 0), 0) + extra) * 100) / 100, [counts, set, extra]);
 
   function confirm() {
     const denoms: Record<string, number> = {};
@@ -37,34 +44,36 @@ export default function DenomCountModal({
       const n = parseInt(counts[fmtDenom(d)] || "0", 10) || 0;
       if (n > 0) denoms[fmtDenom(d)] = n;
     }
-    onConfirm(denoms, total);
+    onConfirm(extra ? {} : denoms, total);   // with a loose sum only the total is exact
   }
 
   return (
-    <Dialog size="sm" title={title} onClose={onCancel}
+    <Dialog size="form" title={title} onClose={onCancel}
       footer={<>
-        <button onClick={confirm} disabled={busy} className={buttonClass("primary", "md")}>{confirmLabel || "Confirm"}</button>
-        <button onClick={onCancel} className={buttonClass("secondary", "md")}>Cancel</button>
+        <ControlButton variant="main" onClick={confirm} busy={busy}>{confirmLabel || "Confirm"}</ControlButton>
+        <ControlButton onClick={onCancel}>Cancel</ControlButton>
       </>}>
-        <p className="text-xs text-ink-tertiary mb-3">Enter how many of each note / coin are in the drawer.</p>
+        <p className="mb-3 text-sm text-ink-secondary">Enter how many of each note / coin are in the drawer.</p>
         <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
           {set.map((d) => {
             const key = fmtDenom(d);
             const n = parseInt(counts[key] || "0", 10) || 0;
             return (
               <div key={key} className="flex items-center gap-2">
-                <span className="w-16 text-xs font-semibold tabular-nums text-ink-secondary text-right">{money(d, sym)}</span>
-                <span className="text-ink-tertiary text-xs">×</span>
+                <span className="w-20 text-right text-sm tabular-nums text-ink-secondary">{money(d, sym)}</span>
+                <span className="text-sm text-ink-tertiary">×</span>
                 <input type="number" min={0} inputMode="numeric" value={counts[key] || ""}
                   onChange={(e) => setCounts({ ...counts, [key]: e.target.value })}
-                  placeholder="0" className="glass-input h-9 w-16 px-2 text-xs tabular-nums font-semibold rounded-xl text-center" />
-                <span className="ml-auto text-xs tabular-nums font-semibold text-ink-primary">{n ? money(d * n, sym) : <span className="text-ink-placeholder">—</span>}</span>
+                  placeholder="0" aria-label={`How many ${money(d, sym)}`} className="glass-input w-20 text-center tabular-nums" />
+                <span className="ml-auto text-sm font-medium tabular-nums text-ink-primary">{n ? money(d * n, sym) : <span className="text-ink-placeholder">—</span>}</span>
               </div>
             );
           })}
         </div>
-        <div className="mt-3 pt-3 border-t border-slate-200 flex items-center justify-between">
-          <span className="text-xs font-semibold text-ink-tertiary">Counted total</span>
+        <label className="mt-3 block"><span className={LABEL}>Anything else, as one sum</span>
+          <input type="number" min={0} step="0.01" inputMode="decimal" value={loose} onChange={(e) => setLoose(e.target.value)} placeholder="0.00" className="glass-input w-full tabular-nums" /></label>
+        <div className="mt-4 flex items-center justify-between border-t border-hairline pt-3">
+          <span className="text-sm text-ink-secondary">Counted total</span>
           <span className="text-lg font-semibold tabular-nums text-ink-primary">{money(total, sym)}</span>
         </div>
     </Dialog>

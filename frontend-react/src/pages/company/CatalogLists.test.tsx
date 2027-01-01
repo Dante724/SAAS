@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 
-import { Services, Products } from "./CompanyHub";
+import { Services, Products } from "../catalog/lists";
 import InventoryDrawer from "../inventory/InventoryDrawer";
 
 const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;

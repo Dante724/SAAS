@@ -11,7 +11,7 @@ vi.mock("../../context/Me", async (orig) => {
   const real: any = await orig();
   return { ...real, useMe: () => ({ me: state.me, loading: false, can: (c?: string) => real.canPerm(state.me, c), fmt: String, refresh: async () => {} }) };
 });
-import { Products, Bundles } from "../company/CompanyHub";
+import { Products, Bundles } from "./lists";
 
 const PAYROLL_ONLY = { is_owner: false, permissions: { can_manage_inventory: false, can_manage_bundles: false, can_manage_settings: false,
   can_create_products: false, can_edit_products: false } };

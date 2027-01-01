@@ -66,7 +66,7 @@ export default function Drawer({ title, sub, label, onClose, children, footer, t
             <IconButton label="Close" onClick={onClose} icon={<X size={18} aria-hidden />} />
           </div>
         )}
-        {tabs && <div className="px-5 flex-shrink-0">{tabs}</div>}
+        {tabs && <div className={`flex-shrink-0 ${form ? "px-7 pb-5 max-sm:px-4" : "px-5"}`}>{tabs}</div>}
         <div className={`flex-1 overflow-y-auto ${flush ? "" : form ? "px-7 pb-6 pt-1 max-sm:px-4" : "p-5 space-y-4"}`}>{children}</div>
         {/* A soft edge above the footer, so content scrolling underneath reads as "more below". */}
         {footer && <div className={`relative flex flex-wrap items-center border-t bg-white ${form ? "gap-2.5 border-hairline px-7 py-3.5 max-sm:px-4" : "gap-2 border-slate-200 px-5 py-4 shadow-[0_-6px_12px_-8px_rgb(15_23_42/0.12)]"}`}>{footer}</div>}

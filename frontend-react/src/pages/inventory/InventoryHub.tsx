@@ -48,7 +48,7 @@ import { MoreMenu, inputCls } from "../invoices/billing";
 import { humanize } from "../../lib/humanize";
 import { unitMarginPct } from "../../lib/margin";
 import { fmtDay, fmtServerTime } from "../../lib/serverTime";
-import { RowMenu } from "../company/CompanyHub";
+import { RowMenu } from "../../components/RowMenu";
 import { loadFailed } from "../../lib/notice";
 import { clickableRow } from "../../lib/clickable";
 import { TableCount, theadRowClass, useClientSort } from "../../components/Table";
@@ -448,9 +448,9 @@ export default function InventoryHub() {
   // Stock postings, write-offs, the reorder lists and every bulk action but Print labels need
   // "Manage inventory" on the server (/catalog/products/bulk, /inventory/parts/bulk-adjust,
   // barcodes/generate-missing); Export, Archive and Merge need their own permission too.
-  // So do New product (/catalog/products), Scan to stock (/inventory/scan-adjust), New purchase
+  // So do Scan to stock (/inventory/scan-adjust), New purchase
   // order (/inventory/po), transfers, returns to supplier and stock takes; New conversion needs
-  // "Convert an asset into a product" (/conversions/asset-to-product).
+  // "Convert an asset into a product" (/conversions/asset-to-product); New product needs "Create products".
   const canManageInventory = can("can_manage_inventory");
   const stockItem = (icon: string, label: string, open: () => void) => canManageInventory && (
     <button onClick={() => { setStockMenu(false); open(); }}
@@ -618,7 +618,7 @@ export default function InventoryHub() {
         {/* STOCK */}
         {tab === "stock" && (<>
           <div className="flex items-center gap-3 mb-5 flex-wrap">
-            {canManageInventory && newBtn("Product", "product")}
+            {can("can_create_products") && newBtn("Product", "product")}
             {canManageInventory && <button onClick={() => setScanStock(true)} className={ghostBtn}><M n="qr_code_scanner" c="text-sm text-ink-tertiary" />Scan to stock</button>}
             <div className="relative">
               <button onClick={() => setStockMenu((o) => !o)} aria-expanded={stockMenu} className={ghostBtn}><span>Actions</span><M n="expand_more" c="text-sm" /></button>
@@ -728,7 +728,7 @@ export default function InventoryHub() {
                     <EmptyState size="section" icon={<M n="inventory_2" c="text-lg" />} title="No stock yet"
                       body="Add your first product, or paste a stock sheet to bring your inventory in."
                       action={<div className="flex gap-2">
-                        <button aria-label="New product" onClick={() => setDrawer({ kind: "product" })} className={primaryBtn}><M n="add" c="text-sm" />Product</button>
+                        {can("can_create_products") && <button aria-label="New product" onClick={() => setDrawer({ kind: "product" })} className={primaryBtn}><M n="add" c="text-sm" />Product</button>}
                         <button onClick={() => setPostingOpen(true)} className={ghostBtn}><M n="add" c="text-sm" />Stock posting</button>
                       </div>} />
                   ) : (

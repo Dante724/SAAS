@@ -1,19 +1,20 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { Link } from "react-router-dom";
 import { M } from "../../components/Shell";
 import SkeletonRows from "../../components/SkeletonRows";
-import { api, openAuthedDoc } from "../../api/client";
-import { alertDialog } from "../../lib/dialog";
+import { api, getLocationScope, openAuthedDoc } from "../../api/client";
+import { alertDialog, confirmDialog } from "../../lib/dialog";
 import { useMe } from "../../context/Me";
 import { money } from "../orders/types";
 import EarningsBreakdown, { type BreakdownRule } from "./EarningsBreakdown";
 import { Avatar } from "../orders/look";
-import { btnGhost } from "../invoices/billing";
 import { clickableRow } from "../../lib/clickable";
 import { Badge, type BadgeTone } from "../../components/Card";
-import { theadRowClass } from "../../components/Table";
-import { buttonClass } from "../../components/Button";
+import ControlButton, { controlClass } from "../../components/ControlButton";
+import { BODY, HEAD, RowsFailed, TABLE, TableSheet, Toolbar } from "../../components/Sheet";
+import { humanize } from "../../lib/humanize";
+import { TEXT_BTN } from "../timesheets/parts";
 import AdjustmentDialog from "./AdjustmentDialog";
 
 /* Finance › Payroll calculation: the month's live pay per person, narrowed by location, role
@@ -48,6 +49,8 @@ const ACCRUAL: Record<string, [string, BadgeTone]> = {
   accrued: ["Confirmed", "info"], paid: ["Paid", "success"],
   draft: ["Draft", "warning"], void: ["Voided", "neutral"],
 };
+
+const SEL = "glass-input max-w-[11rem] max-sm:max-w-none";
 
 export default function PayrollCalcPanel({ month, onMonth, headerAction }: { month: string; onMonth: (m: string) => void; headerAction?: React.ReactNode }) {
   const { can, me } = useMe();
@@ -89,17 +92,32 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
     return () => { live = false; };
   }, [month, filters]);
 
+  // Answers that come back after the month or filters changed belong to the old view: dropped.
+  const view = useRef(""); view.current = filterQuery(month, filters);
   async function loadDetail(id: string) {
+    const asked = view.current;
     setDetails((x) => { const n = { ...x }; delete n[id]; return n; });
-    try { const d = await api.get<Detail>(`/payroll/calculation/detail?employee_id=${id}&month=${month}`); setDetails((x) => ({ ...x, [id]: d })); }
-    catch { setDetails((x) => ({ ...x, [id]: "error" })); }
+    try { const d = await api.get<Detail>(`/payroll/calculation/detail?employee_id=${id}&month=${month}`); if (view.current === asked) setDetails((x) => ({ ...x, [id]: d })); }
+    catch { if (view.current === asked) setDetails((x) => ({ ...x, [id]: "error" })); }
   }
   // After a bonus or penalty: the row's totals and its open breakdown, without closing it.
   async function refreshRow(id: string) {
     loadDetail(id);
-    try { const r = await api.get<{ items: PayrollRow[] }>(`/payroll/calculation?${filterQuery(month, filters)}`); setRows(r.items || []); }
+    const asked = view.current;
+    try { const r = await api.get<{ items: PayrollRow[] }>(`/payroll/calculation?${filterQuery(month, filters)}`); if (view.current === asked) setRows(r.items || []); }
     catch { /* the old figures stay until the next load */ }
   }
+  const mayRemove = can("can_manage_payroll");
+  async function removeEntry(p: PayrollRow, b: { id: string; note: string; amount: number }, kind: string) {
+    if (!(await confirmDialog(`Remove this ${kind} of ${money(Math.abs(b.amount))}${b.note ? ` (${b.note})` : ""} from ${p.name || "this person"}'s pay?`, { title: `Remove ${kind}`, confirmLabel: "Remove" }))) return;
+    try { await api.del(`/payroll/adjustment/${b.id}`); void refreshRow(p.employee_id); }
+    catch (e: any) { alertDialog(e?.message || `The ${kind} wasn't removed.`); }
+  }
+  const entry = (p: PayrollRow, b: { id: string; note: string; amount: number }, kind: "bonus" | "penalty") => (
+    <li key={b.id} className="flex items-baseline gap-3"><span className="min-w-0 flex-1 truncate">{b.note || (kind === "bonus" ? "Bonus" : "Penalty")}</span>
+      <span className={`tabular-nums ${kind === "bonus" ? "text-emerald-700" : "text-rose-600"}`}>{kind === "bonus" ? "+" : "−"}{money(Math.abs(b.amount))}</span>
+      {mayRemove && !ownPay(p.employee_id) && <button type="button" aria-label={`Remove ${kind}${b.note ? `: ${b.note}` : ""}`} onClick={() => removeEntry(p, b, kind)} className="hit44 text-label font-medium text-ink-tertiary hover:text-rose-600 hover:underline">Remove</button>}</li>
+  );
   function toggle(id: string) {
     if (open === id) { setOpen(null); return; }
     setOpen(id);
@@ -107,93 +125,89 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
   }
   async function exportCsv() {
     setExporting(true);
-    try { await openAuthedDoc(`/payroll/calculation/export.csv?${filterQuery(month, filters)}`); }
+    // The file holds what the table shows: the location picked here, else the branch picked at the top.
+    const f = { ...filters, location_id: filters.location_id || getLocationScope() };
+    try { await openAuthedDoc(`/payroll/calculation/export.csv?${filterQuery(month, f)}`); }
     catch (e: any) { await alertDialog(`Could not export: ${e?.message || "try again"}`); }
     finally { setExporting(false); }
   }
   const set = (k: keyof PayrollFilters) => (e: React.ChangeEvent<HTMLSelectElement>) => setFilters((f) => ({ ...f, [k]: e.target.value }));
   const active = Object.values(filters).filter(Boolean).length;
   const total = (rows || []).reduce((s, r) => s + (r.computed_total || 0), 0);
-  const sel = "bg-white border border-slate-200 rounded-xl px-3 h-9 text-sm text-ink-primary outline-none focus:border-primary max-w-[11rem]";
+  const none = { location_id: "", role_id: "", employee_id: "" };
 
   return (
-    <div className="space-y-3">
-      {/* The heading stands alone so it starts on the same line as every other Finance tab's first text. */}
-      <h3 className="text-sm font-semibold text-ink-primary">Payroll calculation</h3>
-      <div className="flex items-center gap-2 flex-wrap">
-        <input type="month" value={month} onChange={(e) => e.target.value && onMonth(e.target.value)} aria-label="Month" className={sel} />
-        {headerAction}
-        {can("can_export_payroll") && <button onClick={exportCsv} disabled={exporting || !rows?.length} className={btnGhost}><M n="download" c="text-sm" />{exporting ? "Exporting…" : "Export"}</button>}
-        {can("can_view_own_payroll") && can("can_view_own_compensation") && <Link to="/my-earnings" className={btnGhost}><M n="payments" c="text-sm" />My earnings</Link>}
-      </div>
-
-      <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Payroll filters">
-        <M n="filter_list" c="text-sm text-ink-tertiary" />
+    <div className="space-y-4">
+      <Toolbar label="Payroll" right={<div role="group" aria-label="Payroll filters" className="flex flex-wrap items-center gap-2.5 max-sm:w-full max-sm:[&>*]:flex-1">
+        {active > 0 && <button type="button" onClick={() => setFilters(none)} className={`${TEXT_BTN} whitespace-nowrap`}>Clear filters</button>}
         {locations.length > 1 && (
-          <TeklySelect value={filters.location_id} onChange={set("location_id")} aria-label="Location" className={sel}>
+          <TeklySelect value={filters.location_id} onChange={set("location_id")} aria-label="Location" className={SEL}>
             <option value="">All locations</option>
             {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
           </TeklySelect>
         )}
-        <TeklySelect value={filters.role_id} onChange={set("role_id")} aria-label="Role" className={sel}>
+        <TeklySelect value={filters.role_id} onChange={set("role_id")} aria-label="Role" className={SEL}>
           <option value="">All roles</option>
           {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
         </TeklySelect>
-        <TeklySelect value={filters.employee_id} onChange={set("employee_id")} aria-label="Employee" className={sel}>
+        <TeklySelect value={filters.employee_id} onChange={set("employee_id")} aria-label="Employee" className={SEL}>
           <option value="">Everyone</option>
           {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </TeklySelect>
-        {active > 0 && <button onClick={() => setFilters({ location_id: "", role_id: "", employee_id: "" })} className="text-xs font-semibold text-primary hover:underline">Clear filters</button>}
-        {rows && rows.length > 0 && <span className="ml-auto text-xs text-ink-tertiary">{rows.length} {rows.length === 1 ? "person" : "people"} · <span className="font-semibold text-ink-primary tabular-nums">{money(total)}</span></span>}
-      </div>
+      </div>}>
+        <input type="month" value={month} onChange={(e) => e.target.value && onMonth(e.target.value)} aria-label="Month" className="glass-input w-44 text-ink-primary max-sm:w-full" />
+        {headerAction}
+        {can("can_export_payroll") && <ControlButton onClick={exportCsv} disabled={exporting || !rows?.length} icon={<M n="download" c="text-base text-ink-tertiary" />}>{exporting ? "Exporting…" : "Export"}</ControlButton>}
+        {can("can_view_own_payroll") && can("can_view_own_compensation") && <Link to="/my-earnings" className={controlClass("plain")}><M n="payments" c="text-base text-ink-tertiary" />My earnings</Link>}
+      </Toolbar>
 
-      <div className="bg-white rounded-2xl border border-slate-200/90 overflow-x-auto">
-        <table className="w-full min-w-[840px] text-left border-collapse text-xs">
-          <thead><tr className={theadRowClass}>
-            <th className="py-3 pl-3 pr-1 w-8"></th><th className="py-3 px-3">Employee</th><th className="py-3 px-3">Position</th><th className="py-3 px-3">Wage type</th>
-            <th className="py-3 px-3 text-right">Base</th><th className="py-3 px-3 text-right">Hourly</th><th className="py-3 px-3 text-right">Commission</th>
-            <th className="py-3 px-3 text-right">Bonus</th><th className="py-3 px-3 text-right">Penalty</th><th className="py-3 px-3 text-right">Total</th><th className="py-3 px-3"></th>
+      <TableSheet footer={rows && rows.length > 0 && (
+        <p className="flex justify-between border-t border-hairline px-4 py-3 text-sm"><span className="text-ink-tertiary">{rows.length} {rows.length === 1 ? "person" : "people"}</span><span className="font-semibold tabular-nums text-ink-primary">{money(total)}</span></p>)}>
+        <table className={`${TABLE} min-w-[900px]`}>
+          <thead><tr className={HEAD}>
+            <th className="w-10"><span className="sr-only">Breakdown</span></th><th>Employee</th><th>Wage type</th>
+            <th className="text-right">Base</th><th className="text-right">Hourly</th><th className="text-right">Commission</th>
+            <th className="text-right">Bonus</th><th className="text-right">Penalty</th><th className="text-right">Total</th><th className="w-12"><span className="sr-only">Payslip</span></th>
           </tr></thead>
-          <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-            {!rows && <SkeletonRows cols={11} />}
-            {err && <tr><td colSpan={11} className="py-6 px-4 text-rose-600" role="alert">{err}</td></tr>}
-            {rows?.length === 0 && !err && <tr><td colSpan={11} className="py-6 px-4 text-ink-tertiary">{active ? "Nobody matches these filters." : "No payroll data for this month."}</td></tr>}
+          <tbody className={BODY}>
+            {!rows && <SkeletonRows cols={10} rows={4} />}
+            {err && <RowsFailed cols={10} what="payroll" onRetry={() => setFilters((f) => ({ ...f }))} />}
+            {rows?.length === 0 && !err && <tr><td colSpan={10} className="text-ink-tertiary">{active ? "Nobody matches these filters." : "No payroll data for this month."}</td></tr>}
             {rows?.map((p) => {
               const isOpen = open === p.employee_id;
               const d = details[p.employee_id];
               const acc = p.accrual_status ? ACCRUAL[p.accrual_status] : null;
               return (
                 <Fragment key={p.employee_id}>
-                  <tr className={`hover:bg-blue-50/30 cursor-pointer ${isOpen ? "bg-blue-50/40" : ""}`} {...clickableRow(() => toggle(p.employee_id))}>
-                    <td className="py-2 pl-3 pr-1"><button type="button" aria-expanded={isOpen} aria-label={`${isOpen ? "Hide" : "Show"} breakdown for ${p.name || "employee"}`} onClick={(e) => { e.stopPropagation(); toggle(p.employee_id); }} className="w-7 h-7 rounded-md grid place-items-center text-ink-tertiary hover:bg-slate-100"><M n={isOpen ? "expand_more" : "chevron_right"} c="text-sm" /></button></td>
-                    <td className="py-2 px-3"><span className="flex items-center gap-2.5 min-w-0"><Avatar name={p.name} personId={p.employee_id} size={26} /><span className="font-semibold text-ink-primary truncate">{p.name || "—"}</span>{acc && <Badge tone={acc[1]} size="sm">{acc[0]}</Badge>}</span></td>
-                    <td className="py-2.5 px-3">{p.position || "—"}</td>
-                    <td className="py-2.5 px-3">{WAGE[p.wage_type || ""] || "—"}</td>
-                    <td className={`py-2.5 px-3 text-right tabular-nums ${Number(p.base_salary) ? "" : "text-ink-tertiary"}`}>{money(p.base_salary)}</td>
-                    <td className={`py-2.5 px-3 text-right tabular-nums ${Number(p.hourly_total) ? "" : "text-ink-tertiary"}`}>{money(p.hourly_total)}</td>
-                    <td data-col="commission" className={`py-2.5 px-3 text-right tabular-nums ${amountTone(p.commissions_total, "gain")}`}>{money(p.commissions_total)}</td>
-                    <td data-col="bonus" className={`py-2.5 px-3 text-right tabular-nums ${amountTone(p.bonuses_total, "gain")}`}>{money(p.bonuses_total)}</td>
-                    <td data-col="penalty" className={`py-2.5 px-3 text-right tabular-nums ${amountTone(p.penalties_total, "loss")}`}>{money(p.penalties_total)}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-ink-primary">{money(p.computed_total)}</td>
-                    <td className="py-1.5 px-3 text-right"><button aria-label="Print payslip" onClick={(e) => { e.stopPropagation(); openAuthedDoc(`/print/payroll-statement/${p.employee_id}?month=${month}`).catch(() => alertDialog("Could not open payslip")); }} title="Print payslip" className="w-8 h-8 inline-grid place-items-center rounded-lg text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="print" c="text-base" /></button></td>
+                  <tr className={`cursor-pointer hover:bg-slate-50`} {...clickableRow(() => toggle(p.employee_id))}>
+                    <td className="!pr-0"><button type="button" aria-expanded={isOpen} aria-label={`${isOpen ? "Hide" : "Show"} breakdown for ${p.name || "employee"}`} onClick={(e) => { e.stopPropagation(); toggle(p.employee_id); }} className="hit44 grid h-7 w-7 place-items-center rounded-md text-ink-tertiary hover:bg-slate-100"><M n={isOpen ? "expand_more" : "chevron_right"} c="text-sm" /></button></td>
+                    <td><span className="flex min-w-0 items-center gap-2.5"><Avatar name={p.name} personId={p.employee_id} size={28} /><span className="min-w-0"><span className="block truncate font-medium text-ink-primary">{p.name || "—"}</span><span className="block truncate text-xs text-ink-tertiary">{humanize(p.position || "") || "—"}</span></span>{acc && <Badge tone={acc[1]} size="sm">{acc[0]}</Badge>}</span></td>
+                    <td className="whitespace-nowrap">{WAGE[p.wage_type || ""] || "—"}</td>
+                    <td className={`text-right tabular-nums ${Number(p.base_salary) ? "" : "text-ink-tertiary"}`}>{money(p.base_salary)}</td>
+                    <td className={`text-right tabular-nums ${Number(p.hourly_total) ? "" : "text-ink-tertiary"}`}>{money(p.hourly_total)}</td>
+                    <td data-col="commission" className={`text-right tabular-nums ${amountTone(p.commissions_total, "gain")}`}>{money(p.commissions_total)}</td>
+                    <td data-col="bonus" className={`text-right tabular-nums ${amountTone(p.bonuses_total, "gain")}`}>{money(p.bonuses_total)}</td>
+                    <td data-col="penalty" className={`text-right tabular-nums ${amountTone(p.penalties_total, "loss")}`}>{money(p.penalties_total)}</td>
+                    <td className="text-right font-medium tabular-nums text-ink-primary">{money(p.computed_total)}</td>
+                    <td className="text-right"><button aria-label={`Print payslip for ${p.name || "employee"}`} onClick={(e) => { e.stopPropagation(); openAuthedDoc(`/print/payroll-statement/${p.employee_id}?month=${month}`).catch(() => alertDialog("Could not open payslip")); }} title="Print payslip" className="hit44 inline-grid h-8 w-8 place-items-center rounded-md text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="print" c="text-base" /></button></td>
                   </tr>
                   {isOpen && (
                     <tr className="bg-slate-50/50">
-                      <td colSpan={11} className="p-0">
-                        {!d && <div className="px-12 py-4 text-xs text-ink-tertiary">Loading the breakdown…</div>}
-                        {d === "error" && <div className="px-12 py-4 text-xs text-rose-600" role="alert">Couldn't load the breakdown. <button className="font-semibold underline" onClick={() => loadDetail(p.employee_id)}>Try again</button></div>}
+                      <td colSpan={10} className="!p-0">
+                        {!d && <div className="px-14 py-4 text-sm text-ink-tertiary">Loading the breakdown…</div>}
+                        {d === "error" && <div className="px-14 py-4 text-sm text-rose-600" role="alert">Couldn't load the breakdown. <button className="font-semibold underline" onClick={() => loadDetail(p.employee_id)}>Try again</button></div>}
                         {d && d !== "error" && (
-                          <div className="grid lg:grid-cols-[2fr_1fr] gap-0 lg:divide-x divide-slate-100 border-t border-slate-100">
-                            <div><div className="px-4 pt-3 text-xs font-semibold text-ink-secondary">Commissions</div><EarningsBreakdown rules={d.breakdown} /></div>
+                          <div className="grid lg:grid-cols-[2fr_1fr] gap-0 lg:divide-x divide-[rgb(var(--c-hairline))]">
+                            <div><div className="px-4 pt-3 text-label font-medium text-ink-primary">Commissions</div><EarningsBreakdown rules={d.breakdown} /></div>
                             <div className="px-4 py-3">
                               <div className="flex items-center justify-between gap-2 mb-1.5">
-                                <span className="text-xs font-semibold text-ink-secondary">Bonuses and penalties</span>
-                                {mayAdjust && <button type="button" onClick={() => setAdjusting(p)} disabled={!!ownPay(p.employee_id)} title={ownPay(p.employee_id)} className={buttonClass("secondary", "sm")}><M n="add" c="text-sm" />Add bonus or penalty</button>}
+                                <span className="text-label font-medium text-ink-primary">Bonuses and penalties</span>
+                                {mayAdjust && <button type="button" onClick={() => setAdjusting(p)} disabled={!!ownPay(p.employee_id)} title={ownPay(p.employee_id)} className={controlClass("plain")}><M n="add" c="text-base" />Add bonus or penalty</button>}
                               </div>
-                              {d.bonuses.length + d.penalties.length === 0 ? <div className="text-xs text-ink-tertiary">None this month.</div> : (
-                                <ul className="space-y-1">
-                                  {d.bonuses.map((b) => <li key={b.id} className="flex justify-between gap-2"><span className="truncate">{b.note || "Bonus"}</span><span className="tabular-nums text-emerald-700">+{money(b.amount)}</span></li>)}
-                                  {d.penalties.map((b) => <li key={b.id} className="flex justify-between gap-2"><span className="truncate">{b.note || "Penalty"}</span><span className="tabular-nums text-rose-600">−{money(Math.abs(b.amount))}</span></li>)}
+                              {d.bonuses.length + d.penalties.length === 0 ? <div className="text-sm text-ink-tertiary">None this month.</div> : (
+                                <ul className="space-y-1.5 text-sm">
+                                  {d.bonuses.map((b) => entry(p, b, "bonus"))}
+                                  {d.penalties.map((b) => entry(p, b, "penalty"))}
                                 </ul>
                               )}
                             </div>
@@ -207,7 +221,7 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
             })}
           </tbody>
         </table>
-      </div>
+      </TableSheet>
       {adjusting && (
         <AdjustmentDialog employeeId={adjusting.employee_id} name={adjusting.name || "this person"} month={month}
           mayBonus={mayBonus} mayPenalty={mayPenalty} onClose={() => setAdjusting(null)}

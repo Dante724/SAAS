@@ -19,7 +19,7 @@ import InventoryHub from "./InventoryHub";
 import InventoryDrawer from "./InventoryDrawer";
 
 const PAYROLL_ONLY = { is_owner: false, permissions: { can_manage_inventory: false, can_manage_bundles: false, can_manage_settings: false,
-  can_create_purchase_orders: false, can_convert_asset_to_product: false } };
+  can_create_products: false, can_edit_products: false, can_create_purchase_orders: false, can_convert_asset_to_product: false } };
 const STOCK_KEEPER = { is_owner: false, permissions: { can_manage_inventory: true, can_manage_bundles: true, can_manage_settings: true } };
 const PROD = { id: "p1", name: "Screen", sku: "S-1", barcode: "5901234123457", uom: "pcs", cost_price: 40, sell_price: 100, min_stock: 1, qty_available: 3 };
 const KIT = { id: "k1", name: "Screen swap", price_mode: "sum", components: [{ ref_type: "product", ref_id: "p1", name: "Screen", qty: 1, std_price: 100 }] };
@@ -130,6 +130,14 @@ describe("Opening a product or job kit the role can't save", () => {
     expect(screen.queryByRole("button", { name: /Generate barcode|Generate QR/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Add a photo/)).not.toBeInTheDocument();
+  });
+  it("product: Edit products alone saves it, but leaves stock and barcodes to Manage inventory", async () => {
+    state.me = { is_owner: false, permissions: { can_edit_products: true, can_manage_inventory: false } };
+    render(<InventoryDrawer kind="product" id="p1" onClose={vi.fn()} />);
+    expect(await screen.findByDisplayValue("Screen")).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Generate barcode|Generate QR/ })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Add a barcode")).not.toBeInTheDocument();
   });
   it("product: no Adjust stock on the Stock tab", async () => {
     state.me = PAYROLL_ONLY;
