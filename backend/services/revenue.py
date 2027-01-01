@@ -434,11 +434,12 @@ def _span(windows: list) -> tuple:
 
 async def net_sales_windows(db: AsyncSession, org_id: str, windows: list, location_id=None, *,
                             dropped: Optional[set] = None, jobs: Optional[list] = None,
-                            earned: Optional[dict] = None) -> list:
+                            earned: Optional[dict] = None, refunds: Optional[list] = None) -> list:
     """net_sales for several (df, dt) windows in one pass: every table is read once and each sum is
     taken per window (Home's today and this month, or a period and the one before it, cost the
     statements of one). `jobs`: a list with one dict per window, filled as net_sales fills its own.
-    `earned`: see net_sales (one window only)."""
+    `earned`: see net_sales (one window only). `refunds`: a list with one dict per window, given the
+    ex-tax refunds taken off each job in it ({order id: amount}, services/sales_mix)."""
     n = len(windows)
     lo, hi = _span(windows)
     if dropped is None:
@@ -568,6 +569,8 @@ async def net_sales_windows(db: AsyncSession, org_id: str, windows: list, locati
                 continue
             share = paid_back[i] / f["refunded"]
             refund_net += f["refund_net"] * share
+            if refunds is not None and share:
+                refunds[i][oid] = f["refund_net"] * share
             refund_tax += (f["refund_gross"] - f["refund_net"]) * share
         cn_net, cn_tax = sums(cn_row, i, 2)
         d_net, d_tax = sums(cd_row, i, 2)
@@ -588,6 +591,8 @@ async def net_sales_windows(db: AsyncSession, org_id: str, windows: list, locati
             "jobs": q2(job_net), "counter_sales": q2(sales), "manual_invoices": q2(man_net),
             "credit_notes": q2(cn_net), "refunds": q2(refund_net + sale_refunds + counter_returns),
             "cogs": q2(job_cost + sales_cost + man_cost), "jobs_count": len(jf),
+            # the till by itself, after what came back to it
+            "counter_net": q2(sales - sale_refunds - counter_returns), "counter_cogs": q2(sales_cost),
         })
     return out
 
@@ -824,7 +829,13 @@ async def operating_expenses(db: AsyncSession, org_id: str, df: Optional[datetim
 async def spending(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
                    dt: Optional[datetime] = None, tzname: Optional[str] = None,
                    locations: Optional[list] = None) -> tuple:
-    """(operating expenses, processing fees, unconverted) in two statements (two more when a cashbox
+    """spending_windows for one period."""
+    return (await spending_windows(db, org_id, [(df, dt)], tzname, locations))[0]
+
+
+async def spending_windows(db: AsyncSession, org_id: str, windows: list, tzname: Optional[str] = None,
+                           locations: Optional[list] = None) -> list:
+    """Per (df, dt) window: (operating expenses, processing fees, unconverted), in two statements (two more when a cashbox
     holds another currency). Operating expenses: see operating_expenses. Processing fees: the card and
     online `fee` transactions. Amounts are signed, so a reversed or corrected expense nets out. A
     foreign cashbox's spending is converted with its stored rate; with no rate it is left out and named
@@ -845,32 +856,35 @@ async def spending(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
     opex = case(((Transaction.txn_type == "expense")
                  & func.coalesce(Transaction.ref_type, "").notin_(NOT_SPENDING), -Transaction.amount), else_=0)
     fee = case((Transaction.txn_type == "fee", -Transaction.amount), else_=0)
-    tq = select(Account.currency_code, func.sum(opex), func.sum(fee)).join(
+    n, (lo, hi) = len(windows), _span(windows)
+    tq = select(Account.currency_code, *_per_window(windows, txn_date, opex), *_per_window(windows, txn_date, fee)).join(
         Account, Account.id == Transaction.account_id).where(
         Transaction.org_id == org_id, Transaction.txn_type.in_(("expense", "fee")),
-        Transaction.status != "deleted", *_in(txn_date, df, dt)).group_by(Account.currency_code)
+        Transaction.status != "deleted", *_in(txn_date, lo, hi)).group_by(Account.currency_code)
     econds = [Expense.org_id == org_id, Expense.deleted_at.is_(None)]
     if locations is not None:
         tq = tq.where(Account.location_id.in_(sorted(locations) or [""]))
         econds.append(Expense.location_id.in_(sorted(locations) or [""]))
     groups = (await db.execute(tq)).all()
     base, rates = (await home_rates(db, org_id)) if any(code for code, *_ in groups) else ("", {})
-    txns = fees = Decimal(0)
-    apart: dict = {}
-    for code, spent, charged in groups:
-        home = to_home(spent, code, base, rates)
-        if home is None:
-            apart[code.upper()] = apart.get(code.upper(), Decimal(0)) + Decimal(str(spent or 0)) + Decimal(str(charged or 0))
-            continue
-        txns += home
-        fees += to_home(charged, code, base, rates)
-    unconverted = [{"code": c, "symbol": symbol_for(c, c), "amount": q2(v)} for c, v in sorted(apart.items()) if v]
-    if df is not None:
-        econds.append(Expense.expense_date >= shop_date(df))
-    if dt is not None:
-        econds.append(Expense.expense_date <= shop_date(dt))
-    recs = (await db.execute(select(func.coalesce(func.sum(Expense.amount), 0)).where(*econds))).scalar() or 0
-    return q2(txns + Decimal(str(recs))), q2(fees), unconverted
+    days = [(None if df is None else shop_date(df), None if dt is None else shop_date(dt)) for df, dt in windows]
+    recs = (await db.execute(select(*_per_window(days, Expense.expense_date, Expense.amount)).where(
+        *econds, *_in(Expense.expense_date, *_span(days))))).one()
+    out = []
+    for i in range(n):
+        txns = fees = Decimal(0)
+        apart: dict = {}
+        for code, *sums in groups:
+            spent, charged = sums[i] or 0, sums[n + i] or 0
+            home = to_home(spent, code, base, rates)
+            if home is None:
+                apart[code.upper()] = apart.get(code.upper(), Decimal(0)) + Decimal(str(spent)) + Decimal(str(charged))
+                continue
+            txns += home
+            fees += to_home(charged, code, base, rates)
+        out.append((q2(txns + Decimal(str(recs[i] or 0))), q2(fees),
+                    [{"code": c, "symbol": symbol_for(c, c), "amount": q2(v)} for c, v in sorted(apart.items()) if v]))
+    return out
 
 
 def low_stock_query(org_id: str, conds: list = ()):

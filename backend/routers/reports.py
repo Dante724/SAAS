@@ -18,6 +18,7 @@ from backend.services import revenue as money_rules, stock_rows
 from backend.services.currency import home_rates, to_home
 from backend.services.home import NO_LOCATIONS, at_places, last_moment, low_stock_for, places_for
 from backend.services.revenue import low_stock_query, line_net
+from backend.services.sales_mix import item_rows
 from backend.services.task_visibility import assigned_sql, visibility_conds
 
 # Product photos (parts.image_data, up to 400 KB each) are never needed to print a report row
@@ -654,6 +655,13 @@ async def _rep_technicians(db, org, df, dt, **kw):
     database, grouped by technician; only lines that carry a split are read, and split in Python
     by payroll's own `_line_splits`. A dropped job earned only the money it kept
     (services/revenue), not its lines."""
+    if kw.get("basis") == "earned":
+        from backend.services.sales_mix import by_technician
+        agg = (await by_technician(db, org, [(df, dt)], kw.get("location_id"), _order_scope_conds(kw)))[0]
+        emp = dict((await db.execute(select(Employee.id, Employee.name).where(Employee.org_id == org))).all())
+        data = [["Unassigned" if tid is None else emp.get(tid, "—"), a["jobs"], q2(a["revenue"]),
+                 q2(a["revenue"] - a["cost"])] for tid, a in agg.items()]
+        return ["Technician", "Orders", "Revenue", "Profit"], sorted(data, key=lambda r: (-r[2], str(r[0])))
     from sqlalchemy import String, cast, distinct, not_, or_
     from backend.services.payroll import _line_splits
     dropped = await money_rules.dropped_keys(db, org)
@@ -797,12 +805,16 @@ def _profit_rows(agg):
 async def _rep_provided_services(db, org, df, dt, **kw):
     """Services on Ready+Closed orders and at the counter. Ex tax. Gross profit + markup."""
     cols = ["Service", "Qty", "Revenue", "Cost", "Gross profit", "Markup %"]
+    if kw.get("basis") == "earned":
+        return cols, _profit_rows(await item_rows(db, org, df, dt, "labour", kw.get("location_id"), _order_scope_conds(kw)))
     return cols, _profit_rows(await _line_sales(db, org, df, dt, "service", kw.get("location_id"), kw.get("scope")))
 
 
 async def _rep_sold_products(db, org, df, dt, **kw):
     """Products on Ready+Closed orders (less returns) and at the counter. Ex tax."""
     cols = ["Product", "Qty sold", "Revenue", "Cost", "Gross profit", "Markup %"]
+    if kw.get("basis") == "earned":
+        return cols, _profit_rows(await item_rows(db, org, df, dt, "parts", kw.get("location_id"), _order_scope_conds(kw)))
     return cols, _profit_rows(await _line_sales(db, org, df, dt, "product", kw.get("location_id"), kw.get("scope")))
 
 
@@ -1674,14 +1686,37 @@ async def _build_report(db, current, report_key: str, location_id, role_id, empl
 class ReportFilters:
     """Optional report filters; each builder reads only the ones it understands, unknown values
     are dropped. movement: product turnover (with | without | all); hide_zero: closed jobs;
-    type_id / status: unsuccessful jobs."""
-    def __init__(self, movement: Optional[str] = Query(None), hide_zero: Optional[str] = Query(None, max_length=10),
+    type_id / status: unsuccessful jobs; basis: BASIS_REPORTS, which day puts a job in the period."""
+    def __init__(self, basis: Optional[str] = Query(None, pattern="^(created|earned)$"),
+                 movement: Optional[str] = Query(None), hide_zero: Optional[str] = Query(None, max_length=10),
                  type_id: Optional[str] = Query(None, max_length=64),
                  status: Optional[str] = Query(None, max_length=60)):
         self.kw = {k: v for k, v in {
             "movement": movement if movement in ("with", "without", "all") else None,
             "hide_zero": (hide_zero or "").lower() in ("1", "true", "yes", "on"),
-            "type_id": type_id, "status": status}.items() if v}
+            "type_id": type_id, "status": status, "basis": basis}.items() if v}
+
+
+# Reports that can go by the day a job was earned instead of the day it came in, so a figure on Home
+# opens a report that adds up to it. What the period means is returned with the rows and printed
+# under an export's title.
+BASIS_REPORTS = {
+    "provided_services": ("Work orders taken in during these dates that are ready or closed, and counter sales.",
+                          "Work orders closed or first billed in these dates, whichever came first, after refunds "
+                          "and credit notes. Counter sales are not included."),
+    "technicians": ("Work orders taken in during these dates, credited line by line to whoever did the work.",
+                    "Work orders closed or first billed in these dates, whichever came first, under the person "
+                    "each one is assigned to."),
+}
+BASIS_REPORTS["sold_products"] = BASIS_REPORTS["provided_services"]
+
+
+def _basis(report_key: str, filters) -> dict:
+    """{"basis", "basis_note"} of a report that has a choice, else nothing."""
+    if report_key not in BASIS_REPORTS:
+        return {}
+    basis = filters.kw.get("basis", "created")
+    return {"basis": basis, "basis_note": BASIS_REPORTS[report_key][basis == "earned"]}
 
 
 async def _builder_kw(db, current, report_key: str, location_id, role_id, employee_id,
@@ -1843,7 +1878,7 @@ async def run_report(
     _df, _dt, cols, rows = await _build_report(db, current, report_key, location_id, role_id, employee_id,
                                                filters, date_from, date_to)
     return {"key": report_key, "title": title, "tab": tab,
-            "columns": cols, "rows": rows, "row_count": len(rows),
+            "columns": cols, "rows": rows, "row_count": len(rows), **_basis(report_key, filters),
             **({"total": q2(sum(r[-1] for r in rows))} if report_key == "payments_received" else {})}
 
 
@@ -1886,7 +1921,8 @@ async def export_report(
         top.font = Font(bold=True, size=14)
         ws.append([top])
         ws.append([f"{df.strftime('%Y-%m-%d')} → {dt.strftime('%Y-%m-%d')}"])
-        ws.append([])
+        ws.append([_basis(report_key, filters)["basis_note"]] if filters.kw.get("basis") == "earned"
+                  and report_key in BASIS_REPORTS else [])
         head = []
         for col in cols:
             cell = WriteOnlyCell(ws, value=col)

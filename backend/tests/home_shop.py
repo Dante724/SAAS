@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from backend.models import Client, Employee, Invoice, Location, Order, OrderLine, Organisation, Payment, Role
+from backend.models import Account, Client, Employee, Invoice, Location, Order, OrderLine, Organisation, Payment, Role
 from backend.services.auth import hash_password
 
 # a Wednesday, noon in Los Angeles
@@ -61,6 +61,15 @@ class Shop:
         await self.db.commit()
         return o.id
 
+    async def line(self, order_id: str, name: str, price: float, *, part: bool = False, tax: float = 0, **kw):
+        """One more line on a job, `price` before tax; the job's total follows."""
+        gross = price * (1 + tax / 100)
+        (await self.db.get(Order, order_id)).total += gross
+        return await self.add(OrderLine(**{
+            "org_id": self.org_id, "order_id": order_id, "line_type": "part" if part else "labour",
+            "kind": "product" if part else "service", "description": name, "qty": 1, "unit_price": price,
+            "tax_rate": tax, "total": gross, **kw}))
+
     async def finished(self, when: datetime = NOW - timedelta(hours=1), **kw) -> str:
         return await self.job(status=kw.pop("status", "done"), closed_at=when, **kw)
 
@@ -74,6 +83,10 @@ class Shop:
     async def pay(self, amount: float, *, order_id=None, invoice_id=None, when=NOW - timedelta(hours=1), **kw):
         return await self.add(Payment(org_id=self.org_id, order_id=order_id, invoice_id=invoice_id, amount=amount,
                                       paid_at=when, **{"method": "cash", "kind": "payment", **kw}))
+
+    async def cashbox(self, **kw) -> str:
+        return await self.add(Account(org_id=self.org_id, **{"name": f"Till {uuid.uuid4().hex[:4]}",
+                                                             "payment_option": "cash", "balance": 0, **kw}))
 
     async def person(self, *, name: str = "Pat", **role):
         """(headers, employee id) of a teammate whose role is `role`."""
