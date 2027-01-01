@@ -1322,3 +1322,8 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 @media (min-width: 1025px) { .hero-4 .hero-words { font-size: clamp(3.5rem, 5.8vw, 6.75rem); } }
 .legacy .h-section.h-section, .legacy .h-display.h-display { font-weight: 500; letter-spacing: -.04em; }
 @media (max-width: 1024px) { .cta-grid { grid-template-columns: minmax(0, 1fr); } .cta-grid > * { min-width: 0; max-width: 100%; } }
+
+/* Home: the real app screen, and the joined problems list */
+.app-shot img { display: block; width: 100%; height: auto; border-radius: .875rem; box-shadow: 0 0 0 1px var(--line), 0 24px 48px -28px rgba(7, 22, 51, .28); }
+@media (max-width: 639px) { .app-shot picture { display: block; max-width: 22rem; margin-inline: auto; } }
+@media (min-width: 1025px) { .probs { min-height: 37rem; } }

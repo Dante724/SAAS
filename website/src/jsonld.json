@@ -134,10 +134,10 @@
    },
    {
     "@type": "Question",
-    "name": "Which kinds of repair shops is Teckli for?",
+    "name": "What kinds of business is Teckli for?",
     "acceptedAnswer": {
      "@type": "Answer",
-     "text": "Phones and computers, cars, trucks, RVs and bikes, power tools and small engines, and boats each have their own check-in fields. A general template covers watches, jewelry, tailoring, bowling and other repairs. You pick your trade when you sign up and can change it in Settings."
+     "text": "Any business that takes in jobs, sells and sends invoices. Phones and computers, cars, trucks, RVs and bikes, power tools and small engines, and boats each have their own check-in fields. A general template covers watches, jewelry, tailoring, bowling and other work. You pick yours when you sign up and can change it in Settings."
     }
    },
    {

@@ -128,17 +128,6 @@ def compare_band():
 '''
 
 
-def home_stage():
-    """The job-flow section as home's one navy 'stage': the screen stays put while the five
-    steps scroll past (and a click on a step shows it too)."""
-    s = section("flow")
-    s = s.replace('<!-- ════════ HOW A JOB MOVES (numbered rows) ════════ -->', '<!-- ════════ HOME: THE NAVY STAGE (job flow; full tour on /product/) ════════ -->')
-    s = s.replace('<section class="card-sec" id="flow" aria-labelledby="flowTitle">', '<section class="card-sec navy stage airy" id="flow" aria-labelledby="flowTitle">')
-    s = s.replace("</section>", '''  <div class="tour-cta" data-rise><a class="btn btn-light" href="/product/" data-spring="nudge">Take the full product tour <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a><a class="link" href="/product/#features">See every feature</a></div>
-</section>''', 1)
-    return s
-
-
 def changelog_body():
     soon = read("sections/changelog-soon.cards.html")
     shipped = read("sections/changelog-oct.cards.html").replace('<article class="new-card">', '<article class="new-card" data-rise data-spring="lift">')
@@ -162,13 +151,13 @@ def changelog_body():
 PAGES = [
     {
         "path": "/", "out": "index.html", "nav": "/",
-        "title": "Repair Shop Software for Every Trade & Location | Teckli",
-        "desc": "Repair shop software for electronics, auto, small engine and marine shops. Estimates, approvals on the customer's phone, parts and POS. From $29/mo.",
-        "og_title": "Teckli — Repair shop software. Diagnose, approve, get paid.",
-        "og_desc": "Estimates, line-by-line approval on the customer's phone, parts and POS for electronics, auto, small engine and marine shops. Every trade and location in one account. From $29 a month.",
+        "title": "All-in-One Business Management Software | Teckli",
+        "desc": "Run jobs, customers, stock, staff and payments in one place. For repair shops, tailors, jewelers and service businesses. 14-day trial, from $29/mo.",
+        "og_title": "Teckli: all-in-one business management",
+        "og_desc": "Jobs, customers, stock, staff and payments in one place, for repair shops, tailors, jewelers and service businesses. From $29 a month.",
         "hero_preload": True,
         "ld": [ORG, WEBSITE, APP, HOME_FAQ],
-        "body": lambda: section("hero") + section("intro") + section("home-problems") + home_stage() + "".join(section(n) for n in ["industries", "home-switch", "home-pricing", "home-faq"]),
+        "body": lambda: section("hero") + section("home-app") + section("intro") + section("home-problems") + "".join(section(n) for n in ["industries", "home-switch", "home-pricing", "home-faq"]),
     },
     {
         "path": "/product/", "out": "product/index.html", "nav": "/product/",
