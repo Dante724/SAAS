@@ -105,18 +105,19 @@ export default function TimesheetsHub() {
   // payroll rights). Until they pick someone, a late-arriving "me" still moves the default to them.
   const picked = useRef(false);
   useEffect(() => { if (!picked.current) setEmpId(defaultEmployee(emps, me?.id)); }, [emps, me?.id]);
+  const pickEmp = (id: string) => { picked.current = true; setEmpId(id); };
+  // Without payroll rights the server refuses anyone else's timesheet: list only themself.
+  const mayViewOthers = !!me && can("can_manage_payroll");      // not before we know who is signed in
   // A notice about someone's hours opens that person on that day (?employee=…&on=YYYY-MM-DD).
   const [params, setParams] = useSearchParams();
   const wantEmp = params.get("employee"), wantDay = params.get("on");
   useEffect(() => {
-    if (!wantEmp) return;
+    if (!wantEmp || !me) return;
+    setParams({}, { replace: true });
+    if (wantEmp !== me.id && !mayViewOthers) return;      // a link passed on to someone who may not see them
     picked.current = true; setTopTab("timesheet"); setEmpId(wantEmp);
     if (wantDay && /^\d{4}-\d\d-\d\d$/.test(wantDay)) { setFrom(wantDay); setTo(wantDay); }
-    setParams({}, { replace: true });
-  }, [wantEmp, wantDay]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pickEmp = (id: string) => { picked.current = true; setEmpId(id); };
-  // Without payroll rights the server refuses anyone else's timesheet: list only themself.
-  const mayViewOthers = !!me && can("can_manage_payroll");      // not before we know who is signed in
+  }, [wantEmp, wantDay, me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // Approve range and Add shift / absence are left out for a role without the right (like Orderry).
   const mayApprove = can("can_approve_time");
   // Nobody but the owner approves their own hours: the server refuses it.

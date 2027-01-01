@@ -1354,6 +1354,10 @@ async def void_entry(
     _audit(db, e, "void", current.id, field="state", old=e.state, new="void")
     e.state = "void"
     e.paused = False
+    if e.disputed:                               # voiding it answers the dispute
+        from backend.services.time_disputes import tell_settled
+        await tell_settled(db, e, current)
+        e.disputed = False
     warn = await _apply_labour_billing(db, e, remove=True)   # drop any labour line it created
     if e.shared:                                 # the jobs it ran beside get their time back
         await db.flush()

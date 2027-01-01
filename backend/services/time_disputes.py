@@ -46,7 +46,13 @@ async def tell_settled(db: AsyncSession, e: TimeEntry, by: Employee) -> None:
     if by.id == e.employee_id:
         return
     mins = round((e.duration_sec or 0) / 60)
+    if e.state == "void":
+        now = "voided the entry"
+    elif e.ended_at is None:                       # still running: its hours aren't known yet
+        now = "settled it"
+    else:
+        now = f"settled it. The entry is {mins // 60}h {mins % 60}m"
     await push.notify(db, org_id=e.org_id, employee_id=e.employee_id, kind=KIND,
                       title=f"Your dispute for {_said(await _day(db, e))} is settled",
-                      body=f"{by.name} settled it. The entry is {mins // 60}h {mins % 60}m.",
+                      body=f"{by.name} {now}.",
                       deep_link="/my-work", commit=False)

@@ -126,6 +126,12 @@ describe("Timesheets", () => {
     expect(screen.getByLabelText("Employee")).toHaveValue("e2");
   });
 
+  it("a notice's link passed on to someone who may not see that person leaves them on their own", async () => {
+    show(<TimesheetsHub />, "/timesheets?employee=e2&on=2026-12-30");
+    await screen.findByText("WO-8");
+    expect(asked("/timeclock/timesheet").every((c) => c.url.includes("employee_id=e1"))).toBe(true);
+  });
+
   it("nobody but the owner is offered to approve their own hours", async () => {
     allowed = new Set(["can_manage_payroll", "can_approve_time"]);
     show(<TimesheetsHub />);
