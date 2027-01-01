@@ -1297,7 +1297,7 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
   .tp .tp-btn { padding-bottom: 5.5rem; }
   /* Trade cards: photo, text, chips, form and link each share a row */
   .car-track { grid-template-rows: repeat(8, auto); }
-  .car-track .tpl { grid-row: span 8; grid-template-rows: subgrid; }
+  .car-track .tpl { grid-row: span 9; grid-template-rows: subgrid; }
   .tpl-covers { align-content: start; }
   .tpl .link { align-self: start; }
   /* Price cards: prices, limits and buttons share rows too */
@@ -1459,4 +1459,4 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .see-copy .h3 { font-weight: 500; }
 .see-sec-phones { padding-top: 0; }
 .see { scroll-margin-top: calc(var(--hdr-h) + 1rem); }
-.tpl-see { justify-self: start; align-self: flex-start; margin: .25rem 0 .75rem; }
+.tpl-see { justify-self: start; align-self: start; }
