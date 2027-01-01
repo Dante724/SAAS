@@ -18,7 +18,7 @@ import CustomizeDrawer from "./CustomizeDrawer";
 import ReviewPanel, { type ReviewTab } from "./ReviewPanel";
 import BriefPanel, { type Brief } from "./BriefPanel";
 import { BlockFailed, Card } from "./parts";
-import { cachedLayout, changeLayout, customized, isShown, loadLayout, ordered, snoozeItem, unsnooze, type Change, type Layout } from "./layout";
+import { cachedLayout, customizedPatch, isShown, loadLayout, ordered, patchLayout, snoozePatch, snoozeUntil, type Layout, type LayoutPatch } from "./layout";
 import { packRows } from "./pack";
 import { useLoad } from "./useLoad";
 import { feedTitle, nextLine, overviewSentence, periodWords, teamSentence } from "./words";
@@ -73,7 +73,8 @@ export default function HomePage() {
     }, () => { setSaved((s) => (s === "ok" ? s : "failed")); /* the local copy stays on screen */ });
   }, [uid]);
   useEffect(() => { askLayout(); }, [askLayout]);
-  const changeLayoutHere = useCallback(async (change: Change) => { const l = await changeLayout(change, uid); setLayout(l); setSaved("ok"); return l; }, [uid]);
+  // A save is one change: the server merges it into what it holds and answers with the whole layout.
+  const changeLayoutHere = useCallback(async (patch: LayoutPatch) => { const l = await patchLayout(patch, uid); setLayout(l); setSaved("ok"); return l; }, [uid]);
 
   // Tabs a role has nothing in are not there at all.
   const q = rangeQuery(range);
@@ -136,12 +137,12 @@ export default function HomePage() {
   const acts: SnoozeActs = useMemo(() => ({
     moved,
     onSnooze: async (it, how) => {
-      const l = await changeLayoutHere((saved) => snoozeItem(saved, it, how, new Date(), tz));
+      const l = await changeLayoutHere(snoozePatch(it, how));
       const s = l.snooze?.[it.key];
-      setMoved((m) => ({ ...m, [it.key]: { away: true, count: it.count, until: s && "until" in s ? s.until : undefined } }));
+      setMoved((m) => ({ ...m, [it.key]: { away: true, count: it.count, until: s && "until" in s ? s.until : how === "never" ? undefined : snoozeUntil(how, new Date(), tz) } }));
       feedRefresh();
     },
-    onBack: async (key) => { await changeLayoutHere((saved) => unsnooze(saved, key)); setMoved((m) => ({ ...m, [key]: { away: false, count: 0 } })); feedRefresh(); },
+    onBack: async (key) => { await changeLayoutHere({ snooze: { [key]: null } }); setMoved((m) => ({ ...m, [key]: { away: false, count: 0 } })); feedRefresh(); },
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [moved, tz, uid, feedRefresh]);
 
@@ -304,7 +305,7 @@ export default function HomePage() {
       {!q ? <Card label="Dates" className="px-5 py-6 text-sm text-ink-secondary">Choose a start and an end date to see this period.</Card>
         : tab === "business" ? businessBody() : tab === "team" ? teamBody() : tab === "mine" ? mineBody() : overviewBody()}
       {customize && <CustomizeDrawer key={saved === "ok" ? "ok" : "wait"} ready={saved === "ok" ? true : saved === "failed" ? false : null} onRetry={askLayout} layout={layout} owner={owner && !own} target={target} targetLoading={targetLoading} allowed={allowed} tabs={own ? ["mine"] : (["overview", ...(mayBusiness ? ["business"] : []), ...(mayTeam ? ["team"] : []), ...(mayMine ? ["mine"] : [])] as (TabId | "mine")[])}
-        onSave={async (l) => { await changeLayoutHere(customized(l)); }} onClose={() => setCustomize(false)} onTargetSaved={(amount) => { setTarget(amount); overview.refresh(); series.refresh(); }} />}
+        onSave={async (l) => { const patch = customizedPatch(layout, l); if (patch) await changeLayoutHere(patch); }} onClose={() => setCustomize(false)} onTargetSaved={(amount) => { setTarget(amount); overview.refresh(); series.refresh(); }} />}
       {review && reviewTabs.length > 0 && <ReviewPanel tabs={reviewTabs} start={review} onClose={() => setReview(null)} onChanged={overview.refresh} waiting={counts.drafts} />}
       {briefOpen && <BriefPanel load={brief} onClose={() => setBriefOpen(false)} />}
       {creating && <Suspense fallback={null}><CreateOrderDrawer onClose={() => setCreating(false)} onCreated={() => { overview.refresh(); feed.refresh(); }} /></Suspense>}

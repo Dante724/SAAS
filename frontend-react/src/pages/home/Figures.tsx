@@ -16,7 +16,7 @@ export function figureList(o: Overview, extras: { urgent: boolean; accounts: boo
     out.push({ id: "ready", label: "Ready for pickup", value: String(j.ready), to: links.group("ready") });
     if (extras.urgent) out.push({ id: "urgent", label: "Urgent", value: String(j.urgent), to: links.quick("urgent") });
   }
-  if (c) out.push({ id: "collect", label: "To collect", value: money(Math.round(c.amount)), to: links.invoices("unpaid") });
+  if (c) out.push({ id: "collect", label: "To collect", value: money(Math.round(c.amount)), to: c.to || links.invoices("unpaid") });
   if (a && extras.accounts) out.push({ id: "accounts", label: "In your accounts", value: money(a.total), to: links.finance(),
     hint: `${money(a.cash)} cash, ${money(a.bank)} bank${a.unconverted?.length ? `. Not included, no exchange rate: ${a.unconverted.map((u) => money(u.amount, accountSymbol(u.code))).join(", ")}. Add a rate in Settings › Currencies.` : ""}` });
   return out;

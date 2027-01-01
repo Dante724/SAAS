@@ -4,7 +4,7 @@ import LineChart from "./charts/LineChart";
 import { running } from "./charts/scale";
 import { BlockFailed, Card, NumLink, Sk } from "./parts";
 import { links } from "./links";
-import { aheadWords, leftOut, periodWords, shortMoney, shortNumber } from "./words";
+import { aheadWords, leftOut, periodWords, shopCostsLeftOut, shortMoney, shortNumber } from "./words";
 import { shopToday, useShopTz } from "../../lib/shopTime";
 import type { Load } from "./useLoad";
 import type { Measure, Period, Series, Unit } from "./types";
@@ -62,7 +62,9 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
   const m = useMemo(() => (s ? chartModel(s, mode) : null), [s, mode]);
   const tz = useShopTz(), today = tz ? shopToday(tz) : null;
   const ahead = s ? aheadWords(s.total, s.previous_to_date, period, fmt) : null;
-  const to = s ? (count ? s.list_to || links.finished(s) : links.report("total_profit", s)) : null;
+  // Sales open the Total profit report (its Sales is this number); profit opens Profit & loss, whose
+  // profit is this one (Total profit is before wages and running costs).
+  const to = s ? (count ? s.list_to || links.finished(s) : measure === "profit" ? s.list_to || links.profitLoss(s) : links.report("total_profit", s)) : null;
   const pastLabel = period === "month" ? "Last month" : period === "today" ? "Yesterday" : "Before";
   // Says why there is no forecast, and only claims a missing last-month line when there is none drawn.
   const hasBefore = !!s && s.previous_points.length > 0;
@@ -72,7 +74,7 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
       : s.forecast_reason === "not_for_profit" ? "Profit has no forecast: rent and wages land on a few days."
       : s.forecast_reason === "refunds" ? "No forecast this month: refunds took too much to say where it is heading." : null
     : null;
-  const left = leftOut(s?.unconverted);
+  const left = [leftOut(s?.unconverted), shopCostsLeftOut(s?.shop_costs_left_out)].filter(Boolean).join(" ") || null;
   const empty = !!s && s.total === 0 && s.points.every((p) => !p.value) && !hasBefore;
   const askTarget = !!s && maySetTarget && measure === "sales" && period === "month" && s.target == null;
   return (
@@ -97,7 +99,7 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
         ) : (
           <>
             <div className="flex flex-wrap items-baseline gap-x-3 px-5 pt-3">
-              <NumLink to={to} className="text-display font-semibold tabular-nums text-ink-primary" label={`${MEASURE_LABEL[measure]} ${w.now}: ${fmt(s.total)}. Open the report`}>{fmt(s.total)}</NumLink>
+              <NumLink to={to} className="text-display font-semibold tabular-nums text-ink-primary" label={`${MEASURE_LABEL[measure]} ${w.now}: ${fmt(s.total)}. ${count ? "Open the list" : measure === "profit" ? "Open Profit & loss" : "Open the report"}`}>{fmt(s.total)}</NumLink>
               {ahead && <span className={`text-sm ${ahead.good ? "font-medium text-emerald-700" : "text-ink-secondary"}`}>{ahead.text}</span>}
             </div>
             {(quiet || askTarget || left) && (

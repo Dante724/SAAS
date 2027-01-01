@@ -33,7 +33,8 @@ export type Overview = Common & {
   measures?: Measure[];
   tabs?: (TabId | "mine")[];   // the tabs this person may open
   jobs?: Block<{ waiting_to_start: number; in_progress: number; ready: number; urgent: number; stages: Stage[]; open?: number; late?: number; waiting_label?: string }>;
-  to_collect?: Block<{ amount: number; invoices: number; overdue_amount: number; overdue_invoices?: number }>;
+  // to: the jobs that owe (their own "To collect" is the same number); jobs + without_job = amount.
+  to_collect?: Block<{ amount: number; invoices: number; overdue_amount: number; overdue_invoices?: number; to?: string; jobs?: number; without_job?: number; not_invoiced?: { amount: number; jobs: number } }>;
   accounts?: Block<{ total: number; cash: number; bank: number; unconverted?: { code: string; amount: number }[] }>;
   performance?: Block<Performance>;
   watchdog_count?: number; drafts_count?: number;
@@ -47,18 +48,20 @@ export type Series = Common & {
   forecast_reason: "not_this_month" | "too_early" | "not_enough_history" | "not_for_profit" | "refunds" | null;
   // Profit only: spending in a currency with no exchange rate, which the figure leaves out.
   unconverted?: Unconverted[];
+  // Profit only, with one branch picked: spending of the period that belongs to no branch. 0 = none.
+  shop_costs_left_out?: number;
   target: number | null;
   measure?: Measure; unit?: Unit;
-  list_to?: string;   // jobs finished: the list of those jobs
+  list_to?: string;   // jobs finished: the list of those jobs. Profit: Finance › Profit & loss on the same dates
 };
 /** What one point of a chart covers. A long custom range comes by the week. */
 export type Unit = "hour" | "day" | "week";
 export type Business = Common & {
-  profit?: Block<{ value: number | null; previous: number | null; points: Point[]; previous_points: Point[]; unit?: Unit; unconverted?: Unconverted[] }>;
+  profit?: Block<{ value: number | null; previous: number | null; points: Point[]; previous_points: Point[]; unit?: Unit; unconverted?: Unconverted[]; shop_costs_left_out?: number; /** Finance › Profit & loss on the same dates: the same number to the cent. */ to?: string }>;
   // A fourth row "other" (with its own label) appears when the three don't add up to the total.
   sales_types?: Block<{ total: number; rows: { key: "labour" | "parts" | "counter" | "other"; label?: string; amount: number; share_pct: number | null; margin_pct?: number | null; to?: string }[] }>;
   // buckets + not_invoiced = total = To collect on Overview
-  owed?: Block<{ total: number; overdue: number; invoices: number; overdue_invoices?: number; not_invoiced?: { amount: number; jobs: number }; buckets: { key: "not_due" | "1_7" | "8_14" | "15_30" | "30_plus"; amount: number; invoices: number }[] }>;
+  owed?: Block<{ total: number; overdue: number; invoices: number; overdue_invoices?: number; to?: string; jobs?: number; without_job?: number; not_invoiced?: { amount: number; jobs: number }; buckets: { key: "not_due" | "1_7" | "8_14" | "15_30" | "30_plus"; amount: number; invoices: number }[] }>;
   estimates?: Block<{ approved: number; waiting: number; declined: number; approved_pct: number | null; previous_pct: number | null; counted?: number }>;
   top_services?: Block<{ name: string; amount: number; jobs: number }[]>;
   jobs?: Block<{ weeks: { from: string; created: number; finished: number }[] }>;

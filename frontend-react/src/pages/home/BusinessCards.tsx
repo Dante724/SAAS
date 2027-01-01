@@ -5,7 +5,7 @@ import LineChart from "./charts/LineChart";
 import { BlockFailed, Card, NumLink, OpenLink, Sk, usePhone } from "./parts";
 import { links } from "./links";
 import { chartModel, dayLabel } from "./SalesChart";
-import { leftOut, periodWords, plural, salesTypeLabel, shortMoney } from "./words";
+import { leftOut, periodWords, plural, salesTypeLabel, shopCostsLeftOut, shortMoney } from "./words";
 import { shopToday, useShopTz } from "../../lib/shopTime";
 import { failed, type Block, type Business } from "./types";
 
@@ -42,7 +42,7 @@ export function ProfitCard({ b, onRetry }: { b: B; onRetry: () => void }) {
   const w = periodWords(b.period), m = chartModel({ ...b, points: p.points, previous_points: p.previous_points, forecast: null, target: null }, "running");
   return (
     <Shell label="Profit" title={p.value == null ? "No profit to show yet" : `Profit is ${money(Math.round(p.value))}${upDown(p.value, p.previous)}`}
-      sub={[`What is left after parts, wages and running costs, against ${w.beforeSoFar}.`, leftOut(p.unconverted)].filter(Boolean).join(" ")} link={<OpenLink to={links.report("total_profit", b)}>Open Total profit</OpenLink>}>
+      sub={[`What is left after parts, wages and running costs, against ${w.beforeSoFar}.`, leftOut(p.unconverted), shopCostsLeftOut(p.shop_costs_left_out)].filter(Boolean).join(" ")} link={<OpenLink to={p.to || links.profitLoss(b)}>Open Profit &amp; loss</OpenLink>}>
       {m.now.length > 1 ? <LineChart height={short ? 140 : 190} length={m.length} xTicks={m.ticks} xLabel={m.label} todayLabel={m.endLabel(today)}
         format={(n) => money(Math.round(n))} short={shortMoney} name="Profit, running total" pastLabel={b.period === "month" ? "Last month" : "Before"}
         lines={[{ id: "now", label: w.now, values: m.now, tone: "now" }, ...(m.before.length ? [{ id: "before", label: w.before, values: m.before, tone: "past" as const }] : [])]}

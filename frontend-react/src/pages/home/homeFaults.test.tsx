@@ -51,6 +51,18 @@ beforeEach(() => {
     const method = init?.method || "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const hit = Object.keys(answers).filter((k) => url.includes(k)).sort((a, b) => b.length - a.length)[0];
+    if (method === "PATCH" && url.includes("/prefs/")) {   // the server merges one change into the saved layout
+      const held = answers["/prefs/"] as { value?: Record<string, any> } | undefined, body = JSON.parse(String(init!.body));
+      const value: Record<string, any> = { v: 1, ...(held && typeof held === "object" && held.value ? held.value : {}) };
+      for (const [k, v] of Object.entries(body)) {
+        if (k !== "snooze") { if (v == null) delete value[k]; else value[k] = v; continue; }
+        const lines: Record<string, any> = { ...(value.snooze || {}) };
+        for (const [key, s] of Object.entries(v as Record<string, any>)) { if (s == null) delete lines[key]; else lines[key] = s.until === "tomorrow" ? { ...s, until: "2027-01-22T00:30:00Z" } : s; }
+        if (Object.keys(lines).length) value.snooze = lines; else delete value.snooze;
+      }
+      answers["/prefs/"] = { value };
+      return reply({ ok: true, value });
+    }
     if (method !== "GET" && !(hit && url.includes("/sense/"))) return reply({ ok: true });
     let a = hit ? answers[hit] : {};
     if (typeof a === "function") a = (a as () => unknown)();
@@ -69,6 +81,7 @@ import { snoozeUntil } from "./layout";
 import { peopleIn } from "./ReviewPanel";
 import { shortMoney } from "./words";
 const puts = (p: string) => calls.filter((c) => c.method === "PUT" && c.url.includes(p));
+const patches = () => calls.filter((c) => c.method === "PATCH" && c.url.includes("/prefs/"));
 const KEY = "listview:home";
 describe("PROBE", () => {
   it("P1 server says snoozed:false; snoozing takes the row away at once", async () => {
@@ -79,7 +92,7 @@ describe("PROBE", () => {
     const d = await screen.findByRole("dialog", { name: "Everything that needs you" });
     await u.click(within(d).getAllByRole("button", { name: "Snooze" })[0]);
     await u.click(within(d).getByRole("button", { name: "Until tomorrow" }));
-    await waitFor(() => expect(puts("/prefs/").length).toBe(1));
+    await waitFor(() => expect(patches().length).toBe(1));
     await new Promise((r) => setTimeout(r, 100));
     expect(within(d).queryByRole("link", { name: /3 jobs are late/ })).toBeNull();
   });
@@ -93,7 +106,7 @@ describe("PROBE", () => {
     await screen.findByText(/Sales are up/);
     await u.click(within(d).getByRole("switch", { name: "Show Open jobs by stage" }));
     await u.click(within(d).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(puts("/prefs/").length).toBe(1));
+    await waitFor(() => expect(patches().length).toBe(1));
     expect(puts("/home/target").map((c) => c.body)).toEqual([]);
   });
   it("P2b Customize from the Business tab shows the target", async () => {
@@ -145,8 +158,9 @@ describe("PROBE", () => {
     await u.click(within(d).getByRole("button", { name: "Try again" }));
     await u.click(await screen.findByRole("switch", { name: "Show Figures" }));
     await u.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(puts("/prefs/").length).toBe(1));
-    expect(puts("/prefs/")[0].body.value).toEqual({ v: 1, hidden: ["figures"], shown: ["stages"] });
+    await waitFor(() => expect(patches().length).toBe(1));
+    expect(patches()[0].body).toEqual({ hidden: ["figures"] });                 // only what was changed: the server's "stages" and snoozes are its own
+    expect(puts("/prefs/")).toHaveLength(0);
     expect(localStorage.getItem(KEY)).toBeNull();
   });
   it("Customize opened before the saved layout arrived waits for it, then saves on top of it", async () => {
@@ -159,20 +173,23 @@ describe("PROBE", () => {
     expect((await screen.findByRole("switch", { name: "Show Open jobs by stage" })).getAttribute("aria-checked")).toBe("true");
     await u.click(screen.getByRole("switch", { name: "Show Figures" }));
     await u.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(puts("/prefs/").length).toBe(1));
-    expect(puts("/prefs/")[0].body.value).toEqual({ v: 1, hidden: ["figures"], shown: ["stages"], snooze: { ready: { never: true } } });
+    await waitFor(() => expect(patches().length).toBe(1));
+    expect(patches()[0].body).toEqual({ hidden: ["figures"] });
+    expect(puts("/prefs/")).toHaveLength(0);
   });
   it("P6 two devices: a save here keeps what was saved on the other", async () => {
     const u = userEvent.setup();
     show();
-    await screen.findByText(/Sales are up/);
+    await screen.findByText("Waiting to start");
     answers["/prefs/"] = { value: { v: 1, hidden: ["figures"], snooze: { ready: { never: true } } } };   // saved elsewhere meanwhile
     await u.click(await screen.findByRole("button", { name: "See all 4" }));
     const d = await screen.findByRole("dialog", { name: "Everything that needs you" });
     await u.click(within(d).getAllByRole("button", { name: "Snooze" })[0]);
     await u.click(within(d).getByRole("button", { name: "Until tomorrow" }));
-    await waitFor(() => expect(puts("/prefs/").length).toBe(1));
-    expect(puts("/prefs/")[0].body.value.hidden).toEqual(["figures"]);
+    await waitFor(() => expect(patches().length).toBe(1));
+    expect(patches()[0].body).toEqual({ snooze: { overdue: { until: "tomorrow", count: 3 } } });   // one line: nothing of the other device's is sent back
+    expect(puts("/prefs/")).toHaveLength(0);
+    await waitFor(() => expect(screen.queryByText("Waiting to start")).toBeNull());               // and what the other device hid is hidden here now
   });
   it("P7 custom dates in the past don't call the last day Today", async () => {
     answers["/home/series"] = { ...series(), period: "custom", from: "2026-11-01", to: "2026-11-10", points: Array.from({ length: 10 }, (_, i) => ({ date: `2026-11-${String(i + 1).padStart(2, "0")}`, value: 5 })), forecast: null, forecast_reason: "not_this_month", target: null };
@@ -235,16 +252,21 @@ describe("PROBE", () => {
   });
   it("P16 a layout saved before the server copy arrives doesn't wipe it", async () => {
     const u = userEvent.setup();
-    let go!: (v: unknown) => void; answers["/prefs/"] = new Promise((r) => { go = r; });
+    let go!: (v: unknown) => void; const slow = new Promise((r) => { go = r; });
+    const real = globalThis.fetch as any;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (!init?.method && url.includes("/prefs/")) { calls.push({ method: "GET", url }); return reply(await slow); } return real(url, init); }));
+    answers["/prefs/"] = { value: { v: 1, hidden: ["figures"] } };   // what the server holds
     show();
     await u.click(await screen.findByRole("button", { name: "See all 4" }));
     const d = await screen.findByRole("dialog", { name: "Everything that needs you" });
     await u.click(within(d).getAllByRole("button", { name: "Snooze" })[0]);
     await u.click(within(d).getByRole("button", { name: "Until tomorrow" }));
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => expect(patches().length).toBe(1));
     await act(async () => { go({ value: { v: 1, hidden: ["figures"] } }); });
     await new Promise((r) => setTimeout(r, 50));
-    for (const c of puts("/prefs/")) expect(c.body.value.hidden).toEqual(["figures"]);
+    expect(puts("/prefs/")).toHaveLength(0);
+    for (const c of patches()) expect(Object.keys(c.body)).toEqual(["snooze"]);
+    expect((answers["/prefs/"] as any).value.hidden).toEqual(["figures"]);
   });
   it("P17 overview refresh failing keeps the open review panel", async () => {
     const u = userEvent.setup();
@@ -462,16 +484,16 @@ describe("Home left open", () => {
     expect(snoozeUntil("tomorrow", new Date("2027-01-21T19:00:00Z"), "Asia/Kolkata")).toBe("2027-01-23T00:30:00.000Z");
     expect(snoozeUntil("tomorrow", new Date("2027-03-13T20:00:00Z"), "America/New_York")).toBe("2027-03-14T10:00:00.000Z");   // the clocks change that night
   });
-  it("the snooze that is saved carries the shop's 06:00", async () => {
+  it("after a snooze the list is asked for again", async () => {
     const u = userEvent.setup();
     show();
     await u.click(await screen.findByRole("button", { name: "See all 4" }));
     const d = await screen.findByRole("dialog", { name: "Everything that needs you" });
     await u.click(within(d).getAllByRole("button", { name: "Snooze" })[0]);
-    await u.click(within(d).getByRole("button", { name: "Until tomorrow" }));
-    await waitFor(() => expect(puts("/prefs/").length).toBe(1));
-    expect(puts("/prefs/")[0].body.value.snooze.overdue.until).toMatch(/T00:30:00\.000Z$/);
-    await waitFor(() => expect(asked("/reports/home-feed")).toBe(2));   // and the list is asked for again
+    await u.click(within(d).getByRole("button", { name: "For a week" }));
+    await waitFor(() => expect(patches().length).toBe(1));
+    expect(Date.parse(patches()[0].body.snooze.overdue.until) - Date.now()).toBeGreaterThan(6.9 * 864e5);
+    await waitFor(() => expect(asked("/reports/home-feed")).toBe(2));
   });
   it("asks again about every five minutes while it is looked at, without a skeleton and with the panel still open", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -517,5 +539,101 @@ describe("Home left open", () => {
     await u.click(screen.getByRole("button", { name: "Customize" }));
     const d = await screen.findByRole("dialog", { name: "Customize Home" });
     expect(d.contains(document.activeElement)).toBe(true);
+  });
+});
+
+describe("the server's newer answers", () => {
+  it("profit opens Finance › Profit & loss, on the card and on the chart", async () => {
+    const u = userEvent.setup();
+    const to = "/finance?tab=pnl&from=2027-01-01&to=2027-01-21";
+    const b = business(); answers["/home/business"] = { ...b, profit: { ...b.profit, to } };
+    answers["/home/series"] = () => ({ ...series(), list_to: calls.at(-1)?.url.includes("measure=profit") ? to : undefined });
+    show();
+    await u.click(await screen.findByRole("button", { name: "Profit" }));
+    await waitFor(() => expect(screen.getByRole("link", { name: /^Profit this month/ }).getAttribute("href")).toBe(to));
+    await u.click(screen.getByRole("tab", { name: "Business" }));
+    expect((await screen.findByRole("link", { name: "Open Profit & loss" })).getAttribute("href")).toBe(to);
+    expect(screen.queryByRole("link", { name: "Open Total profit" })).toBeNull();
+  });
+  it("one branch picked: says which shop costs the profit leaves out", async () => {
+    const u = userEvent.setup();
+    const b = business(); answers["/home/business"] = { ...b, covers: "branch", profit: { ...b.profit, shop_costs_left_out: 42000 } };
+    answers["/home/series"] = () => ({ ...series(), shop_costs_left_out: 42000 });
+    show();
+    await u.click(await screen.findByRole("button", { name: "Profit" }));
+    expect(await screen.findByText(/Costs that belong to no location are left out: ₹42,000/)).toBeTruthy();
+    await u.click(screen.getByRole("tab", { name: "Business" }));
+    await screen.findByText(/^Profit is/);
+    expect(screen.getByText(/Costs that belong to no location are left out: ₹42,000/)).toBeTruthy();
+  });
+  it("nothing left out (0) says nothing", async () => {
+    const u = userEvent.setup();
+    const b = business(); answers["/home/business"] = { ...b, profit: { ...b.profit, shop_costs_left_out: 0 } };
+    show(); await u.click(await screen.findByRole("tab", { name: "Business" }));
+    await screen.findByText(/^Profit is/);
+    expect(screen.queryByText(/left out/)).toBeNull();
+  });
+  it("To collect opens the list the server names, whose own number is the same one", async () => {
+    const o = overview(); answers["/home/overview"] = { ...o, to_collect: { ...o.to_collect, to: "/orders?quick=owed", jobs: 9, without_job: 0 } };
+    show();
+    expect((await screen.findByRole("link", { name: /^To collect/ })).getAttribute("href")).toBe("/orders?quick=owed");
+  });
+  it("a snooze is sent as one change, with the shop's 'tomorrow', and the screen takes the layout the server merged", async () => {
+    const u = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(((real) => async (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") { calls.push({ method: "PATCH", url, body: JSON.parse(String(init.body)) }); return reply({ ok: true, value: { v: 1, hidden: ["figures"], snooze: { overdue: { until: "2027-01-22T00:30:00Z", count: 3 } } } }); }
+      return real(url, init);
+    })(globalThis.fetch as any)));
+    show();
+    await screen.findByText("Waiting to start");
+    await u.click(await screen.findByRole("button", { name: "See all 4" }));
+    const d = await screen.findByRole("dialog", { name: "Everything that needs you" });
+    await u.click(within(d).getAllByRole("button", { name: "Snooze" })[0]);
+    await u.click(within(d).getByRole("button", { name: "Until tomorrow" }));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0].body).toEqual({ snooze: { overdue: { until: "tomorrow", count: 3 } } });
+    expect(puts("/prefs/")).toHaveLength(0);
+    await waitFor(() => expect(screen.queryByText("Waiting to start")).toBeNull());   // figures were hidden on another device meanwhile
+    await u.click(within(d).getByRole("button", { name: "Bring back" }));
+    await waitFor(() => expect(patches()).toHaveLength(2));
+    expect(patches()[1].body).toEqual({ snooze: { overdue: null } });
+  });
+  it("Customize sends only what was changed", async () => {
+    const u = userEvent.setup();
+    answers["/prefs/"] = { value: { v: 1, shown: ["stages"], tab: "business", period: "7d" } };
+    show();
+    await screen.findByText(/^Profit is/);
+    await u.click(screen.getByRole("button", { name: "Customize" }));
+    await u.click(await screen.findByRole("switch", { name: "Show Figures" }));
+    await u.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0].body).toEqual({ hidden: ["figures"] });
+    // Back to the default: each line goes back with null, and snoozes are not touched.
+    await u.click(screen.getByRole("button", { name: "Customize" }));
+    await u.click(await screen.findByRole("button", { name: "Back to the default" }));
+    await u.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patches()).toHaveLength(2));
+    expect(patches()[1].body).toEqual({ hidden: null, shown: null, tab: null, period: null });
+  });
+  it("messages: the whole count and the people come from the list, and the answer says what happened to each", async () => {
+    const u = userEvent.setup();
+    answers["/sense/agents/drafts"] = { ...drafts(), total: 3, people: 2 };
+    answers["/sense/agents/drafts/approve"] = { approved: 1, sent: 1, failed: 0, expired: 1, not_allowed: 1, send_at: "2027-01-22T03:30:00Z" };
+    show(); await u.click(await screen.findByRole("button", { name: /3 messages/ }));
+    await u.click(await screen.findByRole("button", { name: "Send all" }));
+    const ask = await screen.findByRole("alertdialog");
+    expect(ask.textContent).toMatch(/3 messages will go to 2 people/);
+    await u.click(within(ask).getByRole("button", { name: "Send all" }));
+    expect(await screen.findByText(/1 sent, 2 not sent\./)).toBeTruthy();
+    expect(screen.getByText(/1 was too old to send/)).toBeTruthy();
+    expect(screen.getByText(/1 is about a job you can't see/)).toBeTruthy();
+  });
+  it("messages: ones someone else already handled are said", async () => {
+    const u = userEvent.setup();
+    answers["/sense/agents/drafts/discard"] = { discarded: 1, failed: 2, expired: 0, not_allowed: 0 };
+    show(); await u.click(await screen.findByRole("button", { name: /3 messages/ }));
+    await u.click(await screen.findByRole("button", { name: "Discard all" }));
+    await u.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard all" }));
+    expect(await screen.findByText(/1 discarded, 2 not discarded\. 2 were already sent or discarded by someone else\./)).toBeTruthy();
   });
 });

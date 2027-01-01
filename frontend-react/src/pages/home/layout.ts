@@ -69,19 +69,30 @@ export async function loadLayout(who?: string | null): Promise<Layout> {
   keep(l, who);
   return l;
 }
-/** One change to the saved layout: a snooze, a row brought back, or what Customize holds. */
-export type Change = (saved: Layout) => Layout;
-/** Saves one change on top of what the server holds now, so another tab or another device keeps
- *  what it saved meanwhile, and nothing is ever written before the saved layout has been read.
- *  It says so when it fails: a layout that didn't save must not look saved. */
-export async function changeLayout(change: Change, who?: string | null): Promise<Layout> {
-  const value = JSON.parse(JSON.stringify(cleanLayout(change(await loadLayout(who))))) as Layout;
-  await api.put(`/prefs/${encodeURIComponent(PREF_KEY)}`, { value });
-  keep(value, who);
-  return value;
+/** One change to the saved layout, as the server merges it (PATCH): only the lines named are
+ *  touched, so another tab or another device keeps what it saved meanwhile. null puts a line back
+ *  to its default (or brings a snoozed row back). `until: "tomorrow"` is 06:00 tomorrow on the
+ *  shop's clock, worked out by the server. */
+export type LayoutPatch = Partial<Record<"hidden" | "shown" | "order", string[] | null>> & { tab?: Layout["tab"] | null; period?: Period | null; snooze?: Record<string, Snooze | { until: "tomorrow"; count: number } | null> };
+/** Sends one change and returns the whole layout as the server now holds it. It says so when it
+ *  fails: a layout that didn't save must not look saved. */
+export async function patchLayout(patch: LayoutPatch, who?: string | null): Promise<Layout> {
+  const r = await api.patch<{ value?: unknown }>(`/prefs/${encodeURIComponent(PREF_KEY)}`, patch);
+  const l = r && r.value !== undefined ? cleanLayout(r.value) : await loadLayout(who);
+  keep(l, who);
+  return l;
 }
-/** What Customize changes (blocks, order, where Home opens). Snoozes are not its to change. */
-export const customized = (l: Layout): Change => (saved) => ({ v: 1, hidden: l.hidden, shown: l.shown, order: l.order, tab: l.tab, period: l.period, snooze: saved.snooze });
+/** What Customize changed (blocks, order, where Home opens), and nothing it didn't: null when nothing changed. */
+export function customizedPatch(before: Layout, after: Layout): LayoutPatch | null {
+  const out: LayoutPatch = {}, same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null), list = (v?: string[]) => (v && v.length ? v : null);
+  for (const k of ["hidden", "shown", "order"] as const) if (!same(list(before[k]), list(after[k]))) out[k] = list(after[k]);
+  if (!same(before.tab, after.tab)) out.tab = after.tab ?? null;
+  if (!same(before.period, after.period)) out.period = after.period ?? null;
+  return Object.keys(out).length ? out : null;
+}
+/** The change a snooze makes. */
+export const snoozePatch = (it: Pick<FeedItem, "key" | "count">, how: SnoozeHow, now = new Date()): LayoutPatch =>
+  ({ snooze: { [it.key]: how === "never" ? { never: true } : { until: how === "tomorrow" ? "tomorrow" : snoozeUntil("week", now), count: it.count } } });
 
 export function isShown(l: Layout, id: string): boolean {
   const b = BLOCKS.find((x) => x.id === id);

@@ -51,6 +51,18 @@ beforeEach(() => {
     const method = init?.method || "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const hit = Object.keys(answers).filter((k) => url.includes(k)).sort((a, b) => b.length - a.length)[0];
+    if (method === "PATCH" && url.includes("/prefs/")) {   // the server merges one change into the saved layout
+      const held = answers["/prefs/"] as { value?: Record<string, any> } | undefined, body = JSON.parse(String(init!.body));
+      const value: Record<string, any> = { v: 1, ...(held && typeof held === "object" && held.value ? held.value : {}) };
+      for (const [k, v] of Object.entries(body)) {
+        if (k !== "snooze") { if (v == null) delete value[k]; else value[k] = v; continue; }
+        const lines: Record<string, any> = { ...(value.snooze || {}) };
+        for (const [key, s] of Object.entries(v as Record<string, any>)) { if (s == null) delete lines[key]; else lines[key] = s.until === "tomorrow" ? { ...s, until: "2027-01-22T00:30:00Z" } : s; }
+        if (Object.keys(lines).length) value.snooze = lines; else delete value.snooze;
+      }
+      answers["/prefs/"] = { value };
+      return reply({ ok: true, value });
+    }
     if (method !== "GET" && !(hit && url.includes("/sense/"))) return reply({ ok: true });
     let a = hit ? answers[hit] : {};
     if (typeof a === "function") a = (a as () => unknown)();
@@ -221,7 +233,7 @@ describe("Needs you: snooze", () => {
     const panel = await screen.findByRole("dialog", { name: "Everything that needs you" });
     await u.click(within(panel).getAllByRole("button", { name: "Snooze" })[0]);
     await u.click(within(panel).getByRole("button", { name: "Until tomorrow" }));
-    await waitFor(() => expect(calls.some((c) => c.method === "PUT" && c.url.includes("/prefs/listview%3Ahome") && c.body?.value?.snooze?.overdue?.count === 3)).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH" && c.url.includes("/prefs/listview%3Ahome") && c.body?.snooze?.overdue?.count === 3)).toBe(true));
     const card = screen.getByRole("region", { name: "Needs you" });
     await waitFor(() => expect(within(card).queryByText("3 jobs are late")).toBeNull());
     expect(within(card).getByText("5 invoices are unpaid")).toBeTruthy();
@@ -298,7 +310,8 @@ describe("Customize", () => {
     expect(within(d).getByRole("switch", { name: "Show Needs you" })).toHaveProperty("disabled", true);
     await u.click(within(d).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Customize Home" })).toBeNull());
-    const put = calls.filter((c) => c.method === "PUT" && c.url.includes("/prefs/")).at(-1)!.body.value;
+    expect(calls.some((c) => c.method === "PUT" && c.url.includes("/prefs/"))).toBe(false);      // one merged change, never the whole layout
+    const put = calls.filter((c) => c.method === "PATCH" && c.url.includes("/prefs/")).at(-1)!.body;
     expect(put.hidden).toEqual(["chart"]); expect(put.shown).toEqual(["stages"]);
     expect(put.order.indexOf("figures")).toBeLessThan(put.order.indexOf("performance"));
     expect(screen.queryByRole("slider")).toBeNull();                                            // the chart is gone from Home
@@ -324,6 +337,7 @@ describe("Customize", () => {
     await u.click(screen.getByRole("button", { name: "Customize" }));
     const d = await screen.findByRole("dialog", { name: "Customize Home" });
     expect(within(d).queryByRole("textbox", { name: "Monthly target" })).toBeNull();
+    await u.click(within(d).getByRole("switch", { name: "Show Figures" }));
     vi.stubGlobal("fetch", vi.fn(async () => reply({ detail: "no" }, 500)));
     await u.click(within(d).getByRole("button", { name: "Save" }));
     expect((await within(d).findByRole("alert")).textContent).toMatch(/didn't save/);

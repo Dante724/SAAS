@@ -15,7 +15,7 @@ type Flag = { kind?: string; key: string; employee_name: string; title: string; 
 type Watch = { enabled: boolean; flags: Flag[]; window_days?: number; checked_at?: string; checks?: { key: string; label: string; looked_at: number; flagged: number }[] };
 type Draft = { id: string; agent: string; customer?: string | null; customer_id?: string | null; channel: string; recipient?: string | null; body: string };
 /** What the server says it did with the messages it was sent. */
-type Did = { approved?: number; discarded?: number; expired?: number };
+type Did = { approved?: number; sent?: number; discarded?: number; failed?: number; expired?: number; not_allowed?: number; send_at?: string | null };
 const LIST_MAX = 200;   // the server lists this many at a time
 const AGENT: Record<string, string> = { collections: "Collections", quote_followup: "Quote follow-up", win_back: "Win-back" };
 const CHANNEL = (c: string) => (c === "sms" ? "Text" : c === "whatsapp" ? "WhatsApp" : "Email");
@@ -78,12 +78,15 @@ function WatchdogList({ onChanged }: { onChanged: () => void }) {
 function DraftList({ onChanged, waiting }: { onChanged: () => void; waiting?: number }) {
   const [items, setItems] = useState<Draft[] | null>(null), [err, setErr] = useState(false), [busy, setBusy] = useState(false), [fail, setFail] = useState(""), [said, setSaid] = useState("");
   const asking = useRef(false), seq = useRef(0);
+  // How many wait in all and how many people they are for, as the list itself says (it stops at 200).
+  const [all, setAll] = useState<{ total: number; people?: number } | null>(null);
+  const total = all?.total ?? waiting;
   // The list on screen is always the server's: it is asked for again after every action, so a
   // message that went, expired or was handled on another screen is never left standing here.
   const load = (quiet = false) => {
     const mine = ++seq.current;
     if (!quiet) setErr(false);
-    return api.get<{ items?: Draft[] }>("/sense/agents/drafts").then((r) => { if (mine === seq.current) setItems(r.items || []); }, () => { if (mine === seq.current && !quiet) setErr(true); });
+    return api.get<{ items?: Draft[]; total?: number; people?: number }>("/sense/agents/drafts").then((r) => { if (mine === seq.current) { setItems(r.items || []); setAll(r.total != null ? { total: r.total, people: r.people } : null); } }, () => { if (mine === seq.current && !quiet) setErr(true); });
   };
   useEffect(() => { load(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const act = async (verb: "approve" | "discard", ids: string[]) => {
@@ -91,11 +94,17 @@ function DraftList({ onChanged, waiting }: { onChanged: () => void; waiting?: nu
     const sent = verb === "approve";
     try {
       const did = await api.post<Did>(`/sense/agents/drafts/${verb}`, { ids });
-      const n = Math.min(ids.length, Number(sent ? did?.approved : did?.discarded) || 0), not = ids.length - n, old = Math.min(not, Number(did?.expired) || 0);
       // Said from the server's answer, never from what was asked for.
+      const n = Math.min(ids.length, Number(sent ? did?.sent ?? did?.approved : did?.discarded) || 0), not = ids.length - n;
+      const old = Math.min(not, Number(did?.expired) || 0), barred = Math.min(not - old, Number(did?.not_allowed) || 0), gone = Math.min(not - old - barred, Number(did?.failed) || 0);
       const done = sent ? "sent" : "discarded";
-      setSaid(not === 0 ? (ids.length > 1 ? `${n} ${done}.` : "")
-        : `${n} ${done}, ${not} not ${done}.${old ? ` ${old === 1 ? "1 was too old to send and was taken off the list." : `${old} were too old to send and were taken off the list.`}` : ""}${not > old ? " What is still waiting is listed below." : ""}`);
+      const why = [
+        old ? (old === 1 ? "1 was too old to send and was taken off the list." : `${old} were too old to send and were taken off the list.`) : "",
+        barred ? (barred === 1 ? "1 is about a job you can't see." : `${barred} are about jobs you can't see.`) : "",
+        gone ? (gone === 1 ? "1 was already sent or discarded by someone else." : `${gone} were already sent or discarded by someone else.`) : "",
+        not > old + barred + gone ? "What is still waiting is listed below." : "",
+      ].filter(Boolean).join(" ");
+      setSaid(not === 0 ? (ids.length > 1 ? `${n} ${done}.` : "") : `${n} ${done}, ${not} not ${done}.${why ? ` ${why}` : ""}`);
       setItems((x) => (not === 0 ? (x || []).filter((d) => !ids.includes(d.id)) : x));
     } catch (e: any) {
       // No answer (a timeout, the line dropped): the server may have done it. That is said, not guessed.
@@ -111,14 +120,16 @@ function DraftList({ onChanged, waiting }: { onChanged: () => void; waiting?: nu
     if (!items?.length || asking.current || busy) return;
     asking.current = true;
     try {
-      const n = peopleIn(items), all = plural(items.length, "message"), more = waiting != null && waiting > items.length ? ` ${waiting - items.length} more are waiting after these.` : "";
+      // The people are counted by customer. When everything that waits is on screen the server's own count is used.
+      const n = all?.people != null && all.total === items.length ? all.people : peopleIn(items);
+      const msgs = plural(items.length, "message"), more = total != null && total > items.length ? ` ${total - items.length} more are waiting after these.` : "";
       const ok = verb === "approve"
-        ? await confirmDialog(`${all} will go to ${plural(n, "person", "people")}. They are sent inside opening hours.${more}`, { title: `Send ${all}?`, confirmLabel: "Send all" })
-        : await confirmDialog(`${all} for ${plural(n, "person", "people")} will be thrown away and not sent. This can't be undone.${more}`, { title: `Discard ${all}?`, confirmLabel: "Discard all", danger: true });
+        ? await confirmDialog(`${msgs} will go to ${plural(n, "person", "people")}. They are sent inside opening hours.${more}`, { title: `Send ${msgs}?`, confirmLabel: "Send all" })
+        : await confirmDialog(`${msgs} for ${plural(n, "person", "people")} will be thrown away and not sent. This can't be undone.${more}`, { title: `Discard ${msgs}?`, confirmLabel: "Discard all", danger: true });
       if (ok) await act(verb, items.map((d) => d.id));
     } finally { asking.current = false; }
   };
-  const more = items && waiting != null && items.length >= LIST_MAX && waiting > items.length ? waiting : 0;
+  const more = items && total != null && items.length >= LIST_MAX && total > items.length ? total : 0;
   if (err) return <BlockFailed what="The messages" onRetry={load} />;
   if (!items) return <div aria-busy="true" className="grid gap-2"><Sk className="h-20 w-full" /><Sk className="h-20 w-full" /></div>;
   if (!items.length) return <div className="grid gap-3">{said && <p role="status" className="text-sm text-ink-primary">{said}</p>}{fail && <p role="alert" className="text-sm text-rose-700">{fail}</p>}<p className="text-sm text-ink-secondary">No messages are waiting for your OK.</p></div>;

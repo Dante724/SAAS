@@ -22,6 +22,8 @@ export const links = {
   report: (report: string, d: Dates, basis?: "earned") => q("/reports", { report, from: d.from, to: d.to, location: getLocationScope() || undefined, basis }),
   reports: () => "/reports",
   finance: () => "/finance",
+  /** Finance › Profit & loss on these dates: its "profit before tax" is Home's profit. */
+  profitLoss: (d: Dates) => q("/finance", { tab: "pnl", from: d.from, to: d.to }),
 };
 
 /** May this person open `to`? The same rule as the menu and the route guard, plus the role's report list. */
