@@ -17,11 +17,11 @@ Idempotency-Key on every POST, every write audited with ``via_api_key``, no CORS
 when deployed (main.py / core.observability), and a v2-only OpenAPI at /api/v2/openapi.json.
 """
 import json
-from typing import Any, Literal, Optional, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import Field, field_validator
+from pydantic import Field, StringConstraints, field_validator
 from sqlalchemy import desc, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,6 +39,8 @@ router = APIRouter(prefix="/api/v2", tags=["public-api-v2"],
 
 API_VERSION = "2.0"
 _ID = Field(None, min_length=1, max_length=64)
+# A catalog name: trimmed first, so a name of spaces is no name.
+_Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 
 
 def R(resource: str, **perm):
@@ -361,8 +363,14 @@ async def delete_tag(tid: str, db: AsyncSession = Depends(get_db), p: ApiPrincip
 
 
 # ── services ─────────────────────────────────────────────────────────────────
-def _service(s: Service, costs: bool = False) -> dict:
-    out = {"id": s.id, "name": s.name, "description": s.description, "category": s.category,
+async def _services(db, org_id: str, rows: list, costs: bool = False) -> list:
+    from backend.routers.catalog import _service_cat_names
+    names = await _service_cat_names(db, org_id)      # the picked category wins over old free text
+    return [_service(s, names.get(s.category_id) or s.category, costs) for s in rows]
+
+
+def _service(s: Service, category: Optional[str], costs: bool = False) -> dict:
+    out = {"id": s.id, "name": s.name, "description": s.description, "category": category,
            "category_id": s.category_id, "price": s.price,
            "duration_min": s.duration_min, "warranty_days": s.warranty_days, "barcode": s.barcode,
            "unit": s.unit, "is_labor": s.is_labor, "bookable": s.bookable, "active": s.active}
@@ -372,7 +380,7 @@ def _service(s: Service, costs: bool = False) -> dict:
 
 
 class ServiceIn(_In):
-    name: str = Field(..., min_length=1, max_length=300)
+    name: _Name
     description: str = Field("", max_length=2000)
     price: float = Field(0.0, ge=0, le=10_000_000)
     cost_price: float = Field(0.0, ge=0, le=10_000_000)
@@ -386,7 +394,7 @@ class ServiceIn(_In):
 
 
 class ServicePatch(_In):
-    name: Optional[str] = Field(None, min_length=1, max_length=300)
+    name: Optional[_Name] = None
     description: Optional[str] = Field(None, max_length=2000)
     price: Optional[float] = Field(None, ge=0, le=10_000_000)
     cost_price: Optional[float] = Field(None, ge=0, le=10_000_000)
@@ -404,12 +412,12 @@ class ServicePatch(_In):
 async def list_services(page: int = _page_q(), page_size: int = _size_q(), db: AsyncSession = Depends(get_db),
                         p: ApiPrincipal = R("services")):
     rows, total, page, size = await _paged(db, Service, p.org_id, page, page_size)
-    return _page([_service(s, _costs(p)) for s in rows], total, page, size)
+    return _page(await _services(db, p.org_id, rows, _costs(p)), total, page, size)
 
 
 @router.get("/services/{sid}", summary="Get a service")
 async def get_service(sid: str, db: AsyncSession = Depends(get_db), p: ApiPrincipal = R("services")):
-    return {"data": _service(await lsvc.own(db, Service, sid, p.org_id, "Service"), _costs(p))}
+    return {"data": (await _services(db, p.org_id, [await lsvc.own(db, Service, sid, p.org_id, "Service")], _costs(p)))[0]}
 
 
 @router.post("/services", status_code=201, summary="Create a service")
@@ -423,7 +431,7 @@ async def create_service(data: ServiceIn, db: AsyncSession = Depends(get_db), p:
         await _audit(db, p, "service.create", "service", s.id, name=s.name)
         await v1._commit(db)
         await db.refresh(s)
-        return {"data": _service(s, _costs(p))}
+        return {"data": (await _services(db, p.org_id, [s], _costs(p)))[0]}
     return await _idempotent(db, p, idempotency_key, "POST /v2/services", data, run)
 
 
@@ -439,7 +447,7 @@ async def update_service(sid: str, data: ServicePatch, db: AsyncSession = Depend
     await _audit(db, p, "service.update", "service", s.id, fields=sorted(changes))
     await v1._commit(db)
     await db.refresh(s)
-    return {"data": _service(s, _costs(p))}
+    return {"data": (await _services(db, p.org_id, [s], _costs(p)))[0]}
 
 
 # ── bundles ──────────────────────────────────────────────────────────────────
@@ -522,7 +530,7 @@ async def delete_bundle(bid: str, db: AsyncSession = Depends(get_db), p: ApiPrin
 
 # ── products (writable in v2) ────────────────────────────────────────────────
 class ProductIn(_In):
-    name: str = Field(..., min_length=1, max_length=300)
+    name: _Name
     sku: Optional[str] = Field(None, max_length=100)
     mpn: Optional[str] = Field(None, max_length=100)
     brand: Optional[str] = Field(None, max_length=100)
@@ -535,7 +543,7 @@ class ProductIn(_In):
 
 
 class ProductPatch(_In):
-    name: Optional[str] = Field(None, min_length=1, max_length=300)
+    name: Optional[_Name] = None
     sku: Optional[str] = Field(None, max_length=100)
     mpn: Optional[str] = Field(None, max_length=100)
     brand: Optional[str] = Field(None, max_length=100)

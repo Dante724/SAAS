@@ -304,6 +304,20 @@ def require_perm(perm_key: str):
     return _checker
 
 
+def require_perm_any(*perm_keys: str):
+    """require_perm for a route that any one of these rights opens; a refusal names the first.
+    The handler checks the rest when the right needed depends on the record."""
+    async def _checker(
+        db: AsyncSession = Depends(get_db),
+        current: Employee = Depends(get_current_employee),
+    ) -> Employee:
+        for key in perm_keys:
+            if await has_perm(db, current, key):
+                return current
+        raise permission_refused(perm_keys[0])
+    return _checker
+
+
 async def check_location_access(db, current, location_id):
     """Item 2: enforce role location scope. A location-scoped role may only act on its allowed
     locations; no role, all-scope, the owner or no location => allowed. One rule for every caller
