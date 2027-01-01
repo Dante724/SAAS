@@ -6443,6 +6443,7 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
     await _assert_line_rights(db, current, data)
     await _assert_line_ref(db, current.org_id, data)
     await _validate_line_assignment(db, current.org_id, technician_id=data.technician_id, co_technicians=data.co_technicians)
+    data.order_item_id = data.order_item_id or None      # "" = the whole job
     if data.order_item_id:
         from backend.services import multi_asset as _ma
         await _ma.require_enabled(db, current.org_id)
@@ -6605,14 +6606,16 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
         data.order_item_id = kit_group.order_item_id
 
     # Merge: the same line added again (a double click) just bumps qty (Orderry). Only an
-    # identical line: the same product at the same price with the same description. A second
+    # identical line: the same product at the same price with the same description, for the same
+    # item of the job (or the whole job): each item keeps its own parts. A second
     # line for the product with its own description ("stick R" next to "stick L") stays its own
     # line (QA wave 3).
     if data.kind == "product" and data.ref_id:
         # A kit's lines are never merged into: an extra must stay a line of its own.
         same = (await db.execute(select(OrderLine).where(
             OrderLine.order_id == order_id, OrderLine.ref_id == data.ref_id, OrderLine.kind == "product",
-            OrderLine.bundle_group_id.is_(None), OrderLine.description == data.description)
+            OrderLine.bundle_group_id.is_(None), OrderLine.description == data.description,
+            OrderLine.order_item_id == data.order_item_id)
             .execution_options(populate_existing=True))).scalars().all()
         existing = next((ln for ln in same if abs(float(ln.unit_price or 0) - float(data.unit_price or 0)) < 0.005), None)
         if existing and not kit_group:
