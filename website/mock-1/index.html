@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta name="robots" content="noindex">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Teckli — Mock 1</title>
+<style>
+@font-face { font-family: "Geist"; font-style: normal; font-display: swap; font-weight: 100 900; src: url("../assets/fonts/geist-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-style: normal; font-display: swap; font-weight: 100 900; src: url("../assets/fonts/geist-mono-latin-wght-normal.woff2") format("woff2"); }
+*{margin:0;padding:0;box-sizing:border-box}
+:root {
+  --page:#fff; --card:#fff; --card-2:#f2f4f7;
+  --ink:#0b1324; --ink-2:#26324a; --muted:#4a5670; --faint:#69738a;
+  --line:#e6e9f0; --line-2:#cfd7e4;
+  --navy:#071633; --navy-rgb:7,22,51; --navy-2:#0d2149; --on-navy:#c4cee2;
+  --sapphire:#0b49e0; --sapphire-2:#0a2f8f; --sky:#e8f0ff;
+  --ok:#138a55; --warn:#c7820a;
+  --sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --t-display:clamp(3.25rem,8.6vw,9rem);
+  --t-title:clamp(2.25rem,4vw,3.25rem);
+  --t-head:clamp(1.25rem,1.5vw,1.5rem);
+  --t-body:1.0625rem; --t-small:.875rem;
+  --r:.75rem; --r-lg:.875rem; --btn-r:.5rem; --pill:62.5rem;
+  --hdr-h:3.5rem;
+}
+html{font-size:16px;scroll-behavior:smooth}
+body{background:var(--page);color:var(--ink);font-family:var(--sans);font-size:var(--t-body);line-height:1.5;
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"ss01","cv11";overflow-x:clip}
+img{display:block;max-width:100%}a{color:inherit;text-decoration:none}button{font:inherit;color:inherit}
+h1,h2,h3,p,ul,ol{margin:0}ul,ol{padding:0;list-style:none}
+.mono{font-family:var(--mono)}
+.tnum{font-variant-numeric:tabular-nums}
+
+/* ── Shared ── */
+.wrap{max-width:74rem;margin:0 auto;padding:0 1.5rem}
+.eyebrow{display:inline-block;font-size:var(--t-small);font-weight:500;color:var(--sapphire)}
+.h2{font-size:var(--t-title);line-height:1.1;letter-spacing:-.03em;font-weight:650;text-wrap:balance}
+.h3{font-size:var(--t-head);line-height:1.1;letter-spacing:-.03em;font-weight:600;text-wrap:balance}
+.lede{font-size:var(--t-body);line-height:1.55;color:var(--muted);max-width:40rem;text-wrap:pretty}
+.btn{display:inline-flex;align-items:center;gap:.5rem;height:2.75rem;padding:0 1.375rem;border-radius:var(--btn-r);border:1px solid var(--line);background:var(--page);color:var(--ink);font-size:var(--t-body);font-weight:500;letter-spacing:-.01em;white-space:nowrap;cursor:pointer;transition:all .15s}
+.btn-dark{background:var(--navy);color:#fff;border-color:var(--navy)}
+.btn-dark:hover{background:var(--navy-2)}
+.btn-light{background:#fff;color:var(--ink);border-color:var(--line)}
+.btn-primary{background:var(--sapphire);color:#fff;border-color:var(--sapphire)}
+.btn-primary:hover{background:#0a3fc4}
+.arr{width:.875rem;height:.875rem;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.sec{padding:5rem 0}
+.sec-head{max-width:74rem;margin:0 auto 3rem;padding:0 1.5rem}
+.tag{display:inline-flex;align-items:center;height:1.5rem;padding:0 .625rem;border-radius:var(--pill);font-size:var(--t-small);font-weight:500;background:var(--sky);color:var(--sapphire-2);white-space:nowrap}
+
+/* ── Gradient wash ── */
+.wash{position:fixed;top:-200px;right:-200px;width:900px;height:900px;background:radial-gradient(ellipse at 50% 40%,rgba(127,168,255,.16) 0%,rgba(59,102,230,.07) 35%,rgba(23,74,194,.02) 60%,transparent 80%);pointer-events:none;z-index:0}
+
+/* ── Top bar ── */
+.topbar{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.88);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid rgba(0,0,0,.06)}
+.topbar-in{max-width:74rem;margin:0 auto;padding:0 1.5rem;display:flex;align-items:center;justify-content:space-between;height:var(--hdr-h)}
+.logo{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:650;letter-spacing:-.015em}
+.logo svg{width:26px;height:26px}
+.nav{display:flex;align-items:center;gap:24px;font-size:14px;font-weight:450;color:var(--muted)}
+.nav a{color:inherit;transition:color .15s}
+.nav a:hover{color:var(--ink)}
+
+/* ════════ HERO ════════ */
+.hero{position:relative;z-index:1;max-width:74rem;margin:0 auto;padding:5rem 1.5rem 3rem;display:grid;grid-template-columns:1fr 1fr;gap:3rem;align-items:center}
+.hero-eyebrow{font-size:13px;font-weight:550;color:var(--sapphire);letter-spacing:.02em;margin-bottom:1.25rem}
+.hero h1{font-size:clamp(2.5rem,5.5vw,3.8rem);font-weight:650;line-height:1.05;letter-spacing:-.03em;margin-bottom:1.25rem}
+.hero h1 em{font-style:normal;background:linear-gradient(135deg,#3366e6,#174ac2);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+.hero-sub{font-size:17px;line-height:1.6;color:var(--muted);margin-bottom:1.75rem;max-width:28rem}
+.tabs{display:flex;gap:8px;margin-bottom:1.75rem;flex-wrap:wrap}
+.tab{padding:8px 18px;font-size:13px;font-weight:550;color:#666;border-radius:var(--btn-r);cursor:pointer;border:1.5px solid rgba(0,0,0,.08);background:#fff;transition:all .15s}
+.tab:hover{border-color:rgba(0,0,0,.15)}
+.tab.active{background:var(--navy);color:#fff;border-color:var(--navy)}
+.hero-ctas{display:flex;gap:12px;margin-bottom:1.25rem}
+.hero-ctas .btn-primary{height:3rem;padding:0 1.75rem;font-size:15.5px;font-weight:550;border-radius:10px}
+.hero-ctas .btn-outline{height:3rem;padding:0 1.5rem;font-size:15px;font-weight:500;border-radius:10px;background:#fff;border:1.5px solid rgba(0,0,0,.12)}
+.hero-trust{font-size:13px;color:#999;display:flex;gap:6px;flex-wrap:wrap}
+.hero-trust b{color:var(--ink);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+
+/* Product card */
+.product-wrap{position:relative}
+.product{background:#fff;border:1px solid rgba(0,0,0,.08);border-radius:16px;overflow:hidden;box-shadow:0 16px 64px rgba(7,22,51,.07),0 2px 8px rgba(7,22,51,.03)}
+.p-bar{padding:10px 14px;display:flex;align-items:center;gap:8px;border-bottom:1px solid rgba(0,0,0,.05);background:#fafbfd}
+.p-dot{width:9px;height:9px;border-radius:50%}.r{background:#ff6058}.y{background:#ffbd2e}.g{background:#28ca41}
+.p-tabs{margin-left:auto;display:flex;gap:2px;font-size:11px;color:#999}
+.p-tabs span{padding:4px 12px;border-radius:6px}
+.p-tabs .on{background:rgba(51,102,230,.08);color:#3366e6;font-weight:550}
+.p-body{padding:20px}
+.wo-top{display:flex;justify-content:space-between;margin-bottom:12px}
+.wo-name{font-size:15px;font-weight:600}
+.wo-id{font-size:11px;color:#aaa;font-family:var(--mono);margin-top:2px}
+.badge{font-size:10.5px;padding:4px 12px;border-radius:14px;font-weight:550;background:rgba(51,102,230,.08);color:#3366e6}
+.cust{display:flex;align-items:center;gap:10px;padding-bottom:12px;margin-bottom:14px;border-bottom:1px solid rgba(0,0,0,.05)}
+.av{width:32px;height:32px;border-radius:50%;background:rgba(51,102,230,.1);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#3366e6}
+.c-info{font-size:12.5px;color:#888}.c-info strong{display:block;color:var(--ink);font-weight:550}
+.device{font-size:11.5px;font-family:var(--mono);color:#999;padding:8px 12px;background:#f7f8fa;border-radius:8px;margin-bottom:14px}
+.lines{margin-bottom:14px}
+.line{display:flex;justify-content:space-between;padding:5px 0;font-size:13px;color:#666;border-bottom:1px solid rgba(0,0,0,.03)}
+.line:last-child{border:none}
+.total{display:flex;justify-content:space-between;padding-top:12px;border-top:1.5px solid rgba(0,0,0,.08);font-size:15px;font-weight:650;color:var(--ink)}
+
+/* Floating stat */
+.stat-float{position:absolute;top:-12px;right:-8px;z-index:2;background:#fff;border:1px solid rgba(0,0,0,.08);border-radius:12px;box-shadow:0 8px 28px rgba(7,22,51,.08);padding:10px 16px;text-align:center}
+.stat-label{font-size:11px;color:#999;font-weight:500}
+.stat-num{font-size:24px;font-weight:700;color:var(--sapphire);line-height:1.2}
+.stat-sub{font-size:10.5px;color:#aaa}
+
+/* ════════ LOGOS STRIP ════════ */
+.strip{padding:1rem 0 3rem;text-align:center}
+.strip p{font-size:11px;color:#bbb;font-weight:500;letter-spacing:.12em;text-transform:uppercase}
+
+/* ════════ PROBLEMS SECTION ════════ */
+.problems{padding:5rem 0;background:#fafbfd;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.prob-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem;max-width:74rem;margin:0 auto;padding:0 1.5rem}
+.prob-card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:1.75rem;transition:box-shadow .2s}
+.prob-card:hover{box-shadow:0 8px 24px rgba(7,22,51,.06)}
+.prob-card h3{font-size:var(--t-head);font-weight:600;letter-spacing:-.02em;line-height:1.2;margin-bottom:.75rem;color:var(--ink)}
+.prob-card p{font-size:var(--t-body);color:var(--muted);line-height:1.55}
+.prob-card .plan-tag{margin-top:1rem;font-size:var(--t-small);font-weight:500;color:var(--ok)}
+.prob-screen{margin-top:1.25rem;background:var(--card-2);border:1px solid var(--line);border-radius:.5rem;padding:.75rem;font-size:13px}
+.prob-screen .ps-hd{display:flex;justify-content:space-between;margin-bottom:.5rem;font-weight:600;font-size:13px}
+.prob-screen .ps-row{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(0,0,0,.04);font-size:12.5px;color:var(--muted)}
+.prob-screen .ps-row:last-child{border:none}
+.pill{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:var(--pill);font-size:11px;font-weight:550}
+.pill.late{background:#fef2f2;color:#dc2626}
+.pill.ok{background:#e5f6ee;color:var(--ok)}
+.pill.pending{background:#fffbeb;color:var(--warn)}
+.pill.progress{background:var(--sky);color:var(--sapphire)}
+.pill i{width:6px;height:6px;border-radius:50%;background:currentColor}
+
+/* ════════ FLOW SECTION ════════ */
+.flow-sec{padding:5rem 0}
+.flow-grid{max-width:74rem;margin:0 auto;padding:0 1.5rem;display:grid;grid-template-columns:1fr 1fr;gap:3rem;align-items:start}
+.steps .step{display:flex;gap:1rem;padding:1.5rem 0;border-bottom:1px solid var(--line);cursor:pointer;transition:all .15s}
+.steps .step:hover .step-t{color:var(--sapphire)}
+.step-num{font-family:var(--mono);font-size:var(--t-small);color:var(--faint);padding-top:2px;min-width:2rem}
+.step-t{font-size:var(--t-head);letter-spacing:-.035em;font-weight:550;line-height:1.1;transition:color .25s}
+.step-d{font-size:var(--t-body);color:var(--muted);margin-top:.5rem;max-width:34rem;line-height:1.5}
+.flow-card{position:sticky;top:5rem}
+.flow-ui{background:#fff;border:1px solid var(--line);border-radius:var(--r);box-shadow:0 1.5rem 3rem -2rem rgba(var(--navy-rgb),.2);overflow:hidden}
+.flow-ui-top{display:flex;align-items:center;justify-content:space-between;padding:.75rem 1rem;border-bottom:1px solid var(--line);background:var(--navy);color:#fff;font-family:var(--mono);font-size:.8125rem}
+.flow-ui-body{padding:1.25rem}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}
+.kv .k{font-family:var(--mono);font-size:var(--t-small);text-transform:uppercase;letter-spacing:.08em;color:var(--faint)}
+.kv .v{font-weight:500}
+.kv .full{grid-column:1/-1}
+
+/* ════════ TOUR SECTION ════════ */
+.tour{padding:5rem 0;background:#fafbfd;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.tour-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;max-width:74rem;margin:0 auto;padding:0 1.5rem}
+.tour-card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:1.75rem;transition:box-shadow .2s}
+.tour-card:hover{box-shadow:0 8px 24px rgba(7,22,51,.06)}
+.tour-card .ico{width:40px;height:40px;border-radius:10px;background:var(--sky);display:flex;align-items:center;justify-content:center;margin-bottom:1rem}
+.tour-card .ico svg{width:20px;height:20px;stroke:var(--sapphire);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.tour-card h3{font-size:1.0625rem;font-weight:600;letter-spacing:-.015em;margin-bottom:.5rem;line-height:1.3}
+.tour-card p{color:var(--muted);font-size:.9375rem;line-height:1.5}
+.tour-card .link{color:var(--sapphire);font-weight:500;display:inline-flex;align-items:center;gap:.375rem;margin-top:.75rem;font-size:var(--t-small)}
+
+/* ════════ PRICING STRIP ════════ */
+.pricing-strip{padding:3rem 0;border-bottom:1px solid var(--line)}
+.pricing-in{max-width:74rem;margin:0 auto;padding:0 1.5rem;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1.5rem}
+.price-chips{display:flex;gap:.75rem;flex-wrap:wrap;margin-top:.75rem}
+.price-chips span{padding:.5rem 1rem;border:1px solid var(--line);border-radius:var(--btn-r);font-size:var(--t-small);font-weight:500}
+.price-chips b{color:var(--ink)}
+
+/* ════════ CTA FOOTER ════════ */
+.cta-foot{background:var(--navy);color:#fff;padding:5rem 0 0}
+.cta-grid{max-width:74rem;margin:0 auto;padding:0 1.5rem;display:grid;grid-template-columns:1fr 1fr;gap:3rem;align-items:center}
+.cta-foot .h2{color:#fff}
+.cta-foot .lede{color:var(--on-navy)}
+.cta-btns{display:flex;gap:12px;margin:1.5rem 0}
+.cta-list{margin-bottom:2rem}
+.cta-list li{display:flex;align-items:center;gap:.625rem;font-size:var(--t-small);color:var(--on-navy);padding:.375rem 0}
+.cta-list svg{width:16px;height:16px;fill:none;stroke:var(--ok);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.cta-card{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:var(--r);padding:1.5rem;margin-bottom:1rem}
+.cta-card .card-hd{display:flex;justify-content:space-between;margin-bottom:1rem}
+.cta-card .card-hd b{font-weight:600}
+.cta-card .tl{padding-left:0}
+.cta-card .tl li{padding:.5rem 0;font-size:var(--t-small);color:var(--on-navy);display:flex;flex-direction:column}
+.cta-card .tl li b{color:#fff;font-weight:550}
+.cta-card .tl li span{font-size:12px;color:rgba(196,206,226,.7)}
+.cta-cap{font-family:var(--mono);font-size:var(--t-small);color:rgba(196,206,226,.5);text-align:center;margin-top:.5rem}
+
+/* Footer */
+.foot{max-width:74rem;margin:0 auto;padding:3rem 1.5rem 2rem;display:grid;grid-template-columns:2fr repeat(4,1fr);gap:2rem;border-top:1px solid rgba(255,255,255,.08)}
+.foot-h{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.4);margin-bottom:.75rem;font-weight:500}
+.foot a{font-size:var(--t-small);color:var(--on-navy);display:block;padding:.25rem 0;transition:color .15s}
+.foot a:hover{color:#fff}
+.foot .wordmark{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:650;color:#fff}
+.foot .wordmark svg{width:28px;height:28px}
+.foot .tagline{display:block;margin-top:.5rem;font-size:var(--t-body);color:#bac9e6}
+.legal{max-width:74rem;margin:0 auto;padding:1rem 1.5rem 2rem;display:flex;justify-content:space-between;font-size:12px;color:rgba(255,255,255,.3)}
+.legal a{color:rgba(255,255,255,.4);margin-left:1rem}
+
+/* ── Responsive ── */
+@media(max-width:1024px){
+  .hero{grid-template-columns:1fr;padding:3rem 1.5rem}
+  .prob-grid{grid-template-columns:1fr}
+  .flow-grid{grid-template-columns:1fr}
+  .flow-card{position:static}
+  .tour-grid{grid-template-columns:1fr 1fr}
+  .cta-grid{grid-template-columns:1fr}
+  .foot{grid-template-columns:1fr 1fr}
+}
+@media(max-width:639px){
+  .hero h1{font-size:2.2rem}
+  .nav a{display:none}
+  .prob-grid,.tour-grid{grid-template-columns:1fr}
+  .stat-float{display:none}
+  .foot{grid-template-columns:1fr}
+  .pricing-in{flex-direction:column;align-items:flex-start}
+}
+</style>
+</head>
+<body>
+<div class="wash"></div>
+
+<!-- ════════ TOP BAR ════════ -->
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="logo">
+      <svg viewBox="78 90 1140 1040" fill="none"><g stroke="#174ac2"><path stroke-width="80" d="M942.5 723.5L1103.9 1003A52 52 0 0 1 1058.8 1081L577 1081M547 827L1093 827A52 52 0 0 0 1138 749L1132.5 739.5M492.9 932.7L170.1 932.7A52 52 0 0 1 125.1 854.7L366 437.4M601 538.4L328 1011.3A52 52 0 0 0 373 1089.3L384 1089.3M536.5 438.7L697.9 159.2A52 52 0 0 1 788 159.2L1028.9 576.5M823.9 729.5L550.9 256.6A52 52 0 0 0 460.8 256.6L455.3 266.1"/><g stroke-width="63"><circle cx="907" cy="662" r="71.5"/><circle cx="564" cy="933" r="71.5"/><circle cx="501" cy="500" r="71.5"/></g></g></svg>
+      Teckli
+    </div>
+    <nav class="nav">
+      <a href="#">Product</a>
+      <a href="#">Pricing</a>
+      <a href="#">About</a>
+      <button class="btn btn-dark">Start free trial</button>
+    </nav>
+  </div>
+</header>
+
+<!-- ════════ HERO ════════ -->
+<section class="hero">
+  <div>
+    <p class="hero-eyebrow">Repair shop &amp; service business software</p>
+    <h1>Do what you do best.<br><em>Teckli runs the rest.</em></h1>
+    <p class="hero-sub">Track every job from intake to payment. Built for repair shops, tailors and service teams of every size.</p>
+    <div class="tabs">
+      <div class="tab active">Phones &amp; computers</div>
+      <div class="tab">Auto repair</div>
+      <div class="tab">Marine</div>
+      <div class="tab">Tailoring</div>
+      <div class="tab">Small engine</div>
+    </div>
+    <div class="hero-ctas">
+      <button class="btn btn-primary">Start free trial <svg class="arr" viewBox="0 0 16 16"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></button>
+      <button class="btn-outline btn">Book a demo</button>
+    </div>
+    <p class="hero-trust">14-day Pro trial · free data migration · no card · <b>from $29/mo</b></p>
+  </div>
+
+  <div class="product-wrap">
+    <div class="stat-float">
+      <div class="stat-label">Today</div>
+      <div class="stat-num">12</div>
+      <div class="stat-sub">jobs in progress</div>
+    </div>
+    <div class="product">
+      <div class="p-bar">
+        <span class="p-dot r"></span><span class="p-dot y"></span><span class="p-dot g"></span>
+        <div class="p-tabs"><span class="on">Work order</span><span>Timeline</span><span>Invoice</span></div>
+      </div>
+      <div class="p-body">
+        <div class="wo-top">
+          <div><div class="wo-name">Screen replacement</div><div class="wo-id">WO-1042</div></div>
+          <span class="badge">In progress</span>
+        </div>
+        <div class="cust">
+          <div class="av">CJ</div>
+          <div class="c-info"><strong>Chris Johnson</strong>Returning customer</div>
+        </div>
+        <div class="device">iPhone 14 Pro · dropped in pool, screen flickers</div>
+        <div class="lines">
+          <div class="line"><span>Liquid-damage diagnostic</span><span>$49.00</span></div>
+          <div class="line"><span>Ultrasonic board clean</span><span>$65.00</span></div>
+          <div class="line"><span>Display assembly, OEM</span><span>$279.00</span></div>
+          <div class="line"><span>Charging port flex</span><span>$89.00</span></div>
+        </div>
+        <div class="total"><span>Estimate</span><span>$482.00</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+
+<!-- ════════ PROBLEMS ════════ -->
+<section class="problems">
+  <div class="sec-head">
+    <h2 class="h2">The small things that cost you the day.</h2>
+    <p class="lede">Four everyday problems, and how Teckli settles each one.</p>
+  </div>
+  <div class="prob-grid">
+    <div class="prob-card">
+      <h3>"I thought you were doing that."</h3>
+      <p>Every task has a name on it, a due time and the job it belongs to. Overdue ones are marked, so nothing waits on memory.</p>
+      <span class="plan-tag">On every plan</span>
+      <div class="prob-screen">
+        <div class="ps-hd"><span>Tasks · Everyone</span><span class="tag">Sample data</span></div>
+        <div class="ps-row"><span>Call Chris about the screen color</span><span class="pill late"><i></i> Overdue</span></div>
+        <div class="ps-row"><span>Order front brake pads</span><span class="pill pending"><i></i> Today</span></div>
+        <div class="ps-row"><span>Load-test the generator</span><span class="pill pending"><i></i> Today</span></div>
+        <div class="ps-row"><span>Photograph the hull</span><span class="pill ok"><i></i> Done</span></div>
+      </div>
+    </div>
+    <div class="prob-card">
+      <h3>"We're out of that again."</h3>
+      <p>Set a minimum for each item. Stock counts down as items go onto jobs, and Teckli marks what's running low.</p>
+      <span class="plan-tag">On Shop and Pro</span>
+      <div class="prob-screen">
+        <div class="ps-hd"><span>Inventory · Main shop</span><span class="tag">Sample data</span></div>
+        <div class="ps-row"><span>Display assembly, iPhone 14 Pro</span><span class="pill late"><i></i> Low</span></div>
+        <div class="ps-row"><span>Front brake pads, CR-V 2019</span><span class="pill late"><i></i> Low</span></div>
+        <div class="ps-row"><span>Charging port flex, iPhone 14 Pro</span><span class="pill ok"><i></i> In stock</span></div>
+        <div class="ps-row"><span>Carburetor kit, 196 cc</span><span class="pill ok"><i></i> In stock</span></div>
+      </div>
+    </div>
+    <div class="prob-card">
+      <h3>"Was that scratch there before?"</h3>
+      <p>Take photos at check-in, before and after. They stay on the job, not in somebody's camera roll.</p>
+      <span class="plan-tag">On every plan</span>
+      <div class="prob-screen">
+        <div class="ps-hd"><span>WO-1042 · Photos</span><span class="tag">Sample data</span></div>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px">
+          <div style="aspect-ratio:3/2;background:var(--card-2);border-radius:4px;display:flex;align-items:end;padding:4px"><span style="font-size:10px;color:var(--faint)">Check-in</span></div>
+          <div style="aspect-ratio:3/2;background:var(--card-2);border-radius:4px;display:flex;align-items:end;padding:4px"><span style="font-size:10px;color:var(--faint)">Damage</span></div>
+          <div style="aspect-ratio:3/2;background:var(--card-2);border-radius:4px;display:flex;align-items:end;padding:4px"><span style="font-size:10px;color:var(--faint)">Before</span></div>
+          <div style="aspect-ratio:3/2;background:var(--sky);border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:18px;color:var(--sapphire)">+</div>
+        </div>
+      </div>
+    </div>
+    <div class="prob-card">
+      <h3>"Have we worked with them before?"</h3>
+      <p>Open a customer and see every past job, what it was for and what they've spent.</p>
+      <span class="plan-tag">On every plan</span>
+      <div class="prob-screen">
+        <div class="ps-hd"><span>Customer · Chris</span><span class="tag">Sample data</span></div>
+        <div style="display:flex;align-items:center;gap:8px;margin:8px 0;font-size:13px"><div class="av" style="width:24px;height:24px;font-size:9px">C</div><div><b style="font-size:13px">Chris</b><br><span style="font-size:11px;color:var(--faint)">3 jobs · Total spent $284.00</span></div></div>
+        <div class="ps-row"><span>iPhone 14 Pro · Liquid damage</span><span class="pill progress"><i></i> In repair</span></div>
+        <div class="ps-row"><span>MacBook Air · Battery replaced · $189</span><span class="pill ok"><i></i> Paid</span></div>
+        <div class="ps-row"><span>iPad 9th gen · Charging port · $95</span><span class="pill ok"><i></i> Paid</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ════════ FLOW ════════ -->
+<section class="flow-sec">
+  <div class="sec-head">
+    <p class="eyebrow">How a job moves</p>
+    <h2 class="h2">One screen, from first complaint to final payout.</h2>
+    <p class="lede">Repairs tend to stall in five places. Teckli keeps the job moving, and keeps everyone involved informed.</p>
+  </div>
+  <div class="flow-grid">
+    <div class="steps">
+      <div class="step"><span class="step-num">01</span><div><span class="step-t">Intake</span><div class="step-d">Intake asks for exactly what your trade needs with condition photos and passcodes stored encrypted.</div></div></div>
+      <div class="step"><span class="step-num">02</span><div><span class="step-t">Estimate</span><div class="step-d">On Pro, Teckli AI drafts labor and parts lines from the customer's words. You check the prices, then send.</div></div></div>
+      <div class="step"><span class="step-num">03</span><div><span class="step-t">Approval</span><div class="step-d">The customer approves line by line on their phone and signs. Declined work is saved for next time.</div></div></div>
+      <div class="step"><span class="step-num">04</span><div><span class="step-t">Parts</span><div class="step-d">Scan the box when it arrives and the part is charged to the right job, and the technician gets an alert.</div></div></div>
+      <div class="step"><span class="step-num">05</span><div><span class="step-t">Paid</span><div class="step-d">Record the payment at the counter. Revenue, margin and the technician's commission post the moment the job closes.</div></div></div>
+    </div>
+    <div class="flow-card">
+      <div class="flow-ui">
+        <div class="flow-ui-top"><span>WO-1042 · Intake</span><span class="tag" style="background:rgba(255,255,255,.1);color:#fff">Sample data</span></div>
+        <div class="flow-ui-body">
+          <div class="kv">
+            <div><span class="k">Device</span><span class="v">Apple iPhone 14 Pro · 256 GB</span></div>
+            <div><span class="k">IMEI</span><span class="v mono" style="font-size:13px">35 291811 402177 3</span></div>
+            <div><span class="k">Passcode</span><span class="v">•••••• <em style="font-size:11px;color:var(--ok);font-style:normal">Encrypted</em></span></div>
+            <div><span class="k">Assigned to</span><span class="v"><span class="av" style="width:20px;height:20px;font-size:9px;display:inline-flex;vertical-align:middle;margin-right:4px">A</span>Alex</span></div>
+            <div class="full"><span class="k">Customer says</span><span class="v">"Dropped it in the pool. Won't charge, screen flickers."</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ════════ TOUR ════════ -->
+<section class="tour">
+  <div class="sec-head">
+    <h2 class="h2">Everything from the counter to the payout.</h2>
+    <p class="lede">Five handoffs where repairs usually stall, kept in one flow.</p>
+  </div>
+  <div class="tour-grid">
+    <div class="tour-card">
+      <div class="ico"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10 11.5l1.6 1.6 3-3.2"/></svg></div>
+      <h3>Customers say yes on their phone, one line at a time.</h3>
+      <p>They tick what they want and sign. Nothing is added without a yes.</p>
+      <span class="link">See approvals <svg class="arr" viewBox="0 0 16 16"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></span>
+    </div>
+    <div class="tour-card">
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg></div>
+      <h3>Parts that know which job they're for.</h3>
+      <p>Stock counts down when parts go onto jobs. Teckli warns when you're low.</p>
+      <span class="link">See inventory <svg class="arr" viewBox="0 0 16 16"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></span>
+    </div>
+    <div class="tour-card">
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M7 16V10M12 16V6M17 16v-4"/></svg></div>
+      <h3>Know your numbers without a spreadsheet.</h3>
+      <p>Revenue, margins and commissions, all in real time.</p>
+      <span class="link">See money &amp; payroll <svg class="arr" viewBox="0 0 16 16"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></span>
+    </div>
+    <div class="tour-card">
+      <div class="ico"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg></div>
+      <h3>The whole bench in every technician's pocket.</h3>
+      <p>Clock in, scan parts, update jobs and take photos from the phone.</p>
+      <span class="link">See Teckli Go <svg class="arr" viewBox="0 0 16 16"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></span>
+    </div>
+    <div class="tour-card">
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/></svg></div>
+      <h3>AI that writes the estimate from the customer's words.</h3>
+      <p>Describe the problem. Teckli drafts the labor lines and picks the parts.</p>
+      <span class="link">See AI features <svg class="arr" viewBox="0 0 16 16"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></span>
+    </div>
+    <div class="tour-card">
+      <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></div>
+      <h3>Clock in, clock out, web check-in.</h3>
+      <p>Track hours, manage schedules and let customers check in online.</p>
+      <span class="link">See scheduling <svg class="arr" viewBox="0 0 16 16"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></span>
+    </div>
+  </div>
+</section>
+
+<!-- ════════ PRICING STRIP ════════ -->
+<section class="pricing-strip">
+  <div class="pricing-in">
+    <div>
+      <h2 class="h2" style="font-size:var(--t-head)">Three plans, from $29 a month.</h2>
+      <div class="price-chips"><span><b>Solo</b> $29/mo</span><span><b>Shop</b> $69/mo · extra locations $49</span><span><b>Pro</b> $129/mo · extra locations $79</span></div>
+    </div>
+    <button class="btn btn-dark">Compare plans <svg class="arr" viewBox="0 0 16 16"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></button>
+  </div>
+</section>
+
+<!-- ════════ CTA FOOTER ════════ -->
+<section class="cta-foot">
+  <div class="cta-grid">
+    <div>
+      <h2 class="h2">See your own business on Teckli.</h2>
+      <p class="lede">14 days of every Pro feature, AI included. No credit card. Or book a 30-minute demo and we'll set your business up live.</p>
+      <div class="cta-btns">
+        <button class="btn btn-light">Start free trial <svg class="arr" viewBox="0 0 16 16"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></button>
+        <button class="btn" style="border-color:rgba(255,255,255,.2);color:#fff;background:transparent">Book a demo</button>
+      </div>
+      <ul class="cta-list">
+        <li><svg viewBox="0 0 16 16"><path d="M3 8l3.5 3.5L13 5"/></svg>Pick what you do and the check-in fields are ready</li>
+        <li><svg viewBox="0 0 16 16"><path d="M3 8l3.5 3.5L13 5"/></svg>Take your first real job the day you sign up</li>
+        <li><svg viewBox="0 0 16 16"><path d="M3 8l3.5 3.5L13 5"/></svg>Invite your team whenever you're ready</li>
+      </ul>
+    </div>
+    <div>
+      <div class="cta-card">
+        <div class="card-hd"><b>Your repair · WO-1042</b><span class="tag" style="background:#e5f6ee;color:var(--ok)">Ready</span></div>
+        <p style="font-size:15px;font-weight:500;margin-bottom:1rem">Your iPhone 14 Pro is ready for pickup.</p>
+        <ul class="tl">
+          <li><b>Checked in</b><span>Mon 9:12 am · 3 photos</span></li>
+          <li><b>Diagnosed</b><span>Mon 11:40 am</span></li>
+          <li><b>You approved $482</b><span>Mon 12:05 pm · signed</span></li>
+          <li><b>Parts arrived</b><span>Tue 2:14 pm</span></li>
+          <li><b>Ready for pickup</b><span>Open until 6:00 pm today</span></li>
+        </ul>
+        <div style="display:flex;justify-content:space-between;padding-top:.75rem;border-top:1px solid rgba(255,255,255,.1);margin-top:.75rem;font-size:var(--t-small)"><span style="color:var(--on-navy)">Balance due</span><b class="tnum" style="color:#fff;font-size:15px">$482.00</b></div>
+      </div>
+      <p class="cta-cap">What your customer sees · sample data</p>
+    </div>
+  </div>
+
+  <footer class="foot">
+    <div>
+      <div class="wordmark">
+        <svg viewBox="78 90 1140 1040" fill="none"><g stroke="#7fa8ff"><path stroke-width="80" d="M942.5 723.5L1103.9 1003A52 52 0 0 1 1058.8 1081L577 1081M547 827L1093 827A52 52 0 0 0 1138 749L1132.5 739.5M492.9 932.7L170.1 932.7A52 52 0 0 1 125.1 854.7L366 437.4M601 538.4L328 1011.3A52 52 0 0 0 373 1089.3L384 1089.3M536.5 438.7L697.9 159.2A52 52 0 0 1 788 159.2L1028.9 576.5M823.9 729.5L550.9 256.6A52 52 0 0 0 460.8 256.6L455.3 266.1"/><g stroke-width="63"><circle cx="907" cy="662" r="71.5"/><circle cx="564" cy="933" r="71.5"/><circle cx="501" cy="500" r="71.5"/></g></g></svg>
+        Teckli
+      </div>
+      <span class="tagline">All-in-One Business Management</span>
+    </div>
+    <div><p class="foot-h">Product</p><ul><li><a href="#">Product tour</a></li><li><a href="#">All features</a></li><li><a href="#">Pricing</a></li><li><a href="#">What's new</a></li></ul></div>
+    <div><p class="foot-h">Industries</p><ul><li><a href="#">Phone &amp; computer</a></li><li><a href="#">Auto repair</a></li><li><a href="#">Small engine</a></li><li><a href="#">Marine repair</a></li></ul></div>
+    <div><p class="foot-h">Compare</p><ul><li><a href="#">vs RepairDesk</a></li><li><a href="#">vs Shopmonkey</a></li><li><a href="#">vs RepairShopr</a></li><li><a href="#">vs Orderry</a></li></ul></div>
+    <div><p class="foot-h">Company</p><ul><li><a href="#">About us</a></li><li><a href="#">Book a demo</a></li><li><a href="#">Contact</a></li><li><a href="#">Sign in</a></li></ul></div>
+  </footer>
+  <div class="legal"><span>© 2027 Teckli</span><span><a href="#">Privacy</a><a href="#">Terms</a></span><span>Product screens show sample data.</span></div>
+</section>
+
+</body>
+</html>
