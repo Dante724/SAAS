@@ -134,9 +134,9 @@ main { display: block; }
 
 /* ── Wordmark ── */
 .wordmark { display: inline-flex; align-items: center; }
-.wordmark svg { width: auto; height: 1.625rem; aspect-ratio: 4625 / 1037; flex: none; }
-.foot .wordmark svg { height: 2rem; }
-@media (min-width: 640px) { .hdr-in .wordmark svg { height: 1.875rem; } }
+.wordmark svg { width: auto; height: 1.5rem; aspect-ratio: 3990 / 1037; flex: none; }
+.foot .wordmark svg { height: 1.875rem; }
+@media (min-width: 640px) { .hdr-in .wordmark svg { height: 1.75rem; } }
 .foot .tagline { display: block; margin-top: .625rem; font-size: var(--t-body); color: #bac9e6; }
 
 /* ── Works-with strip under the hero ── */
@@ -627,7 +627,7 @@ html.is-locked .ta { visibility: hidden; }
 .hdr-in { height: 100%; padding: 0 max(var(--side), calc((100% - var(--col)) / 2)); display: flex; align-items: center; gap: 2rem; }
 .hdr-in .wordmark { flex: none; }
 @media (max-width: 374px) { .hdr-in .wordmark svg { height: clamp(1.2rem, 6.6vw, 1.5rem); } }
-@media (max-width: 339px) { .hdr-in .wordmark svg { height: 1.12rem; } }
+@media (max-width: 339px) { .hdr-in .wordmark svg { height: 1.25rem; } }
 .hdr-nav { display: flex; align-items: center; gap: .25rem; height: 100%; }
 .nav-item { position: relative; height: 100%; display: flex; align-items: center; }
 .nav-link { display: inline-flex; align-items: center; gap: .375rem; height: 2.5rem; padding: 0 .875rem; border: 0; border-radius: .625rem; background: none; font-size: var(--t-body); font-weight: 500; color: var(--ink-2); cursor: pointer; transition: background-color .15s, color .15s; }
@@ -1460,3 +1460,5 @@ p a:not(.btn):not(.link):hover, .lede a:not(.btn):hover { text-decoration-color:
 .see-sec-phones { padding-top: 0; }
 .see { scroll-margin-top: calc(var(--hdr-h) + 1rem); }
 .tpl-see { justify-self: start; align-self: start; }
+/* Very small phones: feature rows shrink with the screen */
+@media (max-width: 1024px) { .feat, .sense-grid { grid-template-columns: minmax(0, 1fr); } :is(.feat, .sense-grid) > * { min-width: 0; } }
