@@ -73,7 +73,7 @@ export async function loadLayout(who?: string | null): Promise<Layout> {
  *  touched, so another tab or another device keeps what it saved meanwhile. null puts a line back
  *  to its default (or brings a snoozed row back). `until: "tomorrow"` is 06:00 tomorrow on the
  *  shop's clock, worked out by the server. */
-export type LayoutPatch = Partial<Record<"hidden" | "shown" | "order", string[] | null>> & { tab?: Layout["tab"] | null; period?: Period | null; snooze?: Record<string, Snooze | { until: "tomorrow"; count: number } | null> };
+export type LayoutPatch = Partial<Record<"hidden" | "shown" | "order", string[]>> & { tab?: Layout["tab"] | null; period?: Period | null; snooze?: Record<string, Snooze | { until: "tomorrow"; count: number } | null> };
 /** Sends one change and returns the whole layout as the server now holds it. It says so when it
  *  fails: a layout that didn't save must not look saved. */
 export async function patchLayout(patch: LayoutPatch, who?: string | null): Promise<Layout> {
@@ -85,7 +85,8 @@ export async function patchLayout(patch: LayoutPatch, who?: string | null): Prom
 /** What Customize changed (blocks, order, where Home opens), and nothing it didn't: null when nothing changed. */
 export function customizedPatch(before: Layout, after: Layout): LayoutPatch | null {
   const out: LayoutPatch = {}, same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null), list = (v?: string[]) => (v && v.length ? v : null);
-  for (const k of ["hidden", "shown", "order"] as const) if (!same(list(before[k]), list(after[k]))) out[k] = list(after[k]);
+  // An emptied list goes as an empty list: the same thing to the server as "the default", and one it takes.
+  for (const k of ["hidden", "shown", "order"] as const) if (!same(list(before[k]), list(after[k]))) out[k] = after[k] ?? [];
   if (!same(before.tab, after.tab)) out.tab = after.tab ?? null;
   if (!same(before.period, after.period)) out.period = after.period ?? null;
   return Object.keys(out).length ? out : null;

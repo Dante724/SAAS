@@ -608,12 +608,13 @@ describe("the server's newer answers", () => {
     await u.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(patches()).toHaveLength(1));
     expect(patches()[0].body).toEqual({ hidden: ["figures"] });
-    // Back to the default: each line goes back with null, and snoozes are not touched.
+    // Back to the default: an emptied list goes as an empty list (the server refuses null for a list),
+    // the tab and period as null, and snoozes are not touched.
     await u.click(screen.getByRole("button", { name: "Customize" }));
     await u.click(await screen.findByRole("button", { name: "Back to the default" }));
     await u.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(patches()).toHaveLength(2));
-    expect(patches()[1].body).toEqual({ hidden: null, shown: null, tab: null, period: null });
+    expect(patches()[1].body).toEqual({ hidden: [], shown: [], tab: null, period: null });
   });
   it("messages: the whole count and the people come from the list, and the answer says what happened to each", async () => {
     const u = userEvent.setup();
