@@ -3,7 +3,7 @@ import { humanize } from "../../lib/humanize";
 import { laborText } from "../../lib/labor";
 import TeklySelect from "../../components/TeklySelect";
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useMe } from "../../context/Me";
 import { useVisibleInterval } from "../../hooks/useVisibleInterval";
 import Shell, { M } from "../../components/Shell";
@@ -21,7 +21,7 @@ import ControlButton, { controlClass } from "../../components/ControlButton";
 import { useMedia } from "../../hooks/useMedia";
 import { Avatar } from "../orders/look";
 import { INPUT, LABEL, TAG } from "../orders/jobSheet";
-import { Panel, Stat, STRIP, TEXT_BTN, hm } from "./parts";
+import { Panel, Stat, STRIP, TEXT_BTN, hm, onClock, type OnClock } from "./parts";
 import { useClientSort } from "../../components/Table";
 import NeedsReviewList, { EditFlagged, flaggedFrom, type Flagged } from "./NeedsReviewList";
 import PrintExportMenu from "./PrintExportMenu";
@@ -86,13 +86,14 @@ export default function TimesheetsHub() {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [sheetErr, setSheetErr] = useState(false);
   const phone = useMedia("(max-width: 639px)");
-  const [roster, setRoster] = useState<any[] | null>(null);
+  const [roster, setRoster] = useState<OnClock[] | null>(null);
   const [rosterErr, setRosterErr] = useState(false);
   const [add, setAdd] = useState(false);
   const [edit, setEdit] = useState<Entry | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   // Build 73 (FE) — planned shifts/absences (WorkSchedule) + plan-vs-actual compare.
   const [sched, setSched] = useState<any[] | null>(null);
+  const [schedErr, setSchedErr] = useState(false);
   const [cmp, setCmp] = useState<any | null>(null);
   const [addSched, setAddSched] = useState(false);
   // Decision 6: what a refused approval says needs a manager's review first (null = nothing).
@@ -104,6 +105,15 @@ export default function TimesheetsHub() {
   // payroll rights). Until they pick someone, a late-arriving "me" still moves the default to them.
   const picked = useRef(false);
   useEffect(() => { if (!picked.current) setEmpId(defaultEmployee(emps, me?.id)); }, [emps, me?.id]);
+  // A notice about someone's hours opens that person on that day (?employee=…&on=YYYY-MM-DD).
+  const [params, setParams] = useSearchParams();
+  const wantEmp = params.get("employee"), wantDay = params.get("on");
+  useEffect(() => {
+    if (!wantEmp) return;
+    picked.current = true; setTopTab("timesheet"); setEmpId(wantEmp);
+    if (wantDay && /^\d{4}-\d\d-\d\d$/.test(wantDay)) { setFrom(wantDay); setTo(wantDay); }
+    setParams({}, { replace: true });
+  }, [wantEmp, wantDay]); // eslint-disable-line react-hooks/exhaustive-deps
   const pickEmp = (id: string) => { picked.current = true; setEmpId(id); };
   // Without payroll rights the server refuses anyone else's timesheet: list only themself.
   const mayViewOthers = !!me && can("can_manage_payroll");      // not before we know who is signed in
@@ -126,7 +136,7 @@ export default function TimesheetsHub() {
       .then((r) => { if (n === asked.current) { setSheet(r); setSheetErr(false); } }).catch(() => { if (n === asked.current) { setSheet(null); setSheetErr(true); } });
   };
   // Who is on the clock is for people who manage time; the server refuses it to anyone else.
-  const loadRoster = () => { if (mayViewOthers) api.get<any>("/timeclock/roster").then((r) => { setRoster(r.on_shift || []); setRosterErr(false); }).catch(() => setRosterErr(true)); };
+  const loadRoster = () => { if (mayViewOthers) api.get<any>("/timeclock/roster").then((r) => { setRoster(onClock(r)); setRosterErr(false); }).catch(() => setRosterErr(true)); };
   useEffect(() => { setSheet(null); setSheetErr(false); load(); }, [empId, from, to]); // eslint-disable-line react-hooks/exhaustive-deps
   useVisibleInterval(loadRoster, 30000, mayViewOthers);
   const askedSched = useRef(0);
@@ -134,11 +144,11 @@ export default function TimesheetsHub() {
     const { empId, from, to } = shown.current;
     if (!empId) return;
     const n = ++askedSched.current, q = `employee_id=${empId}&date_from=${from}&date_to=${to}`;
-    api.get<any>(`/schedules?${q}`).then((r) => { if (n === askedSched.current) setSched(r.items || []); }).catch((e) => { if (n === askedSched.current) { setSched([]); loadFailed("the planned shifts")(e); } });
+    api.get<any>(`/schedules?${q}`).then((r) => { if (n === askedSched.current) { setSched(r.items || []); setSchedErr(false); } }).catch(() => { if (n === askedSched.current) setSchedErr(true); });
     // Planned against worked is refused without payroll rights, so it isn't asked for.
     if (mayViewOthers) api.get<any>(`/schedules/compare?${q}`).then((r) => { if (n === askedSched.current) setCmp(r); }).catch(() => { if (n === askedSched.current) setCmp(null); });
   };
-  useEffect(() => { setSched(null); setCmp(null); loadSched(); }, [empId, from, to, mayViewOthers]); // eslint-disable-line
+  useEffect(() => { setSched(null); setSchedErr(false); setCmp(null); loadSched(); }, [empId, from, to, mayViewOthers]); // eslint-disable-line
   async function delSched(id: string) { if (!(await confirmDialog("Remove this from the plan?", { danger: true, confirmLabel: "Remove" }))) return; try { await api.del(`/schedules/${id}`); loadSched(); } catch (e: any) { flash(e.message); } }
 
   async function approve() {
@@ -257,7 +267,7 @@ export default function TimesheetsHub() {
                   {roster.map((r) => (
                     <li key={r.employee_id} className="flex items-center gap-2.5 px-4 py-3">
                       <Avatar personId={r.employee_id} name={r.employee_name} size={28} />
-                      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-ink-primary">{r.employee_name}</span><span className="block truncate text-xs text-ink-tertiary">{r.location_name}</span></span>
+                      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-ink-primary">{r.employee_name}</span><span className="block truncate text-xs text-ink-tertiary">{r.doing}</span></span>
                       <span className="text-sm font-medium tabular-nums text-emerald-700">{hm((r.elapsed_sec || 0) / 60)}</span>
                     </li>
                   ))}
@@ -270,7 +280,8 @@ export default function TimesheetsHub() {
         <Panel title="Planned shifts"
           note={sheet && planned > 0 ? <span className="tabular-nums">{hrs(planned)} planned, {hrs(worked)} worked{Math.abs(gap) * 60 >= 1 ? <>, <span className={`font-medium ${gap < 0 ? "text-rose-700" : "text-amber-800"}`}>{hrs(Math.abs(gap))} {gap < 0 ? "under" : "over"}</span></> : null}</span> : undefined}
           action={mayPlan && <button onClick={() => setAddSched(true)} className={controlClass("plain", false, "max-sm:h-11")}><M n="add" c="text-base" />Add shift / absence</button>}>
-          {sched == null ? <p className="p-4 text-sm text-ink-tertiary">Loading planned shifts…</p>
+          {schedErr ? <p className="p-4 text-sm text-rose-700">Couldn't load the planned shifts. <button onClick={loadSched} className="font-medium underline">Try again</button></p>
+            : sched == null ? <p className="p-4 text-sm text-ink-tertiary">Loading planned shifts…</p>
             : sched.length === 0 ? <p className="p-4 text-sm text-ink-tertiary">{mayPlan ? "No planned shifts in these dates. Add one to compare it with the hours worked." : "No planned shifts in these dates."}</p>
             : (
             <ul className="divide-y divide-hairline">

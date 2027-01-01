@@ -2,6 +2,7 @@
 // (detail.flagged). Confirm accepts an item as it is, Edit fixes its times; either drops the row.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
@@ -168,7 +169,7 @@ describe("Requests and Confirm all (PR D)", () => {
 describe("TimesheetsHub", () => {
   it("a blocked Approve range shows the Needs review list from the 409", async () => {
     const u = userEvent.setup();
-    render(<TimesheetsHub />);
+    render(<MemoryRouter><TimesheetsHub /></MemoryRouter>);
     await screen.findByRole("option", { name: "Ana Silva" }).catch(() => null);
     await u.click(screen.getByRole("button", { name: "Approve range" }));
     const list = await screen.findByRole("region", { name: "Needs review" });

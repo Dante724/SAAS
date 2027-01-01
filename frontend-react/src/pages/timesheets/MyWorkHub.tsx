@@ -103,7 +103,7 @@ export default function MyWorkHub() {
   async function dispute(e: Entry) {
     const note = await promptDialog("What's wrong with these hours? Your note shows on the timesheet.", { title: "Dispute these hours", confirmLabel: "Send", defaultValue: e.dispute_note || "" });
     if (note === null) return;
-    try { await api.post(`/timeclock/entries/${e.id}/dispute`, { note }); setFlash("Flagged for your manager"); load(); }
+    try { const r = await api.post<{ told?: number }>(`/timeclock/entries/${e.id}/dispute`, { note }); setFlash(r?.told ? "Sent to your manager" : "Marked as disputed on the timesheet"); load(); }
     catch (err: any) { fail(err.message || "Could not flag"); }
   }
   async function showAudit(id: string) {
@@ -158,7 +158,7 @@ export default function MyWorkHub() {
                   <div className="flex flex-wrap items-start gap-x-2.5 gap-y-3">
                     <JobLink to={o.can_open === false ? null : openJob(o.order_id)}>
                       <span className={`block truncate text-sm font-medium group-hover:underline ${o.client ? "text-ink-primary" : "text-ink-secondary"}`}>{o.client || NO_CUSTOMER}</span>
-                      <span className="mt-0.5 block truncate text-label text-ink-secondary"><span className="font-medium tabular-nums text-primary">{o.order_number}</span>{o.device && <span className="ml-2">{o.device}</span>}</span>
+                      <span className="mt-0.5 block truncate text-label text-ink-secondary"><span className={`font-medium tabular-nums ${o.can_open === false ? "text-ink-primary" : "text-primary"}`}>{o.order_number}</span>{o.device && <span className="ml-2">{o.device}</span>}</span>
                     </JobLink>
                     <span className="flex shrink-0 items-center sm:h-[34px]">{statusPill(o.status, { name: o.status_label, color: o.status_color || undefined }, true)}</span>
                     {o.next_status && o.can_open !== false && can("can_edit_tickets") && <ControlButton onClick={() => advance(o)} className="max-sm:h-11 max-sm:w-full">Move to {o.next_label}</ControlButton>}

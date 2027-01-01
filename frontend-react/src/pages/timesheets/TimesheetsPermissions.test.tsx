@@ -2,6 +2,7 @@
 // is refused), and a technician doesn't see Approve range / Add shift at all (like Orderry).
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
@@ -26,7 +27,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("Timesheets for a technician", () => {
   it("leaves Approve range and Add shift / absence out (like Orderry)", async () => {
-    render(<TimesheetsHub />);
+    render(<MemoryRouter><TimesheetsHub /></MemoryRouter>);
     await screen.findByRole("button", { name: /add entry/i });
     await screen.findByText("Planned shifts");
     expect(screen.queryByRole("button", { name: "Approve range" })).toBeNull();
@@ -36,7 +37,7 @@ describe("Timesheets for a technician", () => {
 
   it("a manager gets both live", async () => {
     allowed = new Set(["can_approve_time", "can_manage_staff"]);
-    render(<TimesheetsHub />);
+    render(<MemoryRouter><TimesheetsHub /></MemoryRouter>);
     expect(await screen.findByRole("button", { name: "Approve range" })).toBeEnabled();
     expect(screen.getByRole("button", { name: /add shift \/ absence/i })).toBeEnabled();
   });
@@ -44,7 +45,7 @@ describe("Timesheets for a technician", () => {
 
 describe("Add time entry", () => {
   it("starts the default entry its duration ago, so it ends now", async () => {
-    render(<TimesheetsHub />);
+    render(<MemoryRouter><TimesheetsHub /></MemoryRouter>);
     await userEvent.setup().click(await screen.findByRole("button", { name: /add entry/i }));
     const started = await waitFor(() => {
       const el = document.querySelector('input[aria-label="Started at"][data-value*="T"]') as HTMLInputElement;

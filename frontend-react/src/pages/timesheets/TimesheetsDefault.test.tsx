@@ -2,6 +2,7 @@
 // used to land on a colleague's sheet and get a 403). Without payroll rights only their own is listed.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 vi.mock("../../components/DateField", () => ({
@@ -43,7 +44,7 @@ describe("defaultEmployee", () => {
 
 describe("Timesheets: whose sheet opens", () => {
   it("a technician opens on their own timesheet and can only pick themself", async () => {
-    render(<TimesheetsHub />);
+    render(<MemoryRouter><TimesheetsHub /></MemoryRouter>);
     await waitFor(() => expect(sheetFor()).toContain("e2"));
     expect(sheetFor()).not.toContain("e1");
     const sel = screen.getByLabelText("Employee") as HTMLSelectElement;
@@ -53,14 +54,14 @@ describe("Timesheets: whose sheet opens", () => {
 
   it("a payroll manager also opens on themself and can pick anyone", async () => {
     payroll = true;
-    render(<TimesheetsHub />);
+    render(<MemoryRouter><TimesheetsHub /></MemoryRouter>);
     await waitFor(() => expect(sheetFor()).toContain("e2"));
     expect([...(screen.getByLabelText("Employee") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["e1", "e2", "e3"]);
   });
 
   it("someone not in the staff list falls back to the first person", async () => {
     meId = "owner"; payroll = true;
-    render(<TimesheetsHub />);
+    render(<MemoryRouter><TimesheetsHub /></MemoryRouter>);
     await waitFor(() => expect(sheetFor()).toContain("e1"));
   });
 });

@@ -1,11 +1,28 @@
 // The pieces My work and Timesheets share: the strip of numbers, a thin bar, a titled sheet.
 import type { ReactNode } from "react";
+import { humanize } from "../../lib/humanize";
 
 /** Hours and minutes from minutes: 75 is "1h 15m". Negative values keep their sign. */
 export const hm = (min?: number | null) => {
   const m = Math.round(Number(min) || 0), a = Math.abs(m);
   return `${m < 0 ? "-" : ""}${Math.floor(a / 60)}h ${a % 60}m`;
 };
+
+type Clocked = { employee_id: string; employee_name?: string; location_name?: string; elapsed_sec?: number; order_number?: string | null; category?: string };
+export type OnClock = { employee_id: string; employee_name?: string; elapsed_sec: number; doing: string };
+/** Everyone on the clock, once each: on a shift, on a job, or both. Someone who only started a job
+ *  has no shift, and used to be left out. A shift's time wins; else their longest running clock. */
+export function onClock(r: { on_shift?: Clocked[]; timers?: Clocked[] }): OnClock[] {
+  const timers = r.timers || [], shifts = r.on_shift || [];
+  const ids = [...new Set([...shifts, ...timers].map((c) => c.employee_id))];
+  return ids.map((id) => {
+    const shift = shifts.find((c) => c.employee_id === id), mine = timers.filter((c) => c.employee_id === id);
+    const jobs = [...new Set(mine.map((c) => c.order_number || humanize(c.category || "")).filter(Boolean))];
+    const any = shift || mine[0], place = any.location_name && any.location_name !== "—" ? any.location_name : "";
+    return { employee_id: id, employee_name: any.employee_name, doing: [...jobs, place].filter(Boolean).join(" · "),
+      elapsed_sec: shift ? shift.elapsed_sec || 0 : Math.max(...mine.map((c) => c.elapsed_sec || 0)) };
+  });
+}
 
 /** How much of a whole, as a thin line. `parts` are shares of 1 and sit beside each other. */
 export function Bar({ parts, className = "" }: { parts: { share: number; cls: string }[]; className?: string }) {
