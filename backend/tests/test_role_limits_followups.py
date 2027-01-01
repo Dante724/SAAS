@@ -23,13 +23,14 @@ ALL_REPORT_KEYS = [
     "payroll", "wo_created", "labor_utilization", "labor_efficiency", "labor_by_job", "labor_cost",
     "wo_closed", "wo_profit", "lead_sources", "cancellations", "dropped_jobs", "lost_money_jobs",
     "profit_by_type", "technicians", "provided_services", "sold_products", "cash_flow", "total_money",
+    "payments_received",
     "product_turnover", "inventory_writeoffs", "stock_levels", "stock_valuation", "assortment",
     "purchase_list", "reorder_forecast", "dead_stock", "expiration",
     # the other pages on Reports
     "summary", "total_profit", "wo_profitability", "custom_reports", "business_analytics", "marketing",
     "insights", "feedback",
 ]
-PAGES = ALL_REPORT_KEYS[27:]
+PAGES = ALL_REPORT_KEYS[28:]
 
 SIDE_DOORS = [
     ("GET", "/api/reports/dashboard", "summary"),

@@ -61,7 +61,7 @@ ENDPOINTS = [
 # limited to its own jobs/contacts only sees its own rows (and the shop-money reports are refused).
 # For this test's owner that is one more statement (an unrestricted, no-op scope).
 CEILING = {
-    "home": 47, "home_feed": 19, "reports_dashboard": 40, "finance_summary": 52, "pnl_month": 31,
+    "home": 33, "home_feed": 17, "reports_dashboard": 40, "finance_summary": 52, "pnl_month": 31,
     "pnl_year": 31, "job_profitability_30d": 22, "job_profitability_year": 22, "total_profit_month": 72,
     "total_profit_year": 72, "wo_profit_year": 24, "profit_by_type_year": 24, "lost_money_year": 25,
     "dropped_jobs_year": 27, "technicians_year": 14, "lead_sources_year": 12, "location_comparison": 46,
@@ -103,10 +103,10 @@ def _urls(now: datetime) -> list:
 
 def _steady(body):
     """A response without what moves with the clock between two runs: the default 30-day window's
-    edges and the reconciling row's date (both "now")."""
+    edges, when Home was worked out and the reconciling row's date (all "now")."""
     if isinstance(body, dict):
         return {k: _steady(v) for k, v in body.items()
-                if k != "range" and not (k == "date" and body.get("kind") == "other")}
+                if k not in ("range", "checked_at") and not (k == "date" and body.get("kind") == "other")}
     if isinstance(body, list):
         return [_steady(v) for v in body]
     return body
