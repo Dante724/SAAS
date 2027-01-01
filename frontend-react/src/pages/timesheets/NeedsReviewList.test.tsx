@@ -93,11 +93,11 @@ describe("NeedsReviewList", () => {
     const end = within(form).getByLabelText("Ended at") as HTMLInputElement;
     expect(end.value).not.toBe("");
     await u.clear(end);
-    await u.type(end, "2026-08-05T17:00");
+    await u.type(end, "2026-08-05T16:45");
     await u.click(within(form).getByRole("button", { name: "Save" }));
     const [p] = patches();
     expect(p.url).toBe("/api/timeclock/entries/te1");
-    expect(p.body.ended_at).toBe(new Date("2026-08-05T17:00").toISOString());
+    expect(p.body).toEqual({ ended_at: new Date("2026-08-05T16:45").toISOString() });   // the start wasn't touched
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryAllByRole("listitem")).toHaveLength(0);
   });

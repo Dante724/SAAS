@@ -109,18 +109,22 @@ export default function NeedsReviewList({ items, onDone }: { items: Flagged[]; o
 /** Fix the times of one entry or shift. `reason` is why it needs a look, when there is one. */
 export function EditFlagged({ item, onClose, onSaved }: { item: Flagged; onClose: () => void; onSaved: () => void }) {
   const shift = item.kind === "shift";
-  const [start, setStart] = useState(local(item.started_at));
-  const [end, setEnd] = useState(local(item.ended_at));
+  const was = { start: local(item.started_at), end: local(item.ended_at) };
+  const [start, setStart] = useState(was.start);
+  const [end, setEnd] = useState(was.end);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   async function save() {
     if (shift && !reason.trim()) { setErr("Say why the shift is being corrected"); return; }
+    if (!start || (was.end && !end)) { setErr(`Enter when it ${start ? "ended" : "started"}`); return; }
     setBusy(true); setErr(null);
+    // Only a time that was changed is sent: the boxes hold whole minutes, so sending an untouched
+    // one would move the clock's own punch by its seconds.
     const body: Record<string, string> = {};
-    if (start) body.started_at = new Date(start).toISOString();
-    if (end) body.ended_at = new Date(end).toISOString();
+    if (start !== was.start) body.started_at = new Date(start).toISOString();
+    if (end !== was.end) body.ended_at = new Date(end).toISOString();
     if (reason.trim()) body.reason = reason.trim();
     try { await api.patch(path(item), body); onSaved(); }
     catch (e: any) { setErr(e.message || "Could not save"); setBusy(false); }

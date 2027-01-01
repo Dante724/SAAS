@@ -91,7 +91,7 @@ type Dash = {
 
 type Entry = {
   id: string; employee_id?: string; employee_name?: string; order_id?: string | null; order_number?: string | null; category?: string; state?: string;
-  started_at?: string | null; ended_at?: string | null; duration_min?: number; running?: boolean;
+  started_at?: string | null; ended_at?: string | null; duration_min?: number; running?: boolean; can_open?: boolean;
 };
 type RosterRow = {
   employee_id: string; employee_name?: string; elapsed_sec?: number;
@@ -308,21 +308,22 @@ export function EmployeeHours() {
   const { me, can } = useMe();
   const mayViewOthers = !!me && can("can_manage_payroll");
   const [roster, setRoster] = useState<RosterRow[] | null>(null);
+  const [rosterErr, setRosterErr] = useState(false);
   // Time entries page on the server (the API serves at most 200 rows per request).
   const ep = useServerPage<Entry>("/timeclock/entries", {}, { pageSize: CO_PAGE });
   const entries = ep.err ? null : ep.rows;
   useVisibleInterval(() => {
-    api.get<{ on_shift: RosterRow[] }>("/timeclock/roster").then((r) => setRoster(r.on_shift || [])).catch(() => setRoster([]));
+    api.get<{ on_shift: RosterRow[] }>("/timeclock/roster").then((r) => { setRoster(r.on_shift || []); setRosterErr(false); }).catch(() => setRosterErr(true));
   }, 30000, mayViewOthers);
   const kind = (e: Entry) => humanize(e.category || "") || "—";
   const state = (e: Entry) => e.running ? <span className={`${TAG} bg-blue-100 text-blue-900`}>Running</span> : e.state === "void" ? <span className={`${TAG} bg-slate-100 text-ink-tertiary`}>Void</span>
     : e.state === "approved" ? <span className={`${TAG} bg-green-100 text-green-900`}>Approved</span> : <span className={`${TAG} bg-slate-100 text-ink-secondary`}>Done</span>;
-  const failed = <p className="p-4 text-sm text-rose-700">Couldn't load the time entries.</p>;
+  const failed = <p className="p-4 text-sm text-rose-700">Couldn't load the time entries. <button onClick={ep.reload} className="font-medium underline">Try again</button></p>;
   return (
     <div className="space-y-4">
       {mayViewOthers && (
         <Panel title="On the clock now" note={roster?.length || undefined}>
-          {!roster ? <p className="p-4 text-sm text-ink-tertiary">Loading…</p>
+          {!roster ? <p className="p-4 text-sm text-ink-tertiary">{rosterErr ? "Couldn't load who is on the clock." : "Loading…"}</p>
             : roster.length === 0 ? <p className="p-4 text-sm text-ink-tertiary">Nobody is clocked in.</p>
             : <ul className="flex flex-wrap gap-x-8 gap-y-3 px-4 py-3.5">
               {roster.map((r) => (
@@ -355,7 +356,7 @@ export function EmployeeHours() {
               {entries?.map((e) => (
                 <tr key={e.id} className="hover:bg-slate-50">
                   <td className="font-medium text-ink-primary"><span className="flex items-center gap-2.5"><Avatar personId={e.employee_id} name={e.employee_name} size={24} />{e.employee_name || "—"}</span></td>
-                  <td className="tabular-nums">{e.order_number && e.order_id ? <Link to={`/orders?open=${encodeURIComponent(e.order_id)}`} className="font-medium text-primary hover:underline">{e.order_number}</Link> : <span className="text-ink-tertiary">—</span>}</td>
+                  <td className="tabular-nums">{e.order_number && e.can_open === false ? <span className="text-ink-primary">{e.order_number}</span> : e.order_number && e.order_id ? <Link to={`/orders?open=${encodeURIComponent(e.order_id)}`} className="font-medium text-primary hover:underline">{e.order_number}</Link> : <span className="text-ink-tertiary">—</span>}</td>
                   <td className="text-ink-secondary">{kind(e)}</td>
                   <td className="text-ink-secondary">{fmtServerTime(e.started_at, WHEN) || "—"}</td>
                   <td className="text-right font-medium tabular-nums text-ink-primary">{hm(e.duration_min)}</td>

@@ -28,46 +28,56 @@ type BayOrder = {
   next_status?: string | null; next_label?: string | null;
   checklist_done: number; checklist_total: number;
   client?: string | null; device?: string | null; lines: MyLine[];
+  can_open?: boolean;      // false: only a line on it is mine, and my role shows my own jobs only
 };
 // `orders` holds the first jobs only (most urgent first); `orders_total` counts them all.
 type Work = { today_seconds: number; week_seconds: number; running?: ClockEntry[]; paused?: ClockEntry[]; lines: MyLine[]; orders: BayOrder[]; orders_total?: number };
-type Entry = { id: string; order_id?: string | null; order_number?: string; task_title?: string | null; line_description?: string; category?: string; duration_min?: number; started_at?: string; state?: string; shared?: boolean; disputed?: boolean; dispute_note?: string };
+type Entry = { id: string; can_open?: boolean; order_id?: string | null; order_number?: string; task_title?: string | null; line_description?: string; category?: string; duration_min?: number; started_at?: string; state?: string; shared?: boolean; disputed?: boolean; dispute_note?: string };
 
 const hoursText = (h?: number) => hm((h || 0) * 60);
 /** What an entry was for; the server's word for a kind of time ("admin") reads as a word. */
 const entryName = (e: Entry) => e.order_number || e.task_title || humanize(e.category || "time");
+
+/** A job's name and item: opens it, or just says it when the role can't open that job. */
+function JobLink({ to, children }: { to: string | null; children: React.ReactNode }) {
+  const cls = "min-w-0 flex-1 basis-0";
+  return to ? <Link to={to} className={`group ${cls}`}>{children}</Link> : <div className={cls}>{children}</div>;
+}
 
 export default function MyWorkHub() {
   const [w, setW] = useState<Work | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [flash, setFlashRaw] = useState("");
   const [flashErr, setFlashErr] = useState(false);
+  const [loadErr, setLoadErr] = useState(false);
   const setFlash = (m: string) => { setFlashErr(false); setFlashRaw(m); };
   const fail = (m: string) => { setFlashErr(true); setFlashRaw(m); };
   const [auditFor, setAuditFor] = useState<string | null>(null);
   const [audit, setAudit] = useState<any[]>([]);
   const [openChecklist, setOpenChecklist] = useState<string | null>(null);
 
-  const { me } = useMe();
+  const { me, can } = useMe();
   const mine = me?.id;
   const loadedAt = useRef(Date.now());
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 15000); return () => clearInterval(t); }, []);   // running times keep counting
 
+  const asked = useRef(0), have = useRef(false);
   const load = useCallback(async (quiet = false) => {
     if (!mine) return;
+    const n = ++asked.current;      // a slow refresh never lands on what was loaded after it
     try {
       const [mw, es] = await Promise.all([
         api.get<Work>("/timeclock/my-work"),
         // Only my own: without the name a manager gets the whole team's.
         api.get<any>(`/timeclock/entries?limit=20&employee_id=${encodeURIComponent(mine)}`),
       ]);
-      loadedAt.current = Date.now(); setW(mw); setEntries((es.items || es || []).slice(0, 20));
-    } catch (e: any) { if (!quiet) fail(e.message || "Could not load"); }
+      if (n !== asked.current) return;
+      have.current = true; setLoadErr(false); loadedAt.current = Date.now(); setW(mw); setEntries((es.items || es || []).slice(0, 20));
+    } catch (e: any) { if (n !== asked.current) return; if (!have.current) setLoadErr(true); else if (!quiet) fail(e.message || "Could not load"); }
   }, [mine]);
-  useEffect(() => { load(); }, [load]);
   const reload = useCallback(() => { load(true); }, [load]);
-  useVisibleInterval(reload, 60000, !!w);      // the totals and the jobs stay right while the page is left open
+  useVisibleInterval(reload, 60000, !!mine);      // now, then every minute: the totals and the jobs stay right while the page is left open
   useClockChanged(reload);     // also paused or resumed from the clock at the top
 
   async function clockIn(l: MyLine) {
@@ -139,19 +149,19 @@ export default function MyWorkHub() {
 
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
         <Panel title="My bay" note={w ? `${jobs} job${jobs === 1 ? "" : "s"}` : undefined}>
-          {!w ? <p className="p-4 text-sm text-ink-tertiary">{flashErr ? "Couldn't load your jobs." : "Loading your jobs…"}</p>
+          {!w ? <p className="p-4 text-sm text-ink-tertiary">{loadErr ? <>Couldn't load your jobs. <button onClick={reload} className="font-medium text-primary underline">Try again</button></> : "Loading your jobs…"}</p>
             : w.orders.length === 0 ? <EmptyState size="section" icon={<M n="engineering" c="text-lg" />} title="No open jobs for you" body="Work orders given to you show here." />
             : (
             <div className="divide-y divide-hairline">
               {w.orders.map((o) => (
                 <article key={o.order_id} aria-label={o.order_number || "Job"} className="px-4 py-3.5">
                   <div className="flex flex-wrap items-start gap-x-2.5 gap-y-3">
-                    <Link to={openJob(o.order_id)} className="group min-w-0 flex-1 basis-0">
+                    <JobLink to={o.can_open === false ? null : openJob(o.order_id)}>
                       <span className={`block truncate text-sm font-medium group-hover:underline ${o.client ? "text-ink-primary" : "text-ink-secondary"}`}>{o.client || NO_CUSTOMER}</span>
                       <span className="mt-0.5 block truncate text-label text-ink-secondary"><span className="font-medium tabular-nums text-primary">{o.order_number}</span>{o.device && <span className="ml-2">{o.device}</span>}</span>
-                    </Link>
+                    </JobLink>
                     <span className="flex shrink-0 items-center sm:h-[34px]">{statusPill(o.status, { name: o.status_label, color: o.status_color || undefined }, true)}</span>
-                    {o.next_status && <ControlButton onClick={() => advance(o)} className="max-sm:h-11 max-sm:w-full">Move to {o.next_label}</ControlButton>}
+                    {o.next_status && o.can_open !== false && can("can_edit_tickets") && <ControlButton onClick={() => advance(o)} className="max-sm:h-11 max-sm:w-full">Move to {o.next_label}</ControlButton>}
                   </div>
 
                   {o.lines.length > 0 && <ul className="mt-2.5">
@@ -172,7 +182,7 @@ export default function MyWorkHub() {
                     })}
                   </ul>}
 
-                  {o.checklist_total > 0 && (
+                  {o.checklist_total > 0 && o.can_open !== false && (
                     <div className="border-t border-hairline pt-1.5">
                       <button onClick={() => setOpenChecklist(openChecklist === o.order_id ? null : o.order_id)} aria-expanded={openChecklist === o.order_id}
                         className="hit44 group flex h-[34px] w-full items-center gap-3 text-label text-ink-secondary">
@@ -198,7 +208,7 @@ export default function MyWorkHub() {
               {entries.map((e) => (
                 <li key={e.id} className="px-4 py-3">
                   <div className="flex items-baseline gap-3">
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink-primary">{e.order_id ? <Link to={openJob(e.order_id)} className="text-primary hover:underline">{entryName(e)}</Link> : entryName(e)}{e.line_description && <span className="font-normal text-ink-secondary"> {e.line_description}</span>}</span>
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink-primary">{e.order_id && e.can_open !== false ? <Link to={openJob(e.order_id)} className="text-primary hover:underline">{entryName(e)}</Link> : entryName(e)}{e.line_description && <span className="font-normal text-ink-secondary"> {e.line_description}</span>}</span>
                     <span className="shrink-0 text-sm font-medium tabular-nums text-ink-primary">{hm(e.duration_min)}</span>
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">

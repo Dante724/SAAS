@@ -32,7 +32,7 @@ import PrintExportMenu from "./PrintExportMenu";
 type Entry = {
   id: string; started_at?: string; ended_at?: string; order_id?: string | null; order_number?: string; category?: string; duration_min?: number; billable?: boolean; state?: string; note?: string; shared?: boolean;
   // PR D: a Request is time the person logged or changed themself (or the API's), waiting for a manager.
-  disputed?: boolean; dispute_note?: string | null;
+  disputed?: boolean; dispute_note?: string | null; can_open?: boolean;
   request?: boolean; request_reason?: string | null; created_by_name?: string | null; self_approved?: boolean;
   original_started_at?: string | null; original_ended_at?: string | null;
 };
@@ -51,7 +51,7 @@ const stateTag = (e: Entry) => {
   const [label, cls] = STATE[e.state || "logged"] || [humanize(e.state || ""), STATE.logged[1]];
   return <span className="inline-flex flex-wrap items-center gap-1.5"><span className={`${TAG} ${cls}`}>{label}</span>{e.request && <span className={`${TAG} bg-amber-100 text-amber-900`}>Request</span>}{e.disputed && <span className={`${TAG} bg-rose-100 text-rose-800`}>Disputed</span>}</span>;
 };
-const entryFor = (e: Entry) => e.order_id && e.order_number
+const entryFor = (e: Entry) => e.order_id && e.order_number && e.can_open !== false
   ? <Link to={`/orders?open=${encodeURIComponent(e.order_id)}`} className="font-medium tabular-nums text-primary hover:underline">{e.order_number}</Link>
   : e.order_number || humanize(e.category || "") || "—";
 // Hours as "Xh Ym" (0.0111h is "0h 1m"), never a long decimal.
@@ -86,7 +86,8 @@ export default function TimesheetsHub() {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [sheetErr, setSheetErr] = useState(false);
   const phone = useMedia("(max-width: 639px)");
-  const [roster, setRoster] = useState<any[]>([]);
+  const [roster, setRoster] = useState<any[] | null>(null);
+  const [rosterErr, setRosterErr] = useState(false);
   const [add, setAdd] = useState(false);
   const [edit, setEdit] = useState<Entry | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -108,33 +109,42 @@ export default function TimesheetsHub() {
   const mayViewOthers = !!me && can("can_manage_payroll");      // not before we know who is signed in
   // Approve range and Add shift / absence are left out for a role without the right (like Orderry).
   const mayApprove = can("can_approve_time");
+  // Nobody but the owner approves their own hours: the server refuses it.
+  const mayApproveThis = mayApprove && (empId !== me?.id || !!me?.is_owner || !!me?.is_shop_owner);
   const mayPlan = can("can_manage_staff");
   const empChoices = !mayViewOthers && me?.id && emps.some((e) => e.id === me.id) ? emps.filter((e) => e.id === me.id) : emps;
-  const asked = useRef(0);      // a slower answer for the person or dates picked before never lands on these
+  // Loads always ask for the person and dates on screen now, also when an approval or an edit that
+  // began for someone else finishes late; and a slower answer never lands on a newer one.
+  const shown = useRef({ empId, from, to });
+  shown.current = { empId, from, to };
+  const asked = useRef(0);
   const load = () => {
+    const { empId, from, to } = shown.current;
     if (!empId) return;
     const n = ++asked.current;
     api.get<Sheet>(`/timeclock/timesheet?employee_id=${empId}&date_from=${from}&date_to=${to}`)
       .then((r) => { if (n === asked.current) { setSheet(r); setSheetErr(false); } }).catch(() => { if (n === asked.current) { setSheet(null); setSheetErr(true); } });
   };
   // Who is on the clock is for people who manage time; the server refuses it to anyone else.
-  const loadRoster = () => { if (mayViewOthers) api.get<any>("/timeclock/roster").then((r) => setRoster(r.on_shift || [])).catch(() => setRoster([])); };
-  useEffect(() => { setSheet(null); load(); }, [empId, from, to]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadRoster = () => { if (mayViewOthers) api.get<any>("/timeclock/roster").then((r) => { setRoster(r.on_shift || []); setRosterErr(false); }).catch(() => setRosterErr(true)); };
+  useEffect(() => { setSheet(null); setSheetErr(false); load(); }, [empId, from, to]); // eslint-disable-line react-hooks/exhaustive-deps
   useVisibleInterval(loadRoster, 30000, mayViewOthers);
   const askedSched = useRef(0);
   const loadSched = () => {
+    const { empId, from, to } = shown.current;
     if (!empId) return;
     const n = ++askedSched.current, q = `employee_id=${empId}&date_from=${from}&date_to=${to}`;
     api.get<any>(`/schedules?${q}`).then((r) => { if (n === askedSched.current) setSched(r.items || []); }).catch((e) => { if (n === askedSched.current) { setSched([]); loadFailed("the planned shifts")(e); } });
     // Planned against worked is refused without payroll rights, so it isn't asked for.
     if (mayViewOthers) api.get<any>(`/schedules/compare?${q}`).then((r) => { if (n === askedSched.current) setCmp(r); }).catch(() => { if (n === askedSched.current) setCmp(null); });
   };
-  useEffect(() => { loadSched(); }, [empId, from, to, mayViewOthers]); // eslint-disable-line
+  useEffect(() => { setSched(null); setCmp(null); loadSched(); }, [empId, from, to, mayViewOthers]); // eslint-disable-line
   async function delSched(id: string) { if (!(await confirmDialog("Remove this from the plan?", { danger: true, confirmLabel: "Remove" }))) return; try { await api.del(`/schedules/${id}`); loadSched(); } catch (e: any) { flash(e.message); } }
 
   async function approve() {
+    const mine = () => shown.current.empId === empId && shown.current.from === from && shown.current.to === to;
     try { await api.post("/timeclock/timesheet/approve", { employee_id: empId, date_from: from, date_to: to }); setReview(null); flash("Timesheet approved"); load(); }
-    catch (e: any) { const f = flaggedFrom(e); if (f) setReview({ key: Date.now(), items: f }); else flash(e.message); }
+    catch (e: any) { const f = flaggedFrom(e); if (!f) flash(e.message); else if (mine()) setReview({ key: Date.now(), items: f }); }
   }
   useEffect(() => { setReview(null); }, [empId, from, to]);
   async function voidEntry(id: string) { if (!(await confirmDialog("Void this entry?", { danger: true, confirmLabel: "Void" }))) return; try { await api.del(`/timeclock/entries/${id}`); load(); } catch (e: any) { flash(e.message); } }
@@ -167,6 +177,7 @@ export default function TimesheetsHub() {
   const eColPrefs = useColumnPrefs("timesheet-entries", entryColDefs);
 
   const worked = sheet?.total_hours || 0, charged = (sheet?.billable_sec || 0) / 3600, planned = cmp?.planned_hours || 0;
+  const gap = worked - planned;         // against the same hours the tile above shows
   const none = "\u00a0";
   const timed = worked * 60 >= 1;       // under a minute reads "0h 0m": no shares to draw
   const noEntries = <p className="py-8 text-center text-sm text-ink-tertiary">No time in these dates.</p>;
@@ -182,7 +193,7 @@ export default function TimesheetsHub() {
       ) : (
       <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:px-6">
         <div className="flex flex-wrap items-center gap-2.5">
-          {mayApprove && <button onClick={approve} className={controlClass("main", false, "max-sm:h-11")}>Approve range</button>}
+          {mayApproveThis && <button onClick={approve} className={controlClass("main", false, "max-sm:h-11")}>Approve range</button>}
           <button onClick={() => setAdd(true)} className={controlClass("plain", false, "max-sm:h-11")}><M n="add" c="text-base" />Add entry</button>
           <PrintExportMenu from={from} to={to} onError={flash} />
           <div data-filters className="form-sheet ml-auto flex flex-wrap items-center gap-2.5 max-sm:ml-0 max-sm:grid max-sm:w-full max-sm:grid-cols-2">
@@ -240,8 +251,8 @@ export default function TimesheetsHub() {
           </Panel>
 
           {mayViewOthers && (
-            <Panel title="On the clock now" note={roster.length || undefined}>
-              {roster.length === 0 ? <p className="p-4 text-sm text-ink-tertiary">Nobody is clocked in.</p> : (
+            <Panel title="On the clock now" note={roster?.length || undefined}>
+              {!roster ? <p className="p-4 text-sm text-ink-tertiary">{rosterErr ? "Couldn't load who is on the clock." : "Loading…"}</p> : roster.length === 0 ? <p className="p-4 text-sm text-ink-tertiary">Nobody is clocked in.</p> : (
                 <ul className="divide-y divide-hairline">
                   {roster.map((r) => (
                     <li key={r.employee_id} className="flex items-center gap-2.5 px-4 py-3">
@@ -257,7 +268,7 @@ export default function TimesheetsHub() {
         </div>
 
         <Panel title="Planned shifts"
-          note={cmp && planned > 0 ? <span className="tabular-nums">{hrs(planned)} planned, {hrs(cmp.actual_hours)} worked{cmp.variance_hours ? <>, <span className={`font-medium ${cmp.variance_hours < 0 ? "text-rose-700" : "text-amber-800"}`}>{hrs(Math.abs(cmp.variance_hours))} {cmp.variance_hours < 0 ? "under" : "over"}</span></> : null}</span> : undefined}
+          note={sheet && planned > 0 ? <span className="tabular-nums">{hrs(planned)} planned, {hrs(worked)} worked{Math.abs(gap) * 60 >= 1 ? <>, <span className={`font-medium ${gap < 0 ? "text-rose-700" : "text-amber-800"}`}>{hrs(Math.abs(gap))} {gap < 0 ? "under" : "over"}</span></> : null}</span> : undefined}
           action={mayPlan && <button onClick={() => setAddSched(true)} className={controlClass("plain", false, "max-sm:h-11")}><M n="add" c="text-base" />Add shift / absence</button>}>
           {sched == null ? <p className="p-4 text-sm text-ink-tertiary">Loading planned shifts…</p>
             : sched.length === 0 ? <p className="p-4 text-sm text-ink-tertiary">{mayPlan ? "No planned shifts in these dates. Add one to compare it with the hours worked." : "No planned shifts in these dates."}</p>
@@ -279,7 +290,7 @@ export default function TimesheetsHub() {
       </div>
       )}
       {edit && <EditFlagged item={{ kind: "time_entry", id: edit.id, employee_id: empId, employee_name: emps.find((x) => x.id === empId)?.name || "", date: isoDate(new Date(edit.started_at || Date.now())),
-        reason: edit.disputed ? `Disputed${edit.dispute_note ? `: ${edit.dispute_note}` : ""}` : "", started_at: edit.started_at, ended_at: edit.ended_at }} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); flash("Entry changed"); load(); }} />}
+        reason: edit.disputed ? `Disputed${edit.dispute_note ? `: ${edit.dispute_note}` : ""}` : "", started_at: edit.started_at, ended_at: edit.ended_at }} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); flash("Entry saved"); load(); }} />}
       {add && <ManualEntryDrawer employees={empChoices} defaultEmp={empId} onClose={() => setAdd(false)} onDone={() => { setAdd(false); load(); }} />}
       {addSched && <ScheduleDrawer employees={emps} defaultEmp={empId} onClose={() => setAddSched(false)} onDone={() => { setAddSched(false); loadSched(); }} />}
       {toast && <div role="status" className="fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 rounded-md bg-ink-primary px-4 py-2.5 text-sm font-medium text-white shadow-clay-drawer">{toast}</div>}

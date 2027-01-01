@@ -18,6 +18,7 @@ const STATES: { k: string; label: string; on: string }[] = [
 export default function BayChecklist({ orderId, onChange }: { orderId: string; onChange: () => void }) {
   const mayFill = useMe().can("can_edit_checklist");
   const [lists, setLists] = useState<Checklist[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
   async function load() {
@@ -28,8 +29,8 @@ export default function BayChecklist({ orderId, onChange }: { orderId: string; o
       const full = await Promise.all(cls.map((c: any) =>
         api.get<{ items: Item[]; title?: string }>(`/orders/${orderId}/checklists/${c.id}`)
           .then((d) => ({ id: c.id, title: d.title || c.title, items: d.items || [] }))));
-      setLists(full);
-    } catch (e) { setLists([]); loadFailed("the checklist")(e); }
+      setLists(full); setFailed(false);
+    } catch (e) { setFailed(true); loadFailed("the checklist")(e); }      // what was showing stays
   }
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [orderId]);
 
@@ -41,6 +42,7 @@ export default function BayChecklist({ orderId, onChange }: { orderId: string; o
     } catch (e) { saveFailed("save the check")(e); await load(); } finally { setBusy(null); }
   }
 
+  if (!lists && failed) return <div className="py-2 text-label text-rose-700">Couldn't load the checklist. <button onClick={load} className="font-medium underline">Try again</button></div>;
   if (!lists) return <div className="py-2 text-label text-ink-tertiary">Loading checklist…</div>;
   if (lists.length === 0) return <div className="py-2 text-label text-ink-tertiary">No checklist on this job.</div>;
 

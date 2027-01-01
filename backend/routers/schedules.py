@@ -5,7 +5,7 @@ compares actual worked time (TimeEntry) against. Orderry keeps the *plan* and th
 *fact* separate; payroll runs off the fact, but variance against the plan is what
 managers review.
 """
-from datetime import date, datetime
+from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -128,17 +128,23 @@ async def timesheet_compare(
         df, dt = date.fromisoformat(date_from), date.fromisoformat(date_to)
     except ValueError:
         raise HTTPException(400, "date_from / date_to must be YYYY-MM-DD")
+    from backend.services.payroll_views import payroll_scope_ids
+    from backend.services.timesheet_rules import emp_tz, window
+    scope = await payroll_scope_ids(db, current)      # same people as the timesheet itself
+    if scope is not None and employee_id != current.id and employee_id not in scope:
+        raise HTTPException(403, "Not allowed")
     sched = (await db.execute(select(WorkSchedule).where(
         WorkSchedule.org_id == current.org_id, WorkSchedule.employee_id == employee_id,
         WorkSchedule.day >= df, WorkSchedule.day <= dt))).scalars().all()
     planned_hours = sum(max(0, (w.end_min - w.start_min)) / 60 for w in sched if w.kind == "shift")
     absences = [{"day": w.day.isoformat(), "kind": w.kind} for w in sched if w.kind != "shift"]
 
+    # The shop's days and no voided time, as on the timesheet.
+    start, end = window(df.isoformat(), dt.isoformat(), await emp_tz(db, current.org_id, employee_id))
     entries = (await db.execute(select(TimeEntry).where(
         TimeEntry.org_id == current.org_id, TimeEntry.employee_id == employee_id,
-        TimeEntry.ended_at.isnot(None),
-        TimeEntry.started_at >= datetime.combine(df, datetime.min.time()),
-        TimeEntry.started_at <= datetime.combine(dt, datetime.max.time())))).scalars().all()
+        TimeEntry.ended_at.isnot(None), TimeEntry.state != "void",
+        TimeEntry.started_at >= start, TimeEntry.started_at < end))).scalars().all()
     actual_hours = 0.0
     for e in entries:           # duration_sec, not end - start: jobs run side by side share the time
         actual_hours += (e.duration_sec or 0) / 3600

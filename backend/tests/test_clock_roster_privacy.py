@@ -91,7 +91,58 @@ async def test_roster_lists_only_people_inside_the_managers_payroll_scope(client
 
     body = (await client.get("/api/timeclock/roster", headers=boss)).json()
     assert {r["employee_id"] for r in body["on_shift"]} == {wid}
-    assert {r["employee_id"] for r in body["timers"]} <= {wid}
+    assert {r["employee_id"] for r in body["timers"]} == {wid}
     assert body["counts"] == {"on_shift": len(body["on_shift"]), "running_timers": len(body["timers"])}
     everyone = (await client.get("/api/timeclock/roster", headers=tenant)).json()
     assert {wid, oid} <= {r["employee_id"] for r in everyone["on_shift"]}
+
+
+@pytest.mark.asyncio
+async def test_a_job_outside_the_role_is_marked_so_the_screens_dont_link_it(client, tenant, db):
+    from backend.models import Employee, Role
+    tech, tid = await _emp_headers(client, tenant, perms={"can_manage_payroll": False, "display_in_assignees": True})
+    role = await db.get(Role, (await db.get(Employee, tid)).role_id)
+    role.order_scope = "own"
+    await db.commit()
+    loc = (await client.get("/api/staff/locations", headers=tenant)).json()["items"][0]["id"]
+    cid = (await client.post("/api/clients", json={"name": "C"}, headers=tenant)).json()["id"]
+    jobs = {}
+    for name, extra in (("mine", {"assigned_to_id": tid}), ("line only", {})):
+        o = (await client.post("/api/orders", json={"client_id": cid, "location_id": loc, "complaint": "x", **extra},
+                               headers=tenant)).json()
+        ln = await client.post(f"/api/orders/{o['id']}/lines", json={
+            "line_type": "labour", "kind": "service", "description": name, "qty": 1, "unit_price": 10,
+            "technician_id": tid}, headers=tenant)
+        assert ln.status_code in (200, 201), ln.text
+        jobs[name] = o["id"]
+    work = (await client.get("/api/timeclock/my-work", headers=tech)).json()
+    assert {o["order_id"]: o["can_open"] for o in work["orders"]} == {jobs["mine"]: True, jobs["line only"]: False}
+    line = next(ln for ln in work["lines"] if ln["order_id"] == jobs["line only"])
+    r = await client.post("/api/timeclock/start", json={"order_id": line["order_id"], "order_line_id": line["line_id"]}, headers=tech)
+    assert r.status_code == 201, r.text
+    entries = (await client.get("/api/timeclock/entries", headers=tech)).json()["items"]
+    assert [e["can_open"] for e in entries] == [False]
+    assert (await client.get(f"/api/orders/{jobs['line only']}", headers=tech)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_planned_against_worked_counts_what_the_timesheet_counts(client, tenant, db):
+    from backend.models import Employee, Role
+    worker, wid = await _emp_headers(client, tenant, perms={"can_manage_payroll": False})
+    ids = []
+    for hour in ("09", "12"):
+        r = await client.post("/api/timeclock/entries", json={"employee_id": wid, "category": "admin",
+            "started_at": f"2026-08-05T{hour}:00:00Z", "duration_min": 60}, headers=tenant)
+        assert r.status_code == 201, r.text
+        ids.append(r.json()["id"])
+    assert (await client.delete(f"/api/timeclock/entries/{ids[0]}", headers=tenant)).status_code in (200, 204)
+    q = f"employee_id={wid}&date_from=2026-08-01&date_to=2026-08-31"
+    got = (await client.get(f"/api/schedules/compare?{q}", headers=tenant)).json()
+    sheet = (await client.get(f"/api/timeclock/timesheet?{q}", headers=tenant)).json()
+    assert got["actual_hours"] == sheet["total_hours"] == 1.0
+
+    boss, bid = await _emp_headers(client, tenant, perms={"can_manage_payroll": True})
+    role = await db.get(Role, (await db.get(Employee, bid)).role_id)
+    role.payroll_scope, role.payroll_employee_ids = "selected", [bid]
+    await db.commit()
+    assert (await client.get(f"/api/schedules/compare?{q}", headers=boss)).status_code == 403

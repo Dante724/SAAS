@@ -35,16 +35,33 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 const show = (el: React.ReactElement) => render(<MemoryRouter>{el}</MemoryRouter>);
+/** The usual answers, with this one in place of its own. */
+const only = (part: string, body: unknown) => {
+  const usual = fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => url.includes(part) ? (calls.push({ method: init?.method || "GET", url }), Promise.resolve(reply(body))) : usual(url, init)));
+};
 const asked = (part: string) => calls.filter((c) => c.url.includes(part));
 
 describe("My work", () => {
-  it("asks for my own time only, and each job opens", async () => {
+  it("asks for my own time only, once, and each job opens", async () => {
+    allowed = new Set(["can_edit_tickets"]);
     show(<MyWorkHub />);
     const job = await screen.findByRole("article", { name: "WO-7" });
     expect(within(job).getByRole("link")).toHaveAttribute("href", "/orders?open=o1");
     expect(within(job).getByText("1h 30m of 1h 0m booked")).toBeInTheDocument();
     expect(within(job).getByRole("button", { name: "Move to Ready" })).toBeInTheDocument();
-    expect(asked("/timeclock/entries?")[0].url).toContain("employee_id=e1");
+    expect(asked("/timeclock/entries?").map((c) => c.url).join()).toContain("employee_id=e1");
+    expect(asked("/timeclock/my-work")).toHaveLength(1);
+  });
+
+  it("a job my role can't open still takes my time, without a link or a move that would be refused", async () => {
+    allowed = new Set(["can_edit_tickets"]);
+    only("/timeclock/my-work", { ...WORK, orders: [{ ...WORK.orders[0], can_open: false }] });
+    show(<MyWorkHub />);
+    const job = await screen.findByRole("article", { name: "WO-7" });
+    expect(within(job).queryByRole("link")).toBeNull();
+    expect(within(job).queryByRole("button", { name: "Move to Ready" })).toBeNull();
+    expect(within(job).getByRole("button", { name: /Clock in/ })).toBeInTheDocument();
   });
 });
 
@@ -71,6 +88,33 @@ describe("Timesheets", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Settle" }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.includes("/timeclock/entries/t1/resolve-dispute"))).toBe(true));
   });
+
+  it("an approval that finishes after picking someone else reloads the person now on screen", async () => {
+    allowed = new Set(["can_manage_payroll", "can_approve_time"]);
+    let finish = () => {};
+    const usual = fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => url.includes("/resolve-dispute")
+      ? new Promise<Response>((ok) => { finish = () => ok(reply({ ok: true })); }) : usual(url, init)));
+    show(<TimesheetsHub />);
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole("button", { name: "Settle" }));
+    await u.selectOptions(screen.getByLabelText("Employee"), "e2");
+    await waitFor(() => expect(asked("/timeclock/timesheet").slice(-1)[0].url).toContain("employee_id=e2"));
+    const before = asked("/timeclock/timesheet").length;
+    finish();
+    await waitFor(() => expect(asked("/timeclock/timesheet")).toHaveLength(before + 1));
+    expect(asked("/timeclock/timesheet").slice(-1)[0].url).toContain("employee_id=e2");
+  });
+
+  it("nobody but the owner is offered to approve their own hours", async () => {
+    allowed = new Set(["can_manage_payroll", "can_approve_time"]);
+    show(<TimesheetsHub />);
+    await screen.findByText("Disputed");
+    expect(screen.queryByRole("button", { name: "Approve range" })).toBeNull();
+    const u = userEvent.setup();
+    await u.selectOptions(screen.getByLabelText("Employee"), "e2");
+    expect(await screen.findByRole("button", { name: "Approve range" })).toBeInTheDocument();
+  });
 });
 
 describe("The checklist on My work", () => {
@@ -86,5 +130,20 @@ describe("The checklist on My work", () => {
     expect(await screen.findByRole("button", { name: "Pass" })).toHaveAttribute("aria-pressed", "true");
     await userEvent.setup().click(screen.getByRole("button", { name: "Fail" }));
     await waitFor(() => expect(sent).toEqual([{ value: "fail", was: "pass" }]));
+  });
+
+  it("keeps showing the checks when the connection drops", async () => {
+    let online = true;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (!online) throw new TypeError("Failed to fetch");
+      return reply(url.endsWith("/checklists/c1") ? { title: "Intake", items: [{ id: "i1", label: "Powers on", field_kind: "check_result", value: null, done: false, required: true }] } : { items: [{ id: "c1" }] });
+    }));
+    allowed = new Set(["can_edit_checklist"]);
+    show(<BayChecklist orderId="o1" onChange={() => {}} />);
+    const pass = await screen.findByRole("button", { name: "Pass" });
+    online = false;
+    await userEvent.setup().click(pass);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Pass" })).toBeEnabled());
+    expect(screen.queryByText("No checklist on this job.")).toBeNull();
   });
 });
