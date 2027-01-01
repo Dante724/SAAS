@@ -134,7 +134,7 @@ main { display: block; }
 
 /* ── Wordmark ── */
 .wordmark { display: inline-flex; align-items: center; }
-.wordmark svg { width: auto; height: 1.5rem; aspect-ratio: 1062 / 280; flex: none; }
+.wordmark svg { width: auto; height: 1.5rem; aspect-ratio: 3990 / 1037; flex: none; }
 .foot .wordmark svg { height: 1.875rem; }
 @media (min-width: 640px) { .hdr-in .wordmark svg { height: 1.75rem; } }
 .foot .tagline { display: block; margin-top: .625rem; font-size: var(--t-body); color: #bac9e6; }
