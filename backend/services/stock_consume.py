@@ -60,10 +60,12 @@ def _layer_q(org_id, part_id, location_id, *, warehouse_id=None, live=True):
 
 
 async def _consume_layers(db, org_id, part_id, qty, location_id, *, fefo: bool = False,
-                          warehouse_id=None, journal=None) -> tuple[float, float]:
+                          warehouse_id=None, journal=None, first_batch=None, chunks=None) -> tuple[float, float]:
     """FIFO-draw (FEFO with `fefo`) up to `qty` from the part's cost layers at `location_id`.
     Returns (units drawn, their total cost) — never more than the layers hold. `journal` (a job
     line) records each layer drawn on the line (`note_draw`), so a restore can refill exactly those.
+    `first_batch` (a named serial unit's own layer) goes first. `chunks`, when given, collects
+    (units, unit cost) per layer drawn.
 
     Audit INV-02: jobs drew layers org-wide while sales and write-offs drew the location's, so a
     job at branch A emptied branch B's layers and branch valuation/COGS drifted. The layers are
@@ -78,7 +80,10 @@ async def _consume_layers(db, org_id, part_id, qty, location_id, *, fefo: bool =
     else:
         q = q.order_by(StockItemBatch.received_at, StockItemBatch.id)
     left, drawn, cost = Decimal(str(qty)), Decimal("0"), Decimal("0")
-    for b in (await db.execute(q)).scalars().all():
+    layers = list((await db.execute(q)).scalars().all())
+    if first_batch:
+        layers.sort(key=lambda b: b.id != first_batch)
+    for b in layers:
         if left <= 0:
             break
         take = min(Decimal(str(b.qty_remaining or 0)), left)
@@ -88,6 +93,8 @@ async def _consume_layers(db, org_id, part_id, qty, location_id, *, fefo: bool =
         drawn += take
         cost += take * Decimal(str(b.unit_cost or 0))
         left -= take
+        if chunks is not None:
+            chunks.append((float(take), float(b.unit_cost or 0)))
         if journal is not None:
             note_draw(journal, b.id, location_id, float(take))
     return float(drawn), float(cost)

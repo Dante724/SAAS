@@ -133,8 +133,12 @@ async def row_for(db, part_id: str, location_id: str, bin_id: Optional[str] = No
         row = (await db.execute(q)).scalars().first()
     else:
         unbinned = [r for r in await rows(db, part_id, location_id) if r.bin_id is None]
-        row = next((r for r in unbinned if r.warehouse_id == warehouse_id), None) or \
-            (unbinned[0] if unbinned and warehouse_id is None else None)
+        row = next((r for r in unbinned if r.warehouse_id == warehouse_id), None)
+        if row is None and unbinned and warehouse_id is None:
+            # No warehouse named = the location's default one. Two warehouses at one address: the fuller
+            # row may be the other one's, and stock coming in must not land there.
+            main = await warehouse_for(db, location_id)
+            row = next((r for r in unbinned if r.warehouse_id == main), None if create else unbinned[0])
     if row is None and create:
         from backend.db.database import insert_ignore
         from backend.models import _uuid
@@ -174,8 +178,8 @@ def check_whole(part, *qtys) -> None:
     for q in qtys:
         if q is not None and abs(float(q) - round(float(q))) > _EPS:
             from fastapi import HTTPException
-            raise HTTPException(422, f"“{part.name}” is counted in whole {part.uom or 'pcs'} — "
-                                     f"{float(q):g} isn't a whole number. Use a whole number, "
+            raise HTTPException(422, f"“{part.name}” is counted in whole {part.uom or 'pcs'}, so "
+                                     f"{float(q):g} can't be entered. Use a whole number, "
                                      f"or change its unit on the product.")
 
 

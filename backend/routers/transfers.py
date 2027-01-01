@@ -17,7 +17,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,6 +37,7 @@ from backend.services import bin_picks
 from backend.services.auth import get_current_employee, require_perm
 from backend.services import serial_log, stock_rows, stock_posting
 from backend.services.batching import names_by_id, rows_by
+from backend.services.stock_layers import by_bin_and_cost as _by_bin_and_cost, land as _land_layers
 from backend.services.numbering import next_number
 from backend.services.money import add_to_column, claim_status, q2
 from backend.services.dates import now_utc
@@ -101,23 +102,6 @@ async def _pick_units(db, org_id: str, part: Part, location_id: str, serials, qt
 def _place(u, location_id, warehouse_id):
     """In stock at the location; its bin is set with its stock (`stock_rows.place_units`)."""
     u.location_id, u.warehouse_id, u.status = location_id, warehouse_id, "in_stock"
-
-
-def _by_bin_and_cost(drawn: list, chunks: list) -> list:
-    """[(bin, qty, unit_cost)]: a draw's bins laid over the cost layers it consumed (both cover the
-    same units), so each movement says which bin and which cost."""
-    out, bins, layers = [], [list(x) for x in drawn], [list(x) for x in chunks]
-    while bins and layers:
-        q = min(bins[0][1], layers[0][0])
-        if q > 1e-9:
-            out.append((bins[0][0], q, layers[0][1]))
-        bins[0][1] -= q
-        layers[0][0] -= q
-        if bins[0][1] <= 1e-9:
-            bins.pop(0)
-        if layers and layers[0][0] <= 1e-9:
-            layers.pop(0)
-    return out
 
 
 async def _packed_from(db, t) -> dict:
@@ -226,46 +210,6 @@ async def _shipped(db, t, l, part: Part, *, current) -> list:
         return [(q, c) for q, c in out]
     units = await _box_units(db, current.org_id, l.serial_ids, lock=True)
     return await _take_layers(db, part, t.from_location_id, float(l.qty or 0), units)
-
-
-async def _land_layers(db, org_id: str, part_id: str, location_id: str, warehouse_id, chunks,
-                       qty: float, *, refill: bool) -> dict:
-    """Put up to `qty` of `chunks` on layers at the location, oldest chunk first; returns
-    {unit_cost: layer} so units can point at theirs. `refill`: first top back up a layer there at
-    the same cost that has room (a cancel putting units back where they came from)."""
-    from backend.models import StockItemBatch
-    out: dict = {}
-    left = qty
-    existing = []
-    if refill:
-        existing = list((await db.execute(select(StockItemBatch).where(
-            StockItemBatch.part_id == part_id, StockItemBatch.location_id == location_id)
-            .order_by(StockItemBatch.received_at.desc(), StockItemBatch.id)
-            .with_for_update().execution_options(populate_existing=True))).scalars().all())
-    warehouse_id = warehouse_id or await stock_rows.warehouse_for(db, location_id)
-    stamp = now_utc()
-    for i, (q, c) in enumerate(chunks):
-        q = min(q, left)
-        if q <= 1e-9:
-            break
-        left -= q
-        for b in existing:
-            room = float(b.qty_received or 0) - float(b.qty_remaining or 0)
-            if q > 1e-9 and room > 1e-9 and abs(float(b.unit_cost or 0) - c) < 0.005:
-                back = min(room, q)
-                b.qty_remaining = Decimal(str(b.qty_remaining or 0)) + Decimal(str(back))
-                q -= back
-                out.setdefault(c, b)
-        if q > 1e-9:
-            b = StockItemBatch(org_id=org_id, part_id=part_id, location_id=location_id,
-                               warehouse_id=warehouse_id, unit_cost=Decimal(str(c)),
-                               qty_received=Decimal(str(q)), qty_remaining=Decimal(str(q)),
-                               received_at=stamp + timedelta(microseconds=i))
-            db.add(b)
-            out[c] = b
-    if out:
-        await db.flush()
-    return out
 
 
 def _unit_chunks(units) -> list:
@@ -406,9 +350,17 @@ class TransferIn(BaseModel):
 @router.post("", status_code=201)
 async def create_transfer(
     data: TransferIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    """A retry with the same Idempotency-Key gets the first transfer back instead of a second one."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "transfers.create", data,
+                          lambda: _create_transfer(data, db, current))
+
+
+async def _check_ends(db, current, data: TransferIn) -> None:
     if data.from_location_id == data.to_location_id:
         raise HTTPException(400, "Source and destination must differ")
     if not data.lines:
@@ -417,11 +369,57 @@ async def create_transfer(
     await require_location(db, current.org_id, data.from_location_id)
     await require_location(db, current.org_id, data.to_location_id)
     await require_owned_ids(db, Part, [li.part_id for li in data.lines], current.org_id, "product", status=404)
+    # Stock leaves the source: only someone who works with it may plan that (the destination is sent to).
+    from backend.services import warehouses as _whs
+    await _whs.guard_action(db, current, "transfer", location_id=data.from_location_id)
+
+
+async def _create_transfer(data: TransferIn, db: AsyncSession, current: Employee):
+    await _check_ends(db, current, data)
     t = StockTransfer(org_id=current.org_id, transfer_number=await next_number(db, current.org_id, "transfer"),
                       from_location_id=data.from_location_id, to_location_id=data.to_location_id,
                       note=data.note, created_by_id=current.id)
     db.add(t)
     await db.flush()
+    await _write_lines(db, current, t, data)
+    from backend.routers.feed import log_system_event
+    await log_system_event(db, current.org_id, "transfer", t.id,
+                           f"Transfer {t.transfer_number} drafted ({len(data.lines)} line(s))", by=current)
+    await db.commit()
+    return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
+
+
+@router.put("/{tid}")
+async def edit_draft(
+    tid: str, data: TransferIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """Correct a draft: its places, note and lines. Nothing has left the shelf yet, so nothing needs
+    undoing; once it is ready, cancel it instead."""
+    t = (await db.execute(select(StockTransfer).where(
+        StockTransfer.id == tid, StockTransfer.org_id == current.org_id)
+        .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+    from backend.services import warehouses as _whs
+    if t is None or not _visible(await _whs.reach(db, current), t):
+        raise HTTPException(404, "Transfer not found")
+    if t.status != "draft":
+        raise HTTPException(409, "Only a draft transfer can be changed. Cancel it and make another.")
+    await _whs.guard_action(db, current, "transfer", location_id=t.from_location_id)
+    await _check_ends(db, current, data)
+    t.from_location_id, t.to_location_id, t.note = data.from_location_id, data.to_location_id, data.note
+    for ln in await _lines(db, tid):
+        await db.delete(ln)
+    await db.flush()
+    await _write_lines(db, current, t, data)
+    from backend.routers.feed import log_system_event
+    await log_system_event(db, current.org_id, "transfer", t.id,
+                           f"Transfer {t.transfer_number} changed ({len(data.lines)} line(s))", by=current)
+    await db.commit()
+    return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
+
+
+async def _write_lines(db, current, t: StockTransfer, data: TransferIn) -> None:
     seen: set = set()
     bins_on = await bin_picks.enabled(db, current.org_id)
     await stock_rows.tracked_ids(db, [li.part_id for li in data.lines])
@@ -452,11 +450,6 @@ async def create_transfer(
                                  bins=[{"bin_id": b, "qty": q, **({"auto": True} if prefilled else {})}
                                        for b, q in picks] if picks else None,
                                  serial_ids=[u.id for u in units] or None))
-    from backend.routers.feed import log_system_event
-    await log_system_event(db, current.org_id, "transfer", t.id,
-                           f"Transfer {t.transfer_number} drafted ({len(data.lines)} line(s))", by=current)
-    await db.commit()
-    return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
 
 
 class PackBins(BaseModel):
