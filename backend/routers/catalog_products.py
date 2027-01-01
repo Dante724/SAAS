@@ -706,11 +706,12 @@ async def _export_products(db: AsyncSession, current: Employee, ids: Optional[li
         while cid and cid in cats:
             names.append(cats[cid].name); cid = cats[cid].parent_id
         return " > ".join(reversed(names))
-    show_cost = await can_see_costs(db, current)     # the cost column stays empty otherwise
+    show_cost = await can_see_costs(db, current)     # the cost and price columns stay empty otherwise
+    show_price = await can_see_prices(db, current, till=True)
     wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Products"; ws.append(_COLS)
     for p in rows:
         ws.append(safe_row([p.code, p.sku, p.barcode, p.name, path(p.category_id), p.uom, p.cost_price if show_cost else None,
-                            p.sell_price, p.min_stock, p.warranty_days, "yes" if p.serialized else "no", p.mpn,
+                            p.sell_price if show_price else None, p.min_stock, p.warranty_days, "yes" if p.serialized else "no", p.mpn,
                             "yes" if is_tracked(p) else "no"]))
     buf = io.BytesIO(); await asyncio.to_thread(wb.save, buf); buf.seek(0)
     await logged_export(db, current, action="product.export", entity_type="product",
@@ -1043,7 +1044,8 @@ async def create_variant(pid: str, data: VariantIn, db: AsyncSession = Depends(g
              variant_attrs=data.variant_attrs)
     await product_codes.fill_new_product(db, v)
     db.add(v); await commit_mpn_safe(db); await db.refresh(v)
-    return _ser_product(v)
+    out = _ser_product(v)
+    return out if await can_see_prices(db, current, till=True) else hide_prices(out)
 
 
 # ── Serialize toggle (irreversible) ──────────────────────────────────────────

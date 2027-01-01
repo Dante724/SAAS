@@ -435,6 +435,13 @@ async def create_service(data: ServiceIn, db: AsyncSession = Depends(get_db), p:
     return await _idempotent(db, p, idempotency_key, "POST /v2/services", data, run)
 
 
+async def _refuse_in_use(db: AsyncSession, org_id: str, kind: str, item_id: str) -> None:
+    from backend.services.catalog_links import catalog_usage, usage_sentence
+    used = await catalog_usage(db, org_id, kind, item_id)
+    if used:
+        raise HTTPException(409, f"This {kind} is used in {usage_sentence(used)}. Remove it there first.")
+
+
 @router.patch("/services/{sid}", summary="Update a service")
 async def update_service(sid: str, data: ServicePatch, db: AsyncSession = Depends(get_db),
                          p: ApiPrincipal = W("services")):
@@ -442,10 +449,7 @@ async def update_service(sid: str, data: ServicePatch, db: AsyncSession = Depend
     _guard_cost_write(p, data)
     changes = data.model_dump(exclude_unset=True)
     if changes.get("active") is False and s.active:      # same rule as deleting it on screen
-        from backend.services.catalog_links import catalog_usage, usage_sentence
-        used = await catalog_usage(db, p.org_id, "service", s.id)
-        if used:
-            raise HTTPException(409, f"This service is used in {usage_sentence(used)}. Remove it there first.")
+        await _refuse_in_use(db, p.org_id, "service", s.id)
     for k, v in changes.items():
         if v is not None or k == "barcode":
             setattr(s, k, v)
@@ -606,6 +610,8 @@ async def update_product(pid: str, data: ProductPatch, db: AsyncSession = Depend
     row = await lsvc.own(db, Part, pid, p.org_id, "Product")
     _guard_cost_write(p, data)
     changes = data.model_dump(exclude_unset=True)
+    if changes.get("active") is False and row.active:
+        await _refuse_in_use(db, p.org_id, "product", row.id)
     for k, v in changes.items():
         if k in ("name", "uom", "sell_price", "cost_price", "active") and v is None:
             continue   # required columns can't be cleared

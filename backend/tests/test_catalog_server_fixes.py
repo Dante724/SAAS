@@ -19,9 +19,11 @@ from backend.models import (
     Part,
     Service,
 )
+from backend.routers.catalog_products import _COLS
 from backend.tests.test_role_perms_wired import _shop, _teammate
 from backend.tests.test_wsc_api_v2 import key
 
+PRICE_COL = _COLS.index("Sell price")
 FUTURE, PAST = datetime(2999, 1, 1, 10), datetime(2000, 1, 1, 10)
 
 
@@ -517,6 +519,48 @@ async def test_inventory_parts_hide_prices_and_keep_them(client):
     assert r.status_code == 200, r.text
     for row in await rows(H):
         assert (row["name"], row["sell_price"], row["repair_price"]) == ("Renamed", 90, 95)
+
+
+@pytest.mark.asyncio
+async def test_export_variants_and_custom_reports_hide_prices_too(client):
+    import io
+
+    import openpyxl
+    H, T, *_ = await _shop(client, "can_view_item_prices", "can_create_sales")
+    pid = (await _product(client, H))["id"]
+
+    async def exported(h):
+        r = await client.get("/api/catalog/products/export", headers=h)
+        assert r.status_code == 200, r.text
+        rows = list(openpyxl.load_workbook(io.BytesIO(r.content)).active.values)
+        return rows[1][PRICE_COL]
+    assert (await exported(H), await exported(T)) == (90, None)
+    for h, price in ((H, 90), (T, None)):
+        r = await client.post(f"/api/catalog/products/{pid}/variants", headers=h,
+                              json={"variant_attrs": {"Color": uuid.uuid4().hex[:5]}})
+        assert r.status_code == 201 and r.json()["sell_price"] == price, r.text
+    from backend.services.custom_reports import SENSITIVE, sources_meta
+    assert SENSITIVE["price"] == "can_view_item_prices"
+    shown = {f["key"] for f in sources_meta({"price"})["products"]["fields"]}
+    assert not shown & {"sell_price", "repair_price"}
+
+
+@pytest.mark.asyncio
+async def test_a_kit_made_without_sight_of_prices_is_not_free(client):
+    H, T, *_ = await _shop(client, "can_view_item_prices", "can_create_sales")
+    await _kit(client, T, (await _svc(client, H))["id"], price_mode="fixed", price=0)
+    k = (await client.get("/api/bundles", headers=H)).json()["items"][0]
+    assert (k["price_mode"], k["effective_price"]) == ("sum", 120)
+
+
+@pytest.mark.asyncio
+async def test_the_api_cannot_archive_a_product_still_in_a_kit(client, tenant):
+    pid = (await _product(client, tenant))["id"]
+    r = await client.post("/api/bundles", headers=tenant, json={
+        "name": "Kit", "components": [{"ref_type": "product", "ref_id": pid, "qty": 1}]})
+    assert r.status_code == 201, r.text
+    r = await client.patch(f"/api/v2/products/{pid}", headers=await key(client, tenant), json={"active": False})
+    assert r.status_code == 409 and "1 job kit" in r.text, r.text
 
 
 @pytest.mark.asyncio

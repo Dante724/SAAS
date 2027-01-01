@@ -1538,8 +1538,7 @@ async def list_expenses(
     files = await ra.counts(db, current.org_id, "expense", [e.id for e in rows])
     emps = {i: n for i, n in (await db.execute(select(Employee.id, Employee.name).where(
         Employee.org_id == current.org_id, Employee.id.in_(sorted({e.recorded_by_id for e in rows if e.recorded_by_id}) or [""])))).all()}
-    from backend.services.txn_edit import expense_locks
-    locks = await expense_locks(db, current.org_id, [e.id for e in rows])
+    locks = await _expense_locks(db, current, rows)
     return {"items": [_ser_expense(e, files.get(e.id, 0), emps.get(e.recorded_by_id), locks.get(e.id)) for e in rows],
             "total": total, "skip": skip, "limit": limit}
 
@@ -1555,12 +1554,27 @@ async def get_expense(
     return await _expense_detail(db, current, e)
 
 
+SHOP_WIDE_EXPENSE = "This expense belongs to the whole shop, so someone limited to some branches can't change it"
+
+
+async def _expense_locks(db, current: Employee, rows: list) -> dict[str, str]:
+    """{expense id: why this person can't change or delete it}."""
+    from backend.services.scoping import scope_for
+    from backend.services.txn_edit import expense_locks
+    locks = {}
+    if (await scope_for(db, current)).locations is not None:
+        locks = {e.id: SHOP_WIDE_EXPENSE for e in rows if not e.location_id}
+    # the freight share a purchase order booked by itself: its PO counts that freight as handled
+    locks.update({e.id: "Added by a purchase order's freight" for e in rows
+                  if e.category == "Cost of goods sold" and (e.description or "").startswith("Freight on PO ")})
+    return {**locks, **await expense_locks(db, current.org_id, [e.id for e in rows])}
+
+
 async def _expense_detail(db, current: Employee, e: Expense) -> dict:
     from backend.services import record_attachments as ra
-    from backend.services.txn_edit import expense_locks
     files = await ra.serialize_for(db, current, "expense", e.id)
     who = (await db.execute(select(Employee.name).where(Employee.id == e.recorded_by_id))).scalar_one_or_none()
-    locked = (await expense_locks(db, current.org_id, [e.id])).get(e.id)
+    locked = (await _expense_locks(db, current, [e])).get(e.id)
     return {**_ser_expense(e, len(files), who, locked), "attachments": files,
             "remove_blocked_reason": await ra.removal_blocked(db, current, "expense", e)}
 
@@ -1568,11 +1582,12 @@ async def _expense_detail(db, current: Employee, e: Expense) -> dict:
 async def _changeable_expense(db, current: Employee, expense_id: str) -> Expense:
     """The expense, within the caller's branches, unless an accounting system already has it."""
     from backend.services import record_attachments as ra
-    from backend.services.txn_edit import expense_locks
     e = await ra.load_parent(db, current, "expense", expense_id)
-    locked = (await expense_locks(db, current.org_id, [e.id])).get(e.id)
+    locked = (await _expense_locks(db, current, [e])).get(e.id)
+    if locked == SHOP_WIDE_EXPENSE:
+        raise HTTPException(403, locked)
     if locked:
-        raise HTTPException(409, f"{locked}, so it can't be changed here. Change it there instead.")
+        raise HTTPException(409, f"{locked}, so it can't be changed here.")
     return e
 
 

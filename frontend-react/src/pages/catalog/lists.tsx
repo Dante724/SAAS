@@ -119,7 +119,7 @@ export function Services({ onOpen, refresh }: { onOpen: (s?: Service) => void; r
                 <td className="text-right">{(canEdit || canDelete) && <RowMenu label={`More actions for ${s.name}`} items={[
                   ...(canEdit ? [
                     { label: "Edit", icon: "edit", onClick: () => onOpen(s) },
-                    { label: "Duplicate", icon: "content_copy", onClick: () => onOpen({ ...s, id: undefined as unknown as string, name: `${s.name || ""} (copy)`, barcode: null }) },
+                    ...(seePrice ? [{ label: "Duplicate", icon: "content_copy", onClick: () => onOpen({ ...s, id: undefined as unknown as string, name: `${s.name || ""} (copy)`, barcode: null }) }] : []),
                   ] : []),
                   ...(canDelete ? [{ label: "Delete", icon: "delete", danger: true, onClick: () => remove(`/catalog/services/${s.id}`, s.name || "this service", load) }] : []),
                 ]} />}</td>
@@ -201,9 +201,9 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
                   {seeCost && <td className="text-right tabular-nums max-sm:hidden">{p.cost_price == null ? DASH : money(p.cost_price)}</td>}
                   {seePrice && <td className="text-right font-medium tabular-nums text-ink-primary">{p.sell_price == null ? DASH : money(p.sell_price)}</td>}
                   <td className={`text-right tabular-nums max-sm:hidden ${untracked || out ? "text-ink-tertiary" : p.low_stock ? "font-medium text-amber-700" : "text-ink-primary"}`}>{stock}</td>
-                  <td className="text-right">{(canEdit || canAdd) && <RowMenu label={`More actions for ${p.name}`} items={[
+                  <td className="text-right">{(canEdit || (canAdd && seePrice)) && <RowMenu label={`More actions for ${p.name}`} items={[
                     ...(canEdit ? [{ label: "Edit", icon: "edit", onClick: () => onOpen(p) }] : []),
-                    ...(canAdd ? [{ label: "Duplicate", icon: "content_copy", onClick: () => duplicate(p) }] : []),
+                    ...(canAdd && seePrice ? [{ label: "Duplicate", icon: "content_copy", onClick: () => duplicate(p) }] : []),
                   ]} />}</td>
                 </tr>
               );

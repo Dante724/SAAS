@@ -252,8 +252,10 @@ async def create_bundle(
     from backend.services.idempotency import run_once
 
     async def work():
-        b = await create_bundle_core(db, current.org_id, data, actor_id=current.id)
-        return _seen(await _ser(db, b), await can_see_prices(db, current))
+        sees = await can_see_prices(db, current)
+        made = data if sees or data.price > 0 else data.model_copy(update={"price_mode": "sum"})     # never a fixed 0 nobody saw
+        b = await create_bundle_core(db, current.org_id, made, actor_id=current.id)
+        return _seen(await _ser(db, b), sees)
     return await run_once(db, current.org_id, request, "bundles.create", data.model_dump(), work)
 
 

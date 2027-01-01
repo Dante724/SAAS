@@ -29,8 +29,10 @@ export default function VoidableList({ load, deletePath, perm, noun, empty, onFl
   const { tz } = useShopClock();
   const [failed, setFailed] = useState(false);
   const [page, setPage] = useState(1), [total, setTotal] = useState(0);
-  const refresh = (at = page) => load((at - 1) * PAGE, PAGE).then((r) => {
-    const got = Array.isArray(r) ? { rows: r, total: undefined } : r;
+  const refresh = (at = page): Promise<void> => load((at - 1) * PAGE, PAGE).then((r) => {
+    // a plain array is the whole list, so the page is cut from it here
+    const got = Array.isArray(r) ? { rows: r.slice((at - 1) * PAGE, at * PAGE), total: r.length } : r;
+    if (!got.rows.length && at > 1) { setPage(at - 1); return refresh(at - 1); }   // the last row on the last page went
     setRows(got.rows); setTotal(got.total ?? got.rows.length); setFailed(false);
   }).catch(() => setFailed(true));
   useEffect(() => { refresh(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps

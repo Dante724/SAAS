@@ -39,8 +39,8 @@ export default function PayoutDialog({ onClose, onSaved }: { onClose: () => void
           <label><span className={LABEL}>Fee kept back</span><input type="number" inputMode="decimal" min="0" step="0.01" value={fee} onChange={(e) => setFee(e.target.value)} className={`${INPUT} tabular-nums`} placeholder="0.00" /></label>
         </div>
         <div><span className={LABEL}>Date</span><DateField mode="date" value={day} onChange={setDay} placeholder="Today" /></div>
-        <label className="block"><span className={LABEL}>Reference</span><input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={200} className={INPUT} placeholder="Payout ID from your statement" /></label>
-        <p className="flex justify-between border-t border-hairline pt-3 text-sm"><span className="text-ink-secondary">Lands in the bank</span><span className="font-semibold tabular-nums text-ink-primary">{money(g > 0 && f >= 0 && f <= g ? g - f : 0, undefined, true)}</span></p>
+        <label className="block"><span className={LABEL}>Reference</span><input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={120} className={INPUT} placeholder="Payout ID from your statement" /></label>
+        <p className="flex justify-between border-t border-hairline pt-3 text-sm"><span className="text-ink-secondary">Lands in the bank</span><span className="font-semibold tabular-nums text-ink-primary">{money(g > 0 && f >= 0 && f <= g ? g - f : 0)}</span></p>
         {err && <p role="alert" className="text-label text-rose-600">{err}</p>}
         <button type="submit" hidden />
       </form>
@@ -57,7 +57,7 @@ export function Payouts({ tick, onChanged }: { /** Changes when one was recorded
   const load = () => api.get<{ items: Payout[] }>("/finance/payouts?limit=200").then((r) => { setRows(r.items || []); setFailed(false); }).catch(() => setFailed(true));
   useEffect(() => { void load(); }, [tick]); // eslint-disable-line react-hooks/exhaustive-deps
   async function remove(p: Payout) {
-    if (!(await confirmDialog(`Delete the payout of ${money(p.net_amount, undefined, true)} from ${fmtDay(p.payout_date) || "no date"}?`, { title: "Delete payout", confirmLabel: "Delete" }))) return;
+    if (!(await confirmDialog(`Delete the payout of ${money(p.net_amount)} from ${fmtDay(p.payout_date) || "no date"}?`, { title: "Delete payout", confirmLabel: "Delete" }))) return;
     try { await api.del(`/finance/payouts/${p.id}`); await load(); onChanged(); }
     catch (e: any) { alertDialog(e?.message || "The payout wasn't deleted."); }
   }

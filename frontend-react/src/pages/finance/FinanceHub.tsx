@@ -126,7 +126,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     try { const r = await api.get<any>(`/finance/pnl?${range}`); if (pnlLoaded.current === range) setPnl(r); }
     catch { if (pnlLoaded.current === range) { setPnl(null); pnlFailed = true; } } finally { if (pnlLoaded.current === range) { setPnlBusy(false); setFailed((f) => ({ ...f, pnl: pnlFailed })); } }
   }
-  const loadRuns = (page = runPage) => read<{ items: any[]; total?: number }>("runs", `/payroll/runs?skip=${(page - 1) * RUNS}&limit=${RUNS}`, (r) => { setRuns(r.items || []); setRunTotal(r.total ?? (r.items || []).length); });
+  const loadRuns = (page = runPage): unknown => read<{ items: any[]; total?: number }>("runs", `/payroll/runs?skip=${(page - 1) * RUNS}&limit=${RUNS}`, (r) => { if (!r.items?.length && page > 1) { setRunPage(page - 1); loadRuns(page - 1); return; } setRuns(r.items || []); setRunTotal(r.total ?? (r.items || []).length); });
   // Refs block a second click that lands before React re-renders the disabled button.
   const runBusyRef = useRef(false);
   async function runPayroll() {
@@ -286,6 +286,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
           {/* Each number opens the tab that explains it. Sales and expenses are all time and profit is this
               month, and each says so, so nobody subtracts one from the other. A role without the profit
               right gets no profit from the server, so that number is left out, never ₹0. */}
+          {fin?.location_name && <p className="text-label text-ink-tertiary">Sales, expenses, what's owed and profit are for {fin.location_name}. Cash and bank covers every cashbox you can see.</p>}
           <div className={`${STRIP} grid-cols-2 ${profit != null ? "md:grid-cols-3 xl:grid-cols-5" : "md:grid-cols-4"}`}>
             <Stat label="Cash and bank now" value={fig(cash?.total_cash)} onClick={() => setTab(can("can_view_cashbox") ? "cashboxes" : "balances")}
               hint={unconverted.length ? notCounted(unconverted) : undefined} />

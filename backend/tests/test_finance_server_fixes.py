@@ -279,9 +279,23 @@ async def test_expense_changes_need_the_right_and_the_branch(client, tenant):
     r = await client.patch(f"/api/finance/expenses/{mine}", json={"location_id": None}, headers=other)
     assert r.status_code == 403          # nor out of every branch's books
     assert (await client.patch(f"/api/finance/expenses/{mine}", json={"location_id": None}, headers=tenant)).status_code == 200
+    # a whole-shop expense is theirs to see, not to change, and the screen is told so
+    shop = await _expense(client, tenant)
+    assert (await client.patch(f"/api/finance/expenses/{shop}", json={"location_id": two}, headers=other)).status_code == 403
+    assert (await client.delete(f"/api/finance/expenses/{shop}", headers=other)).status_code == 403
+    assert "whole shop" in (await client.get(f"/api/finance/expenses/{shop}", headers=other)).json()["locked_reason"]
+    assert (await client.get(f"/api/finance/expenses/{shop}", headers=tenant)).json()["locked_reason"] is None
     # 14: nor is another branch's expense in their accountant file
     await client.patch(f"/api/finance/expenses/{eid}", json={"description": "Branch one rent"}, headers=tenant)
     assert "Branch one rent" not in (await client.get("/api/finance/export/accountant.csv", headers=other)).text
+
+
+async def test_freight_a_purchase_order_booked_cannot_be_changed_by_hand(client, tenant):
+    eid = await _expense(client, tenant, category="Cost of goods sold",
+                         description="Freight on PO PO-1: share of units already sold or used")
+    for r in (await client.patch(f"/api/finance/expenses/{eid}", json={"amount": 1}, headers=tenant),
+              await client.delete(f"/api/finance/expenses/{eid}", headers=tenant)):
+        assert r.status_code == 409 and "purchase order" in r.json()["detail"], r.text
 
 
 async def test_a_payout_can_be_deleted_by_someone_with_the_right(client, tenant):
