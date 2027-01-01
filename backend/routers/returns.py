@@ -4,9 +4,10 @@ the order's commissions via the payroll engine."""
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from backend.core import paging as _paging
 from backend.db.database import get_db
 from backend.models import (
     ClientReturn, ClientReturnLine, Refund, Order,
@@ -558,12 +559,17 @@ async def list_returns(
 
 @router.get("/refunds")
 async def list_refunds(
+    skip: int = _paging.skip_query(),
+    limit: int = _paging.limit_query(200),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_finance")),
 ):
     from backend.models import Order, Account as Acct
+    limit = _paging.clamp(limit)
+    total = (await db.execute(select(func.count()).select_from(Refund).where(
+        Refund.org_id == current.org_id))).scalar() or 0
     rows = (await db.execute(select(Refund).where(Refund.org_id == current.org_id)
-        .order_by(Refund.created_at.desc()).limit(200))).scalars().all()
+        .order_by(Refund.created_at.desc(), Refund.id).offset(skip).limit(limit))).scalars().all()
     from backend.services.batching import names_by_id
     order_no = await names_by_id(db, Order.id, Order.order_number, [r.order_id for r in rows],
                                  org_col=Order.org_id, org_id=current.org_id)
@@ -578,7 +584,7 @@ async def list_refunds(
                     "created_at": r.created_at.isoformat() if r.created_at else None,
                     "voided_at": r.voided_at.isoformat() if r.voided_at else None,
                     "void_reason": r.void_reason})
-    return {"items": out}
+    return {"items": out, "total": total, "skip": skip, "limit": limit}
 
 
 async def _refund_payment(db, refund):

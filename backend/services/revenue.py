@@ -39,6 +39,7 @@ is never an expense, even where a path posts it as one against an order, invoice
 **Low stock**: active items with a minimum set (min_stock > 0) and on hand at or below it.
 """
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import Select, case, func, literal_column, select, union_all
@@ -69,6 +70,9 @@ from backend.services.stock_rows import TRACKED
 MONEY_IN = ("payment", "prepayment")
 # Some refund paths post the money going back as an `expense` against the document it repays.
 CUSTOMER_REF_TYPES = ("order", "invoice", "sale")
+# Money out that is no running cost: an item bought from a customer is stock (a cost when it is sold),
+# and a customer's own advance handed back was never the shop's.
+NOT_SPENDING = CUSTOMER_REF_TYPES + ("buyback", "client")
 _NOT_ISSUED = VOID_STATUSES + ("draft",)
 
 
@@ -725,12 +729,16 @@ async def operating_expenses(db: AsyncSession, org_id: str, df: Optional[datetim
 async def spending(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
                    dt: Optional[datetime] = None, tzname: Optional[str] = None,
                    locations: Optional[list] = None) -> tuple:
-    """(operating expenses, processing fees) in two statements. Operating expenses: see
-    operating_expenses. Processing fees: the card and online `fee` transactions.
+    """(operating expenses, processing fees, unconverted) in two statements (two more when a cashbox
+    holds another currency). Operating expenses: see operating_expenses. Processing fees: the card and
+    online `fee` transactions. Amounts are signed, so a reversed or corrected expense nets out. A
+    foreign cashbox's spending is converted with its stored rate; with no rate it is left out and named
+    in `unconverted` ([{code, symbol, amount}], as in /cash/summary), never counted as home money.
     `locations` (a list of branch ids) limits both to those branches: expense records tagged to
     one of them, and transactions on their branches' cashboxes. A shop-wide expense (no branch)
     or a cashbox with no branch belongs to no branch, as a manual invoice's revenue does."""
     from backend.models import Account
+    from backend.services.currency import home_rates, symbol_for, to_home
     from backend.services.dates import zone
 
     def shop_date(instant: datetime):
@@ -738,26 +746,36 @@ async def spending(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
             return instant.date()
         return instant.replace(tzinfo=timezone.utc).astimezone(zone(tzname)).date()
     txn_date = func.coalesce(Transaction.actual_date, Transaction.created_at)
-    spent = func.abs(Transaction.amount)
-    tq = select(
-        # an item bought from a customer is stock: it counts as a cost when it is sold, not here too
-        func.coalesce(func.sum(case(((Transaction.txn_type == "expense") & ~is_customer_refund()
-                                     & (func.coalesce(Transaction.ref_type, "") != "buyback"), spent))), 0),
-        func.coalesce(func.sum(case((Transaction.txn_type == "fee", spent))), 0)).where(
+    # the ledger's sign: money out is negative, a reversal (money back in) positive
+    opex = case(((Transaction.txn_type == "expense")
+                 & func.coalesce(Transaction.ref_type, "").notin_(NOT_SPENDING), -Transaction.amount), else_=0)
+    fee = case((Transaction.txn_type == "fee", -Transaction.amount), else_=0)
+    tq = select(Account.currency_code, func.sum(opex), func.sum(fee)).join(
+        Account, Account.id == Transaction.account_id).where(
         Transaction.org_id == org_id, Transaction.txn_type.in_(("expense", "fee")),
-        Transaction.status != "deleted", *_in(txn_date, df, dt))
-    econds = [Expense.org_id == org_id]
+        Transaction.status != "deleted", *_in(txn_date, df, dt)).group_by(Account.currency_code)
+    econds = [Expense.org_id == org_id, Expense.deleted_at.is_(None)]
     if locations is not None:
-        tq = tq.join(Account, Account.id == Transaction.account_id).where(
-            Account.location_id.in_(sorted(locations) or [""]))
+        tq = tq.where(Account.location_id.in_(sorted(locations) or [""]))
         econds.append(Expense.location_id.in_(sorted(locations) or [""]))
-    txns, fees = (float(x or 0) for x in (await db.execute(tq)).one())
+    groups = (await db.execute(tq)).all()
+    base, rates = (await home_rates(db, org_id)) if any(code for code, *_ in groups) else ("", {})
+    txns = fees = Decimal(0)
+    apart: dict = {}
+    for code, spent, charged in groups:
+        home = to_home(spent, code, base, rates)
+        if home is None:
+            apart[code.upper()] = apart.get(code.upper(), Decimal(0)) + Decimal(str(spent or 0)) + Decimal(str(charged or 0))
+            continue
+        txns += home
+        fees += to_home(charged, code, base, rates)
+    unconverted = [{"code": c, "symbol": symbol_for(c, c), "amount": q2(v)} for c, v in sorted(apart.items()) if v]
     if df is not None:
         econds.append(Expense.expense_date >= shop_date(df))
     if dt is not None:
         econds.append(Expense.expense_date <= shop_date(dt))
     recs = (await db.execute(select(func.coalesce(func.sum(Expense.amount), 0)).where(*econds))).scalar() or 0
-    return q2(txns + float(recs)), q2(fees)
+    return q2(txns + Decimal(str(recs))), q2(fees), unconverted
 
 
 def low_stock_query(org_id: str):

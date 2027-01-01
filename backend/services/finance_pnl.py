@@ -12,7 +12,7 @@ the same revenue as the dashboards and every report.
 - **COGS** = the cost of the parts on those jobs (returned, restocked parts excluded), of the
   counter sales, and of costed manual-invoice lines.
 - **Operating expenses** = expense records + expense cash transactions (never a refund to a
-  customer). This is cash-basis while revenue is accrual — a pragmatic owner view; labelled as
+  customer, nor their own advance handed back), less what was reversed or corrected. This is cash-basis while revenue is accrual — a pragmatic owner view; labelled as
   such in the UI.
 - **One branch** (location_id): its sales and cost of parts, and only the expenses and fees that
   belong to it (expense records tagged to it, transactions on its cashboxes); a shop-wide expense
@@ -51,11 +51,12 @@ async def pnl_core(db: AsyncSession, org_id: str, df: datetime, dt: datetime, tz
     ns = await net_sales(db, org_id, df, dt, locations, dropped=dropped, earned=earned)
     # 144ba — payment-processing fees are real money the shop loses, posted as their own `fee`
     # transaction (not `expense`): reported separately AND subtracted from net profit.
-    opex, fees = await spending(db, org_id, df, dt, tz, locations)
+    opex, fees, unconverted = await spending(db, org_id, df, dt, tz, locations)
     revenue, cogs = ns["revenue"], ns["cogs"]
     gross_profit = revenue - cogs
     return {"revenue": revenue, "tax": ns["tax"], "gross": ns["gross"], "cogs": cogs, "opex": opex,
-            "fees": fees, "gross_profit": gross_profit, "net_profit": gross_profit - opex - fees}
+            "fees": fees, "gross_profit": gross_profit, "net_profit": gross_profit - opex - fees,
+            "unconverted": unconverted}
 
 
 async def compute_pnl(db: AsyncSession, org_id: str, date_from: Optional[str],
@@ -118,6 +119,8 @@ async def compute_pnl(db: AsyncSession, org_id: str, date_from: Optional[str],
         "invoice_count": inv_count,
         "recategorised_sale_income": {"count": int(rc_n or 0), "amount": d2(rc_amt)},
         "footnotes": footnotes,
+        # spending from a cashbox in a currency with no exchange rate: left out of opex, fees and profit
+        "unconverted": core["unconverted"],
         "date_from": _shop_date(df, tz),
         "date_to": _shop_date(dt, tz),
     }
