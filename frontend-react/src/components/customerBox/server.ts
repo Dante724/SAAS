@@ -42,7 +42,7 @@ export const contactsServer: ContactsServer = {
   },
 };
 
-export type Refusal = { status: number; code?: string; message: string; open?: OpenTarget | null; existingId?: string; existingName?: string; about?: string };
+export type Refusal = { status: number; code?: string; message: string; open?: OpenTarget | null; existingId?: string; existingName?: string; about?: string; /** which of the job's items it is about, from 0 */ item?: number };
 
 /** A server refusal as the box needs it: the sentence, and what the server said to do about it. */
 export function refusalOf(e: unknown): Refusal {
@@ -51,5 +51,5 @@ export function refusalOf(e: unknown): Refusal {
   let d: any = null;
   try { d = JSON.parse((e as any)?.body || "null")?.detail; } catch { /* not JSON */ }
   if (!d || typeof d !== "object" || Array.isArray(d)) return { status, message };
-  return { status, message: d.message || message, code: d.code, open: d.open ?? null, existingId: d.existing_id, existingName: d.existing_name, about: d.about };
+  return { status, message: d.message || message, code: d.code, open: d.open ?? null, existingId: d.existing_id, existingName: d.existing_name, about: d.about, item: d.item };
 }
