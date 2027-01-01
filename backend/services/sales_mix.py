@@ -20,8 +20,8 @@ TYPES = ("labour", "parts", "counter", "other")
 _REDEEMED = tuple(r for r in ORDER_LINE_ROLES if r != "item")     # coupon, loyalty, gift card: a discount
 
 _part = (OrderLine.line_type == "part") | (OrderLine.kind == "product")
-_labour = (OrderLine.line_type == "labour") | (OrderLine.kind == "service")
-_discount = func.coalesce(OrderLine.line_role, "item").in_(_REDEEMED) | (
+is_service = (OrderLine.line_type == "labour") | (OrderLine.kind == "service")
+is_discount = func.coalesce(OrderLine.line_role, "item").in_(_REDEEMED) | (
     (OrderLine.line_type == "fee") & (OrderLine.total < 0))
 
 
@@ -107,7 +107,7 @@ async def sales_mix(db, org_id: str, windows: list, places=None, *, dropped: Opt
 async def _lines(db, ids: set) -> dict:
     """{order id: [(kind, name, qty, net, cost)]} of these jobs, one row per name. A refund's own line
     is left out: the refund itself comes off on the day it was paid (services/revenue)."""
-    kind = case((_discount, "discount"), (_part, "parts"), (_labour, "labour"), else_="other")
+    kind = case((is_discount, "discount"), (_part, "parts"), (is_service, "labour"), else_="other")
     rate = func.coalesce(OrderLine.tax_rate, 0)
     out: dict = {}
     for part in revenue.chunks(sorted(ids)):
@@ -158,28 +158,26 @@ async def item_rows(db, org_id: str, df, dt, kind: str, places=None, job_conds: 
 
 
 async def by_technician(db, org_id: str, windows: list, places=None, job_conds: list = (), *,
-                        dropped: Optional[set] = None, money: bool = True) -> list:
-    """Per window, {employee id (None = nobody): {"jobs", "revenue", "cost", "hours", "at"}} of the jobs
+                        dropped: Optional[set] = None) -> list:
+    """Per window, {employee id (None = nobody): {"jobs", "revenue", "cost", "hours"}} of the jobs
     earned in it, each under the person it is assigned to: how many, what they earned ex tax, their
-    parts' cost (both 0 without `money`), how long each took door to door and when it was earned. The
-    Team tab, Business and analytics and the Technician performance report with dates "earned" all read this."""
+    parts' cost and how long each took door to door. The Team tab's sales, Business and analytics and the
+    Technician performance report with dates "earned" all read this."""
     lo, hi = revenue._span(windows)
     earned = (await revenue.earned_jobs_query(
         db, org_id, lo, hi, places, cols=(Order.id, Order.assigned_to_id, Order.created_at, Order.closed_at),
         with_date=True, dropped=dropped)).where(*job_conds)
     rows = (await db.execute(earned)).all()
-    figs = await revenue.job_figures(db, earned.with_only_columns(Order.id), dropped) if rows and money else {}
+    figs = await revenue.job_figures(db, earned.with_only_columns(Order.id), dropped) if rows else {}
     out: list = [{} for _ in windows]
     for oid, who, created, closed, at in rows:
         for i, (df, dt) in enumerate(windows):
             if (df is not None and at < df) or (dt is not None and at > dt):
                 continue
-            a = out[i].setdefault(who, {"jobs": 0, "revenue": 0.0, "cost": 0.0, "hours": [], "at": []})
+            a = out[i].setdefault(who, {"jobs": 0, "revenue": 0.0, "cost": 0.0, "hours": []})
             a["jobs"] += 1
-            a["at"].append(at)
-            if money:
-                a["revenue"] += figs[oid]["revenue"]
-                a["cost"] += figs[oid]["parts_cost"]
+            a["revenue"] += figs[oid]["revenue"]
+            a["cost"] += figs[oid]["parts_cost"]
             if created and closed:
                 a["hours"].append((closed - created).total_seconds() / 3600.0)
     return out

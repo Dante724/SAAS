@@ -164,7 +164,7 @@ async def test_a_person_of_their_own_jobs_sees_only_those(shop):
     team = await shop.get("/api/home/team?period=7d", own)
     assert [(p["name"], p["finished"]) for p in team["people"]] == [("Ana", 1)] and team["unassigned"]["open"] == 0
     mine = await shop.get("/api/home/mine?period=7d", own)
-    assert mine["finished"] == {"value": 1, "previous": 0} and sum(p["value"] for p in mine["points"]) == 1
+    assert (mine["finished"]["value"], mine["finished"]["previous"]) == (1, 0) and sum(p["value"] for p in mine["points"]) == 1
 
 
 async def test_a_branch_persons_numbers_are_their_branchs(shop):
@@ -462,8 +462,8 @@ async def test_a_failed_answer_is_not_kept(shop, monkeypatch):
 
 @pytest.mark.parametrize("path,most", [
     ("overview?period=7d", 57), ("series?measure=sales&period=month", 28), ("series?measure=profit&period=month", 29),
-    ("series?measure=jobs_finished&period=month", 13), ("business?period=7d", 52),
-    ("business?period=7d&extras=top_services,jobs", 55), ("team?period=7d&extras=hours_weeks", 28), ("mine?period=7d", 13)])
+    ("series?measure=jobs_finished&period=month", 13), ("business?period=7d", 37),
+    ("business?period=7d&extras=top_services,jobs", 40), ("team?period=7d&extras=hours_weeks", 28), ("mine?period=7d", 11)])
 async def test_a_page_costs_the_same_however_many_jobs(shop, path, most):
     from sqlalchemy import event
     engine = shop.db.get_bind()

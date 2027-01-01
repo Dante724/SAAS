@@ -80,3 +80,22 @@ async def test_removing_a_status_never_reopens_its_jobs(client, tenant, end, kin
         assert r.status_code == 200, r.text
         moved = (await client.get(f"/api/orders/{jobs[0]['id']}", headers=tenant)).json()
         assert (moved["status"], moved["closed_at"]) == (same, before["closed_at"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target,word", [("done", "finish"), ("dropped", "drop")])
+async def test_removing_a_status_never_finishes_its_jobs(client, tenant, target, word):
+    """Closing has its own rules too (billing, commissions, warranty, what the shop asks for first)."""
+    o = await _new_order(client, tenant)
+    r = await client.patch(f"/api/orders/{o['id']}/status", json={"status": "in_repair"}, headers=tenant)
+    assert r.status_code == 200, r.text
+    st = await _by_key(client, tenant)
+    url = f"/api/statuses/{st['in_repair']['id']}?move_to="
+    r = await client.delete(url + target, headers=tenant)
+    assert r.status_code == 409 and "1 open job is in" in r.json()["detail"], r.text
+    assert f"would {word} it" in r.json()["detail"] and "another open status" in r.json()["detail"]
+    job = (await client.get(f"/api/orders/{o['id']}", headers=tenant)).json()
+    assert (job["status"], job["closed_at"]) == ("in_repair", None) and "in_repair" in await _by_key(client, tenant)
+    assert (await client.delete(url + "diagnosed", headers=tenant)).status_code == 200
+    # with no jobs in it, any target will do
+    assert (await client.delete(f"/api/statuses/{st['waiting_parts']['id']}?move_to={target}", headers=tenant)).status_code == 200

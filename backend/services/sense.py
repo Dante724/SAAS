@@ -856,8 +856,8 @@ async def watchdog(db: AsyncSession, org_id: str, now: Optional[datetime] = None
 
 async def scorecard(db: AsyncSession, org_id: str, people: dict, events: dict, now: datetime, tz) -> list[dict]:
     """Per active person, last 30 days: jobs closed and what they earned (the jobs, days and net
-    sales of the technician report, services/revenue), comebacks (services/home_quality: back within
-    30 days of the job closing, as on Home), big discounts and refunds."""
+    sales of the technician report, services/revenue), comebacks (services/home_quality: back for the
+    same thing within 30 days of the job closing, as on Home), big discounts and refunds."""
     from types import SimpleNamespace
 
     from backend.services import home_quality
@@ -869,15 +869,18 @@ async def scorecard(db: AsyncSession, org_id: str, people: dict, events: dict, n
     closed = (await db.execute(earned)).all()
     figs = await money_rules.job_figures(db, [o.id for o in closed]) if closed else {}
     groups = await home_quality.status_groups(db, org_id) if closed else {}
-    _, back = await home_quality.came_back(
-        db, org_id, [SimpleNamespace(id=o.id, closed_at=o.closed_at or o.earned_at, device_id=o.device_id) for o in closed],
+    back = await home_quality.came_back(
+        db, org_id, [SimpleNamespace(id=o.id, closed_at=o.closed_at or o.earned_at, device_id=o.device_id,
+                                     assigned_to_id=o.assigned_to_id) for o in closed],
         await home_quality.history(db, org_id, [o.id for o in closed]), lambda k: groups.get(k, (None,))[0])
     rows = {}
+    blank = {"jobs_closed": 0, "value": 0.0, "comebacks": 0}
     for o in closed:
-        r = rows.setdefault(o.assigned_to_id, {"jobs_closed": 0, "value": 0.0, "comebacks": 0})
+        r = rows.setdefault(o.assigned_to_id, dict(blank))
         r["jobs_closed"] += 1
         r["value"] += float(figs.get(o.id, {}).get("revenue", 0.0))
-        r["comebacks"] += o.id in back
+        if o.id in back.when and back.who(o):
+            rows.setdefault(back.who(o), dict(blank))["comebacks"] += 1
     out = []
     for eid, e in people.items():
         if not e.active:

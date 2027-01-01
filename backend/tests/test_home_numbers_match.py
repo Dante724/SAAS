@@ -171,8 +171,16 @@ async def test_period_figures_equal_the_reports(shop, which, period, start):
     assert pnl["net_profit"] == profit["total"]
     team = await shop.get(f"/api/home/team?period={period}{loc}")
     rep = await shop.get(f"/api/reports/run/technicians?{rng}&basis=earned")
-    assert {p["name"]: p["finished"] for p in team["people"] if p["finished"]} | (
-        {"Unassigned": team["unassigned"]["finished"]}) == {r[0]: r[1] for r in rep["rows"]}
+    assert {p["name"]: p["sales"] for p in team["people"] if p["sales"]} | (
+        {"Unassigned": team["unassigned"]["sales"]}) == {r[0]: r[2] for r in rep["rows"]}
+    # one meaning of finished: the people and nobody's jobs are the shop's, and each count is its list's
+    top = (await shop.get(f"/api/home/overview?period={period}{loc}"))["jobs_finished"]
+    assert top["value"] == jobs["total"] == sum(x["finished"] for x in [*team["people"], team["unassigned"]])
+    assert top["previous"] == jobs["previous_to_date"] and top["to"] == jobs["list_to"]
+    assert (team["from"], team["to"]) == (start, TODAY) and "technicians" in team["report_to"]
+    for x in [{**top, "finished": top["value"], "finished_to": top["to"]}, *team["people"], team["unassigned"]]:
+        q = x["finished_to"].split("?")[1].replace("assignee=", "assigned_to_id=")
+        assert x["finished"] == (await shop.get(f"/api/orders?{q}{loc}"))["total"]
 
     home = await shop.home(q=f"?{loc[1:]}")
     if period == "today":
@@ -198,6 +206,20 @@ async def test_what_is_open_and_owed_equals_home_and_the_lists(shop, which):
     assert owed["total"] == got["to_collect"]["amount"]
     assert round(sum(b["amount"] for b in owed["buckets"]) + owed["not_invoiced"]["amount"], 2) == owed["total"]
     assert owed["not_invoiced"]["amount"] >= 0
+
+
+async def test_finished_is_by_closing_day_and_money_by_the_day_earned(shop):
+    """Billed last month, closed this week: this week's job, last month's sale."""
+    before = {m: (await shop.get(f"/api/home/series?measure={m}&period=7d"))["total"] for m in ("sales", "jobs_finished")}
+    o = await shop.finished(NOW - timedelta(days=1), created_at=NOW - timedelta(days=40), price=70, assigned_to_id=shop.ana)
+    await shop.invoice(order_id=o, total=70, sent_at=NOW - timedelta(days=35), created_at=NOW - timedelta(days=35))
+    team = await shop.get("/api/home/team?period=7d")
+    ana = next(p for p in team["people"] if p["id"] == shop.ana)
+    assert (ana["finished"], ana["sales"], ana["turnaround_hours"]) == (1, 0, 39 * 24)
+    mine = await shop.get("/api/home/mine?period=7d", shop.hand)
+    assert mine["finished"]["value"] == 1 and {p["date"]: p["value"] for p in mine["points"]}["2026-06-09"] == 1
+    after = {m: (await shop.get(f"/api/home/series?measure={m}&period=7d"))["total"] for m in ("sales", "jobs_finished")}
+    assert after == {"sales": before["sales"], "jobs_finished": before["jobs_finished"] + 1}
 
 
 async def test_turnaround_equals_business_insights(shop):

@@ -4,6 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import update
 
 from backend.models import Device, Order, OrderItem, OrderStatus, TimeEntry
 from backend.services.home_quality import usual_range
@@ -69,18 +70,18 @@ async def test_nothing_to_measure_is_null(shop):
 
 async def test_fixed_the_first_time_by_hand(shop):
     async def job(back=None, closed=NOW - 4 * DAY, **kw):
-        """A finished job with an item, and `back` after it closed the same item on another job."""
+        """A finished job with an item, and `back` after it closed the same item for the same problem."""
         thing = await item(shop)
         one = await shop.finished(closed, created_at=closed - DAY, device_id=thing, **kw)
         if back:
-            await shop.job(device_id=thing, created_at=closed + back)
+            await shop.job(device_id=thing, created_at=closed + back)      # every job here says "x"
         return one, thing
     await job()
     await job(back=2 * DAY)                                                     # came back
     two, thing = await job()
     await shop.add(OrderItem(org_id=shop.org_id, order_id=two, asset_id=thing))
     other = await shop.job(created_at=NOW - DAY)
-    await shop.add(OrderItem(org_id=shop.org_id, order_id=other, asset_id=thing))      # came back, as one of several
+    await shop.add(OrderItem(org_id=shop.org_id, order_id=other, asset_id=thing, complaint="X."))  # as one of several
     three, _ = await job()
     await shop.job(created_at=NOW - DAY, continued_from_order_id=three)                # came back, another item
     four, thing = await job()
@@ -103,6 +104,72 @@ async def test_fixed_the_first_time_by_hand(shop):
     got = (await rings(shop))["first_time"]
     assert got == {"value": 50.0, "previous": 50.0, "came_back": 4, "previous_came_back": 1, "finished": 8,
                    "watching": 4}
+
+
+async def test_the_same_item_for_something_else_is_not_a_come_back(shop):
+    """Each pair: the first job's problem and services, the second's, and whether it came back."""
+    pairs = [
+        ("No sound", ["Speaker"], "Cracked glass", ["Screen"], False),
+        ("No sound", ["Speaker"], "Still quiet", ["Speaker"], True),                        # the same service
+        ("No sound", ["Speaker", "Cleaning"], "Dirty", ["Battery", " cleaning "], True),    # one of them is enough
+        ("No sound", ["Speaker"], " no  SOUND!", [], True),                                 # the same problem
+        ("No sound", ["Speaker"], "No sound from the left", [], False),                     # alike is a guess
+        ("Booked appointment", [], "Booked appointment", [], False),                        # written by Tekly
+        (None, [], None, [], False),
+    ]
+    want = 0
+    for problem, done, again, then, back in pairs:
+        thing, want = await item(shop), want + back
+        first = await shop.finished(NOW - 3 * DAY, device_id=thing, created_at=NOW - 5 * DAY, complaint=problem)
+        second = await shop.job(device_id=thing, created_at=NOW - DAY, complaint=again)
+        for job, names in ((first, done), (second, then)):
+            for name in names:
+                await shop.line(job, name, 10)
+        await shop.line(first, "Glue", 1, part=True)                                        # a part is not a service
+        await shop.line(second, "Glue", 1, part=True)
+        got = (await rings(shop))["first_time"]
+        assert got["came_back"] == want, (problem, again)
+    assert got["finished"] == len(pairs)
+
+
+async def test_a_job_with_several_items_is_compared_item_by_item(shop):
+    phone, tablet = await item(shop), await item(shop)
+    first = await shop.finished(NOW - 3 * DAY, device_id=phone, created_at=NOW - 5 * DAY, complaint="Two things")
+    a = await shop.add(OrderItem(org_id=shop.org_id, order_id=first, asset_id=phone))
+    b = await shop.add(OrderItem(org_id=shop.org_id, order_id=first, asset_id=tablet, complaint="Won't charge"))
+    await shop.line(first, "Screen", 10, order_item_id=a)
+    await shop.line(first, "Port", 10, order_item_id=b)
+    one = await shop.job(device_id=tablet, created_at=NOW - DAY, complaint="Cracked")
+    await shop.line(one, "Screen", 10)               # the screen was done on the phone, not on the tablet
+    assert (await rings(shop))["first_time"]["came_back"] == 0
+    await shop.job(device_id=tablet, created_at=NOW - DAY, complaint="won't charge")
+    assert (await rings(shop))["first_time"]["came_back"] == 1
+
+
+@pytest.mark.parametrize("how", ["by hand", "by something else"])
+async def test_a_reopened_job_counts_for_who_did_it_first(shop, how):
+    """Ana finished it, it was reopened two days later and Ben put it right: it came back to Ana."""
+    role = {"permissions": {"can_view_reports": True, "display_in_assignees": True}}
+    (ana_h, ana), (ben_h, ben) = await shop.person(name="Ana", **role), await shop.person(name="Ben", **role)
+    o = await shop.job(status="in_repair", assigned_to_id=ana, created_at=NOW - 6 * DAY)
+    if how == "by hand":
+        r = await shop.client.patch(f"/api/orders/{o}/assign", json={"assigned_to_id": ben}, headers=shop.owner)
+        assert r.status_code == 200, r.text
+    else:
+        (await shop.db.get(Order, o)).assigned_to_id = ben
+        await shop.db.commit()
+    await shop.db.execute(update(Order).where(Order.id == o).values(
+        status="done", closed_at=NOW - HOUR).execution_options(skip_activity=True))
+    await shop.moves(o, (NOW - 4 * DAY, "ready", "done"), (NOW - 2 * DAY, "done", "in_repair"),
+                     (NOW - HOUR, "in_repair", "done"))
+    team = {p["name"]: (p["finished"], p["came_back"]) for p in (await shop.get("/api/home/team?period=7d"))["people"]}
+    assert team == {"Ana": (0, 1), "Ben": (1, 0)}
+    for H, (finished, back) in ((ana_h, team["Ana"]), (ben_h, team["Ben"])):
+        mine = await shop.get("/api/home/mine?period=7d", H)
+        assert (mine["finished"]["value"], mine["came_back"]["value"]) == (finished, back)
+    from backend.services import sense
+    card = {r["name"]: r["comebacks"] for r in (await sense.watchdog(shop.db, shop.org_id))["scorecard"]}
+    assert (card["Ana"], card["Ben"]) == (1, 0)
 
 
 async def test_a_come_back_after_a_month_is_a_new_job(shop):
