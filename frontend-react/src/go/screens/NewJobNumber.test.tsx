@@ -41,4 +41,20 @@ describe("New job item number", () => {
     await waitFor(() => expect(bodies).toHaveLength(2));
     expect(bodies[1]).toMatchObject({ client_id: "c1", device_id: "d7" });
   });
+  it("lets you type letters in an IMEI, and the phone leaves the numbers as typed", async () => {
+    const u = userEvent.setup();
+    render(<MemoryRouter initialEntries={["/new"]}><NewJob /></MemoryRouter>);
+    await u.type(screen.getAllByRole("textbox")[0], "Ana");
+    await u.click(await screen.findByRole("button", { name: /^Ana/ }));
+    for (const name of ["IMEI", "Serial number"]) {
+      const box = screen.getByLabelText(name);
+      expect(box).not.toHaveAttribute("inputmode", "numeric");       // that keypad has no letters
+      expect(box).toHaveAttribute("autocapitalize", "characters");
+      expect(box).toHaveAttribute("autocorrect", "off");
+    }
+    await u.type(screen.getByLabelText("IMEI"), "A10000092968F2");
+    await u.click(screen.getAllByRole("button", { name: /^Create/ })[0]);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ client_id: "c1", asset_imei: "A10000092968F2" });
+  });
 });
