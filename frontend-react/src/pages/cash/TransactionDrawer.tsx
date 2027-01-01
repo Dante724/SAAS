@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import Drawer from "../../components/Drawer";
-import Button from "../../components/Button";
+import ControlButton from "../../components/ControlButton";
+import TeklySelect from "../../components/TeklySelect";
 import LockNote from "../../components/LockNote";
 import AttachmentsPanel from "../../components/AttachmentsPanel";
-import { Field, Input, Select } from "../../components/Field";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { money } from "../orders/types";
-import { fmtServerTime } from "../../lib/serverTime";
+import { fmtAt, useShopClock } from "../../lib/shopTime";
+import { INPUT, LABEL, SheetSection, Value } from "../orders/jobSheet";
 import type { Attachment } from "../../lib/attachments";
 
 export type TagLite = { id: string; name: string; color?: string; system?: boolean };
@@ -42,8 +43,10 @@ export function lockText(reason?: string | null): string | null {
  *  the reason when the transaction is locked, and left out for a role without the right to correct it. */
 export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { txnId: string; sym?: string; onClose: () => void; onSaved?: () => void }) {
   const { can } = useMe();
+  const { tz } = useShopClock();
+  const when = (iso?: string | null) => fmtAt(iso, tz, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) || "—";
   const [t, setT] = useState<TxnDetail | null>(null);
-  const [hist, setHist] = useState<TxnHistory[]>([]);
+  const [hist, setHist] = useState<TxnHistory[] | null>([]);      // null: it didn't load
   const [flow, setFlow] = useState<FlowItem[]>([]);
   const [tags, setTags] = useState<TagLite[]>([]);
   const [form, setForm] = useState<{ cash_flow_item_id: string; comment: string; tag_ids: string[] }>({ cash_flow_item_id: "", comment: "", tag_ids: [] });
@@ -56,7 +59,7 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
   }
   useEffect(() => {
     api.get<TxnDetail>(`/cash/transactions/${txnId}`).then(fill).catch((e) => setErr(e?.message || "Couldn't load this transaction."));
-    api.get<{ items: TxnHistory[] }>(`/cash/transactions/${txnId}/history`).then((r) => setHist(r.items || [])).catch(() => setHist([]));
+    api.get<{ items: TxnHistory[] }>(`/cash/transactions/${txnId}/history`).then((r) => setHist(r.items || [])).catch(() => setHist(null));
     api.get<{ items: FlowItem[] }>("/cash/flow-items").then((r) => setFlow(r.items || [])).catch(() => setFlow([]));
     api.get<{ items: TagLite[] }>("/tags").then((r) => setTags((r.items || []).filter((x) => !x.system))).catch(() => setTags([]));
   }, [txnId]);
@@ -84,70 +87,77 @@ export default function TransactionDrawer({ txnId, sym, onClose, onSaved }: { tx
   const out = t ? (t.amount || 0) < 0 : false;
 
   return (
-    <Drawer label="Transaction" title={t ? `${out ? "Money out" : "Money in"} · ${money(Math.abs(t.amount || 0), sym, true)}` : "Transaction"}
-      sub={t ? `${t.account || "—"} · ${fmtServerTime(t.actual_date || undefined) || "—"}` : undefined} onClose={onClose}
+    <Drawer size="form" label="Transaction" title={t ? `${out ? "Money out" : "Money in"} · ${money(Math.abs(t.amount || 0), sym, true)}` : "Transaction"}
+      sub={t ? `${t.account || "—"} · ${when(t.actual_date)}` : undefined} onClose={onClose}
       footer={<>
-        {!noRight && <Button variant="primary" onClick={save} busy={busy} disabled={!t || !t.editable || !dirty}>Save changes</Button>}
-        <Button variant="secondary" onClick={onClose}>Close</Button>
+        {err && t && <p role="alert" className="w-full text-sm text-rose-600">{err}</p>}
+        {!noRight && <ControlButton variant="main" onClick={save} busy={busy} disabled={!t || !t.editable || !dirty}>Save changes</ControlButton>}
+        <ControlButton onClick={onClose}>Close</ControlButton>
       </>}>
-      {!t && !err && <div className="h-40 rounded-xl bg-slate-50 animate-pulse" />}
-      {err && <p role="alert" className="text-xs text-rose-700">{err}</p>}
-      {t && (<>
-        {lock && <LockNote testId="txn-lock">{lock}</LockNote>}
-        <dl className="grid grid-cols-3 gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs" aria-label="Fixed details">
-          <div><dt className="text-ink-tertiary">Amount</dt><dd className="font-semibold text-ink-primary tabular-nums">{money(t.amount, sym)}</dd></div>
-          <div><dt className="text-ink-tertiary">Date</dt><dd className="font-semibold text-ink-primary">{fmtServerTime(t.actual_date || undefined) || "—"}</dd></div>
-          <div><dt className="text-ink-tertiary">Cashbox</dt><dd className="font-semibold text-ink-primary truncate">{t.account || "—"}</dd></div>
-          <p className="col-span-3 text-xs text-ink-tertiary">Amount, date and account never change. To fix the amount, use Correct on the ledger.</p>
-        </dl>
-        {noRight ? (
-          // Without "Correct account transactions" the details read as plain text: no greyed boxes (like Orderry).
-          <dl aria-label="Details" className="grid grid-cols-1 gap-3 text-xs">
-            <div><dt className="text-ink-tertiary">Category</dt><dd className="font-semibold text-ink-primary">{t.cash_flow_item || (t.direction == null ? "Transfers have no category" : "No category")}</dd></div>
-            <div><dt className="text-ink-tertiary">Comment</dt><dd className="text-ink-primary whitespace-pre-wrap">{t.comment || "—"}</dd></div>
-            <div><dt className="text-ink-tertiary">Tags</dt><dd className="text-ink-primary">{t.tags.length ? t.tags.map((x) => x.name).join(", ") : "—"}</dd></div>
-          </dl>
-        ) : (<>
-        <Field label="Category" htmlFor="txn-cat" hint={t.sale_income ? "Money from a sale can move to another income category only. The move is noted on the Profit & loss." : undefined}>
-          <Select id="txn-cat" value={form.cash_flow_item_id} disabled={!t.editable || t.direction == null} onChange={(e) => setForm({ ...form, cash_flow_item_id: e.target.value })}>
-            <option value="">{t.direction == null ? "Transfers have no category" : "No category"}</option>
-            {cats.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-            {/* its current category was switched off: still shown so the value reads right, never offered */}
-            {t.cash_flow_item_id && flow.length > 0 && !flow.some((f) => f.id === t.cash_flow_item_id) && (
-              <option value={t.cash_flow_item_id} disabled>{`${t.cash_flow_item || "Category"} (switched off)`}</option>
-            )}
-          </Select>
-        </Field>
-        <Field label="Comment" htmlFor="txn-comment">
-          <Input id="txn-comment" value={form.comment} maxLength={500} disabled={!t.editable} onChange={(e) => setForm({ ...form, comment: e.target.value })} />
-        </Field>
-        <div>
-          <div className="text-xs font-semibold text-ink-secondary mb-1.5">Tags</div>
-          {tags.length === 0 && <p className="text-xs text-ink-tertiary">No tags yet. Add them in Settings › Tags.</p>}
-          <div className="flex flex-wrap gap-1.5">
-            {tags.map((g) => {
-              const on = form.tag_ids.includes(g.id);
-              return <button key={g.id} type="button" aria-pressed={on} disabled={!t.editable} onClick={() => toggleTag(g.id)}
-                className={`hit44 h-7 px-2.5 rounded-lg border text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:text-ink-disabled ${on ? "border-primary bg-blue-50 text-primary" : "border-slate-200 bg-white text-ink-secondary hover:bg-slate-50"}`}>{g.name}</button>;
-            })}
+      {!t && (err ? <p role="alert" className="text-sm text-rose-600">{err}</p> : <p className="text-sm text-ink-tertiary">Loading…</p>)}
+      {t && (<div className="form-sheet">
+        {lock && <div className="mb-5"><LockNote testId="txn-lock">{lock}</LockNote></div>}
+        <section aria-label="Fixed details">
+          <div className="grid grid-cols-3 gap-4 max-sm:grid-cols-2">
+            <Value label="Amount"><span className="font-medium tabular-nums">{money(t.amount, sym)}</span></Value>
+            <Value label="Date">{when(t.actual_date)}</Value>
+            <Value label="Cashbox">{t.account || "—"}</Value>
           </div>
+          <p className="mt-3 text-label text-ink-tertiary">Amount, date and cashbox never change. To fix the amount, use Correct on the ledger.</p>
+        </section>
+        <SheetSection title="Details">
+          {noRight ? (
+            // Without "Correct account transactions" the details read as plain text: no greyed boxes (like Orderry).
+            <div className="space-y-4">
+              <Value label="Category">{t.cash_flow_item || (t.direction == null ? "Transfers have no category" : "No category")}</Value>
+              <Value label="Comment"><span className="whitespace-pre-wrap">{t.comment || "—"}</span></Value>
+              <Value label="Tags">{t.tags.length ? t.tags.map((x) => x.name).join(", ") : "—"}</Value>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div><label htmlFor="txn-cat" className={LABEL}>Category</label>
+                <TeklySelect id="txn-cat" className={INPUT} value={form.cash_flow_item_id} disabled={!t.editable || t.direction == null} onChange={(e) => setForm({ ...form, cash_flow_item_id: e.target.value })}>
+                  <option value="">{t.direction == null ? "Transfers have no category" : "No category"}</option>
+                  {cats.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  {/* its current category was switched off: still shown so the value reads right, never offered */}
+                  {t.cash_flow_item_id && flow.length > 0 && !flow.some((f) => f.id === t.cash_flow_item_id) && (
+                    <option value={t.cash_flow_item_id} disabled>{`${t.cash_flow_item || "Category"} (switched off)`}</option>
+                  )}
+                </TeklySelect>
+                {t.sale_income && <p className="mt-1.5 text-label text-ink-tertiary">Money from a sale can move to another income category only. The move is noted on the Profit & loss.</p>}</div>
+              <div><label htmlFor="txn-comment" className={LABEL}>Comment</label>
+                <input id="txn-comment" className={INPUT} value={form.comment} maxLength={500} disabled={!t.editable} onChange={(e) => setForm({ ...form, comment: e.target.value })} /></div>
+              <div>
+                <div className={LABEL}>Tags</div>
+                {tags.length === 0 && <p className="text-sm text-ink-tertiary">No tags yet. Add them in Settings › Tags.</p>}
+                <div className="flex flex-wrap gap-2">
+                  {tags.map((g) => {
+                    const on = form.tag_ids.includes(g.id);
+                    return <button key={g.id} type="button" aria-pressed={on} disabled={!t.editable} onClick={() => toggleTag(g.id)}
+                      className={`hit44 h-[30px] rounded-md px-2.5 text-sm transition-colors disabled:cursor-not-allowed disabled:text-ink-disabled ${on ? "bg-blue-50 text-primary shadow-[0_0_0_1px_rgb(var(--c-primary-text)/.45)]" : "bg-white text-ink-primary shadow-control hover:bg-slate-50"}`}>{g.name}</button>;
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+        </SheetSection>
+        <div className="mt-7 border-t border-hairline pt-6">
+          <AttachmentsPanel recordType="transaction" recordId={t.id} initial={t.attachments} removeBlockedReason={t.remove_blocked_reason}
+            addBlockedReason={null} canAdd={mayAddFiles} />
         </div>
-        </>)}
-        <AttachmentsPanel recordType="transaction" recordId={t.id} initial={t.attachments} removeBlockedReason={t.remove_blocked_reason}
-          addBlockedReason={null} canAdd={mayAddFiles} />
-        <section aria-label="History" className="space-y-1.5">
-          <h3 className="text-sm font-semibold text-ink-primary">History</h3>
-          {hist.length === 0 && <p className="text-xs text-ink-tertiary">Not changed since it was recorded.</p>}
-          <ol className="space-y-1.5">
-            {hist.map((h) => (
-              <li key={h.id} className="text-xs rounded-lg border border-slate-100 px-2.5 py-2">
-                <div className="text-ink-tertiary">{fmtServerTime(h.at || undefined)} · {h.by || "Someone"}{h.sale_income_recategorised && " · sale income moved"}</div>
-                {changeLines(h).map((l) => <div key={l} className="text-ink-primary">{l}</div>)}
+        <SheetSection title="History">
+          {!hist ? <p className="text-sm text-rose-600">Couldn't load the history. Close and open this again.</p>
+            : hist.length === 0 && <p className="text-sm text-ink-tertiary">Not changed since it was recorded.</p>}
+          <ol className="divide-y divide-[rgb(var(--c-hairline))]">
+            {hist?.map((h) => (
+              <li key={h.id} className="py-2.5 first:pt-0">
+                {changeLines(h).map((l) => <div key={l} className="text-sm text-ink-primary">{l}</div>)}
+                <div className="mt-0.5 text-label text-ink-tertiary">{h.by || "Someone"} · {when(h.at)}{h.sale_income_recategorised && " · sale income moved"}</div>
               </li>
             ))}
           </ol>
-        </section>
-      </>)}
+        </SheetSection>
+      </div>)}
     </Drawer>
   );
 }

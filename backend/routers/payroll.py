@@ -1,14 +1,16 @@
 """Payroll & commissions API (Mandate 1)."""
+import logging
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, field_validator, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core import paging as _paging
 from backend.db.database import get_db
 from backend.services.dates import now_utc, parse_date, shop_today
 from backend.models import (
@@ -30,9 +32,12 @@ from backend.services.payroll_views import (
     live_adjustments,
     payroll_scope_ids,
     reversal_key,
+    wage_in_period,
 )
 from backend.services.money import q2
 from backend.services.commission_input import check_commission_basis, check_commission_calc_type
+
+log = logging.getLogger("tekly.payroll")
 
 router = APIRouter(prefix="/api/payroll", tags=["payroll"])
 
@@ -537,9 +542,10 @@ async def create_payroll_runs_bulk(
 
     accrued, skipped, results = 0, 0, []
     for emp in emps:
+        emp_id, name = emp.id, emp.name
         if skip_self and emp.id == current.id:
             skipped += 1
-            results.append({"employee_id": emp.id, "status": "skipped",
+            results.append({"employee_id": emp.id, "employee_name": name, "status": "skipped",
                             "reason": "you can't confirm your own pay; ask the owner or another manager"})
             continue
         if not data.draft:
@@ -549,7 +555,7 @@ async def create_payroll_runs_bulk(
         dupe = await _overlapping_run(db, current.org_id, emp.id, ps, pe, with_drafts=data.draft)
         if dupe:
             skipped += 1
-            results.append({"employee_id": emp.id, "status": "skipped",
+            results.append({"employee_id": emp.id, "employee_name": name, "status": "skipped",
                             "reason": "already has a draft for this period" if dupe.status == "draft"
                             else "already confirmed for part of this period"})
             continue
@@ -560,22 +566,25 @@ async def create_payroll_runs_bulk(
                 from backend.services.time_review import blocked_detail
                 d = blocked_detail(flagged)
                 skipped += 1
-                results.append({"employee_id": emp.id, "status": "skipped", "reason": d["message"],
+                results.append({"employee_id": emp.id, "employee_name": name, "status": "skipped", "reason": d["message"],
                                 "flagged": d["flagged"]})
                 continue
         try:
             # base salary applies only to fixed-wage staff, matching /calculation
             base = float(emp.wage_value or 0) if emp.wage_type == "fixed" else 0.0
-            run = await _accrue_one(db, current.org_id, emp.id, ps, pe,
-                                    base_salary=base, draft=data.draft)
-            if not data.draft:
-                await _discard_stale_drafts(db, current, emp.id, ps, pe)
+            async with db.begin_nested():     # a person's run is saved whole or not at all
+                run = await _accrue_one(db, current.org_id, emp.id, ps, pe,
+                                        base_salary=base, draft=data.draft)
+                if not data.draft:
+                    await _discard_stale_drafts(db, current, emp.id, ps, pe)
+                await _audit(db, current, "payroll.run_create", "payroll_run", run.id, _run_audit(run))
             accrued += 1
-            await _audit(db, current, "payroll.run_create", "payroll_run", run.id, _run_audit(run))
-            results.append({"employee_id": emp.id, "status": run.status,
+            results.append({"employee_id": emp.id, "employee_name": name, "status": run.status,
                             "gross_total": float(run.gross_total)})
-        except Exception as exc:                       # one bad employee must not sink the batch
-            results.append({"employee_id": emp.id, "status": "error", "reason": str(exc)[:120]})
+        except Exception:                              # one bad employee must not sink the batch
+            log.exception("payroll run for employee %s failed", emp_id)
+            results.append({"employee_id": emp_id, "employee_name": name, "status": "error",
+                            "reason": "something went wrong and nothing was saved for them; try again"})
     await db.commit()
     return {"period": [data.period_start, data.period_end], "accrued": accrued,
             "skipped": skipped, "total": len(emps), "results": results}
@@ -626,24 +635,7 @@ async def _rollup(db: AsyncSession, org_id: str, employee_id: str, ps, pe) -> tu
         EmployeeBalanceLedger.entry_type.in_(["commission", "clawback"]),
         *await _shop_days(db, org_id, ps, pe)))).scalar() or 0
 
-    hourly_rows = (await db.execute(select(EmployeeBalanceLedger).where(
-        EmployeeBalanceLedger.org_id == org_id,
-        EmployeeBalanceLedger.employee_id == employee_id,
-        EmployeeBalanceLedger.entry_type == "hourly_wage"))).scalars().all()
-    hourly = 0
-    for row in hourly_rows:
-        parts = (row.ref_id or "").split(":")
-        if len(parts) >= 3:
-            try:
-                ts_from = date.fromisoformat(parts[-2])
-                ts_to = date.fromisoformat(parts[-1])
-            except ValueError:
-                continue
-            if ts_from <= pe and ts_to >= ps:
-                hourly += row.amount
-        elif ps <= row.created_at.date() <= pe:
-            hourly += row.amount
-    return _money(commissions), _money(hourly)
+    return _money(commissions), await _hourly_for_period(db, org_id, employee_id, ps, pe)
 
 
 async def _post_accrual(db: AsyncSession, org_id: str, run: PayrollRun, bonus, penalty) -> None:
@@ -719,26 +711,23 @@ async def _manual_adjust_totals(db, org_id, employee_id, ps, pe):
     return _money(bonus), _money(abs(penalty))
 
 
+async def _hourly_by_employee(db, org_id, employee_ids, ps, pe) -> dict:
+    """{employee id: hourly wages that belong to the period} (payroll_views.wage_in_period), for the
+    run, the calculation table, its CSV and the breakdown alike."""
+    L = EmployeeBalanceLedger
+    out: dict = {}
+    for emp_id, ref_id, created_at, amount in (await db.execute(
+            select(L.employee_id, L.ref_id, L.created_at, L.amount).where(
+                L.org_id == org_id, L.employee_id.in_(list(employee_ids)),
+                L.entry_type == "hourly_wage"))).all():
+        if wage_in_period(ref_id, created_at, ps, pe):
+            out[emp_id] = out.get(emp_id, Decimal("0")) + (amount or 0)
+    return out
+
+
 async def _hourly_for_period(db, org_id, employee_id, ps, pe) -> Decimal:
     """Hourly wages whose approved-timesheet window overlaps the period."""
-    rows = (await db.execute(select(EmployeeBalanceLedger).where(
-        EmployeeBalanceLedger.org_id == org_id,
-        EmployeeBalanceLedger.employee_id == employee_id,
-        EmployeeBalanceLedger.entry_type == "hourly_wage"))).scalars().all()
-    total = Decimal("0")
-    for row in rows:
-        parts = (row.ref_id or "").split(":")
-        if len(parts) >= 3:
-            try:
-                ts_from = date.fromisoformat(parts[-2])
-                ts_to = date.fromisoformat(parts[-1])
-            except ValueError:
-                continue
-            if ts_from <= pe and ts_to >= ps:
-                total += _money(row.amount)
-        elif ps <= row.created_at.date() <= pe:
-            total += _money(row.amount)
-    return _money(total)
+    return _money((await _hourly_by_employee(db, org_id, [employee_id], ps, pe)).get(employee_id, 0))
 
 
 async def filtered_employees(db: AsyncSession, current: Employee, *, location_id: Optional[str] = None,
@@ -785,15 +774,18 @@ async def payroll_calculation(
     run_by_emp = {r.employee_id: r for r in sorted(runs, key=lambda r: r.status != "void")}
     roles = await _role_names(db, current.org_id)
     # One grouped query for every employee's month sums (was four queries per employee).
+    # Hourly wages go by the days worked, not the day they were approved, as the run counts them.
     sums: dict = {}
+    hourly_by_emp: dict = {}
     if emps:
+        hourly_by_emp = await _hourly_by_employee(db, current.org_id, [e.id for e in emps], ps, pe)
         for emp_id, kind, ref_type, amount in (await db.execute(
                 select(EmployeeBalanceLedger.employee_id, EmployeeBalanceLedger.entry_type,
                        EmployeeBalanceLedger.ref_type, func.sum(EmployeeBalanceLedger.amount))
                 .where(EmployeeBalanceLedger.org_id == current.org_id,
                        EmployeeBalanceLedger.employee_id.in_([e.id for e in emps]),
                        EmployeeBalanceLedger.entry_type.in_(
-                           ["commission", "clawback", "hourly_wage", "bonus", "penalty"]),
+                           ["commission", "clawback", "bonus", "penalty"]),
                        *await _shop_days(db, current.org_id, ps, pe))
                 .group_by(EmployeeBalanceLedger.employee_id, EmployeeBalanceLedger.entry_type,
                           EmployeeBalanceLedger.ref_type))).all():
@@ -806,7 +798,7 @@ async def payroll_calculation(
     for e in emps:
         per = sums.get(e.id, {})
         commissions = per.get("commission", 0)
-        hourly = per.get("hourly_wage", 0)
+        hourly = hourly_by_emp.get(e.id, 0)
         bonuses, penalties = _money(per.get("bonus", 0)), _money(abs(per.get("penalty", 0)))
         base = _money(e.wage_value) if e.wage_type == "fixed" else _money(0)
         run = run_by_emp.get(e.id)
@@ -924,12 +916,19 @@ async def _add_adjustment(data: AdjustmentIn, db: AsyncSession, current: Employe
 ADJUSTMENT_LOOKBACK_MONTHS = 12
 
 
+async def _confirmed(db, org_id: str, employee_id: str, ps, pe) -> bool:
+    """A confirmed or paid run covers some of these days, so their pay no longer changes."""
+    return (await db.execute(select(PayrollRun.id).where(
+        PayrollRun.org_id == org_id, PayrollRun.employee_id == employee_id,
+        PayrollRun.status.notin_(("draft", "void")),
+        PayrollRun.period_start <= pe, PayrollRun.period_end >= ps).limit(1))).first() is not None
+
+
 async def _adjustment_day(db, emp: Employee, month: str) -> datetime:
     """PR C1 (logic F9): when a bonus or penalty for `month` is dated. Not a future month, not before
     a year ago, not a month an accrued or paid run already covers (it would never be paid,
     or would change a closed month); the owner is held to it too. A month that can't be read is
     refused (it used to fall back to today silently)."""
-    from backend.models import PayrollRun
     try:
         ps, pe = _month_bounds(month)
     except (ValueError, IndexError, TypeError):
@@ -941,11 +940,7 @@ async def _adjustment_day(db, emp: Employee, month: str) -> datetime:
     # record's date isn't a floor; a year covers every open month a run could still pick up.
     if (now.year * 12 + now.month) - (ps.year * 12 + ps.month) > ADJUSTMENT_LOOKBACK_MONTHS:
         raise HTTPException(422, f"Pick this month, or an open month in the last year for {emp.name}.")
-    covered = (await db.execute(select(PayrollRun.id).where(
-        PayrollRun.org_id == emp.org_id, PayrollRun.employee_id == emp.id,
-        PayrollRun.status.notin_(("draft", "void")),
-        PayrollRun.period_start <= pe, PayrollRun.period_end >= ps).limit(1))).first()
-    if covered:
+    if await _confirmed(db, emp.org_id, emp.id, ps, pe):
         raise HTTPException(409, "That month's pay is already confirmed. Add it to this month instead.")
     return now if ps <= now.date() <= pe else datetime(ps.year, ps.month, 15, 12, 0, 0)
 
@@ -979,6 +974,11 @@ async def remove_adjustment(
     if (await db.execute(select(EmployeeBalanceLedger.id).where(
             EmployeeBalanceLedger.org_id == e.org_id, EmployeeBalanceLedger.idempotency_key == key))).first():
         raise HTTPException(409, "This adjustment was already removed")
+    from backend.services.dates import shop_tzname, utc_to_wall
+    day = utc_to_wall(e.created_at, await shop_tzname(db, e.org_id)).date()
+    if await _confirmed(db, e.org_id, e.employee_id, day, day):
+        raise HTTPException(409, f"That month's pay is already confirmed, so this {e.entry_type} can't be removed. "
+                                 "Void the payroll run first, or even it out with a new entry this month.")
     db.add(EmployeeBalanceLedger(
         org_id=e.org_id, employee_id=e.employee_id, entry_type=e.entry_type,
         amount=-(e.amount or 0), ref_type="manual", ref_id=e.id, idempotency_key=key,
@@ -1222,14 +1222,19 @@ async def post_attendance_wages(
 
 @router.get("/runs")
 async def list_runs(
+    skip: int = _paging.skip_query(),
+    limit: int = _paging.limit_query(200),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(SEES_PAY),
 ):
+    """Payroll runs, newest period first. `totals` cover every live run in view, not just this page."""
+    limit = _paging.clamp(limit)
     q = select(PayrollRun).where(PayrollRun.org_id == current.org_id)
     scope = await payroll_scope_ids(db, current)
     if scope is not None:
         q = q.where(PayrollRun.employee_id.in_(scope or {""}))
-    rows = (await db.execute(q.order_by(PayrollRun.period_start.desc()).limit(200))).scalars().all()
+    rows = (await db.execute(q.order_by(PayrollRun.period_start.desc(), PayrollRun.id)
+                             .offset(skip).limit(limit))).scalars().all()
     names = {e.id: e.name for e in (await db.execute(select(Employee).where(
         Employee.org_id == current.org_id))).scalars().all()}
     items = [{
@@ -1276,11 +1281,12 @@ async def list_runs(
                     else:
                         penalty += e.amount
             i["pending_bonuses"], i["pending_fines"] = float(_money(bonus)), float(_money(abs(penalty)))
-    live = [i for i in items if i["status"] != "void"]
-    totals = {k: float(_money(sum(i[k] for i in live))) for k in
-              ("base_salary", "commissions_total", "hourly_total", "bonuses_total",
-               "penalties_total", "gross_total")}
-    return {"items": items, "totals": totals}
+    sub = q.subquery()
+    keys = ("base_salary", "commissions_total", "hourly_total", "bonuses_total", "penalties_total", "gross_total")
+    total, *sums = (await db.execute(select(func.count(), *(
+        func.sum(case((sub.c.status != "void", sub.c[k]), else_=0)) for k in keys)).select_from(sub))).one()
+    totals = {k: float(_money(v or 0)) for k, v in zip(keys, sums)}
+    return {"items": items, "totals": totals, "total": total, "skip": skip, "limit": limit}
 
 
 @router.post("/runs/{run_id}/accrue")

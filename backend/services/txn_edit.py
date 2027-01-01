@@ -105,6 +105,17 @@ async def accounting_locks(db, org_id: str, txns: Iterable[Transaction]) -> dict
     return out
 
 
+async def expense_locks(db, org_id: str, ids: Iterable[str]) -> dict[str, str]:
+    """{expense id: "Already sent to QuickBooks"} for expense records an accounting system already has."""
+    ids = sorted(set(ids))
+    if not ids:
+        return {}
+    return {local: sent_reason(integ) for integ, local in (await db.execute(select(
+        IntegrationMapping.integration, IntegrationMapping.local_id).where(
+        IntegrationMapping.org_id == org_id, IntegrationMapping.integration.in_(tuple(ACCOUNTING_NAMES)),
+        IntegrationMapping.entity_type == "expense", IntegrationMapping.local_id.in_(ids)))).all()}
+
+
 async def tags_for(db, org_id: str, txn_ids: Iterable[str]) -> dict[str, list[dict]]:
     ids = sorted(set(txn_ids))
     if not ids:

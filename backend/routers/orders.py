@@ -6557,15 +6557,17 @@ async def _apply_line_price_right(db, current, li) -> None:
     takes the catalog price (as the no-view branch already does elsewhere)."""
     if not li.ref_id or li.kind not in ("service", "product"):
         return
+    if not await has_perm(db, current, "can_view_item_prices"):
+        # picked without seeing a price (the catalog sends them none): billed at the catalog's
+        li.unit_price = await _catalog_price(db, current.org_id, li.kind, li.ref_id)
+        return
     if await has_perm(db, current, "can_edit_sale_price_no_approval"):
         return
     cat = await _catalog_price(db, current.org_id, li.kind, li.ref_id)
     if abs(float(li.unit_price or 0) - cat) <= 0.005:
         return
     from backend.services.auth import permission_refused
-    if await has_perm(db, current, "can_view_item_prices"):
-        raise permission_refused("can_edit_sale_price_no_approval")
-    li.unit_price = cat
+    raise permission_refused("can_edit_sale_price_no_approval")
 
 
 async def _catalog_warranty(db, org_id, kind, ref_id) -> int:
@@ -6670,9 +6672,6 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
         data.cost_price = await _catalog_cost(db, current.org_id, data.kind, data.ref_id)
     elif not await has_perm(db, current, "can_set_cost_price"):
         data.cost_price = await _catalog_cost(db, current.org_id, data.kind, data.ref_id)   # not theirs to set
-    # Someone who can't see item prices picked without one: a catalog item is billed at its price.
-    if data.ref_id and data.kind in ("service", "product") and not await has_perm(db, current, "can_view_item_prices"):
-        data.unit_price = await _catalog_price(db, current.org_id, data.kind, data.ref_id)
     # H-01: setting the price away from the catalog needs the edit-price right, at add time too.
     await _apply_line_price_right(db, current, data)
 

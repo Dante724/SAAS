@@ -19,7 +19,7 @@ from backend.services.auth import get_current_employee, require_perm
 from backend.services.batching import names_by_id
 from backend.services.numbering import next_number
 from backend.services.valuation import cost_or_blank
-from backend.services.redact import can_see_costs, drop_cost_fields
+from backend.services.redact import assert_sees_prices, can_see_costs, can_see_prices, drop_cost_fields, hide_prices
 from backend.services.dates import now_utc
 from backend.services.owned import get_owned_or_404, problem, require_location
 from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
@@ -165,6 +165,8 @@ async def list_parts(
     stocks = await _reachable_rows(db, current, stock_result.scalars().all())   # SEC-04
 
     items = [_ser_part(p, stocks, image=thumbs.get(p.id)) for p in parts]
+    if not await can_see_prices(db, current, till=True):
+        items = [hide_prices(i) for i in items]
     if device_id:
         from backend.models import Device
         from backend.services.compatibility import part_fits
@@ -220,7 +222,10 @@ async def scan_resolve(
     if location_id:
         _sq = _sq.where(StockLevel.location_id == location_id)
     stocks = (await db.execute(_sq)).scalars().all()
-    return {"matched_on": matched_on, "serial": matched_serial or scan.serial, "product": _ser_part(part, stocks),
+    product = _ser_part(part, stocks)
+    if not await can_see_prices(db, current, till=True):
+        product = hide_prices(product)
+    return {"matched_on": matched_on, "serial": matched_serial or scan.serial, "product": product,
             "scan": scan.as_dict()}
 
 @router.post("/parts", status_code=201)
@@ -261,7 +266,8 @@ async def get_part(
         raise HTTPException(404, "Part not found")
     stock_result = await db.execute(select(StockLevel).where(StockLevel.part_id == part_id))
     stocks = await _reachable_rows(db, current, stock_result.scalars().all())   # SEC-04
-    return _ser_part(part, stocks)
+    out = _ser_part(part, stocks)
+    return out if await can_see_prices(db, current, till=True) else hide_prices(out)
 
 @router.put("/parts/{part_id}")
 async def update_part(
@@ -283,6 +289,9 @@ async def update_part(
         payload.pop("track_inventory")
     if not await can_see_costs(db, current):
         drop_cost_fields(payload)
+    if not await can_see_prices(db, current, till=True):     # a form that showed no price can't wipe it
+        payload.pop("sell_price", None)
+        payload.pop("repair_price", None)
     if "active" in payload:
         if payload["active"] is None:
             payload.pop("active")
@@ -3931,6 +3940,7 @@ async def apply_markup(
     posting). Uses the moving-average cost by default so pricing tracks what the
     stock actually cost, not the last quoted price. W3-D: a sell price is never lowered unless
     `allow_lower` is set; the answer lists each price changed (from → to) and each one kept."""
+    await assert_sees_prices(db, current)
     if data.markup_pct < 0:
         raise HTTPException(400, "markup_pct can't be negative")
     if data.basis not in ("avg_cost", "cost_price"):
@@ -4011,6 +4021,7 @@ async def bulk_update_parts(
             p.min_stock = data.number
             changed += 1
     elif data.action == "adjust_price_pct":
+        await assert_sees_prices(db, current)
         if data.number is None:
             raise HTTPException(422, "Provide a percentage")
         factor = 1 + data.number / 100.0

@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request, Res
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing import Optional
 from datetime import date, datetime, timedelta
 from backend.db.database import get_db
@@ -15,7 +15,7 @@ from backend.services.currency import group_amount
 from backend.services.money import MAX_MONEY, check_money, d2, dec, msum, q2, q4  # noqa: F401 — money quantizers used module-wide
 from backend.core.spreadsheet import safe_row
 from backend.services.invoicing import DISPLAY_MODES, balance_due as _balance_due
-from backend.services.dates import day_end_utc, day_start_utc, now_utc, report_edge, shop_today, shop_tzname, today_in
+from backend.services.dates import day_end_utc, day_start_utc, now_utc, report_edge, shop_today, shop_tzname, today_in, utc_to_wall
 from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/finance", tags=["finance"],
@@ -164,6 +164,20 @@ class ExpenseIn(BaseModel):
         if not v:
             raise ValueError("An expense must be more than zero")
         return v
+
+
+class ExpenseEdit(BaseModel):
+    """Only what is sent changes, under the same names as when it was recorded."""
+    model_config = ConfigDict(extra="forbid")
+    description: Optional[str] = Field(None, max_length=500)
+    amount: Optional[float] = None
+    category: Optional[str] = Field(None, max_length=100)
+    location_id: Optional[str] = None
+    expense_date: Optional[date] = None
+    status: Optional[str] = None
+
+    _amount = field_validator("amount")(classmethod(lambda cls, v: ExpenseIn._amount(v)))
+
 
 def _bundle_display(value) -> str:
     if value not in (None, "", "grouped", "ungrouped"):
@@ -977,9 +991,11 @@ async def _expected_cash(db, shift: CashShift) -> dict:
         Payment.kind == "refund"))).scalar() or 0.0
     from backend.models import Transaction
     pay_in = (await db.execute(select(func.coalesce(func.sum(CashDrawerMovement.amount), 0.0)).where(
-        CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.direction == "in"))).scalar() or 0.0
+        CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.voided_at.is_(None),
+        CashDrawerMovement.direction == "in"))).scalar() or 0.0
     pay_out = (await db.execute(select(func.coalesce(func.sum(CashDrawerMovement.amount), 0.0)).where(
-        CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.direction == "out"))).scalar() or 0.0
+        CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.voided_at.is_(None),
+        CashDrawerMovement.direction == "out"))).scalar() or 0.0
     # Cash moved to or from another cashbox (a drop into the safe) is linked the same way.
     # 144bh: manual cash income/expense booked on this location's till during the shift (signed:
     # income +, expense −). Linked at post time via Transaction.shift_id.
@@ -1008,6 +1024,7 @@ def _ser_shift(s: CashShift) -> dict:
             "closed_at": s.closed_at.isoformat() if s.closed_at else None,
             "open": s.closed_at is None,
             "opened_by": (s.opened_by.name if getattr(s, "opened_by", None) else None),
+            "reviewed_at": s.reviewed_at.isoformat() if s.reviewed_at else None, "review_note": s.review_note,
             "discrepancy": (q2((s.closing_float or 0) - s.expected_cash) if s.closed_at and s.expected_cash is not None else None)}
 
 
@@ -1021,7 +1038,10 @@ async def reconciliation(
     drifted from their ledger) and return them as a short 'needs your eyes' queue. The point is
     that the owner approves exceptions instead of reconciling by hand."""
     from backend.models import Supplier, Client, Account, ProcessorPayout, Transaction
+    from backend.routers.reports import _allowed_for, _in_allowed
+    from backend.services.currency import org_money
     org = current.org_id
+    money = await org_money(db, org)
     items: list[dict] = []
 
     # 1) Invoices paid more than their total (double-click / double-post).
@@ -1031,20 +1051,29 @@ async def reconciliation(
     for inv in dbl:
         over = q2((inv.amount_paid or 0) - (inv.total or 0))
         items.append({"type": "double_paid", "severity": "high",
-                      "title": f"Invoice {inv.invoice_number or inv.id[:8]} overpaid by {over}",
-                      "detail": f"Paid {q2(inv.amount_paid or 0)} on a {q2(inv.total or 0)} invoice.",
+                      "title": f"Invoice {inv.invoice_number or inv.id[:8]} overpaid by {money(over)}",
+                      "detail": f"Paid {money(inv.amount_paid or 0)} on a {money(inv.total or 0)} invoice.",
                       "ref_type": "invoice", "ref_id": inv.id, "amount": over})
 
-    # 2) Closed drawers that didn't balance.
-    shifts = (await db.execute(select(CashShift).join(Location, CashShift.location_id == Location.id)
-              .where(Location.org_id == org, CashShift.closed_at.isnot(None),
-                     CashShift.expected_cash.isnot(None)).order_by(CashShift.closed_at.desc()).limit(100))).scalars().all()
-    for s in shifts:
+    # 2) Closed drawers that didn't balance, until someone marks them as looked at
+    #    (POST /shifts/{id}/review). A branch-limited role gets the drawers it may review.
+    allow = await _allowed_for(db, current)
+    shifts = (await db.execute(select(CashShift, Location.name).join(Location, CashShift.location_id == Location.id)
+              .where(Location.org_id == org, CashShift.closed_at.isnot(None), CashShift.reviewed_at.is_(None),
+                     func.abs(func.coalesce(CashShift.closing_float, 0) - CashShift.expected_cash) >= 0.01,
+                     *_in_allowed(CashShift.location_id, allow))
+              .order_by(CashShift.closed_at.desc()).limit(100))).all()
+    clocks: dict = {}
+    for s, place in shifts:
         d = q2((s.closing_float or 0) - s.expected_cash)
         if abs(d) >= 0.01:
+            if s.location_id not in clocks:
+                clocks[s.location_id] = await shop_tzname(db, org, s.location_id)
+            day = utc_to_wall(s.closed_at, clocks[s.location_id])
             items.append({"type": "drawer_unbalanced", "severity": "high" if abs(d) >= 5 else "medium",
-                          "title": f"Drawer {('over' if d > 0 else 'short')} {q2(abs(d))}",
-                          "detail": f"Expected {q2(s.expected_cash)}, counted {q2(s.closing_float or 0)}.",
+                          "title": f"Drawer {money(abs(d))} {'over' if d > 0 else 'short'}",
+                          "detail": f"{place}, closed {day.day} {day:%b %Y}. Expected {money(s.expected_cash)}, "
+                                    f"counted {money(s.closing_float or 0)}.",
                           "ref_type": "shift", "ref_id": s.id, "amount": d})
 
     # 3) Supplier balance drifted from its linked contact ledger (the two should sum to ~0).
@@ -1058,30 +1087,33 @@ async def reconciliation(
             drift = q2(float(s.balance or 0) + cbal.get(s.client_id, 0.0))
             if abs(drift) >= 0.01:
                 items.append({"type": "supplier_drift", "severity": "medium",
-                              "title": f"{s.name}: balance disagrees with ledger by {q2(abs(drift))}",
-                              "detail": "The supplier's running balance and its ledger have drifted.",
+                              "title": f"{s.name}: balance differs from their account history by {money(abs(drift))}",
+                              "detail": "What you owe them and the entries behind it don't add up to the same amount.",
                               "ref_type": "supplier", "ref_id": s.id, "amount": drift})
 
     # 4) Third leg — card/online deposits vs. what the processor actually paid out. Only checked
-    #    once payouts exist (a connector or manual entry). Expected deposit = card/cashless
-    #    invoice-payment transactions minus processing fees; compare to recorded payout net.
-    payouts = (await db.execute(select(ProcessorPayout).where(ProcessorPayout.org_id == org))).scalars().all()
+    #    once payouts exist (a connector or manual entry). Expected deposit = everything customers paid
+    #    into the card/cashless accounts (jobs, invoices, counter sales, advances, gift cards), less the
+    #    refunds and the processing fees taken there; compare to recorded payout net. Moving the payout
+    #    on to the bank (a transfer) or paying a bill from the account is no customer money.
+    payouts = (await db.execute(select(ProcessorPayout).where(
+        ProcessorPayout.org_id == org, ProcessorPayout.deleted_at.is_(None)))).scalars().all()
     if payouts:
         payouts_net = q2(sum(float(p.net_amount or 0) for p in payouts))
-        card_in = (await db.execute(
-            select(func.coalesce(func.sum(Transaction.amount), 0.0))
+        expected = q2((await db.execute(
+            select(func.coalesce(func.sum(Transaction.amount), 0))
             .join(Account, Transaction.account_id == Account.id)
-            .where(Transaction.org_id == org, Transaction.txn_type == "invoice_payment",
-                   Transaction.status != "deleted", Account.payment_option.in_(("card", "cashless"))))).scalar() or 0.0
-        fees = (await db.execute(
-            select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0.0)).where(
-                Transaction.org_id == org, Transaction.txn_type == "fee", Transaction.status != "deleted"))).scalar() or 0.0
-        expected = q2(float(card_in) - float(fees))
+            .where(Transaction.org_id == org, Transaction.status != "deleted",
+                   Transaction.txn_type != "transfer",
+                   Transaction.txn_type.in_(("invoice_payment", "refund", "fee"))
+                   | func.coalesce(Transaction.ref_type, "").in_(_CUSTOMER_MONEY),
+                   Account.payment_option.in_(("card", "cashless"))))).scalar() or 0)
         gap = q2(expected - payouts_net)
         if abs(gap) >= 1.0:
             items.append({"type": "payout_gap", "severity": "high" if abs(gap) >= 20 else "medium",
-                          "title": f"Card deposits don't match payouts by {q2(abs(gap))}",
-                          "detail": f"Card payments net of fees ≈ {expected}, but recorded payouts total {payouts_net}.",
+                          "title": f"Card deposits and payouts differ by {money(abs(gap))}",
+                          "detail": (f"Card payments less refunds and fees come to {money(expected)}. "
+                                     f"The payouts you recorded come to {money(payouts_net)}."),
                           "ref_type": "payout", "ref_id": None, "amount": gap})
 
     order = {"high": 0, "medium": 1, "low": 2}
@@ -1089,14 +1121,41 @@ async def reconciliation(
     return {"items": items, "count": len(items)}
 
 
+# ref_type of the card money a processor pays out: what customers paid and what went back to them
+_CUSTOMER_MONEY = ("order", "invoice", "sale", "client", "gift_card", "refund", "client_return")
+
+
 class PayoutIn(BaseModel):
-    provider: str = "manual"
+    provider: str = Field("manual", max_length=20)
     payout_date: Optional[str] = None
     gross_amount: float
     fee_amount: float = 0.0
     net_amount: Optional[float] = None
-    reference: Optional[str] = None
-    note: Optional[str] = None
+    reference: Optional[str] = Field(None, max_length=120)
+    note: Optional[str] = Field(None, max_length=300)
+
+    @field_validator("payout_date")
+    @classmethod
+    def _day(cls, v):
+        if v:
+            date.fromisoformat(v)      # a ValueError here is a 422, not a 500 later
+        return v
+
+    @field_validator("gross_amount")
+    @classmethod
+    def _gross(cls, v):
+        v = _non_negative(v)
+        if not v:
+            raise ValueError("The payout must be more than zero")
+        return v
+
+    _rest = field_validator("fee_amount", "net_amount")(classmethod(lambda cls, v: _non_negative(v)))
+
+    @model_validator(mode="after")
+    def _fee_within_gross(self):
+        if self.fee_amount > self.gross_amount:
+            raise ValueError("The fee can't be more than the payout")
+        return self
 
 
 @router.post("/payouts", status_code=201)
@@ -1134,12 +1193,51 @@ async def list_payouts(
     current: Employee = Depends(require_perm("can_view_finance")),
 ):
     from backend.models import ProcessorPayout
-    rows = (await db.execute(select(ProcessorPayout).where(ProcessorPayout.org_id == current.org_id)
+    rows = (await db.execute(select(ProcessorPayout).where(
+        ProcessorPayout.org_id == current.org_id, ProcessorPayout.deleted_at.is_(None))
             .order_by(ProcessorPayout.payout_date.desc(), ProcessorPayout.created_at.desc()).limit(limit))).scalars().all()
     return {"items": [{"id": p.id, "provider": p.provider,
                        "payout_date": p.payout_date.isoformat() if p.payout_date else None,
                        "gross_amount": p.gross_amount, "fee_amount": p.fee_amount, "net_amount": p.net_amount,
                        "reference": p.reference, "note": p.note} for p in rows]}
+
+
+async def _soft_delete(db, current: Employee, row, action: str, reason: Optional[str], diff: dict) -> None:
+    """Take a money record out of every list and total, keeping it with who, when and why. The
+    caller has checked the rights and commits. Claimed in one UPDATE, so a double click gets a 409."""
+    from sqlalchemy import update as _update
+    from backend.services import audit
+    m = type(row)
+    reason = (reason or "").strip()[:300] or None
+    won = await db.execute(_update(m).where(m.id == row.id, m.org_id == current.org_id, m.deleted_at.is_(None))
+                           .values(deleted_at=now_utc(), deleted_by_id=current.id, delete_reason=reason)
+                           .execution_options(synchronize_session=False))
+    if won.rowcount != 1:
+        raise HTTPException(409, "This was already deleted")
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action=action,
+                       entity_type="expense" if m is Expense else "processor_payout", entity_id=row.id,
+                       diff={**diff, "reason": reason})
+
+
+@router.delete("/payouts/{payout_id}")
+async def delete_payout(
+    payout_id: str,
+    reason: Optional[str] = Query(None, max_length=300),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_view_finance")),
+):
+    """Delete a payout recorded by mistake. It stays on record, out of the list and the payout check."""
+    from backend.models import ProcessorPayout
+    await assert_perm(db, current, "can_delete_transactions")
+    p = (await db.execute(select(ProcessorPayout).where(
+        ProcessorPayout.id == payout_id, ProcessorPayout.org_id == current.org_id,
+        ProcessorPayout.deleted_at.is_(None)))).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(404, "Payout not found")
+    await _soft_delete(db, current, p, "finance.payout_deleted", reason, {
+        "provider": p.provider, "payout_date": p.payout_date.isoformat(), "net_amount": float(p.net_amount or 0)})
+    await db.commit()
+    return {"ok": True}
 
 
 @router.post("/shifts/open")
@@ -1189,7 +1287,7 @@ async def current_shift(
     if not shift:
         return {"open": False}
     moves = (await db.execute(select(CashDrawerMovement).where(
-        CashDrawerMovement.shift_id == shift.id).order_by(CashDrawerMovement.created_at))).scalars().all()
+        CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.voided_at.is_(None)).order_by(CashDrawerMovement.created_at))).scalars().all()
     out = _ser_shift(shift)
     out["movements"] = [{"id": m.id, "direction": m.direction, "amount": m.amount, "note": m.note,
                          "created_at": m.created_at.isoformat() if m.created_at else None} for m in moves]
@@ -1211,6 +1309,36 @@ async def list_shifts(
         q = q.where(CashShift.location_id == location_id)
     rows = (await db.execute(q)).scalars().all()
     return {"items": [_ser_shift(s) for s in rows]}
+
+
+class ShiftReviewIn(BaseModel):
+    note: Optional[str] = Field(None, max_length=300)
+
+
+@router.post("/shifts/{shift_id}/review")
+async def review_shift(
+    shift_id: str,
+    data: Optional[ShiftReviewIn] = Body(None),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_view_finance")),
+):
+    """Mark a closed drawer that didn't balance as looked at: it leaves the reconciliation list. The
+    count itself doesn't change. The first review stands; a repeat answers with it."""
+    from sqlalchemy import update as _update
+    from backend.services.auth import check_location_access
+    shift = await _shift_or_404(db, current.org_id, shift_id)
+    await check_location_access(db, current, shift.location_id)
+    if shift.closed_at is None:
+        raise HTTPException(409, "This drawer is still open. Close it first.")
+    note = ((data.note if data else None) or "").strip() or None
+    await db.execute(_update(CashShift).where(CashShift.id == shift.id, CashShift.reviewed_at.is_(None))
+                     .values(reviewed_at=now_utc(), reviewed_by_id=current.id, review_note=note)
+                     .execution_options(synchronize_session=False))
+    await db.commit()
+    await db.refresh(shift)
+    who = (await db.execute(select(Employee.name).where(Employee.id == shift.reviewed_by_id))).scalar_one_or_none()
+    return {"ok": True, "id": shift.id, "reviewed_at": shift.reviewed_at.isoformat(),
+            "reviewed_by": who, "review_note": shift.review_note}
 
 
 @router.post("/shifts/{shift_id}/movement", status_code=201)
@@ -1313,7 +1441,7 @@ async def close_shift(
         # 144bc — explain a non-trivial variance instead of just stating it.
         if abs(discrepancy) >= 0.01:
             moves = (await db.execute(select(CashDrawerMovement).where(
-                CashDrawerMovement.shift_id == shift.id))).scalars().all()
+                CashDrawerMovement.shift_id == shift.id, CashDrawerMovement.voided_at.is_(None)))).scalars().all()
             causes = []
             if moves:
                 causes.append(f"{len(moves)} manual pay-in/out(s) this shift (pay-in {parts['pay_in']}, "
@@ -1371,11 +1499,12 @@ async def _add_expense(data: ExpenseIn, db: AsyncSession, current: Employee):
 
 # ── P2-09 / P2-10: files on money records, expenses, missing receipts ──────────────────────
 
-def _ser_expense(e: Expense, files: int, who: Optional[str] = None) -> dict:
+def _ser_expense(e: Expense, files: int, who: Optional[str] = None, locked: Optional[str] = None) -> dict:
     return {"id": e.id, "description": e.description, "category": e.category, "amount": e.amount,
             "status": e.status,
             "expense_date": e.expense_date.isoformat() if e.expense_date else None,
-            "location_id": e.location_id, "recorded_by": who, "attachment_count": files}
+            "location_id": e.location_id, "recorded_by": who, "attachment_count": files,
+            "locked_reason": locked}        # why it can't be changed or deleted, or null
 
 
 async def _expense_scope(db, current, q):
@@ -1399,7 +1528,8 @@ async def list_expenses(
     """Expense records, newest first, each with how many files are attached."""
     from backend.services import record_attachments as ra
     limit = _paging.clamp(limit)
-    q = await _expense_scope(db, current, select(Expense).where(Expense.org_id == current.org_id))
+    q = await _expense_scope(db, current, select(Expense).where(
+        Expense.org_id == current.org_id, Expense.deleted_at.is_(None)))
     if missing_receipt:
         q = q.where(~ra.has_attachment("expense", Expense.id))
     total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
@@ -1408,7 +1538,8 @@ async def list_expenses(
     files = await ra.counts(db, current.org_id, "expense", [e.id for e in rows])
     emps = {i: n for i, n in (await db.execute(select(Employee.id, Employee.name).where(
         Employee.org_id == current.org_id, Employee.id.in_(sorted({e.recorded_by_id for e in rows if e.recorded_by_id}) or [""])))).all()}
-    return {"items": [_ser_expense(e, files.get(e.id, 0), emps.get(e.recorded_by_id)) for e in rows],
+    locks = await _expense_locks(db, current, rows)
+    return {"items": [_ser_expense(e, files.get(e.id, 0), emps.get(e.recorded_by_id), locks.get(e.id)) for e in rows],
             "total": total, "skip": skip, "limit": limit}
 
 
@@ -1420,9 +1551,110 @@ async def get_expense(
 ):
     from backend.services import record_attachments as ra
     e = await ra.load_parent(db, current, "expense", expense_id)
+    return await _expense_detail(db, current, e)
+
+
+SHOP_WIDE_EXPENSE = "This expense belongs to the whole shop, so someone limited to some branches can't change it"
+
+
+async def _expense_locks(db, current: Employee, rows: list) -> dict[str, str]:
+    """{expense id: why this person can't change or delete it}."""
+    from backend.services.scoping import scope_for
+    from backend.services.txn_edit import expense_locks
+    locks = {}
+    if (await scope_for(db, current)).locations is not None:
+        locks = {e.id: SHOP_WIDE_EXPENSE for e in rows if not e.location_id}
+    # the freight share a purchase order booked by itself: its PO counts that freight as handled
+    locks.update({e.id: "Added by a purchase order's freight" for e in rows
+                  if e.category == "Cost of goods sold" and (e.description or "").startswith("Freight on PO ")})
+    return {**locks, **await expense_locks(db, current.org_id, [e.id for e in rows])}
+
+
+async def _expense_detail(db, current: Employee, e: Expense) -> dict:
+    from backend.services import record_attachments as ra
     files = await ra.serialize_for(db, current, "expense", e.id)
-    return {**_ser_expense(e, len(files)), "attachments": files,
+    who = (await db.execute(select(Employee.name).where(Employee.id == e.recorded_by_id))).scalar_one_or_none()
+    locked = (await _expense_locks(db, current, [e])).get(e.id)
+    return {**_ser_expense(e, len(files), who, locked), "attachments": files,
             "remove_blocked_reason": await ra.removal_blocked(db, current, "expense", e)}
+
+
+async def _changeable_expense(db, current: Employee, expense_id: str) -> Expense:
+    """The expense, within the caller's branches, unless an accounting system already has it."""
+    from backend.services import record_attachments as ra
+    e = await ra.load_parent(db, current, "expense", expense_id)
+    locked = (await _expense_locks(db, current, [e])).get(e.id)
+    if locked == SHOP_WIDE_EXPENSE:
+        raise HTTPException(403, locked)
+    if locked:
+        raise HTTPException(409, f"{locked}, so it can't be changed here.")
+    return e
+
+
+@router.patch("/expenses/{expense_id}")
+async def edit_expense(
+    expense_id: str,
+    data: ExpenseEdit,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_create_expenses")),
+):
+    """Put a recorded expense right. Only the fields sent change; what they were is kept in the log."""
+    from backend.models import EXPENSE_STATUSES
+    from backend.services import audit
+    from backend.services.auth import check_location_access
+    e = await _changeable_expense(db, current, expense_id)
+    fields = {k: getattr(data, k) for k in data.model_fields_set}
+    if "description" in fields:
+        fields["description"] = (fields["description"] or "").strip()
+    for k, name in (("description", "a description"), ("amount", "an amount"), ("expense_date", "a date"),
+                    ("status", "a status")):
+        if k in fields and not fields[k]:
+            raise HTTPException(422, f"An expense needs {name}")
+    if "status" in fields and fields["status"] not in EXPENSE_STATUSES:
+        raise HTTPException(422, f"status must be one of {list(EXPENSE_STATUSES)}")
+    if fields.get("location_id"):
+        await check_location_access(db, current, fields["location_id"])
+        if not (await db.execute(select(Location.id).where(
+                Location.id == fields["location_id"], Location.org_id == current.org_id))).scalar_one_or_none():
+            raise HTTPException(404, "Location not found")
+    elif "location_id" in fields and e.location_id:
+        # out of its branch is out of that branch's books: not for someone limited to some branches
+        from backend.services.scoping import OUT_OF_SCOPE_LOCATION, scope_for
+        if (await scope_for(db, current)).locations is not None:
+            raise HTTPException(403, OUT_OF_SCOPE_LOCATION)
+
+    def plain(v):
+        return v.isoformat() if isinstance(v, date) else float(v) if k == "amount" else v
+    changes = {}
+    for k, v in fields.items():
+        v = v or None
+        old = getattr(e, k)
+        if (d2(old) != d2(v)) if k == "amount" else (old != v):
+            changes[k] = {"from": plain(old), "to": plain(v)}
+            setattr(e, k, v)
+    if changes:
+        await audit.record(db, org_id=current.org_id, actor_id=current.id, action="finance.expense_edited",
+                           entity_type="expense", entity_id=e.id, diff={"changes": changes})
+        await db.commit()
+        await db.refresh(e)
+    return await _expense_detail(db, current, e)
+
+
+@router.delete("/expenses/{expense_id}")
+async def delete_expense(
+    expense_id: str,
+    reason: Optional[str] = Query(None, max_length=300),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_create_expenses")),
+):
+    """Delete an expense recorded by mistake. It stays on record with who, when and why, out of every
+    list and total."""
+    e = await _changeable_expense(db, current, expense_id)
+    await _soft_delete(db, current, e, "finance.expense_deleted", reason, {
+        "description": e.description, "amount": float(e.amount or 0), "category": e.category,
+        "expense_date": e.expense_date.isoformat() if e.expense_date else None})
+    await db.commit()
+    return {"ok": True}
 
 
 @router.get("/missing-receipts")
@@ -1447,7 +1679,8 @@ async def missing_receipts(
     as_dt = (lambda c: type_coerce(c, _DT)) if db.get_bind().dialect.name == "sqlite" else (lambda c: cast(c, _DT))
     eq = await _expense_scope(db, current, select(
         literal("expense").label("kind"), Expense.id.label("id"), as_dt(Expense.expense_date).label("at")).where(
-        Expense.org_id == current.org_id, ~ra.has_attachment("expense", Expense.id)))
+        Expense.org_id == current.org_id, Expense.deleted_at.is_(None),
+        ~ra.has_attachment("expense", Expense.id)))
     tq = scoping.scope_accounts(select(
         literal("transaction").label("kind"), Transaction.id.label("id"), Transaction.actual_date.label("at")).where(
         Transaction.org_id == current.org_id, Transaction.txn_type == "expense",
@@ -1467,22 +1700,41 @@ async def missing_receipts(
     txns = {t.id: t for t in (await db.execute(select(Transaction).where(
         Transaction.org_id == current.org_id, Transaction.id.in_(t_ids)))).scalars()} if t_ids else {}
     acct_ids = {t.account_id for t in txns.values()}
-    accts = {i: n for i, n in (await db.execute(select(Account.id, Account.name).where(
+    accts = {i: (n, (code or "").upper()) for i, n, code in (await db.execute(select(
+        Account.id, Account.name, Account.currency_code).where(
         Account.org_id == current.org_id, Account.id.in_(acct_ids))))} if acct_ids else {}
+    tz = await shop_tzname(db, current.org_id) if txns else None
+    # the sign of a cashbox held in another currency; null = the shop's own money
+    symbols = await _foreign_symbols(db, current.org_id, {code for _n, code in accts.values()})
     items = []
     for kind, rid in page:
         if kind == "expense" and rid in exps:
             e = exps[rid]
             items.append({"kind": "expense", "id": e.id, "description": e.description, "category": e.category,
                           "amount": d2(e.amount), "date": e.expense_date.isoformat() if e.expense_date else None,
-                          "account": None})
+                          "account": None, "currency_symbol": None})
         elif rid in txns:
             t = txns[rid]
             items.append({"kind": "transaction", "id": t.id, "description": t.comment, "category": None,
                           "amount": d2(abs(dec(t.amount))),
-                          "date": t.actual_date.date().isoformat() if t.actual_date else None,
-                          "account": accts.get(t.account_id), "account_id": t.account_id})
+                          "date": utc_to_wall(t.actual_date, tz).date().isoformat() if t.actual_date else None,
+                          "account": accts.get(t.account_id, (None, ""))[0], "account_id": t.account_id,
+                          "currency_symbol": symbols.get(accts.get(t.account_id, (None, ""))[1])})
     return {"items": items, "total": total, "skip": skip, "limit": limit}
+
+
+async def _foreign_symbols(db, org_id: str, codes: set) -> dict:
+    """{code: symbol} for the currencies among `codes` that aren't the shop's own."""
+    from backend.models import Currency
+    from backend.routers.cash import _org_base_code
+    from backend.services.currency import symbol_for
+    codes = {c for c in codes if c}
+    if not codes:
+        return {}
+    codes.discard((await _org_base_code(db, org_id) or "").upper())
+    own = dict((await db.execute(select(Currency.code, Currency.symbol).where(
+        Currency.org_id == org_id, Currency.code.in_(sorted(codes)), Currency.active == True))).all())  # noqa: E712
+    return {c: own.get(c) or symbol_for(c) for c in codes}
 
 
 _FILE_RIGHTS = {"transaction": "can_view_finance", "expense": "can_create_expenses"}
@@ -1558,11 +1810,22 @@ async def profit_and_loss(
     _require_some(allow)
     await check_location_access(db, current, location_id)
     scope = location_id or (None if allow is None else sorted(allow))
-    return await compute_pnl(db, current.org_id, date_from, date_to, scope)
+    out = await compute_pnl(db, current.org_id, date_from, date_to, scope)
+    return {**out, "location_name": await _branch_names(db, current.org_id, scope)}
+
+
+async def _branch_names(db, org_id: str, scope) -> Optional[str]:
+    """The branch (or branches) figures are narrowed to, by name; None for the whole shop."""
+    if not scope:
+        return None
+    ids = [scope] if isinstance(scope, str) else list(scope)
+    return ", ".join((await db.execute(select(Location.name).where(
+        Location.org_id == org_id, Location.id.in_(ids)).order_by(Location.name))).scalars()) or None
 
 
 @router.get("/reports/summary")
 async def finance_summary(
+    location_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_finance")),
 ):
@@ -1576,13 +1839,16 @@ async def finance_summary(
     _require_some(allow)
     # one set of statements whatever the number of branches: the revenue helpers take a list of
     # branches and sum them in the database (it was ~30 statements per branch)
-    locs = None if allow is None else sorted(allow)
+    # one branch on request, as on /pnl (another branch than the role's own is a 403)
+    from backend.services.auth import check_location_access
+    await check_location_access(db, current, location_id)
+    locs = [location_id] if location_id else None if allow is None else sorted(allow)
     dropped = await money_rules.dropped_keys(db, oid)
     every_job: dict = {}      # each earned job's figures (all time per job): this month's reuse them
     total_revenue = (await money_rules.net_sales(db, oid, None, None, locs, dropped=dropped,
                                                  jobs=every_job))["revenue"]
     total_outstanding = await money_rules.receivables(db, oid, locs, dropped=dropped)
-    total_expenses = await money_rules.operating_expenses(db, oid, locations=locs)
+    total_expenses, _fees, unconverted = await money_rules.spending(db, oid, locations=locs)
     iq = select(func.count()).select_from(Invoice).where(Invoice.org_id == oid)
     if locs is not None:
         iq = iq.where(Invoice.order_id.in_(select(Order.id).where(Order.org_id == oid, Order.location_id.in_(locs))))
@@ -1596,6 +1862,9 @@ async def finance_summary(
         "total_outstanding": q2(total_outstanding),
         "total_expenses": q2(total_expenses),
         "invoice_count": invoice_count,
+        # spending from a cashbox in a currency with no exchange rate, left out of the figures
+        "unconverted": unconverted,
+        "location_name": await _branch_names(db, oid, locs),
     }
     # Profit = revenue − cost − expenses, so it gives the cost of parts away: a finance role without
     # the "see profit" right gets the revenue/owed/expense lines but not the profit figure.
@@ -1639,9 +1908,13 @@ async def accountant_export(
     current: Employee = Depends(require_perm("can_export_accountant")),
 ):
     """A clean CSV of the period's cash transactions (active only), so the owner hands the CPA one
-    file instead of re-keying into QuickBooks. Default period = current month to today."""
+    file instead of re-keying into QuickBooks. Default period = current month to today. Times are the
+    shop's, and every amount is in the currency its row names."""
     import csv, io
     from backend.models import Transaction, Account, CashFlowItem
+    from backend.routers.cash import _org_base_code, _sees_everything, account_actions
+    base = await _org_base_code(db, current.org_id)
+    everything = await _sees_everything(db, current)
     tz = await shop_tzname(db, current.org_id)
     today = today_in(tz)
     # The period is days on the shop's calendar (default: this month to today), as naive-UTC
@@ -1656,7 +1929,7 @@ async def accountant_export(
     exp_to = date.fromisoformat(date_to[:10]) if date_to else today
     from backend.services import scoping
     rows = (await db.execute(scoping.scope_accounts(   # SEC-02 (re-review N3): only usable cashboxes
-        select(Transaction, Account.name, CashFlowItem.name)
+        select(Transaction, Account, CashFlowItem.name)
         .join(Account, Transaction.account_id == Account.id)
         .outerjoin(CashFlowItem, Transaction.cash_flow_item_id == CashFlowItem.id)
         .where(Transaction.org_id == current.org_id, Transaction.status != "deleted",
@@ -1665,23 +1938,27 @@ async def accountant_export(
     # Combine cashbox transactions with business expenses (Expense model — rent/utilities that never
     # hit a cashbox but belong in the accountant pack), sorted by date.
     lines: list[tuple] = []
-    for txn, acc_name, cat_name in rows:
+    for txn, acc, cat_name in rows:
         amt = float(txn.amount or 0)
-        d0 = txn.actual_date
-        lines.append((d0, [d0.strftime("%Y-%m-%d %H:%M") if d0 else "", acc_name or "", txn.txn_type or "",
+        d0 = utc_to_wall(txn.actual_date, tz) if txn.actual_date else None
+        # the Access tab: a balance hidden from this person isn't in their file either
+        shown = txn.balance_after is not None and (everything or "balance" in account_actions(acc))
+        lines.append((d0, [d0.strftime("%Y-%m-%d %H:%M") if d0 else "", acc.name or "", txn.txn_type or "",
                            cat_name or "", txn.comment or "", f"{amt:.2f}" if amt > 0 else "",
                            f"{abs(amt):.2f}" if amt < 0 else "",
-                           f"{float(txn.balance_after):.2f}" if txn.balance_after is not None else ""]))
-    exps = (await db.execute(select(Expense).where(
-        Expense.org_id == current.org_id, Expense.expense_date >= exp_from, Expense.expense_date <= exp_to))).scalars().all()
+                           f"{float(txn.balance_after):.2f}" if shown else "",
+                           (acc.currency_code or base).upper()]))
+    exps = (await db.execute(await _expense_scope(db, current, select(Expense).where(
+        Expense.org_id == current.org_id, Expense.deleted_at.is_(None),
+        Expense.expense_date >= exp_from, Expense.expense_date <= exp_to)))).scalars().all()
     for e in exps:
         ed = datetime.combine(e.expense_date, datetime.min.time()) if e.expense_date else None
         lines.append((ed, [e.expense_date.strftime("%Y-%m-%d") if e.expense_date else "", "(business expense)",
-                           "expense", e.category or "", e.description or "", "", f"{float(e.amount or 0):.2f}", ""]))
+                           "expense", e.category or "", e.description or "", "", f"{float(e.amount or 0):.2f}", "", base.upper()]))
     lines.sort(key=lambda t: (t[0] is None, t[0]))
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Date", "Account", "Type", "Category", "Comment", "Income", "Expense", "Balance after"])
+    w.writerow(["Date", "Account", "Type", "Category", "Comment", "Income", "Expense", "Balance after", "Currency"])
     for _d, cells in lines:
         w.writerow(safe_row(cells))
     buf.seek(0)

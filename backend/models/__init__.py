@@ -1905,6 +1905,10 @@ class CashShift(OrgScoped, Base):
     # 144bc — optional denomination breakdowns {"100": 2, "20": 5, ...} captured on open/close.
     open_denoms: Mapped[Optional[dict]] = mapped_column(JSON)
     close_denoms: Mapped[Optional[dict]] = mapped_column(JSON)
+    # a drawer that didn't balance, looked at by someone: it leaves the reconciliation list
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    reviewed_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    review_note: Mapped[Optional[str]] = mapped_column(String(300))
     opened_by: Mapped[Optional["Employee"]] = relationship(foreign_keys=[opened_by_id])
     payments: Mapped[list["Payment"]] = relationship(foreign_keys=[Payment.shift_id])
 
@@ -1921,6 +1925,7 @@ class CashDrawerMovement(OrgScoped, Base):
     note: Mapped[str] = mapped_column(String(300))
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    voided_at: Mapped[Optional[datetime]] = mapped_column(DateTime)   # its cash transaction was deleted
 
 
 class ProcessorPayout(OrgScoped, Base):
@@ -1940,6 +1945,10 @@ class ProcessorPayout(OrgScoped, Base):
     note: Mapped[Optional[str]] = mapped_column(String(300))
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    # deleting keeps the row: who, when and why stay on record; no total or list reads it
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    deleted_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    delete_reason: Mapped[Optional[str]] = mapped_column(String(300))
 
 class Expense(OrgScoped, Base):
     __tablename__ = "expenses"
@@ -1954,6 +1963,10 @@ class Expense(OrgScoped, Base):
     status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")
     expense_date: Mapped[date] = mapped_column(Date, default=date.today)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    # deleting keeps the row: who, when and why stay on record; no total or list reads it
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    deleted_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"))
+    delete_reason: Mapped[Optional[str]] = mapped_column(String(300))
 
 
 EXPENSE_STATUSES = ("draft", "accrued", "paid")

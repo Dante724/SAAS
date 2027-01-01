@@ -14,6 +14,7 @@ export function setLocationScope(id: string) { try { localStorage.setItem("ros_l
 function scoped(method: string, path: string): string {
   const loc = getLocationScope();
   if (!loc || method !== "GET" || path.startsWith("/staff/locations") || path.startsWith("/auth/")) return path;
+  if (/[?&]location_id=/.test(path)) return path;   // the screen asked for one branch itself: its choice wins
   return path + (path.includes("?") ? "&" : "?") + "location_id=" + encodeURIComponent(loc);
 }
 

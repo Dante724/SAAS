@@ -16,10 +16,10 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models import CommissionRule, Employee, EmployeeBalanceLedger, Order, OrderLine, Task
+from backend.models import CommissionRule, Employee, EmployeeBalanceLedger, Order, OrderLine, PayrollRun, Task
 from backend.services.payroll import _money
 
 PAYROLL_SCOPES = ("all", "own", "selected")
@@ -117,15 +117,38 @@ def month_bounds(month: str) -> tuple[date, date]:
     return start, end
 
 
+def wage_in_period(ref_id: Optional[str], created_at, ps: date, pe: date) -> bool:
+    """Whether an hourly wage belongs to ps..pe: by the days worked, which its ref_id ends with
+    ("<source>:<from>:<to>"), whenever it was approved. One without them goes by the day it was made."""
+    parts = (ref_id or "").split(":")
+    if len(parts) >= 3:
+        try:
+            return date.fromisoformat(parts[-2]) <= pe and date.fromisoformat(parts[-1]) >= ps
+        except ValueError:
+            return False
+    return ps <= created_at.date() <= pe
+
+
 async def payslip_rows(db: AsyncSession, org_id: str, employee_id: str, *, ps: date, pe: date,
                        tzname: str | None) -> dict:
     """H-35 — a payslip's lines and running balance for ONE period (the shop days ps..pe), so a
     printed slip matches the month on screen instead of listing every entry ever. The running total
-    starts at 0 within the period: it is the period's balance, not the all-time one."""
+    starts at 0 within the period: it is the period's balance, not the all-time one.
+
+    A line belongs to the period it pays for, as on the payroll run: an hourly wage by the days
+    worked (wage_in_period), and a run's base, bonus, payout and their voids by the run's own period.
+    Both are often posted in the month after. Everything else goes by the day it was made."""
     L = EmployeeBalanceLedger
-    entries = (await db.execute(_date_window(
-        select(L).where(L.org_id == org_id, L.employee_id == employee_id),
-        ps, pe, tzname).order_by(L.created_at))).scalars().all()
+    mine = select(L).where(L.org_id == org_id, L.employee_id == employee_id)
+    runs = select(PayrollRun.id).where(PayrollRun.org_id == org_id, PayrollRun.employee_id == employee_id,
+                                       PayrollRun.period_start <= pe, PayrollRun.period_end >= ps)
+    from_run = func.coalesce(L.ref_type, "").in_(("payroll_run", "payroll_run_void"))
+    entries = list((await db.execute(_date_window(
+        mine.where(L.entry_type != "hourly_wage", ~from_run), ps, pe, tzname))).scalars())
+    entries += (await db.execute(mine.where(from_run, L.ref_id.in_(runs)))).scalars()
+    entries += [e for e in (await db.execute(mine.where(L.entry_type == "hourly_wage", ~from_run))).scalars()
+                if wage_in_period(e.ref_id, e.created_at, ps, pe)]
+    entries.sort(key=lambda e: (e.created_at, e.id))
     running = earned = deducted = Decimal("0")
     rows = []
     for e in entries:

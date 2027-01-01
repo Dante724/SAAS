@@ -1,15 +1,16 @@
-import SkeletonRows from "../../components/SkeletonRows";
-import PageSummary, { type SummaryStat } from "../../components/PageSummary";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
 import DateField from "../../components/DateField";
+import ControlButton from "../../components/ControlButton";
+import { TableEmpty } from "../../components/EmptyState";
+import SkeletonRows from "../../components/SkeletonRows";
+import { BODY, HEAD, LoadFailed, RowsFailed, SearchBox, TABLE, TableSheet, Toolbar } from "../../components/Sheet";
 import { api, idempotencyKey, openAuthedDoc } from "../../api/client";
 import Pager from "../../components/Pager";
 import { money } from "../orders/types";
-import { btnGhost, btnPrimary } from "../invoices/billing";
-import { fmtDay, fmtServerTime } from "../../lib/serverTime";
+import { fmtServerTime } from "../../lib/serverTime";
 import { balanceView } from "../../lib/balance";
 import { alertDialog, confirmDialog, promptDialog, selectDialog } from "../../lib/dialog";
 import { isoDate, isoMonth } from "../../lib/localDate";
@@ -19,29 +20,27 @@ import CashPanel from "../cash/CashPanel";
 import VoidableList from "../../components/VoidableList";
 import PayrollCalcPanel from "./PayrollCalcPanel";
 import ExpensesPanel from "./ExpensesPanel";
+import PayoutDialog, { Payouts } from "./PayoutDialog";
+import InvoiceDrawer from "../invoices/InvoiceDrawer";
+import ClientDrawer from "../orders/ClientDrawer";
+import SupplierPanel from "../clients/SupplierPanel";
+import Drawer from "../../components/Drawer";
+import { clickableRow } from "../../lib/clickable";
+import ProfitLoss from "./ProfitLoss";
+import { dayRange, notCounted, type Unconverted } from "./pnl";
 import { loadFailed } from "../../lib/notice";
 import { Badge } from "../../components/Card";
-import { theadRowClass } from "../../components/Table";
+import { Panel, Stat, STRIP, TEXT_BTN } from "../timesheets/parts";
+export { dayRange, revenueMarks, type PnlFootnote } from "./pnl";
+
+const RUNS = 50;      // payroll runs on a page
 
 type Tab = "cashboxes" | "overview" | "pnl" | "expenses" | "reconcile" | "balances" | "refunds" | "payroll";
 type Account = { id: string; name?: string; balance?: number; payment_option?: string; is_virtual?: boolean; currency_code?: string | null; currency_symbol?: string | null };
-type Unconverted = { code: string; symbol: string; amount: number };
 type Balance = { id: string; name?: string; phone?: string; balance?: number };
-
-// P2-07: a note the P&L marks on one of its lines ("†" on Net revenue when sale income was
-// moved to another category by hand).
-export type PnlFootnote = { marker: string; applies_to: string; text: string };
-export const revenueMarks = (pnl: { footnotes?: PnlFootnote[] } | null) => (pnl?.footnotes || []).filter((f) => f.applies_to === "revenue");
 
 // A raw API value ("high", "draft") as a sentence-case label ("High", "Draft").
 const sentence = (s?: string | null) => { const t = String(s || "").replace(/[_-]+/g, " ").trim().toLowerCase(); return t ? t[0].toUpperCase() + t.slice(1) : ""; };
-// "Oct 1 – Oct 31, 2026": a date range in the app's one date format, the year said once when shared.
-export function dayRange(from?: string | null, to?: string | null): string {
-  const a = fmtDay(from), b = fmtDay(to);
-  if (!a || !b) return a || b || "—";
-  return `${from?.slice(0, 4) === to?.slice(0, 4) ? a.replace(/,? \d{4}$/, "") : a} – ${b}`;
-}
-
 /** The Finance tabs this role can use. A role with payroll rights but no finance right (a
  *  bookkeeper who only runs payroll) gets just Payroll; the rest are left out, as in Settings.
  *  Payroll needs its own rights even with the finance right: it shows everyone's pay (QA H1). */
@@ -67,30 +66,32 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const [exFrom, setExFrom] = useState("");   // accountant export range (blank = current month)
   const [exTo, setExTo] = useState("");
   const INV_PAGE_SIZE = 50;
-  const payoutKey = useRef(idempotencyKey());
-  async function recordPayout() {
-    const gross = await promptDialog("Payout gross amount (total card/online sales in this deposit)");
-    if (gross == null) return;
-    const g = parseFloat(gross); if (!isFinite(g)) { await alertDialog("Enter a valid amount."); return; }
-    const fee = await promptDialog("Processing fee withheld (blank = 0)");
-    if (fee == null) return;
-    const ref = await promptDialog("Reference (optional — payout ID from your statement)");
-    try {
-      // One key per payout, kept until it goes through: a retry after a failure or a timeout is
-      // recorded once by the server; the next payout gets a new key.
-      await api.postOnce("/finance/payouts", { gross_amount: g, fee_amount: parseFloat(fee || "0") || 0, reference: ref || undefined }, payoutKey.current);
-      payoutKey.current = idempotencyKey();
-      const r = await api.get<{ items: any[]; count: number }>("/finance/reconciliation"); setRecon(r);
-    } catch { await alertDialog("Could not record payout."); }
+  const [payingOut, setPayingOut] = useState(false), [payoutTick, setPayoutTick] = useState(0);
+  // The record behind a line, opened here so it can be put right without losing the list.
+  const [rec, setRec] = useState<{ type: string; id: string } | null>(null);
+  const closeRec = () => { setRec(null); if (tab === "reconcile") loadRecon(); if (tab === "balances") loadBalances(); };
+  async function looked(id: string) {
+    try { await api.post(`/finance/shifts/${id}/review`, {}); loadRecon(); }
+    catch (e: any) { alertDialog(e?.message || "That wasn't saved. Try again."); }
+  }
+  // What didn't load, by name. A list that failed says so; it never reads as empty, settled or ₹0.
+  const [failed, setFailed] = useState<Record<string, boolean>>({});
+  function read<T>(what: string, path: string, done: (r: T) => void) {
+    return api.get<T>(path).then((r) => { done(r); setFailed((f) => ({ ...f, [what]: false })); })
+      .catch(() => setFailed((f) => ({ ...f, [what]: true })));
   }
   const [fin, setFin] = useState<any>(null);
   const [cash, setCash] = useState<any>(null);
   const [balances, setBalances] = useState<Balance[] | null>(null);
   const [runs, setRuns] = useState<any[] | null>(null);
+  const [runPage, setRunPage] = useState(1), [runTotal, setRunTotal] = useState(0);
   const [runBusy, setRunBusy] = useState(false);
   const [month, setMonth] = useState<string>(() => isoMonth());
   // "The month is over" goes by the shop's clock (the browser's until the shop's timezone loads).
   const { tz: shopTz, failed: shopClockFailed } = useShopClock();
+  // Payroll opens on the shop's month, which can differ from this computer's near midnight.
+  const monthPicked = useRef(false);
+  useEffect(() => { if (shopTz && !monthPicked.current) setMonth(shopToday(shopTz).slice(0, 7)); }, [shopTz]);
   const shopMonth = shopTz ? shopToday(shopTz).slice(0, 7) : isoMonth();
   const [pack, setPack] = useState<any>(null);
   const [pnl, setPnl] = useState<any>(null);
@@ -99,8 +100,14 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   // Finance list pagination — 50/page, reset to 1 when the tab changes.
   const [finPage, setFinPage] = useState(1);
   useEffect(() => { setFinPage(1); }, [tab]);
-  const balPages = Math.max(1, Math.ceil((balances?.length ?? 0) / INV_PAGE_SIZE));
-  const pageBal = (balances || []).slice((Math.min(finPage, balPages) - 1) * INV_PAGE_SIZE, Math.min(finPage, balPages) * INV_PAGE_SIZE);
+  const [balQ, setBalQ] = useState("");
+  useEffect(() => { setFinPage(1); }, [balQ]);
+  const balWords = balQ.trim().toLowerCase(), balDigits = balWords.replace(/\D/g, "");
+  const balRows = (balances || []).filter((b) => !balWords || (b.name || "").toLowerCase().includes(balWords)
+    || (balDigits.length > 2 && (b.phone || "").replace(/\D/g, "").includes(balDigits)));
+  const owed = (balances || []).reduce((n, b) => n + Math.max(0, b.balance || 0), 0), credit = (balances || []).reduce((n, b) => n + Math.max(0, -(b.balance || 0)), 0);
+  const balPages = Math.max(1, Math.ceil(balRows.length / INV_PAGE_SIZE));
+  const pageBal = balRows.slice((Math.min(finPage, balPages) - 1) * INV_PAGE_SIZE, Math.min(finPage, balPages) * INV_PAGE_SIZE);
   // QA 2026-12-18 M2: Profit & loss opens on this month so far on the shop's clock (the browser's
   // only if the shop's timezone can't be loaded), as soon as that clock is known. When Overview's
   // period from the server arrives and differs, it moves to that, unless dates were picked.
@@ -111,15 +118,15 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const pTo = pToPick || fin?.profit_period?.date_to || shopNow;
   const pnlDefaultsReady = !!fin?.profit_period || !!shopTz || shopClockFailed;
   const pnlLoaded = useRef<string | null>(null);   // the range last asked for; a newer ask wins
-  const cur = (n?: number) => money(n);   // same formatter as Overview
   async function loadPnl() {
     const range = `date_from=${pFrom}&date_to=${pTo}`;
     pnlLoaded.current = range;
     setPnlBusy(true);
+    let pnlFailed = false;
     try { const r = await api.get<any>(`/finance/pnl?${range}`); if (pnlLoaded.current === range) setPnl(r); }
-    catch { if (pnlLoaded.current === range) setPnl(null); } finally { if (pnlLoaded.current === range) setPnlBusy(false); }
+    catch { if (pnlLoaded.current === range) { setPnl(null); pnlFailed = true; } } finally { if (pnlLoaded.current === range) { setPnlBusy(false); setFailed((f) => ({ ...f, pnl: pnlFailed })); } }
   }
-  const loadRuns = () => api.get<{ items: any[] }>("/payroll/runs").then((r) => setRuns(r.items || [])).catch(() => setRuns([]));
+  const loadRuns = (page = runPage): unknown => read<{ items: any[]; total?: number }>("runs", `/payroll/runs?skip=${(page - 1) * RUNS}&limit=${RUNS}`, (r) => { if (!r.items?.length && page > 1) { setRunPage(page - 1); loadRuns(page - 1); return; } setRuns(r.items || []); setRunTotal(r.total ?? (r.items || []).length); });
   // Refs block a second click that lands before React re-renders the disabled button.
   const runBusyRef = useRef(false);
   async function runPayroll() {
@@ -129,8 +136,12 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
       const [y, m] = month.split("-").map(Number);
       const end = new Date(y, m, 0).getDate();
       // Drafts the whole team for the month; the single-run endpoint needs an employee.
-      await api.post("/payroll/run-all", { period_start: `${month}-01`, period_end: `${month}-${String(end).padStart(2, "0")}`, draft: true });
+      const r = await api.post<{ accrued?: number; skipped?: number; results?: { status: string; employee_name?: string; reason?: string }[] }>("/payroll/run-all", { period_start: `${month}-01`, period_end: `${month}-${String(end).padStart(2, "0")}`, draft: true });
       loadRuns();
+      // Anyone left out is named with the reason, so nobody is missed without knowing.
+      const left = (r?.results || []).filter((x) => x.status === "skipped" || x.status === "error");
+      if (left.length) await alertDialog(left.map((x) => [x.employee_name, x.reason].filter(Boolean).join(": ") || "Left out").join("\n"),
+        `${left.length} ${left.length === 1 ? "person was" : "people were"} left out`);
     } catch (e: any) { await alertDialog(`Could not run payroll: ${e.message}`); } finally { runBusyRef.current = false; setRunBusy(false); }
   }
   const [payingId, setPayingId] = useState<string | null>(null); const payingRef = useRef(false);
@@ -208,9 +219,11 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     } catch (e: any) { await alertDialog(`Could not void the run: ${e.message}`); } finally { payingRef.current = false; setPayingId(null); }
   }
 
+  const loadRecon = () => read<{ items: any[]; count: number }>("recon", "/finance/reconciliation", setRecon);
+  const loadBalances = () => read<{ items: Balance[] }>("balances", "/cash/balances", (r) => setBalances(r.items || []));
   const loadOverview = () => {
-    api.get<any>("/finance/reports/summary").then(setFin).catch(() => setFin({}));
-    api.get<any>("/cash/summary").then(setCash).catch(() => setCash({ accounts: [] }));
+    read<any>("summary", "/finance/reports/summary", setFin);
+    read<any>("cash", "/cash/summary", setCash);
   };
   useEffect(() => {
     if (!financeOk) return;   // a payroll-only role: these are finance data it may not see
@@ -225,8 +238,9 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     if (tab === "overview" && financeOk) loadOverview();
   }, [tab]);
   useEffect(() => {
-    if (tab === "reconcile" && !recon) api.get<{ items: any[]; count: number }>("/finance/reconciliation").then(setRecon).catch(() => setRecon({ items: [], count: 0 }));
-    if (tab === "balances" && !balances) api.get<{ items: Balance[] }>("/cash/balances").then((r) => setBalances(r.items || [])).catch(() => setBalances([]));
+    // Read again each time the tab opens: what was fixed elsewhere is gone from the list.
+    if (tab === "reconcile") loadRecon();
+    if (tab === "balances") loadBalances();
     if (tab === "payroll" && !runs && tabIds.includes("payroll")) loadRuns();
   }, [tab]);
   // Profit & loss on its default dates: first load, and again only if those dates move (Overview's
@@ -241,214 +255,203 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const unconverted: Unconverted[] = cash?.unconverted || [];
 
   const profit: number | undefined = fin?.profit_before_tax ?? fin?.gross_profit;
-  // Each KPI jumps to the Finance tab that explains it; Outstanding opens the Invoices page.
-  const kpiStats: SummaryStat[] = [
-    // Foreign tills are converted with their stored rate on the server; one with no rate is
-    // left out of the total and named here, never counted as home money.
-    { label: "Cash and bank now", value: money(cash?.total_cash),
-      hint: unconverted.length ? `Not included, no exchange rate: ${unconverted.map((u) => money(u.amount, u.symbol)).join(", ")}. Add a rate in Settings › Currencies.` : undefined,
-      onClick: () => setTab(can("can_view_cashbox") ? "cashboxes" : "balances") },
-    // Sales and expenses are all time, profit is this month: each card says which, so sales minus
-    // expenses isn't read as the profit.
-    // Sales and Expenses explain themselves on Profit & loss. A role without the profit right can't
-    // open that tab, so Sales isn't clickable for them and Expenses jumps to the Expenses tab instead.
-    { label: "Sales", value: money(fin?.total_revenue), hint: "All time, after returns and refunds", onClick: can("can_see_profit") ? () => setTab("pnl") : undefined },
-    { label: "Still owed to you", value: money(fin?.total_outstanding), onClick: () => navigate("/invoices") },
-    { label: "Expenses", value: money(fin?.total_expenses), hint: "All time", onClick: can("can_see_profit") ? () => setTab("pnl") : () => setTab("expenses") },
-    // The P&L's profit (after cost of parts, expenses and fees) for this month so far, the days named.
-    // A role without the profit right gets no profit from the server, so the whole tile is dropped —
-    // never a ₹0 or an empty card.
-    ...(profit != null ? [{ label: "Profit this month", value: money(profit), tone: profit < 0 ? "bad" : undefined,
-      hint: fin?.profit_period ? `${dayRange(fin.profit_period.date_from, fin.profit_period.date_to)}, as on Profit & loss. Before tax.` : "Before tax",
-      onClick: () => setTab("pnl") } as SummaryStat] : []),
-  ];
+  const seesProfit = can("can_see_profit");
+  const accountTotal = accounts.filter((a) => !a.currency_code || a.currency_code === me?.currency_code).reduce((n, a) => n + Math.max(0, a.balance || 0), 0);
+  // A figure still on its way, or one that didn't come, is a dash: never a ₹0 that looks real.
+  const fig = (v: number | null | undefined) => v == null ? <span className="text-ink-tertiary">—</span> : money(v);
+  const exportBooks = () => { const qs = [exFrom && `date_from=${exFrom}`, exTo && `date_to=${exTo}`].filter(Boolean).join("&"); openAuthedDoc(`/finance/export/accountant.csv${qs ? `?${qs}` : ""}`).catch(() => alertDialog("Could not export.")); };
 
   return (
     <Shell title="Finance">
-      <Tabs label="Finance sections" className="px-6 pt-3 bg-white/40 flex-shrink-0" value={tab} onChange={setTab}
+      <Tabs label="Finance sections" className="px-6 pt-3 flex-shrink-0 !border-hairline max-sm:px-4" value={tab} onChange={setTab}
         tabs={tabIds.map((id) => ({ id, label: TAB_LABEL[id] }))} />
 
       {tabIds.length === 0 ? (
         <div className="flex-1 grid place-items-center p-10 text-sm text-ink-secondary">Payroll isn't on your plan, so there's nothing in Finance for your role yet.</div>
       ) : tab === "cashboxes" ? <CashPanel /> : (
-      <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+      <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4 max-sm:px-4">
         {tab === "overview" && (<>
           {can("can_export_accountant") && (
-            <div className="space-y-2.5">
-              <div><h3 className="text-sm font-semibold text-ink-primary">For your accountant</h3><p className="text-xs text-ink-tertiary">Pick dates to export a period.</p></div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <button onClick={() => { const qs = [exFrom && `date_from=${exFrom}`, exTo && `date_to=${exTo}`].filter(Boolean).join("&"); openAuthedDoc(`/finance/export/accountant.csv${qs ? `?${qs}` : ""}`).catch(() => alertDialog("Could not export.")); }} className={btnGhost}><M n="download" c="text-sm" />Export for accountant</button>
-                <DateField mode="date" value={exFrom} onChange={setExFrom} placeholder="From" className="w-36" />
-                <span className="text-ink-tertiary text-xs">→</span>
-                <DateField mode="date" value={exTo} onChange={setExTo} placeholder="To" className="w-36" />
+            <Toolbar label="For your accountant">
+              <ControlButton onClick={exportBooks} icon={<M n="download" c="text-base text-ink-tertiary" />}>Export for accountant</ControlButton>
+              <div className="flex items-center gap-2 max-sm:w-full">
+                <DateField mode="date" value={exFrom} onChange={setExFrom} placeholder="From" className="w-36 max-sm:flex-1" />
+                <span className="text-sm text-ink-tertiary">to</span>
+                <DateField mode="date" value={exTo} onChange={setExTo} placeholder="To" className="w-36 max-sm:flex-1" />
               </div>
-            </div>
+              <span className="text-label text-ink-tertiary">{exFrom || exTo ? "Only the dates you picked." : "No dates picked: this month."}</span>
+            </Toolbar>
           )}
-          <PageSummary stats={kpiStats} />
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-            <div className="p-3.5 border-b border-slate-100 text-xs font-semibold text-ink-primary ">Cash accounts</div>
-            <div className="divide-y divide-slate-100">
-              {accounts.length === 0 && <div className="p-6 text-xs text-ink-tertiary flex flex-col items-start gap-3"><span>No cashboxes yet. Add your till or bank account to see what's in it.</span>{can("can_view_cashbox") && <button onClick={() => setTab("cashboxes")} className={btnPrimary}><M n="add" c="text-sm" />Add a cashbox</button>}</div>}
-              {accounts.map((a) => (
-                <div key={a.id} className="px-5 py-3 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2.5"><M n={a.payment_option === "cash" ? "payments" : a.payment_option === "card" ? "credit_card" : "account_balance"} c="text-base text-ink-tertiary" /><span className="font-semibold text-ink-primary">{a.name}</span>{a.is_virtual && <span className="text-xs px-1.5 py-0.5 rounded bg-slate-100 text-ink-tertiary font-semibold ">Virtual</span>}</div>
-                  <span className="tabular-nums font-semibold text-ink-primary">{money(a.balance, a.currency_symbol || undefined)}</span>
-                </div>
-              ))}
-            </div>
+          {(failed.summary || failed.cash) && <LoadFailed what={failed.summary && failed.cash ? "the figures" : failed.cash ? "the cash accounts" : "sales and expenses"} onRetry={loadOverview} />}
+          {/* Each number opens the tab that explains it. Sales and expenses are all time and profit is this
+              month, and each says so, so nobody subtracts one from the other. A role without the profit
+              right gets no profit from the server, so that number is left out, never ₹0. */}
+          {fin?.location_name && <p className="text-label text-ink-tertiary">Sales, expenses, what's owed and profit are for {fin.location_name}. Cash and bank covers every cashbox you can see.</p>}
+          <div className={`${STRIP} grid-cols-2 ${profit != null ? "md:grid-cols-3 xl:grid-cols-5" : "md:grid-cols-4"}`}>
+            <Stat label="Cash and bank now" value={fig(cash?.total_cash)} onClick={() => setTab(can("can_view_cashbox") ? "cashboxes" : "balances")}
+              hint={unconverted.length ? notCounted(unconverted) : undefined} />
+            <Stat label="Still owed to you" value={fig(fin?.total_outstanding)} hint="Unpaid jobs and invoices" onClick={() => navigate("/invoices")} />
+            <Stat label="Sales" value={fig(fin?.total_revenue)} hint="All time, after returns and refunds" onClick={seesProfit ? () => setTab("pnl") : undefined} />
+            <Stat label="Expenses" value={fig(fin?.total_expenses)} hint={fin?.unconverted?.length ? `All time. ${notCounted(fin.unconverted)}` : "All time"} onClick={seesProfit ? () => setTab("pnl") : () => setTab("expenses")} />
+            {profit != null && <Stat label="Profit this month" value={money(profit)} bad={profit < 0} onClick={() => setTab("pnl")} className="max-xl:col-span-2"
+              hint={fin?.profit_period ? `${dayRange(fin.profit_period.date_from, fin.profit_period.date_to)}, as on Profit & loss. Before tax.` : "Before tax"} />}
           </div>
+          <Panel title="Cash accounts" action={can("can_view_cashbox") && accounts.length > 0 ? <button type="button" onClick={() => setTab("cashboxes")} className={TEXT_BTN}>Open cashboxes</button> : undefined}>
+            {!cash && !failed.cash && <p role="status" className="px-4 py-4 text-sm text-ink-tertiary">Loading…</p>}
+            {cash && accounts.length === 0 && <div className="flex flex-col items-start gap-3 px-4 py-5 text-sm text-ink-secondary"><span>No cashboxes yet. Add your till or bank account to see what's in it.</span>{can("can_view_cashbox") && can("can_manage_accounts") && <ControlButton variant="main" onClick={() => setTab("cashboxes")} icon={<M n="add" c="text-base" />}>Cashbox</ControlButton>}</div>}
+            <ul className="divide-y divide-[rgb(var(--c-hairline))]">
+              {accounts.map((a) => {
+                const home = !a.currency_code || a.currency_code === me?.currency_code;
+                const share = home && accountTotal > 0 ? Math.max(0, a.balance || 0) / accountTotal : 0;
+                return (
+                  <li key={a.id} className="grid min-h-[48px] grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-4 py-2 text-sm sm:grid-cols-[minmax(0,1fr)_200px_140px]">
+                    <span className="flex min-w-0 items-center gap-2.5"><M n={a.payment_option === "cash" ? "payments" : a.payment_option === "card" ? "credit_card" : "account_balance"} c="text-base text-ink-tertiary" /><span className="truncate font-medium text-ink-primary">{a.name}</span>{a.is_virtual && <Badge size="sm">Virtual</Badge>}</span>
+                    <span aria-hidden className="h-1 overflow-hidden rounded-full bg-slate-200 max-sm:hidden"><span className="block h-full bg-primary" style={{ width: `${share * 100}%` }} /></span>
+                    <span className={`text-right font-medium tabular-nums ${(a.balance || 0) < 0 ? "text-rose-600" : "text-ink-primary"}`}>{money(a.balance, a.currency_symbol || undefined)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </Panel>
         </>)}
 
         {tab === "pnl" && (
           <>
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 space-y-2.5">
-              <div className="flex items-baseline gap-3 flex-wrap">
-                <h3 className="text-sm font-semibold text-ink-primary">Profit &amp; loss</h3>
-                <span className="text-xs text-ink-tertiary">Did the shop make money?</span>
+            <Toolbar label="Dates">
+              <div className="flex items-center gap-2 max-sm:w-full">
+                <DateField mode="date" value={pFrom} onChange={setPFrom} className="w-36 max-sm:flex-1" />
+                <span className="text-sm text-ink-tertiary">to</span>
+                <DateField mode="date" value={pTo} onChange={setPTo} className="w-36 max-sm:flex-1" />
               </div>
-              <div className="flex items-center gap-2 text-xs flex-wrap">
-                <DateField mode="date" value={pFrom} onChange={setPFrom} className="w-36" />
-                <span className="text-ink-tertiary">→</span>
-                <DateField mode="date" value={pTo} onChange={setPTo} className="w-36" />
-                <button onClick={loadPnl} className={btnPrimary}>Update</button>
-              </div>
-            </div>
-            {pnlBusy && <div className="p-8 text-xs text-ink-tertiary text-center">Calculating…</div>}
-            {!pnlBusy && pnl && (
-              <>
-                <div className={`rounded-2xl border shadow-clay-card p-5 ${pnl.net_profit >= 0 ? "bg-emerald-50/60 border-emerald-200" : "bg-rose-50/60 border-rose-200"}`}>
-                  <p className="text-xs font-semibold text-ink-tertiary">Net profit {pnl.net_profit >= 0 ? "(you made money)" : "(you're in the red)"}</p>
-                  <p className={`text-3xl font-bold tabular-nums ${pnl.net_profit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>{cur(pnl.net_profit)}</p>
-                  <p className="text-xs text-ink-tertiary mt-1">Net margin {pnl.net_margin_pct}% · {pnl.invoice_count} invoices · {dayRange(pnl.date_from, pnl.date_to)}</p>
-                </div>
-                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 text-xs text-ink-secondary max-w-2xl">
-                  <div className="flex justify-between py-1.5 border-b border-slate-100"><span>Net revenue{revenueMarks(pnl).map((f) => <sup key={f.marker} className="ml-0.5 font-semibold text-primary" aria-label="See note below">{f.marker}</sup>)}</span><span className="tabular-nums font-semibold text-ink-primary">{cur(pnl.revenue)}</span></div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-100"><span>− Cost of parts (COGS)</span><span className="tabular-nums text-rose-600">−{cur(pnl.cogs)}</span></div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-100 font-semibold text-ink-primary"><span>= Gross profit</span><span className="tabular-nums">{cur(pnl.gross_profit)} <span className="text-xs text-ink-tertiary">({pnl.gross_margin_pct}%)</span></span></div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-100"><span>− Operating expenses</span><span className="tabular-nums text-rose-600">−{cur(pnl.opex)}</span></div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-100"><span>− Processing fees (card/online)</span><span className="tabular-nums text-rose-600">−{cur(pnl.fees)}</span></div>
-                  <div className="flex justify-between py-2 font-semibold text-sm text-ink-primary"><span>= Net profit</span><span className={`tabular-nums ${pnl.net_profit >= 0 ? "text-emerald-700" : "text-rose-700"}`}>{cur(pnl.net_profit)}</span></div>
-                  <div className="flex justify-between pt-2 mt-1 border-t border-slate-100 text-ink-tertiary"><span>Tax collected (not counted as revenue)</span><span className="tabular-nums">{cur(pnl.tax_collected)}</span></div>
-                  {(pnl.footnotes || []).map((f: PnlFootnote) => <p key={f.marker} className="mt-2 text-xs text-ink-secondary" data-testid="pnl-footnote"><span className="font-semibold text-primary mr-1">{f.marker}</span>{f.text}</p>)}
-                  <p className="mt-2 text-xs text-ink-tertiary">Revenue is accrual (issued invoices); expenses are cash-basis for the period.{pack?.region ? ` Region: ${String(pack.region).toUpperCase()} · ${pack.currency_code}` : ""}</p>
-                </div>
-              </>
-            )}
-            {!pnlBusy && !pnl && <div className="p-8 text-xs text-ink-tertiary text-center">No data for this period.</div>}
+              <ControlButton variant="main" onClick={loadPnl} disabled={pnlBusy}>Update</ControlButton>
+            </Toolbar>
+            {failed.pnl && !pnlBusy ? <LoadFailed what="the profit and loss" onRetry={loadPnl} />
+              : pnl ? <div className={`space-y-4 transition-opacity ${pnlBusy ? "opacity-60" : ""}`} aria-busy={pnlBusy}><ProfitLoss pnl={pnl} pack={pack} /></div>
+              : <p role="status" className="text-sm text-ink-tertiary">Working it out…</p>}
           </>
         )}
 
         {tab === "expenses" && <ExpensesPanel />}
 
-        {tab === "reconcile" && (
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <h3 className="text-base font-semibold text-ink-primary">Needs your eyes</h3>
-              {recon && <Badge tone={recon.count ? "danger" : "success"} size="sm">{recon.count} {recon.count === 1 ? "issue" : "issues"}</Badge>}
-            </div>
-            <button onClick={recordPayout} className={btnGhost}><M n="account_balance" c="text-sm" />Record payout</button>
-            <p className="text-xs text-ink-tertiary max-w-2xl">We scan your books for money problems you'd otherwise miss — overpaid invoices, drawers that didn't balance, supplier balances that drifted from their ledger, and card deposits that don't match what your processor paid out. Review each one instead of reconciling by hand.</p>
-            {!recon && <div className="p-8 text-xs text-ink-tertiary text-center">Scanning…</div>}
-            {recon && !recon.count && (
-              <div className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-8 text-center">
-                <M n="verified" c="text-3xl text-emerald-600" />
-                <div className="text-sm font-semibold text-emerald-800 mt-1">Your books are clean</div>
-                <div className="text-xs text-emerald-700/80">No overpayments, unbalanced drawers, or drifted balances.</div>
-              </div>
-            )}
-            {recon && recon.items.map((it: any, i: number) => (
-              <div key={i} className="bg-white rounded-xl border border-slate-200/90 shadow-clay-sm p-4 flex items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2"><h4 className="text-sm font-semibold text-ink-primary">{it.title}</h4>
-                    <span className={`text-xs px-1.5 py-0.5 rounded font-semibold  ${it.severity === "high" ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-700"}`}>{sentence(it.severity)}</span></div>
-                  <p className="text-xs text-ink-secondary mt-0.5">{it.detail}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        {tab === "reconcile" && (<>
+          <Toolbar>
+            <ControlButton variant="main" onClick={() => setPayingOut(true)} icon={<M n="account_balance" c="text-base" />}>Record payout</ControlButton>
+          </Toolbar>
+          <Panel title="Needs your eyes" note={recon && !failed.recon ? `${recon.count} ${recon.count === 1 ? "issue" : "issues"}` : undefined}>
+            {failed.recon ? <LoadFailed what="the check" onRetry={loadRecon} className="px-4 py-4" />
+              : !recon ? <p role="status" className="px-4 py-4 text-sm text-ink-tertiary">Checking your books…</p>
+              : !recon.count ? (
+                <p className="flex items-center gap-2.5 px-4 py-4 text-sm text-ink-primary"><M n="check_circle" c="text-base text-emerald-600" />Nothing looks wrong. No overpaid invoices, no drawers that didn't balance, no drifted balances.</p>
+              ) : (
+                <ul className="divide-y divide-[rgb(var(--c-hairline))]">
+                  {recon.items.map((it: any, i: number) => (
+                    <li key={it.ref_id ? `${it.type}-${it.ref_id}` : i} className="flex items-start gap-3 px-4 py-3">
+                      <span aria-hidden className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${it.severity === "high" ? "bg-rose-600" : "bg-amber-500"}`} />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-ink-primary">{it.title}</p>
+                        <p className="text-label text-ink-secondary">{it.detail}</p>
+                      </div>
+                      <span className={`shrink-0 text-label ${it.severity === "high" ? "text-rose-600" : "text-amber-800"}`}>{it.severity === "high" ? "Urgent" : "Check"}</span>
+                      {it.ref_id && it.ref_type === "shift" && <button type="button" onClick={() => looked(it.ref_id)} title="You checked this drawer. It leaves the list." className={`${TEXT_BTN} w-24 shrink-0 text-right`}>Mark checked</button>}
+                      {it.ref_id && ((it.ref_type === "invoice" && can("can_view_invoices")) || (it.ref_type === "supplier" && can("can_view_clients"))) && <button type="button" onClick={() => setRec({ type: it.ref_type, id: it.ref_id })} className={`${TEXT_BTN} w-24 shrink-0 text-right`}>Open</button>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            <p className="border-t border-hairline px-4 py-3 text-label text-ink-tertiary">Looks for overpaid invoices, drawers that didn't balance, supplier balances that don't match their history, and card deposits that don't match what was paid out.</p>
+          </Panel>
+          {payingOut && <PayoutDialog onClose={() => setPayingOut(false)} onSaved={() => { setPayingOut(false); setPayoutTick((n) => n + 1); loadRecon(); }} />}
+          <Payouts tick={payoutTick} onChanged={loadRecon} />
+        </>)}
 
+        {tab === "payroll" && (<>
+            <PayrollCalcPanel month={month} onMonth={(m) => { monthPicked.current = true; setMonth(m); }}
+              headerAction={can("can_accrue_payroll") && can("can_manage_payroll") && <ControlButton variant="main" onClick={runPayroll} disabled={runBusy} icon={<M n="save" c="text-base" />}>{runBusy ? "Running…" : "Run payroll (draft)"}</ControlButton>} />
 
-        {tab === "payroll" && (
-          <div className="space-y-3">
-            <PayrollCalcPanel month={month} onMonth={setMonth}
-              headerAction={can("can_accrue_payroll") && can("can_manage_payroll") && <button onClick={runPayroll} disabled={runBusy} className={btnPrimary}><M n="save" c="text-sm" />{runBusy ? "Running…" : "Run payroll (draft)"}</button>} />
-
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-              <div className="p-3.5 border-b border-slate-100 text-xs font-semibold text-ink-primary ">Payroll runs</div>
-              <table className="w-full text-left border-collapse text-xs">
-                <thead><tr className={theadRowClass}>
-                  <th className="py-3 px-4">Period</th><th className="py-3 px-4">Employee</th><th className="py-3 px-4">Status</th><th className="py-3 px-4 text-right">Gross</th><th className="py-3 px-4">Confirmed</th><th className="py-3 px-4 text-right">Action</th>
-                </tr></thead>
-                <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-                  {!runs && <SkeletonRows cols={6} />}
-                  {runs?.length === 0 && <tr><td colSpan={6} className="py-6 px-4 text-ink-tertiary">No payroll runs yet — use “Run payroll (draft)”.</td></tr>}
+            <section aria-label="Payroll runs" className="space-y-2.5 pt-2">
+              <h2 className="text-base font-semibold text-ink-primary">Payroll runs</h2>
+              <TableSheet footer={!!runs && runTotal > RUNS && <Pager sheet total={runTotal} page={runPage} pageSize={RUNS} onPage={(p) => { setRunPage(p); loadRuns(p); }} noun="payroll runs" />}>
+              <table className={`${TABLE} phone-rows sm:min-w-[700px]`}>
+                <thead><tr className={HEAD}><th>Period</th><th>Employee</th><th>Status</th><th>Confirmed</th><th className="text-right">Gross</th><th className="text-right">Action</th></tr></thead>
+                <tbody className={BODY}>
+                  {failed.runs && <RowsFailed cols={6} what="the payroll runs" onRetry={() => loadRuns()} />}
+                  {!runs && !failed.runs && <SkeletonRows cols={6} rows={3} />}
+                  {runs?.length === 0 && !failed.runs && <tr><td colSpan={6} className="text-ink-tertiary">No payroll runs yet. Pick the month above, then use Run payroll (draft).</td></tr>}
                   {runs?.map((r) => {
-                    const paid = r.status === "paid";
-                    const voided = r.status === "void";
-                    const draft = r.status === "draft";
+                    const paid = r.status === "paid", voided = r.status === "void", draft = r.status === "draft";
                     // Confirm pay / Discard are left out for a role without both payroll rights (like Orderry);
                     // greyed with the reason only while the month isn't over.
+                    // Nobody confirms, pays or voids their own pay, except the shop's owner (the server refuses it).
+                    const mine = !!me && !!r.employee_id && r.employee_id === me.id && !me.is_owner && !me.is_shop_owner;
                     const mayAccrue = can("can_accrue_payroll") && can("can_manage_payroll");
                     const accrueWhy = String(r.period_end || "").slice(0, 7) >= shopMonth ? "You can confirm this once the month is over." : null;
+                    const act = "hit44 text-label font-medium hover:underline disabled:cursor-not-allowed disabled:text-ink-disabled disabled:no-underline";
                     return (
-                      <tr key={r.id} className="hover:bg-blue-50/30">
-                        <td className="py-2.5 px-4 font-semibold text-ink-primary">{dayRange(r.period_start, r.period_end)}</td>
-                        <td className="py-2.5 px-4">{r.employee_name || "—"}</td>
-                        <td className="py-2.5 px-4"><span title={voided ? r.void_reason || undefined : undefined}><Badge tone={paid ? "success" : voided ? "neutral" : "warning"} size="sm">{voided ? "Voided" : sentence(r.status || "draft")}</Badge></span></td>
-                        <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-ink-primary">{money(r.totals?.gross_total ?? r.gross_total)}
+                      <tr key={r.id}>
+                        <td className="p-sub whitespace-nowrap font-medium text-ink-primary">{dayRange(r.period_start, r.period_end)}</td>
+                        <td className="p-main">{r.employee_name || "—"}</td>
+                        <td className="p-side"><span title={voided ? r.void_reason || undefined : undefined}><Badge tone={paid ? "success" : voided ? "neutral" : "warning"} size="sm">{voided ? "Voided" : r.status === "accrued" ? "Confirmed" : sentence(r.status || "draft")}</Badge></span></td>
+                        <td className="p-none whitespace-nowrap">{r.accrued_at ? fmtServerTime(r.accrued_at, { month: "short", day: "numeric", year: "numeric" }) : "—"}</td>
+                        <td className="p-amt text-right tabular-nums font-medium text-ink-primary">{money(r.totals?.gross_total ?? r.gross_total)}
                           {/* QA low #2: the manual bonuses and fines join the total at Confirm pay */}
-                          {draft && ((r.pending_bonuses || 0) > 0 || (r.pending_fines || 0) > 0) && <div className="mt-0.5 text-xs font-normal text-ink-tertiary">Bonuses and fines are added when you confirm pay.</div>}</td>
-                        <td className="py-2.5 px-4 text-ink-tertiary">{r.accrued_at ? fmtServerTime(r.accrued_at, { month: "short", day: "numeric", year: "numeric" }) : "—"}</td>
-                        <td className="py-2.5 px-4 text-right space-x-3">
-                          {draft && mayAccrue && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || !!accrueWhy} title={accrueWhy || undefined} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Confirming…" : "Confirm pay"}</button>}
-                          {draft && mayAccrue && <button onClick={() => discardRun(r.id)} disabled={!!payingId} className="text-ink-secondary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Discard</button>}
+                          {draft && ((r.pending_bonuses || 0) > 0 || (r.pending_fines || 0) > 0) && <div className="text-xs font-normal text-ink-tertiary">Bonuses and fines are added when you confirm pay.</div>}</td>
+                        <td className="whitespace-nowrap p-act text-right space-x-4">
+                          {draft && !mine && mayAccrue && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || !!accrueWhy} title={accrueWhy || undefined} className={`${act} text-primary`}>{payingId === r.id ? "Confirming…" : "Confirm pay"}</button>}
+                          {draft && mayAccrue && <button onClick={() => discardRun(r.id)} disabled={!!payingId} className={`${act} text-ink-secondary`}>Discard</button>}
                           {/* QA H1: paying out or voiding needs Confirm pay; hidden for a role without it */}
-                          {!draft && can("can_accrue_payroll") && !paid && !voided && <button onClick={() => markPaid(r)} disabled={!!payingId} className="text-primary font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">{payingId === r.id ? "Marking…" : "Mark paid"}</button>}
-                          {!draft && can("can_accrue_payroll") && !voided && <button onClick={() => voidRun(r.id)} disabled={!!payingId} className="text-rose-600 font-semibold hover:underline disabled:text-ink-placeholder disabled:no-underline disabled:cursor-not-allowed">Void</button>}
+                          {!draft && !mine && can("can_accrue_payroll") && !paid && !voided && <button onClick={() => markPaid(r)} disabled={!!payingId} className={`${act} text-primary`}>{payingId === r.id ? "Marking…" : "Mark paid"}</button>}
+                          {!draft && !mine && can("can_accrue_payroll") && !voided && <button onClick={() => voidRun(r.id)} disabled={!!payingId} className={`${act} text-rose-600`}>Void</button>}
                         </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-            </div>
-          </div>
-        )}
+              </TableSheet>
+            </section>
+        </>)}
 
         {tab === "refunds" && (
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
+          <div className="overflow-hidden rounded-lg bg-white shadow-control">
             <VoidableList perm="can_delete_refunds" noun="refund" empty="No refunds yet." onFlash={(m) => { alertDialog(m); }}
               deletePath={(id) => `/returns/refunds/${id}`}
-              load={() => api.get<{ items: any[] }>("/returns/refunds").then((r) => (r.items || []).map((x) => ({
+              load={(skip, limit) => api.get<{ items: any[]; total?: number }>(`/returns/refunds?skip=${skip}&limit=${limit}`).then((r) => ({ total: r.total, rows: (r.items || []).map((x) => ({
                 id: x.id, title: x.order_number ? `Order ${x.order_number}` : "Refund", sub: [x.account_name, x.reason].filter(Boolean).join(" · "),
-                amount: x.amount, created_at: x.created_at, voided_at: x.voided_at, void_reason: x.void_reason })))} />
+                amount: x.amount, created_at: x.created_at, voided_at: x.voided_at, void_reason: x.void_reason })) }))} />
           </div>
         )}
 
-        {tab === "balances" && (
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead><tr className={theadRowClass}>
-                <th className="py-3 px-4">Customer</th><th className="py-3 px-4">Phone</th><th className="py-3 px-4 text-right">Balance</th>
-              </tr></thead>
-              <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">
-                {!balances && <SkeletonRows cols={3} />}
-                {balances?.length === 0 && <tr><td colSpan={3} className="py-6 px-4 text-ink-tertiary">Everyone is settled up.</td></tr>}
-                {pageBal.map((b) => (
-                  <tr key={b.id} className="hover:bg-blue-50/30">
-                    <td className="py-2.5 px-4 font-semibold text-ink-primary">{b.name}</td>
-                    <td className="py-2.5 px-4 tabular-nums">{b.phone || "—"}</td>
-                    {(() => { const bv = balanceView(b.balance); return <td className={`py-2.5 px-4 text-right tabular-nums font-semibold ${bv.className}`}>{bv.label} {money(bv.amount)}</td>; })()}
+        {tab === "balances" && (<>
+          <div className={`${STRIP} grid-cols-2`}>
+            <Stat label="Customers owe you" value={fig(balances && owed)} hint="On their account. Unpaid jobs are on Overview." />
+            <Stat label="You hold in credit" value={fig(balances && credit)} hint="Money customers can use on their next bill." />
+          </div>
+          <Toolbar right={<SearchBox value={balQ} onChange={setBalQ} label="Search customers" placeholder="Search name or phone…" />} />
+          <TableSheet footer={balRows.length > 0 && <Pager sheet total={balRows.length} page={Math.min(finPage, balPages)} pageSize={INV_PAGE_SIZE} onPage={setFinPage} noun="customer balances" />}>
+            <table className={TABLE}>
+              <thead><tr className={HEAD}><th>Customer</th><th>Phone</th><th className="text-right">Balance</th></tr></thead>
+              <tbody className={BODY}>
+                {failed.balances && <RowsFailed cols={3} what="customer balances" onRetry={loadBalances} />}
+                {!balances && !failed.balances && <SkeletonRows cols={3} />}
+                {balances && !failed.balances && balRows.length === 0 && (balances.length
+                  ? <TableEmpty cols={3} icon={<M n="search_off" c="text-lg" />} title="No customers match" body="Try another name or phone number." />
+                  : <TableEmpty cols={3} icon={<M n="check_circle" c="text-lg" />} title="Everyone is settled up" body="A customer shows here when they owe you, or when you hold money for them." />)}
+                {pageBal.map((b) => { const bv = balanceView(b.balance); return (
+                  <tr key={b.id} {...(can("can_view_clients") ? clickableRow(() => setRec({ type: "client", id: b.id })) : {})} className={can("can_view_clients") ? "cursor-pointer hover:bg-slate-50" : undefined}>
+                    <td className="font-medium text-ink-primary">{b.name}</td>
+                    <td className="whitespace-nowrap tabular-nums">{b.phone || "—"}</td>
+                    <td className="whitespace-nowrap text-right"><span className="mr-2 text-label text-ink-tertiary">{bv.label}</span><span className={`font-medium tabular-nums ${bv.className}`}>{money(bv.amount)}</span></td>
                   </tr>
-                ))}
+                ); })}
               </tbody>
             </table>
-            {balances && balances.length > 0 && <Pager total={balances.length} page={Math.min(finPage, balPages)} pageSize={INV_PAGE_SIZE} onPage={setFinPage} noun="customer balances" />}
-          </div>
-        )}
+          </TableSheet>
+        </>)}
       </div>
       )}
+      {rec?.type === "invoice" && <InvoiceDrawer id={rec.id} onClose={closeRec} onChanged={loadRecon} />}
+      {rec?.type === "client" && <ClientDrawer clientId={rec.id} onClose={closeRec} />}
+      {rec?.type === "supplier" && <Drawer label="Supplier" title="Supplier" size="form" onClose={closeRec} footer={<ControlButton onClick={closeRec}>Close</ControlButton>}><SupplierPanel supplierId={rec.id} onSaved={loadRecon} /></Drawer>}
     </Shell>
   );
 }

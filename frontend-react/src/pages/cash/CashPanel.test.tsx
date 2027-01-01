@@ -200,8 +200,8 @@ describe("CashPanel today tiles", { timeout: 15000 }, () => {
     await findDelete();
     const out = screen.getByText("Out today").nextElementSibling as HTMLElement;
     const inn = screen.getByText("In today").nextElementSibling as HTMLElement;
-    expect(out.className).not.toMatch(/rose/);
-    expect(inn.className).toMatch(/emerald/);
+    expect(out.innerHTML).not.toMatch(/rose/);
+    expect(inn.innerHTML).toMatch(/emerald/);
   });
 
   it("a zero Expense total in the ledger footer is not red", async () => {

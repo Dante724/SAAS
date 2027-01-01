@@ -37,7 +37,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month
 const signed = (n: number) => `${n < 0 ? "−" : ""}${money(Math.abs(n))}`;
 
 function Amount({ n, strong }: { n: number; strong?: boolean }) {
-  return <span className={`tabular-nums whitespace-nowrap ${strong ? "text-ink-primary font-semibold" : "text-ink-secondary"}`}>{signed(n)}</span>;
+  return <span className={`tabular-nums whitespace-nowrap ${strong ? "text-ink-primary font-medium" : "text-ink-secondary"}`}>{signed(n)}</span>;
 }
 
 function DocLink({ d }: { d: BreakdownDoc }) {
@@ -53,9 +53,9 @@ function DocLink({ d }: { d: BreakdownDoc }) {
 export default function EarningsBreakdown({ rules, empty = "No commissions in this period." }: { rules: BreakdownRule[]; empty?: string }) {
   const [openRule, setOpenRule] = useState<Record<string, boolean>>({});
   const [openDoc, setOpenDoc] = useState<Record<string, boolean>>({});
-  if (!rules.length) return <div className="px-4 py-6 text-xs text-ink-tertiary text-center">{empty}</div>;
+  if (!rules.length) return <div className="px-4 py-4 text-sm text-ink-tertiary">{empty}</div>;
   return (
-    <ul className="divide-y divide-slate-100">
+    <ul className="divide-y divide-[rgb(var(--c-hairline))]">
       {rules.map((r) => {
         const rk = r.rule_id || "other";
         const ro = !!openRule[rk];
@@ -65,21 +65,21 @@ export default function EarningsBreakdown({ rules, empty = "No commissions in th
               className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-slate-50/80 transition-colors">
               <M n={ro ? "expand_more" : "chevron_right"} c="text-base text-ink-tertiary flex-shrink-0" />
               <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold text-ink-primary truncate">{r.rule_name}{!r.active && r.rule_id && <span className="ml-2 text-xs font-normal text-ink-tertiary">Rule removed</span>}</span>
+                <span className="block truncate text-sm font-medium text-ink-primary">{r.rule_name}{!r.active && r.rule_id && <span className="ml-2 text-xs font-normal text-ink-tertiary">Rule removed</span>}</span>
                 <span className="block text-xs text-ink-tertiary truncate">{[eventLabel(r.event), ruleSummary(r), `${r.documents.length} ${r.documents.length === 1 ? "job" : "jobs"}`].filter(Boolean).join(" · ")}</span>
               </span>
               <Amount n={r.total} strong />
             </button>
             {ro && (
-              <ul className="bg-slate-50/60 border-t border-slate-100 divide-y divide-slate-100">
+              <ul className="bg-slate-50/60 border-t border-hairline divide-y divide-[rgb(var(--c-hairline))]">
                 {r.documents.map((d) => {
                   const dk = `${rk}:${d.doc_type}:${d.doc_id}`;
                   const dop = !!openDoc[dk];
                   return (
                     <li key={dk}>
-                      <div className="flex items-center gap-3 pl-10 pr-4 py-2.5 text-xs">
+                      <div className="flex items-center gap-3 py-2.5 pl-10 pr-4 text-sm">
                         <button type="button" aria-label={dop ? "Hide line items" : "Show line items"} aria-expanded={dop} onClick={() => setOpenDoc((o) => ({ ...o, [dk]: !dop }))}
-                          className="w-6 h-6 -ml-1 rounded-md grid place-items-center text-ink-tertiary hover:bg-white flex-shrink-0"><M n={dop ? "expand_more" : "chevron_right"} c="text-sm" /></button>
+                          className="hit44 w-6 h-6 -ml-1 rounded-md grid place-items-center text-ink-tertiary hover:bg-white flex-shrink-0"><M n={dop ? "expand_more" : "chevron_right"} c="text-sm" /></button>
                         <span className="min-w-0 flex-1 flex items-center gap-2">
                           <DocLink d={d} />
                           <span className="text-ink-tertiary whitespace-nowrap">{d.items.length} {d.items.length === 1 ? "item" : "items"}</span>
@@ -89,7 +89,7 @@ export default function EarningsBreakdown({ rules, empty = "No commissions in th
                       {dop && (
                         <ul className="pb-2">
                           {d.items.map((it) => (
-                            <li key={it.line_id || it.name} className="pl-[4.5rem] pr-4 py-1.5 text-xs">
+                            <li key={it.line_id || it.name} className="py-1.5 pl-[4.5rem] pr-4 text-sm">
                               <div className="flex items-center gap-3">
                                 <span className="min-w-0 flex-1 truncate text-ink-primary">{it.name}{it.qty != null && it.qty !== 1 && <span className="text-ink-tertiary"> × {it.qty}</span>}</span>
                                 <Amount n={it.total} />

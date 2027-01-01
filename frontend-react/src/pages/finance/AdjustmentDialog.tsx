@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import Button from "../../components/Button";
+import ControlButton from "../../components/ControlButton";
 import { Field, Input, Select } from "../../components/Field";
 import { api, idempotencyKey } from "../../api/client";
 import Dialog from "../../components/Dialog";
@@ -36,19 +36,21 @@ export default function AdjustmentDialog({ employeeId, name, month, mayBonus, ma
       onDone();
     } catch (e: any) {
       setErr(e?.message || "Couldn't add it. Try again.");
-      key.current = idempotencyKey();   // refused: a changed retry is a new request
+      // Refused: a changed retry is a new request. No answer, or a server error: it may have been
+      // added, so the same key goes again and it can't be added twice.
+      if (e?.status >= 400 && e.status < 500) key.current = idempotencyKey();
       busyRef.current = false; setBusy(false);
     }
   }
 
   const title = `Add a bonus or penalty for ${name}`;
   return (
-    <Dialog size="sm" title={title} onClose={onClose}
+    <Dialog size="form" title={title} onClose={onClose}
       footer={<>
-        <Button variant="primary" onClick={() => void save()} busy={busy}>{busy ? "Adding…" : kind === "bonus" ? "Add bonus" : "Add penalty"}</Button>
-        <Button onClick={onClose}>Cancel</Button>
+        <ControlButton variant="main" onClick={() => void save()} busy={busy}>{busy ? "Adding…" : kind === "bonus" ? "Add bonus" : "Add penalty"}</ControlButton>
+        <ControlButton onClick={onClose}>Cancel</ControlButton>
       </>}>
-        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <form className="form-sheet space-y-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <Field label="Type" htmlFor="pay-adjust-kind">
             <Select id="pay-adjust-kind" value={kind} onChange={(e) => setKind(e.target.value as AdjustKind)}>
               {mayBonus && <option value="bonus">Bonus</option>}
@@ -65,7 +67,7 @@ export default function AdjustmentDialog({ employeeId, name, month, mayBonus, ma
           </Field>
           <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
         </form>
-        {err && <p role="alert" className="rounded-xl text-xs px-3 py-2 border bg-rose-50 border-rose-100 text-rose-700">{err}</p>}
+        {err && <p role="alert" className="mt-3 text-label text-rose-600">{err}</p>}
     </Dialog>
   );
 }

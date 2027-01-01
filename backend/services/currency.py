@@ -121,6 +121,26 @@ def _base(org: Optional[Organisation]) -> dict:
     return {"code": code, "symbol": (org.currency if org else None) or symbol_for(code, ""), "rate": 1.0}
 
 
+async def home_rates(db: AsyncSession, org_id: str) -> tuple:
+    """(home currency code, {code: Decimal rate}) from the shop's currency registry, the source
+    Finance › Overview's "Cash and bank now" uses (Currency.rate = home money per 1 unit)."""
+    code = (await db.execute(select(Organisation.currency_code).where(Organisation.id == org_id))).scalar_one_or_none()
+    rates = {(c.code or "").upper(): Decimal(str(c.rate)) for c in (await db.execute(select(Currency).where(
+        Currency.org_id == org_id, Currency.active == True))).scalars().all() if c.rate}  # noqa: E712
+    return (code or "USD").upper(), rates
+
+
+def to_home(amount, code: Optional[str], base: str, rates: dict) -> Optional[Decimal]:
+    """An amount in `code` as home money, or None when there is no rate for it: such an
+    amount is shown apart, never added to home money 1:1."""
+    code = (code or "").upper()
+    if not code or code == base:
+        return Decimal(str(amount or 0))
+    if code in rates:
+        return Decimal(str(amount or 0)) * rates[code]
+    return None
+
+
 def group_amount(amount, zero_decimal: bool = False) -> str:
     """`1,234.50` / `1,200`: grouped, cents only when there are some (owner, 22 Dec 2026: one money
     format, matching the app screens; whole amounts never show .00)."""
