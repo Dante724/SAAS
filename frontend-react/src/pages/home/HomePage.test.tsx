@@ -417,8 +417,14 @@ describe("what the server changed", () => {
 });
 
 describe("My numbers", () => {
-  it("is not there for someone who doesn't do jobs, even when the server lists it", async () => {
+  it("is there for whoever the server lists it for, whatever their role, and for nobody else", async () => {
     answers["/home/overview"] = { ...overview(), tabs: ["overview", "business", "team", "mine"] };
+    const first = show();
+    await screen.findByRole("tab", { name: "Team" });
+    expect(screen.getByRole("tab", { name: "My numbers" })).toBeTruthy();
+    first.unmount();
+    who.role = "technician";
+    answers["/home/overview"] = { ...overview(), tabs: ["overview", "business", "team"] };
     show();
     await screen.findByRole("tab", { name: "Team" });
     expect(screen.queryByRole("tab", { name: "My numbers" })).toBeNull();

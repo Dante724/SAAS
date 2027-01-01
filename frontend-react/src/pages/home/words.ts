@@ -1,17 +1,25 @@
 // The words Home says: the sentence on top, short amounts for a chart axis, comparisons.
 // Kept apart from the screens so the wording can be tested on its own.
-import { currencySymbol, money, symbolGap } from "../orders/types";
+import { accountSymbol, currencySymbol, money, symbolGap } from "../orders/types";
 import { laborWord } from "../../lib/labor";
-import type { Period, SentenceData, Team } from "./types";
+import type { Period, SentenceData, Team, Unconverted } from "./types";
 
 /** "₹1.35M", "₹500k", "₹900": an amount short enough for a chart axis, in the shop's currency. */
 export function shortMoney(n: number): string {
   const s = currencySymbol(), a = Math.abs(n), sign = n < 0 ? "−" : "";
-  const cut = (v: number) => String(Math.round(v * 100) / 100).replace(/\.0+$/, "");
-  const body = a >= 1e9 ? `${cut(a / 1e9)}B` : a >= 1e6 ? `${cut(a / 1e6)}M` : a >= 1e3 ? `${cut(Math.round(a / 100) / 10)}k` : String(Math.round(a));
-  return `${sign}${s}${symbolGap(s)}${body}`;
+  return `${sign}${s}${symbolGap(s)}${shortBody(a, 1e3)}`;
 }
-export const shortNumber = (n: number) => (Math.abs(n) >= 1e6 ? `${Math.round(n / 1e5) / 10}M` : Math.abs(n) >= 1e4 ? `${Math.round(n / 100) / 10}k` : String(Math.round(n)));
+/** 1,500 as "1.5k". The unit is chosen after rounding, so 999,999 reads "1M" and never "1000k". */
+function shortBody(a: number, from: number): string {
+  const cut = (v: number) => String(Math.round(v * 100) / 100).replace(/\.0+$/, "");
+  if (a < from) return String(Math.round(a));
+  const k = Math.round(a / 100) / 10;
+  if (a < 1e6 && k < 1000) return `${cut(k)}k`;
+  const m = a < 1e6 ? 1 : cut(a / 1e6);
+  if (a < 1e9 && Number(m) < 1000) return `${m}M`;
+  return `${a < 1e9 ? 1 : cut(a / 1e9)}B`;
+}
+export const shortNumber = (n: number) => `${n < 0 ? "-" : ""}${shortBody(Math.abs(n), 1e4)}`;
 
 /** "this month" and what it is compared with, "last month". */
 export function periodWords(p: Period): { now: string; before: string; beforeSoFar: string } {
@@ -120,3 +128,9 @@ export function aheadWords(total: number, before: number | null, period: Period,
 }
 export const pct = (n: number) => `${Math.round(n)}%`;
 export { plural, first };
+
+/** Money the figure leaves out because its currency has no exchange rate: said beside the figure. */
+export function leftOut(u: Unconverted[] | null | undefined): string | null {
+  if (!u?.length) return null;
+  return `Not included, no exchange rate: ${u.map((x) => wholeMoney(x.amount, x.symbol || accountSymbol(x.code))).join(", ")}. Add a rate in Settings › Currencies.`;
+}

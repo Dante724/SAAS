@@ -23,7 +23,7 @@ export function figureList(o: Overview, extras: { urgent: boolean; accounts: boo
 }
 
 export default function Figures({ overview, loading, error, onRetry, extras, wide }: { overview: Overview | null; loading: boolean; error: boolean; onRetry: () => void; extras: { urgent: boolean; accounts: boolean }; wide?: boolean }) {
-  const anyFailed = !!overview && [overview.jobs, overview.to_collect].some((b) => failed(b));
+  const anyFailed = !!overview && [overview.jobs, overview.to_collect, extras.accounts ? overview.accounts : undefined].some((b) => failed(b));
   if (error || (anyFailed && overview && figureList(overview, extras).length === 0)) return <Card label="Right now"><BlockFailed what="The figures" onRetry={onRetry} className="py-4" /></Card>;
   const figs = overview ? figureList(overview, extras) : [];
   if (!loading && !figs.length) return null;

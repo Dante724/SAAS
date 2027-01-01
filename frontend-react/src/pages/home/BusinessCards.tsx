@@ -5,7 +5,8 @@ import LineChart from "./charts/LineChart";
 import { BlockFailed, Card, NumLink, OpenLink, Sk, usePhone } from "./parts";
 import { links } from "./links";
 import { chartModel, dayLabel } from "./SalesChart";
-import { periodWords, plural, salesTypeLabel, shortMoney } from "./words";
+import { leftOut, periodWords, plural, salesTypeLabel, shortMoney } from "./words";
+import { shopToday, useShopTz } from "../../lib/shopTime";
 import { failed, type Block, type Business } from "./types";
 
 type B = Business;
@@ -35,14 +36,14 @@ function useShort() {
 const legend = "grid min-w-0 flex-1 gap-y-3 text-sm";
 
 export function ProfitCard({ b, onRetry }: { b: B; onRetry: () => void }) {
-  const short = useShort();
+  const short = useShort(), tz = useShopTz(), today = tz ? shopToday(tz) : null;
   const p = b.profit as Block<NonNullable<Exclude<B["profit"], { error: true }>>>;
   if (failed(p)) return <Failed label="Profit" onRetry={onRetry} />;
   const w = periodWords(b.period), m = chartModel({ ...b, points: p.points, previous_points: p.previous_points, forecast: null, target: null }, "running");
   return (
     <Shell label="Profit" title={p.value == null ? "No profit to show yet" : `Profit is ${money(Math.round(p.value))}${upDown(p.value, p.previous)}`}
-      sub={`What is left after parts, wages and running costs, against ${w.beforeSoFar}.`} link={<OpenLink to={links.report("total_profit", b)}>Open Total profit</OpenLink>}>
-      {m.now.length > 1 ? <LineChart height={short ? 140 : 190} length={m.length} xTicks={m.ticks} xLabel={(i) => dayLabel(b.from, i, m.hourly)} todayLabel={b.period === "today" ? "Now" : `Today, ${dayLabel(b.from, m.last)}`}
+      sub={[`What is left after parts, wages and running costs, against ${w.beforeSoFar}.`, leftOut(p.unconverted)].filter(Boolean).join(" ")} link={<OpenLink to={links.report("total_profit", b)}>Open Total profit</OpenLink>}>
+      {m.now.length > 1 ? <LineChart height={short ? 140 : 190} length={m.length} xTicks={m.ticks} xLabel={m.label} todayLabel={m.endLabel(today)}
         format={(n) => money(Math.round(n))} short={shortMoney} name="Profit, running total" pastLabel={b.period === "month" ? "Last month" : "Before"}
         lines={[{ id: "now", label: w.now, values: m.now, tone: "now" }, ...(m.before.length ? [{ id: "before", label: w.before, values: m.before, tone: "past" as const }] : [])]}
         summary={p.value == null ? "No profit yet." : `Profit ${w.now} is ${money(Math.round(p.value))}${p.previous != null ? `, against ${money(Math.round(p.previous))} ${w.beforeSoFar}` : ""}.`} />
@@ -112,6 +113,12 @@ export function OwedCard({ b, onRetry }: { b: B; onRetry: () => void }) {
   );
 }
 
+/** "7 of 10 estimates get approved". Near the ends the rounding would lie ("10 of 10" with one
+ *  declined, "0 of 10" with one approved), so there the percentage itself is said. */
+export function approvedWords(pct: number): string {
+  const n = Math.round(pct / 10), whole = Math.round(pct);
+  return (n === 10 && pct < 100) || (n === 0 && pct > 0) ? `${whole === 100 ? 99 : whole === 0 ? 1 : whole}% of estimates get approved` : `${n} of 10 estimates get approved`;
+}
 export function EstimatesCard({ b, onRetry }: { b: B; onRetry: () => void }) {
   const short = useShort(), phone = usePhone();
   const e = b.estimates!;
@@ -119,7 +126,7 @@ export function EstimatesCard({ b, onRetry }: { b: B; onRetry: () => void }) {
   const total = e.approved + e.waiting + e.declined, w = periodWords(b.period), pctNow = e.approved_pct;
   const rows: [string, number, Slice["tone"]][] = [["Approved", e.approved, "main"], ["Waiting for an answer", e.waiting, "warn"], ["Declined", e.declined, "past"]];
   return (
-    <Shell label="Estimates" title={pctNow == null || total === 0 ? "No estimates sent yet" : `${Math.round(pctNow / 10)} of 10 estimates get approved`}
+    <Shell label="Estimates" title={pctNow == null || total === 0 ? "No estimates sent yet" : approvedWords(pctNow)}
       sub={pctNow == null || e.previous_pct == null ? undefined : Math.round(pctNow) === Math.round(e.previous_pct) ? `The same as ${w.before}.` : pctNow > e.previous_pct ? `Better than ${w.before}.` : `Lower than ${w.before}, when it was ${Math.round(e.previous_pct)}%.`}
       link={<OpenLink to={links.quick("quotes")}>Open waiting estimates</OpenLink>}>
       <div className="flex items-center gap-6 max-sm:flex-col max-sm:items-stretch">
@@ -144,9 +151,12 @@ export function TopServicesCard({ b, onRetry }: { b: B; onRetry: () => void }) {
 export function JobsCard({ b, onRetry }: { b: B; onRetry: () => void }) {
   const j = b.jobs!;
   if (failed(j)) return <Failed label="Jobs in and finished" onRetry={onRetry} />;
+  // This card always covers the weeks the server sends (the last 8), whatever period Home is on: it says so, and opens those dates.
+  const span = `last ${plural(j.weeks.length || 8, "week")}`, weekEnd = (from: string) => { const [y, mo, d] = from.split("-").map(Number); return new Date(Date.UTC(y, mo - 1, d + 6)).toISOString().slice(0, 10); };
   const max = Math.max(1, ...j.weeks.flatMap((x) => [x.created, x.finished])), inN = j.weeks.reduce((s, x) => s + x.created, 0), out = j.weeks.reduce((s, x) => s + x.finished, 0);
   return (
-    <Shell label="Jobs in and finished" title={inN + out === 0 ? "No jobs in this period yet" : out >= inN ? "Jobs are finished as fast as they come in" : "More jobs come in than get finished"} sub={`${plural(inN, "job")} in, ${out} finished, by week.`} link={<OpenLink to={links.created(b)}>Open the jobs that came in</OpenLink>}>
+    <Shell label="Jobs in and finished" title={inN + out === 0 ? `No jobs in the ${span} yet` : out >= inN ? "Jobs are finished as fast as they come in" : "More jobs come in than get finished"} sub={`${span[0].toUpperCase()}${span.slice(1)}: ${plural(inN, "job")} in, ${out} finished, by week.`}
+      link={<OpenLink to={links.created(j.weeks.length ? { from: j.weeks[0].from, to: weekEnd(j.weeks[j.weeks.length - 1].from) } : b)}>Open the jobs that came in</OpenLink>}>
       <ul className="flex h-[170px] items-end gap-4 border-b border-slate-300 px-2" aria-label="Jobs in and finished by week">
         {j.weeks.map((x) => (
           <li key={x.from} className="flex h-full flex-1 items-end justify-center gap-1" aria-label={`Week of ${dayLabel(x.from, 0)}: ${x.created} in, ${x.finished} finished`}>

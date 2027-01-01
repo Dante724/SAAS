@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../api/client";
 import { hasFeature, useMe } from "../../context/Me";
@@ -7,8 +7,8 @@ import { shopToday, useShopTz } from "../../lib/shopTime";
 import HomeHeader from "./HomeHeader";
 import Sentence from "./Sentence";
 import SalesChart, { type ChartMode } from "./SalesChart";
-import NeedsYou, { OwnJobs, type Extra } from "./NeedsYou";
-import Performance, { ringSpecs } from "./Performance";
+import NeedsYou, { OwnJobs, type Extra, type Moved, type SnoozeActs } from "./NeedsYou";
+import Performance, { ringSpecs, ringsFailed } from "./Performance";
 import Figures from "./Figures";
 import { CardSkeleton, EstimatesCard, JobsCard, OwedCard, ProfitCard, TopServicesCard, TypesCard } from "./BusinessCards";
 import TeamTable, { HeldUpCard, HoursWeeksCard, RepairTimeCard } from "./TeamTable";
@@ -18,7 +18,7 @@ import CustomizeDrawer from "./CustomizeDrawer";
 import ReviewPanel, { type ReviewTab } from "./ReviewPanel";
 import BriefPanel, { type Brief } from "./BriefPanel";
 import { BlockFailed, Card } from "./parts";
-import { cachedLayout, isShown, loadLayout, ordered, saveLayout, type Layout } from "./layout";
+import { cachedLayout, changeLayout, customized, isShown, loadLayout, ordered, snoozeItem, unsnooze, type Change, type Layout } from "./layout";
 import { packRows } from "./pack";
 import { useLoad } from "./useLoad";
 import { feedTitle, nextLine, overviewSentence, periodWords, teamSentence } from "./words";
@@ -32,6 +32,13 @@ export function rangeQuery(r: Range): string | null {
   if (r.period !== "custom") return `period=${r.period}`;
   if (!r.from || !r.to || r.from > r.to) return null;   // half-picked dates ask for nothing
   return `period=custom&from=${r.from}&to=${r.to}`;
+}
+/** The shop's monthly target in an Overview answer: a number, null when none is set, undefined when
+ *  the answer doesn't say (one location is picked, no right to it, or that block failed). */
+export function targetOf(o: Overview | null | undefined): number | null | undefined {
+  const p = o?.performance;
+  if (!p || failed(p) || !("target" in p) || failed(p.target)) return undefined;
+  return p.target ? p.target.target : null;
 }
 /** The chart is as tall as the window allows, so Overview fits 1440x900 and 1280x720 without scrolling. */
 function useChartHeight() {
@@ -48,13 +55,25 @@ export default function HomePage() {
   const navigate = useNavigate();
   const tz = useShopTz();
   const owner = !!(me?.is_owner || me?.is_shop_owner);
-  const [layout, setLayout] = useState<Layout>(cachedLayout);
-  const [range, setRange] = useState<Range>(() => ({ period: cachedLayout().period || "month" }));
-  const [tab, setTab] = useState<Tab>(() => { const t = cachedLayout().tab; return t === "business" || t === "team" ? t : "overview"; });
-  const [, setTouched] = useState(false);
-  // The saved layout from the server wins over the local copy, unless the person already changed something here.
-  useEffect(() => { loadLayout().then((l) => { setLayout(l); setTouched((t) => { if (!t) { if (l.period) setRange({ period: l.period }); if (l.tab === "business" || l.tab === "team" || l.tab === "mine") setTab(l.tab); } return t; }); }).catch(() => { /* the local copy stays */ }); }, []);
-  const persist = useCallback(async (l: Layout) => { await saveLayout(l); setLayout(l); }, []);
+  // This browser's copy of the layout is this person's own (their id is in its name).
+  const uid = me?.id || "";
+  const [layout, setLayout] = useState<Layout>(() => cachedLayout(uid));
+  const [range, setRange] = useState<Range>(() => ({ period: cachedLayout(uid).period || "month" }));
+  const [tab, setTab] = useState<Tab>(() => { const t = cachedLayout(uid).tab; return t === "business" || t === "team" ? t : "overview"; });
+  const touched = useRef(false);
+  // The saved layout from the server wins over the local copy, unless the person already changed
+  // something here. A layout with no tab or period of its own opens on Overview, this month.
+  // Until it has been read, nothing may be saved over it: Customize waits, and says so when it can't be read.
+  const [saved, setSaved] = useState<"loading" | "ok" | "failed">("loading");
+  const askLayout = useCallback(() => {
+    setSaved((s) => (s === "ok" ? s : "loading"));
+    return loadLayout(uid).then((l) => {
+      setLayout(l); setSaved("ok");
+      if (!touched.current) { setRange({ period: l.period || "month" }); setTab(l.tab === "business" || l.tab === "team" || l.tab === "mine" ? l.tab : "overview"); }
+    }, () => { setSaved((s) => (s === "ok" ? s : "failed")); /* the local copy stays on screen */ });
+  }, [uid]);
+  useEffect(() => { askLayout(); }, [askLayout]);
+  const changeLayoutHere = useCallback(async (change: Change) => { const l = await changeLayout(change, uid); setLayout(l); setSaved("ok"); return l; }, [uid]);
 
   // Tabs a role has nothing in are not there at all.
   const q = rangeQuery(range);
@@ -63,17 +82,19 @@ export default function HomePage() {
   const overview = useLoad<Overview>(forTab("overview") && `overview|${q}`, () => api.get(`/home/overview?${q}`));
   const o = overview.data;
   // What the first answer said about this person stays known on the other tabs (their answers don't repeat it).
-  const [known, setKnown] = useState<{ tabs?: Overview["tabs"]; own: boolean } | null>(null);
-  useEffect(() => { if (o) setKnown((k) => (k && k.own === (o.covers === "own") && String(k.tabs) === String(o.tabs) ? k : { tabs: o.tabs, own: o.covers === "own" })); }, [o]);
+  const [known, setKnown] = useState<{ tabs?: Overview["tabs"]; own: boolean; counts: { watchdog?: number; drafts?: number } } | null>(null);
+  useEffect(() => { if (o) setKnown((k) => (k && k.own === (o.covers === "own") && String(k.tabs) === String(o.tabs) && k.counts.watchdog === o.watchdog_count && k.counts.drafts === o.drafts_count ? k : { tabs: o.tabs, own: o.covers === "own", counts: { watchdog: o.watchdog_count, drafts: o.drafts_count } })); }, [o]);
+  // The shop's monthly target, as last heard: a number, null for none, undefined while not known.
+  const [target, setTarget] = useState<number | null | undefined>(undefined);
+  useEffect(() => { const t = targetOf(o); if (t !== undefined) setTarget(t); }, [o]);
   const own = o ? o.covers === "own" : !!known?.own, serverTabs = o?.tabs || known?.tabs;
   // The server says which tabs this person may open. Until its first answer the rights decide, so a
   // tab remembered from last time opens straight away.
   const mayBusiness = !!me && (serverTabs ? serverTabs.includes("business") : can("can_view_finance"));
   const mayTeam = !!me && (serverTabs ? serverTabs.includes("team") : can("can_view_reports"));
   // Someone who sees only their own jobs has their numbers on Overview already.
-  // My numbers is for people who do jobs. The server lists "mine" for everyone for now, so until it
-  // leaves it out for people with no jobs or hours lately, only technicians get the tab (never an empty page).
-  const mayMine = !!me && !own && me.role === "technician" && (serverTabs ? serverTabs.includes("mine") : tab === "mine");
+  // My numbers is for people who do jobs: the server lists "mine" only for them.
+  const mayMine = !!me && !own && (serverTabs ? serverTabs.includes("mine") : tab === "mine");
   const tabs = useMemo(() => {
     const t: { id: Tab; label: string }[] = [{ id: "overview", label: "Overview" }];
     if (own) { if (hasFeature(me, "time_clock")) t.push({ id: "my_work", label: "My work" }); return t; }
@@ -102,10 +123,48 @@ export default function HomePage() {
   const mine = useLoad<Mine>((forTab("overview", own) || forTab("mine", mayMine)) && `mine|${q}`, () => api.get(`/home/mine?${q}`));
 
   const [customize, setCustomize] = useState(false), [review, setReview] = useState<ReviewTab | null>(null), [creating, setCreating] = useState(false);
+  // Customize opened where Overview was never asked (Home opened on Business): ask for the target then.
+  const targetAsk = useLoad<Overview>(customize && owner && !own && target === undefined && tab !== "overview" ? "target" : null, () => api.get("/home/overview?period=month"));
+  useEffect(() => { const t = targetOf(targetAsk.data); if (t !== undefined) setTarget(t); }, [targetAsk.data]);
+  const targetLoading = target === undefined && (tab === "overview" ? overview.loading : targetAsk.loading);
+
+  // Needs you: what was just put away or brought back here shows at once; then the list is asked
+  // for again, and once the server's answer says the same it is the server's word that counts.
+  const [moved, setMoved] = useState<Moved>({});
+  useEffect(() => { const f = feed.data; if (f) setMoved((m) => { const left = Object.fromEntries(Object.entries(m).filter(([k, v]) => f.items.some((it) => it.key === k && it.snoozed !== v.away))); return Object.keys(left).length === Object.keys(m).length ? m : left; }); }, [feed.data]);
+  const feedRefresh = feed.refresh;
+  const acts: SnoozeActs = useMemo(() => ({
+    moved,
+    onSnooze: async (it, how) => {
+      const l = await changeLayoutHere((saved) => snoozeItem(saved, it, how, new Date(), tz));
+      const s = l.snooze?.[it.key];
+      setMoved((m) => ({ ...m, [it.key]: { away: true, count: it.count, until: s && "until" in s ? s.until : undefined } }));
+      feedRefresh();
+    },
+    onBack: async (key) => { await changeLayoutHere((saved) => unsnooze(saved, key)); setMoved((m) => ({ ...m, [key]: { away: false, count: 0 } })); feedRefresh(); },
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [moved, tz, uid, feedRefresh]);
+
+  // Home left open: when the shop's day changes, everything on it is asked for again, quietly.
+  // Nothing moves and an open panel stays open; the new numbers take the old ones' place.
+  const [, setDay] = useState("");
+  const loads = useRef<{ refresh: () => void }[]>([]);
+  loads.current = [overview, series, feed, brief, business, team, mine];
+  useEffect(() => {
+    if (!tz) return;
+    let was = shopToday(tz);
+    const t = setInterval(() => {
+      const now = shopToday(tz);
+      if (now === was) return;
+      was = now; setDay(now);   // "today" on screen moves on too
+      if (document.visibilityState !== "hidden") loads.current.forEach((l) => l.refresh());
+    }, 30_000);
+    return () => clearInterval(t);
+  }, [tz]);
   const chartH = useChartHeight();
-  const pickTab = (t: Tab) => { if (t === "my_work") { navigate("/my-work"); return; } setTouched(true); setTab(t); };
+  const pickTab = (t: Tab) => { if (t === "my_work") { navigate("/my-work"); return; } touched.current = true; setTab(t); };
   const pickRange = (r: Range) => {
-    setTouched(true);
+    touched.current = true;
     // Custom dates start on this month so far, on the shop's own calendar.
     if (r.period === "custom" && !r.from && !r.to) { const today = tz ? shopToday(tz) : new Date().toISOString().slice(0, 10); r = { ...r, from: `${today.slice(0, 8)}01`, to: today }; }
     setRange(r);
@@ -114,7 +173,9 @@ export default function HomePage() {
   const extras: Extra[] = [];
   if (owner && o?.watchdog_count) extras.push({ key: "watchdog", count: o.watchdog_count });
   if (o?.drafts_count) extras.push({ key: "drafts", count: o.drafts_count });
-  const reviewTabs: ReviewTab[] = [...(owner && o?.watchdog_count != null ? ["watchdog" as const] : []), ...(o?.drafts_count != null ? ["drafts" as const] : [])];
+  // The panel's tabs go by what was last heard, so a refresh that fails doesn't close an open panel.
+  const counts = o ? { watchdog: o.watchdog_count, drafts: o.drafts_count } : known?.counts || {};
+  const reviewTabs: ReviewTab[] = [...(owner && counts.watchdog != null ? ["watchdog" as const] : []), ...(counts.drafts != null ? ["drafts" as const] : [])];
   const sentence = o?.sentence && !failed(o.sentence) ? o.sentence : null;
   const briefOn = !!brief.data?.enabled;
   const dates = o ? { from: o.from, to: o.to } : {};
@@ -141,7 +202,9 @@ export default function HomePage() {
   }
 
   function mineBody() {
-    const m = mine.data, none = !!m && !mine.error && !m.finished?.value && !m.finished?.previous;
+    // "None finished" is said only when the server counted and found none: a count that failed is not a zero.
+    const m = mine.data, done = m && !failed(m.finished) ? m.finished : null;
+    const none = !!m && !mine.error && !failed(m.finished) && !failed(m.points) && !ringsFailed(m) && !done?.value && !done?.previous;
     if (none) return <Card label="My numbers" className="px-5 py-6 text-sm text-ink-secondary">No jobs with your name on them were finished {periodWords(range.period).now}. Your own numbers show here once one is.</Card>;
     return (
       <div className="grid items-start gap-3.5 lg:grid-cols-3">
@@ -159,11 +222,11 @@ export default function HomePage() {
           {show("sentence") && <Sentence loading={loading} error={overview.error} onRetry={overview.reload} {...said(true)} onBrief={briefOn ? () => setBriefOpen(true) : undefined} />}
           <div className="grid items-start gap-3.5 lg:grid-cols-3">
             {(show("my_jobs") || show("my_chart")) && <div className="grid gap-3.5 lg:col-span-2">
-              {show("my_jobs") && (overview.error ? <Card label="My jobs today"><BlockFailed what="Your jobs" onRetry={overview.reload} /></Card> : <MyJobs jobs={o?.my_jobs} loading={loading} />)}
+              {show("my_jobs") && (overview.error ? <Card label="My jobs today"><BlockFailed what="Your jobs" onRetry={overview.reload} /></Card> : <MyJobs jobs={o?.my_jobs} loading={loading} onRetry={overview.reload} />)}
               {show("my_chart") && <MyChart load={mine} />}
             </div>}
             <div className={`grid content-start gap-3.5 ${show("my_jobs") || show("my_chart") ? "" : "lg:col-span-3 lg:grid-cols-2"}`}>
-              <NeedsYou load={feed} layout={layout} onLayout={persist} extras={[]} onExtra={() => {}} />
+              <NeedsYou load={feed} layout={layout} acts={acts} extras={[]} onExtra={() => {}} />
               {show("my_rings") && <MyRings load={mine} />}
             </div>
           </div>
@@ -174,7 +237,7 @@ export default function HomePage() {
       chart: chartOn || ((loading || overview.error) && show("chart") && can("can_view_reports")),
       needs: true,
       // A shop with nothing to measure yet has no rings: the block is left out and the rest close up.
-      performance: show("performance") && (loading || overview.error || failed(perf) || (!!perf && ringSpecs(perf, range.period, dates).length > 0)),
+      performance: show("performance") && (loading || overview.error || failed(perf) || (!!perf && (ringSpecs(perf, range.period, dates).length > 0 || ringsFailed(perf) > 0))),
       figures: show("figures") && (loading || overview.error || o?.jobs !== undefined || o?.to_collect !== undefined),
       stages: show("stages") && !!o, technicians: teamOnOverview,
     } as Record<string, boolean>;
@@ -183,12 +246,12 @@ export default function HomePage() {
     const block = (id: string, span: number) => {
       switch (id) {
         case "chart": return <SalesChart measures={measures.length ? measures : ["jobs_finished"]} measure={chosen || "jobs_finished"} onMeasure={setMeasure} mode={mode} onMode={setMode}
-          load={loading || !chosen ? { loading: !overview.error, data: null, error: overview.error, reload: overview.reload } : series} period={range.period} height={chartH} maySetTarget={owner} onSetTarget={() => setCustomize(true)} />;
-        case "needs": return <NeedsYou load={feed} layout={layout} onLayout={persist} extras={extras} onExtra={setReview} fill />;
+          load={loading || !chosen ? { loading: !overview.error, data: null, error: overview.error, reload: overview.reload, refresh: overview.refresh } : series} period={range.period} height={chartH} maySetTarget={owner} onSetTarget={() => setCustomize(true)} />;
+        case "needs": return <NeedsYou load={feed} layout={layout} acts={acts} extras={extras} onExtra={setReview} fill />;
         case "performance": return <Performance data={perf} loading={loading} error={overview.error} onRetry={overview.reload} period={range.period} dates={dates} />;
         case "figures": return <Figures overview={o} loading={loading} error={overview.error} onRetry={overview.reload} extras={{ urgent: show("urgent"), accounts: show("accounts") }} wide={span === 3} />;
         case "stages": return <StagesCard overview={o} />;
-        case "technicians": return <TechniciansCard team={team.data} onOpenTeam={() => pickTab("team")} />;
+        case "technicians": return <TechniciansCard load={team} onOpenTeam={() => pickTab("team")} />;
         default: return null;
       }
     };
@@ -225,7 +288,7 @@ export default function HomePage() {
     const quality = t ? [show("repair_time") && t.repair_time !== undefined ? <RepairTimeCard key="r" team={t} onRetry={team.reload} /> : null, show("held_up") && t.held_up !== undefined ? <HeldUpCard key="h" team={t} onRetry={team.reload} /> : null].filter(Boolean) : [];
     return (
       <>
-        <Sentence loading={team.loading && !t} text={s} />
+        <Sentence loading={team.loading && !t} text={s} error={!!t && failed(t.sentence)} onRetry={team.reload} />
         {show("team_table") && <TeamTable team={t} loading={team.loading && !t} error={team.error} onRetry={team.reload} />}
         {!show("team_table") && team.error && <Card label="Team"><BlockFailed what="The team" onRetry={team.reload} /></Card>}
         {quality.length > 0 && <div className={`grid gap-3.5 ${quality.length > 1 ? "sm:grid-cols-2" : ""}`}>{quality}</div>}
@@ -240,11 +303,11 @@ export default function HomePage() {
         onOrder={!own && me && can("can_create_tickets") ? () => setCreating(true) : undefined} />
       {!q ? <Card label="Dates" className="px-5 py-6 text-sm text-ink-secondary">Choose a start and an end date to see this period.</Card>
         : tab === "business" ? businessBody() : tab === "team" ? teamBody() : tab === "mine" ? mineBody() : overviewBody()}
-      {customize && <CustomizeDrawer layout={layout} owner={owner && !own} target={o?.performance && !failed(o.performance) && o.performance.target && !failed(o.performance.target) ? o.performance.target.target : null} allowed={allowed} tabs={own ? ["mine"] : (["overview", ...(mayBusiness ? ["business"] : []), ...(mayTeam ? ["team"] : []), ...(mayMine ? ["mine"] : [])] as (TabId | "mine")[])}
-        onSave={persist} onClose={() => setCustomize(false)} onTargetSaved={() => { overview.reload(); series.reload(); }} />}
-      {review && reviewTabs.length > 0 && <ReviewPanel tabs={reviewTabs} start={review} onClose={() => setReview(null)} onChanged={overview.reload} />}
+      {customize && <CustomizeDrawer key={saved === "ok" ? "ok" : "wait"} ready={saved === "ok" ? true : saved === "failed" ? false : null} onRetry={askLayout} layout={layout} owner={owner && !own} target={target} targetLoading={targetLoading} allowed={allowed} tabs={own ? ["mine"] : (["overview", ...(mayBusiness ? ["business"] : []), ...(mayTeam ? ["team"] : []), ...(mayMine ? ["mine"] : [])] as (TabId | "mine")[])}
+        onSave={async (l) => { await changeLayoutHere(customized(l)); }} onClose={() => setCustomize(false)} onTargetSaved={(amount) => { setTarget(amount); overview.refresh(); series.refresh(); }} />}
+      {review && reviewTabs.length > 0 && <ReviewPanel tabs={reviewTabs} start={review} onClose={() => setReview(null)} onChanged={overview.refresh} waiting={counts.drafts} />}
       {briefOpen && <BriefPanel load={brief} onClose={() => setBriefOpen(false)} />}
-      {creating && <Suspense fallback={null}><CreateOrderDrawer onClose={() => setCreating(false)} onCreated={() => { overview.reload(); feed.reload(); }} /></Suspense>}
+      {creating && <Suspense fallback={null}><CreateOrderDrawer onClose={() => setCreating(false)} onCreated={() => { overview.refresh(); feed.refresh(); }} /></Suspense>}
     </div></OwnJobs.Provider>
   );
 }

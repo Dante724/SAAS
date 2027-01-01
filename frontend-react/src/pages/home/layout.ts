@@ -2,6 +2,7 @@
 // and what they snoozed in Needs you. Kept on the server (prefs "listview:home") so it follows
 // them to another computer, with a local copy for an instant first paint.
 import { api } from "../../api/client";
+import { fromShopWall, shopToday } from "../../lib/shopTime";
 import type { FeedItem, Period, TabId } from "./types";
 
 export const PREF_KEY = "listview:home";
@@ -52,23 +53,35 @@ export function cleanLayout(raw: unknown): Layout {
     snooze: Object.keys(snooze).length ? snooze : undefined,
   };
 }
-export function cachedLayout(): Layout {
-  try { const s = localStorage.getItem(PREF_KEY); if (s) return cleanLayout(JSON.parse(s)); } catch { /* no saved copy */ }
+// The copy kept in this browser belongs to one person: the next person to sign in here must not
+// start on someone else's tab, period or snoozes. Without a person there is no copy at all.
+const keyFor = (who: string) => `${PREF_KEY}:${who}`;
+export function cachedLayout(who?: string | null): Layout {
+  try { localStorage.removeItem(PREF_KEY); } catch { /* the old copy, which belonged to nobody */ }
+  if (!who) return { v: 1 };
+  try { const s = localStorage.getItem(keyFor(who)); if (s) return cleanLayout(JSON.parse(s)); } catch { /* no saved copy */ }
   return { v: 1 };
 }
-export async function loadLayout(): Promise<Layout> {
+const keep = (l: Layout, who?: string | null) => { if (who) try { localStorage.setItem(keyFor(who), JSON.stringify(l)); } catch { /* private mode */ } };
+export async function loadLayout(who?: string | null): Promise<Layout> {
   const r = await api.get<{ value?: unknown }>(`/prefs/${encodeURIComponent(PREF_KEY)}`);
   const l = cleanLayout(r?.value);
-  try { localStorage.setItem(PREF_KEY, JSON.stringify(l)); } catch { /* private mode */ }
+  keep(l, who);
   return l;
 }
-/** Saves and says so when it fails: a layout that didn't save must not look saved. */
-export async function saveLayout(l: Layout): Promise<void> {
-  const value = JSON.parse(JSON.stringify(cleanLayoutKeepCustom(l)));
+/** One change to the saved layout: a snooze, a row brought back, or what Customize holds. */
+export type Change = (saved: Layout) => Layout;
+/** Saves one change on top of what the server holds now, so another tab or another device keeps
+ *  what it saved meanwhile, and nothing is ever written before the saved layout has been read.
+ *  It says so when it fails: a layout that didn't save must not look saved. */
+export async function changeLayout(change: Change, who?: string | null): Promise<Layout> {
+  const value = JSON.parse(JSON.stringify(cleanLayout(change(await loadLayout(who))))) as Layout;
   await api.put(`/prefs/${encodeURIComponent(PREF_KEY)}`, { value });
-  try { localStorage.setItem(PREF_KEY, JSON.stringify(value)); } catch { /* private mode */ }
+  keep(value, who);
+  return value;
 }
-const cleanLayoutKeepCustom = (l: Layout): Layout => cleanLayout(l);
+/** What Customize changes (blocks, order, where Home opens). Snoozes are not its to change. */
+export const customized = (l: Layout): Change => (saved) => ({ v: 1, hidden: l.hidden, shown: l.shown, order: l.order, tab: l.tab, period: l.period, snooze: saved.snooze });
 
 export function isShown(l: Layout, id: string): boolean {
   const b = BLOCKS.find((x) => x.id === id);
@@ -107,10 +120,21 @@ export function isSnoozed(l: Layout, it: Pick<FeedItem, "key" | "count">, now = 
   if ("never" in s) return true;
   return Date.parse(s.until) > now && it.count <= s.count;
 }
-export function snoozeItem(l: Layout, it: Pick<FeedItem, "key" | "count">, how: "tomorrow" | "week" | "never", now = new Date()): Layout {
-  const until = new Date(now);
-  if (how === "tomorrow") { until.setDate(until.getDate() + 1); until.setHours(6, 0, 0, 0); } else until.setDate(until.getDate() + 7);
-  return { ...l, snooze: { ...l.snooze, [it.key]: how === "never" ? { never: true } : { until: until.toISOString(), count: it.count } } };
+/** "Until tomorrow" ends at 06:00 on the shop's clock, wherever this browser is. */
+export function snoozeUntil(how: "tomorrow" | "week", now = new Date(), tz?: string | null): string {
+  if (how === "week") return new Date(now.getTime() + 7 * 86400000).toISOString();
+  if (tz) {
+    const [y, m, d] = shopToday(tz, now).split("-").map(Number);
+    const next = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+    const at = fromShopWall(`${next}T06:00:00`, tz);
+    if (at) return new Date(at).toISOString();
+  }
+  const until = new Date(now); until.setDate(until.getDate() + 1); until.setHours(6, 0, 0, 0);
+  return until.toISOString();
+}
+export type SnoozeHow = "tomorrow" | "week" | "never";
+export function snoozeItem(l: Layout, it: Pick<FeedItem, "key" | "count">, how: SnoozeHow, now = new Date(), tz?: string | null): Layout {
+  return { ...l, snooze: { ...l.snooze, [it.key]: how === "never" ? { never: true } : { until: snoozeUntil(how, now, tz), count: it.count } } };
 }
 export function unsnooze(l: Layout, key: string): Layout {
   const { [key]: _gone, ...rest } = l.snooze || {};

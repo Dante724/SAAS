@@ -30,6 +30,14 @@ export function ringSpecs(p: Perf, period: Period, d: Dates, hideMoney = false):
   return out;
 }
 
+/** How many of the circles this person should have didn't load. They are never simply left out. */
+export const ringsFailed = (p: Perf | null | undefined): number => (p ? [p.target, p.on_time, p.hours_billed, p.first_time].filter((b) => failed(b)).length : 0);
+/** Said under the circles that did load. */
+export function RingsNote({ n, onRetry }: { n: number; onRetry: () => void }) {
+  if (!n) return null;
+  return <p role="alert" className="col-span-full text-label text-ink-secondary">{n === 1 ? "One circle didn't load." : `${n} circles didn't load.`} <button type="button" onClick={onRetry} className="hit44 font-medium text-primary hover:underline">Try again</button></p>;
+}
+
 const COLS: Record<number, string> = { 1: "grid-cols-1", 2: "grid-cols-2", 3: "grid-cols-3", 4: "grid-cols-2 xl:grid-cols-4" };
 
 export function RingItem({ r, size = 72, stack = false }: { r: RingSpec; size?: number; /** Words under the circle: three fit side by side in a narrow column. */ stack?: boolean }) {
@@ -46,11 +54,11 @@ export default function Performance({ data, loading, error, onRetry, period, dat
   const phone = usePhone();
   if (error || failed(data)) return <Card label="Performance" className="h-full"><BlockFailed what="Performance" onRetry={onRetry} className="py-4" /></Card>;
   if (loading) return <Card label="Performance" className="flex h-[110px] items-center gap-8 px-5 max-sm:h-auto max-sm:flex-wrap max-sm:py-4"><span className="sr-only">Loading performance</span>{[0, 1, 2, 3].map((i) => <span key={i} className="flex items-center gap-3"><Sk className="h-[72px] w-[72px] !rounded-full" /><Sk className="h-3.5 w-20" /></span>)}</Card>;
-  const rings = data ? ringSpecs(data, period, dates) : [];
-  if (!rings.length) return null;
+  const rings = data ? ringSpecs(data, period, dates) : [], bad = ringsFailed(data);
+  if (!rings.length) return bad ? <Card label="Performance" className="h-full"><BlockFailed what="Performance" onRetry={onRetry} className="py-4" /></Card> : null;
   return (
     <Card label="Performance" className="flex h-full min-h-[110px] items-center px-5 py-4">
-      <div className={`grid w-full gap-x-5 gap-y-4 ${COLS[rings.length]}`}>{rings.map((r) => <RingItem key={r.id} r={r} size={phone ? 48 : 64} />)}</div>
+      <div className={`grid w-full gap-x-5 gap-y-4 ${COLS[rings.length]}`}>{rings.map((r) => <RingItem key={r.id} r={r} size={phone ? 48 : 64} />)}<RingsNote n={bad} onRetry={onRetry} /></div>
     </Card>
   );
 }

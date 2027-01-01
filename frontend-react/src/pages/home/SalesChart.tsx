@@ -4,7 +4,8 @@ import LineChart from "./charts/LineChart";
 import { running } from "./charts/scale";
 import { BlockFailed, Card, NumLink, Sk } from "./parts";
 import { links } from "./links";
-import { aheadWords, periodWords, shortMoney, shortNumber } from "./words";
+import { aheadWords, leftOut, periodWords, shortMoney, shortNumber } from "./words";
+import { shopToday, useShopTz } from "../../lib/shopTime";
 import type { Load } from "./useLoad";
 import type { Measure, Period, Series, Unit } from "./types";
 
@@ -28,8 +29,20 @@ export function chartModel(s: Pick<Series, "period" | "from" | "to" | "points" |
   const ticks = [...new Set([0, Math.round((length - 1) / 3), Math.round((length - 1) * 2 / 3), length - 1, last])].filter((i) => i === last || Math.abs(i - last) > Math.max(2, length / 8)).sort((a, b) => a - b);
   return {
     hourly, weekly, length, last, ticks,
-    /** Step `i` in words: an hour, a day, or the week that starts on that day. */
-    label: (i: number) => (weekly ? `Week of ${dayLabel(s.points[i]?.date || s.from, s.points[i]?.date ? 0 : i * 7)}` : dayLabel(s.from, i, hourly)),
+    /** Step `i` in words: an hour, a day, or the week that starts on that day. The hour is the one
+     *  the server names: on the day the clocks change, the third hour of the day can be 3 AM. */
+    label: (i: number) => (weekly ? `Week of ${dayLabel(s.points[i]?.date || s.from, s.points[i]?.date ? 0 : i * 7)}`
+      : hourly ? dayLabel(s.from, s.points[i]?.hour ?? s.previous_points[i]?.hour ?? i, true) : dayLabel(s.from, i, false)),
+    /** What to call the last step drawn: "Today, Jan 21", "Now", "This week". Only when that step
+     *  really is the shop's today: the last day of a past range is just its date. */
+    endLabel: (today: string | null | undefined): string | undefined => {
+      if (!today) return undefined;
+      const day = (off: number, base = s.from) => { const [y, mo, d] = base.split("-").map(Number); return new Date(Date.UTC(y, mo - 1, d + off)).toISOString().slice(0, 10); };
+      if (hourly) return s.from === today ? "Now" : undefined;
+      const at = s.points[last]?.date || day(weekly ? last * 7 : last);
+      if (weekly) return at <= today && today <= day(6, at) ? "This week" : undefined;
+      return at === today ? `Today, ${dayLabel(at, 0)}` : undefined;
+    },
     now: mode === "running" ? running(now) : now,
     before: mode === "running" ? running(before) : before,
     forecast: mode === "running" && s.forecast ? { index: length - 1, value: s.forecast.total } : null,
@@ -47,6 +60,7 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
   const short = count ? shortNumber : shortMoney;
   const w = periodWords(period);
   const m = useMemo(() => (s ? chartModel(s, mode) : null), [s, mode]);
+  const tz = useShopTz(), today = tz ? shopToday(tz) : null;
   const ahead = s ? aheadWords(s.total, s.previous_to_date, period, fmt) : null;
   const to = s ? (count ? s.list_to || links.finished(s) : links.report("total_profit", s)) : null;
   const pastLabel = period === "month" ? "Last month" : period === "today" ? "Yesterday" : "Before";
@@ -55,8 +69,10 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
   const quiet = s && period === "month" && !s.forecast
     ? s.forecast_reason === "not_enough_history" ? (hasBefore ? "A forecast appears once there is a full month to learn from." : "The forecast and last month's line appear after your first full month.")
       : s.forecast_reason === "too_early" ? "It is too early in the month to say where it is heading."
-      : s.forecast_reason === "not_for_profit" ? "Profit has no forecast: rent and wages land on a few days." : null
+      : s.forecast_reason === "not_for_profit" ? "Profit has no forecast: rent and wages land on a few days."
+      : s.forecast_reason === "refunds" ? "No forecast this month: refunds took too much to say where it is heading." : null
     : null;
+  const left = leftOut(s?.unconverted);
   const empty = !!s && s.total === 0 && s.points.every((p) => !p.value) && !hasBefore;
   const askTarget = !!s && maySetTarget && measure === "sales" && period === "month" && s.target == null;
   return (
@@ -84,8 +100,8 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
               <NumLink to={to} className="text-display font-semibold tabular-nums text-ink-primary" label={`${MEASURE_LABEL[measure]} ${w.now}: ${fmt(s.total)}. Open the report`}>{fmt(s.total)}</NumLink>
               {ahead && <span className={`text-sm ${ahead.good ? "font-medium text-emerald-700" : "text-ink-secondary"}`}>{ahead.text}</span>}
             </div>
-            {(quiet || askTarget) && (
-              <p className="px-5 pt-0.5 text-label text-ink-tertiary">{quiet}{quiet && askTarget ? " " : ""}
+            {(quiet || askTarget || left) && (
+              <p className="px-5 pt-0.5 text-label text-ink-tertiary">{[quiet, left].filter(Boolean).join(" ")}{(quiet || left) && askTarget ? " " : ""}
                 {askTarget && <button type="button" onClick={onSetTarget} className="hit44 font-medium text-primary hover:underline">Set a target</button>}</p>
             )}
             <div className="px-3 pb-3 pt-1">
@@ -96,7 +112,7 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
                   <p className="text-label text-ink-tertiary">{count ? "The line starts with the first job you finish." : "The line starts with your first paid job."}</p>
                 </div>
               ) : (
-                <LineChart height={height} length={m.length} xTicks={m.ticks} todayLabel={m.hourly ? "Now" : m.weekly ? "This week" : `Today, ${dayLabel(s.from, m.last)}`}
+                <LineChart height={height} length={m.length} xTicks={m.ticks} todayLabel={m.endLabel(today)}
                   xLabel={m.label} format={fmt} short={short} name={`${MEASURE_LABEL[measure]}, ${mode === "running" ? "running total" : m.hourly ? "each hour" : m.weekly ? "each week" : "each day"}`}
                   lines={[{ id: "now", label: w.now, values: m.now, tone: "now" }, ...(m.before.length ? [{ id: "before", label: w.before, values: m.before, tone: "past" as const }] : [])]}
                   pastLabel={pastLabel}

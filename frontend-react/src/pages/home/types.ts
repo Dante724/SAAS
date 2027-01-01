@@ -16,6 +16,7 @@ export type SentenceData = {
   driver: { kind: "service" | "type"; name: string; key?: string } | null;
   next: { kind: "quotes" | "late" | "ready" | "overdue" | "part_waiting"; count: number; amount?: number; order_id?: string; label?: string; to: string } | null;
 };
+export type Unconverted = { code: string; symbol?: string; amount: number };
 export type Measure = "sales" | "profit" | "jobs_finished";
 export type Stage = { group: string; count: number; to: string };
 export type Performance = {
@@ -36,13 +37,16 @@ export type Overview = Common & {
   accounts?: Block<{ total: number; cash: number; bank: number; unconverted?: { code: string; amount: number }[] }>;
   performance?: Block<Performance>;
   watchdog_count?: number; drafts_count?: number;
-  my_jobs?: MyJob[];
+  my_jobs?: Block<MyJob[]>;
 };
 export type Point = { date?: string; hour?: number; value: number };
 export type Series = Common & {
   points: Point[]; previous_points: Point[]; total: number; previous_to_date: number | null; previous_total: number | null;
   forecast: { total: number; points: { date: string; total: number }[] } | null;
-  forecast_reason: "not_this_month" | "too_early" | "not_enough_history" | "not_for_profit" | null;
+  // refunds: they took so much that the month would end below what it has already made. No number is given.
+  forecast_reason: "not_this_month" | "too_early" | "not_enough_history" | "not_for_profit" | "refunds" | null;
+  // Profit only: spending in a currency with no exchange rate, which the figure leaves out.
+  unconverted?: Unconverted[];
   target: number | null;
   measure?: Measure; unit?: Unit;
   list_to?: string;   // jobs finished: the list of those jobs
@@ -50,7 +54,7 @@ export type Series = Common & {
 /** What one point of a chart covers. A long custom range comes by the week. */
 export type Unit = "hour" | "day" | "week";
 export type Business = Common & {
-  profit?: Block<{ value: number | null; previous: number | null; points: Point[]; previous_points: Point[]; unit?: Unit }>;
+  profit?: Block<{ value: number | null; previous: number | null; points: Point[]; previous_points: Point[]; unit?: Unit; unconverted?: Unconverted[] }>;
   // A fourth row "other" (with its own label) appears when the three don't add up to the total.
   sales_types?: Block<{ total: number; rows: { key: "labour" | "parts" | "counter" | "other"; label?: string; amount: number; share_pct: number | null; margin_pct?: number | null; to?: string }[] }>;
   // buckets + not_invoiced = total = To collect on Overview
@@ -74,9 +78,9 @@ export type RepairTime = { average_days: number | null; previous_days: number | 
   // While `usual` is null: how much history there is against what the range needs.
   history?: { days: number; jobs: number; needed_days: number; needed_jobs: number } };
 export type Mine = Common & {
-  finished?: P; points?: Point[]; previous_points?: Point[]; unit?: Unit;
-  on_time?: P & { done: number; counted: number }; hours_billed?: P & { billed: number; clocked: number };
-  turnaround_hours?: P; came_back?: P; first_time?: P & { came_back: number; finished: number };
+  finished?: Block<P & { to?: string }>; points?: Block<Point[]>; previous_points?: Block<Point[]>; unit?: Unit;
+  on_time?: Block<P & { done: number; counted: number }>; hours_billed?: Block<P & { billed: number; clocked: number }>;
+  turnaround_hours?: Block<P>; came_back?: Block<P>; first_time?: Block<P & { came_back: number; finished: number }>;
 };
 export type FeedItem = { key: string; kind: string; icon: string; count: number; title: string; to: string; snoozed?: boolean };
 export type Feed = { items: FeedItem[]; ok: boolean; checked_at?: string };

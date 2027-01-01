@@ -1,4 +1,5 @@
-import { Card, NumLink } from "./parts";
+import { BlockFailed, Card, NumLink } from "./parts";
+import type { Load } from "./useLoad";
 import { links } from "./links";
 import { plural } from "./words";
 import { failed, type Overview, type Person, type Team } from "./types";
@@ -22,8 +23,10 @@ export function StagesCard({ overview }: { overview: Overview | null }) {
 }
 
 /** The team in short on Overview: off until switched on; the full table is on the Team tab. */
-export function TechniciansCard({ team, onOpenTeam }: { team: Team | null; onOpenTeam: () => void }) {
-  const people = team?.people && !failed(team.people) ? (team.people as Person[]) : null;
+export function TechniciansCard({ load, onOpenTeam }: { load: Load<Team>; onOpenTeam: () => void }) {
+  const team = load.data;
+  if (load.error || failed(team?.people)) return <Card label="Technicians"><BlockFailed what="Technicians" onRetry={load.reload} className="py-4" /></Card>;
+  const people = team?.people ? (team.people as Person[]) : null;
   if (!people?.length) return null;
   return (
     <Card label="Technicians" className="pb-1.5 pt-3.5">
