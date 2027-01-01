@@ -7,7 +7,6 @@ from bisect import bisect_right
 from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from itertools import accumulate
 from statistics import median
 from typing import Optional
 
@@ -215,7 +214,7 @@ def forecast(daily: dict, today: date) -> tuple:
     last eight weeks, closed days included as the nothing they were, and no day counted for more than
     HUGE times the shop's middle selling day, so one huge job isn't expected every week. Today still
     brings what an ordinary one would, less what it has brought already. When refunds took so much that
-    the month would end below nothing, or below what it had already made, no number is given."""
+    the month would end below nothing, no number is given."""
     if today.day <= FULL_DAYS:
         return None, "too_early"
     month = today.replace(day=1)
@@ -234,15 +233,14 @@ def forecast(daily: dict, today: date) -> tuple:
     for weekday in range(7):
         same = [max(-most, min(v, most)) for d, v in past.items() if d.weekday() == weekday]
         usual[weekday] = max(0.0, sum(same) / len(same))
-    made = [0.0, *accumulate(v for d, v in sorted(daily.items()) if d >= month)]
-    total = made[-1]
+    total = sum(v for d, v in daily.items() if d >= month)
     total += max(0.0, usual[today.weekday()] - daily.get(today, 0.0))
     points = [{"date": today.isoformat(), "total": q2(total)}]
     for n in range(today.day + 1, monthrange(today.year, today.month)[1] + 1):
         day = today.replace(day=n)
         total += usual[day.weekday()]
         points.append({"date": day.isoformat(), "total": q2(total)})
-    if total < max(made):
+    if q2(total) < 0:
         return None, "refunds"
     return {"total": points[-1]["total"], "points": points}, None
 

@@ -439,32 +439,38 @@ def email_headers(msg: NotificationLog) -> Optional[dict]:
 
 
 # ── Approving ───────────────────────────────────────────────────────────────────
+async def _picked(db: AsyncSession, org_id: str, ids: list[str], may: list) -> tuple:
+    """(the drafts among `ids` this person may send, what became of the others). `may`:
+    scoping.draft_conds. Somebody else can have sent or discarded one meanwhile: that one failed."""
+    waiting = [NotificationLog.org_id == org_id, NotificationLog.id.in_(ids), NotificationLog.status == "draft",
+               NotificationLog.trigger_event.like("agent.%")]
+    rows = (await db.execute(select(NotificationLog).where(*waiting, *may).with_for_update())).scalars().all()
+    there = set((await db.execute(select(NotificationLog.id).where(*waiting))).scalars()) if may else {r.id for r in rows}
+    return rows, {"failed": len(set(ids) - there), "expired": 0, "not_allowed": len(there) - len(rows)}
+
+
 async def approve(db: AsyncSession, org_id: str, ids: list[str], now: Optional[datetime] = None, *,
-                  may: list = ()) -> int:
-    """`may`: the drafts this person may send (scoping.draft_conds)."""
+                  may: list = ()) -> dict:
+    """Puts these drafts in line to go out: {"sent", "failed", "expired", "not_allowed", "send_at"}."""
     now = now or datetime.utcnow()
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one()
     when = await next_open(db, org, now)
-    rows = (await db.execute(select(NotificationLog).where(
-        NotificationLog.org_id == org_id, NotificationLog.id.in_(ids), NotificationLog.status == "draft",
-        NotificationLog.trigger_event.like("agent.%"), *may))).scalars().all()
-    n = 0
+    rows, out = await _picked(db, org_id, ids, may)
     for r in rows:
         if r.created_at and now - r.created_at > DRAFT_TTL:
             r.status, r.error = "expired", "Not approved within 7 days"
-            continue
-        r.status, r.send_at = "scheduled", when
-        n += 1
-    return n
+            out["expired"] += 1
+        else:
+            r.status, r.send_at = "scheduled", when
+    return {"sent": len(rows) - out["expired"], **out, "send_at": when}
 
 
-async def discard(db: AsyncSession, org_id: str, ids: list[str], *, may: list = ()) -> int:
-    rows = (await db.execute(select(NotificationLog).where(
-        NotificationLog.org_id == org_id, NotificationLog.id.in_(ids), NotificationLog.status == "draft",
-        NotificationLog.trigger_event.like("agent.%"), *may))).scalars().all()
+async def discard(db: AsyncSession, org_id: str, ids: list[str], *, may: list = ()) -> dict:
+    """{"discarded", "failed", "expired", "not_allowed"}."""
+    rows, out = await _picked(db, org_id, ids, may)
     for r in rows:
         r.status, r.error = "discarded", "Discarded by the shop"
-    return len(rows)
+    return {"discarded": len(rows), **out}
 
 
 async def unsubscribe(db: AsyncSession, org_id: str, client_id: str) -> bool:

@@ -30,6 +30,8 @@ async def _says(shop, q: str = "", H=None) -> dict:
     owed = (await shop.get("/api/home/business?period=30d" + q, H))["owed"]
     out = {"home": home["to_collect"]["overdue_invoices"], "business": owed["overdue_invoices"],
            "list": (await shop.get("/api/finance/invoices?status=overdue" + q, H))["total"]}
+    unpaid = (await shop.get("/api/finance/invoices?status=unpaid" + q, H))["items"]
+    out["days"] = sum(i["days_late"] > 0 for i in unpaid)
     if H is None:
         brief = await shop.get("/api/sense/brief?watchdog=false" + q)
         out["brief"] = sum(a["count"] for a in brief["attention"] if a["key"] == "overdue_invoices")
@@ -55,6 +57,8 @@ async def test_overdue_starts_the_day_after(shop, monkeypatch, due, now, late):
     freeze(monkeypatch, now)
     age = "not_due" if not late else "1_7" if late <= 7 else "8_14"
     assert await _says(shop) == {"overdue": int(late > 0), "ages": {age: 1}}
+    one = (await shop.get("/api/finance/invoices"))["items"][0]
+    assert one["days_late"] == late == (await shop.get(f"/api/finance/invoices/{one['id']}"))["days_late"]
     org = await shop.db.get(Organisation, shop.org_id)
     for wait in (1, 7, 8):
         got = await sense_agents._candidates(shop.db, org, "collections", {"wait_days": wait}, now)
@@ -118,3 +122,28 @@ async def test_days_late_do_not_depend_on_the_time_of_day(shop, monkeypatch):
     for hour in (7, 19, 30):
         freeze(monkeypatch, datetime(2026, 6, 17) + timedelta(hours=hour))         # all of 17 June
         assert (await _says(shop))["ages"] == {"1_7": 1}
+
+
+async def test_days_late_is_nothing_where_nothing_is_owed(shop):
+    """Exactly the overdue list's invoices have days."""
+    cy = await shop.customer()
+    for status, paid, job in (("draft", 0, None), ("canceled", 0, None), ("paid", 50, None), ("issued", 50, None),
+                              ("issued", 0, "dropped"), ("issued", 0, None), ("partial", 20, "done")):
+        o = await shop.finished(status=job, client_id=cy) if job else None
+        await shop.invoice(client_id=cy, total=50, due=PICKED - timedelta(days=5), status=status, amount_paid=paid, order_id=o)
+    rows = (await shop.get("/api/finance/invoices"))["items"]
+    late = {i["id"] for i in (await shop.get("/api/finance/invoices?status=overdue"))["items"]}
+    assert len(rows) == 7 and len(late) == 2 and {i["id"] for i in rows if i["days_late"]} == late
+
+
+async def test_a_role_that_cannot_see_a_status_counts_what_its_list_shows(shop):
+    """An invoice whose only job sits in a hidden status is in nobody's count for that role."""
+    cy = await shop.customer()
+    await shop.invoice(order_id=await shop.finished(price=100, client_id=cy), total=100, client_id=cy, due=datetime(2026, 6, 1))
+    await shop.invoice(order_id=await shop.job(price=70, status="ready", client_id=cy), total=70, client_id=cy,
+                       due=datetime(2026, 6, 1))
+    H, _ = await shop.person(permissions=MONEY, hidden_status_keys=json.dumps(["ready"]))
+    assert (await _says(shop))["overdue"] == 2 and (await _says(shop, H=H))["overdue"] == 1
+    got = (await shop.get("/api/home/overview?period=30d", H))["to_collect"]
+    assert (got["amount"], got["invoices"], got["overdue_amount"]) == (100, 1, 100)
+    assert (await shop.feed(H))["unpaid"]["count"] == 1

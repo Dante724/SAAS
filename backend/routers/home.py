@@ -49,6 +49,7 @@ async def overview(asked: Asked = Depends(), location_id: Optional[str] = None,
                    db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
     """Home's first paint: the sentence, the jobs, what to collect, the accounts and the rings."""
     r, scope = await tabs.reader_for(db, current, location_id)
+    r.does_jobs = await tabs.works_on_jobs(db, r)
     p = asked.on(r.tz)
     return await _tab(db, "overview", r, scope, p, lambda: tabs.overview(db, r, p))
 
@@ -69,6 +70,8 @@ async def series(measure: str = Query("jobs_finished", pattern=f"^({'|'.join(tre
             out["target"] = await trend.get_target(db, r.org_id) if r.whole_shop else None
         if measure == "jobs_finished":
             out["list_to"] = tabs.finished_link(p)
+        if measure == "profit":
+            out.update(list_to=tabs.profit_link(p), **await tabs.shop_costs(db, r, p))
         return out
     return await _tab(db, "series", r, scope, p, build, measure)
 

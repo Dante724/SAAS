@@ -852,6 +852,27 @@ def invoice_overdue(at, days: int = 0):
                *[and_(branch.in_(ids), on(zone, ids[0])) for zone, ids in others.items()])
 
 
+def days_over(at, location_id, due_at) -> int:
+    """Whole days since an invoice's last day to pay, on its branch's calendar: over 0 when
+    invoice_overdue says so."""
+    from backend.services.dates import calendar_day
+    return 0 if due_at is None else (at(location_id).date() - calendar_day(due_at, at.zone(location_id))).days
+
+
+async def days_late(db: AsyncSession, org_id: str, ids: list) -> dict:
+    """{invoice id: days} of the ones in `ids` a customer is late paying, as the Invoices list's "overdue"
+    picks them."""
+    from sqlalchemy.orm import aliased
+
+    from backend.services.dates import wall_now_for
+    if not ids:
+        return {}
+    at, job = await wall_now_for(db, org_id), aliased(Order)
+    return {i: days_over(at, place, due) for i, place, due in (await db.execute(
+        select(Invoice.id, job.location_id, Invoice.due_at).outerjoin(job, job.id == Invoice.order_id).where(
+            Invoice.id.in_(ids), *unpaid_invoice_conds(org_id, await dropped_keys(db, org_id), overdue_at=at)))).all()}
+
+
 def unpaid_invoice_conds(org_id: str, dropped=(), *, overdue_at=None, every_job_live: bool = False) -> list:
     """An invoice a customer still has to pay: issued (never a draft or a cancelled one), with money
     left after payments and credit notes, and billing no job or at least one job that is neither
@@ -882,6 +903,9 @@ async def operating_expenses(db: AsyncSession, org_id: str, df: Optional[datetim
     return (await spending(db, org_id, df, dt, tzname, locations))[0]
 
 
+NO_BRANCH = ("",)          # `locations` of spending: only what belongs to no branch
+
+
 async def spending(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
                    dt: Optional[datetime] = None, tzname: Optional[str] = None,
                    locations: Optional[list] = None) -> tuple:
@@ -898,7 +922,8 @@ async def spending_windows(db: AsyncSession, org_id: str, windows: list, tzname:
     in `unconverted` ([{code, symbol, amount}], as in /cash/summary), never counted as home money.
     `locations` (a list of branch ids) limits both to those branches: expense records tagged to
     one of them, and transactions on their branches' cashboxes. A shop-wide expense (no branch)
-    or a cashbox with no branch belongs to no branch, as a manual invoice's revenue does."""
+    or a cashbox with no branch belongs to no branch, as a manual invoice's revenue does; `NO_BRANCH`
+    asks for just those."""
     from backend.models import Account
     from backend.services.currency import home_rates, symbol_for, to_home
     from backend.services.dates import zone
@@ -919,8 +944,9 @@ async def spending_windows(db: AsyncSession, org_id: str, windows: list, tzname:
         Transaction.status != "deleted", *_in(txn_date, lo, hi)).group_by(Account.currency_code)
     econds = [Expense.org_id == org_id, Expense.deleted_at.is_(None)]
     if locations is not None:
-        tq = tq.where(Account.location_id.in_(sorted(locations) or [""]))
-        econds.append(Expense.location_id.in_(sorted(locations) or [""]))
+        def at(col): return col.is_(None) if locations is NO_BRANCH else col.in_(sorted(locations) or [""])
+        tq = tq.where(at(Account.location_id))
+        econds.append(at(Expense.location_id))
     groups = (await db.execute(tq)).all()
     base, rates = (await home_rates(db, org_id)) if any(code for code, *_ in groups) else ("", {})
     days = [(None if df is None else shop_date(df), None if dt is None else shop_date(dt)) for df, dt in windows]

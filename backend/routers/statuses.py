@@ -324,8 +324,10 @@ async def update_status(
                               current_name=s.name,
                               extra=(OrderStatus.record_type == s.record_type, OrderStatus.active == True))  # noqa: E712
     if data.status_group != s.status_group:
-        held = (await db.execute(select(func.count()).where(*_held_by(s)))).scalar()
-        if no := _stage_refusal(s, data.status_group, held):
+        from backend.models import Order
+        held, deleted = (await db.execute(select(func.count(), func.count().filter(
+            Order.archived == True)).where(*_held_by(s)))).one()  # noqa: E712
+        if no := _stage_refusal(s, data.status_group, held, deleted=deleted):
             raise HTTPException(409, no)
     if data.is_default and not s.is_default:
         for o in (await db.execute(select(OrderStatus).where(OrderStatus.org_id == current.org_id, OrderStatus.is_default == True, OrderStatus.record_type == s.record_type))).scalars().all():  # noqa: E712
@@ -390,23 +392,28 @@ async def reorder_statuses(
 STAGE = {"closed": "finished", "dropped": "dropped"}        # any other stage holds open jobs
 
 
-def _stage_refusal(s: OrderStatus, group: str, n: int, target: Optional[str] = None) -> Optional[str]:
+def _stage_refusal(s: OrderStatus, group: str, n: int, target: Optional[str] = None, deleted: int = 0) -> Optional[str]:
     """Why `n` jobs can't be finished, dropped or reopened by changing or removing their status, or None
     when they stay what they are. Closing a job bills it, pays commissions, sets the warranty, writes off
     a balance and checks what the shop asks for first; reopening puts all of that back and asks for the
     right to edit a closed job. Each job does that by itself (orders._apply_status_change), never here,
     and a job left behind would be in no list: an open one has no closing day. `target`: the status they
-    would move to (removing); without it the status itself changes stage."""
+    would move to (removing); without it the status itself changes stage. `deleted`: how many of the `n`
+    are deleted jobs, which no list shows: they could be put back, so they count, and are named."""
     was, now = STAGE.get(s.status_group, "open"), STAGE.get(group, "open")
     if not n or was == now or s.record_type not in ("work_order", "estimate"):
         return None
     what = "estimate" if s.record_type == "estimate" else "job"
-    jobs, them = (f"1 {was} {what} is", "it") if n == 1 else (f"{n} {was} {what}s are", "them")
+    gone = "" if not deleted else "deleted " if deleted == n else None
+    jobs, them = (f"1 {gone or ''}{was} {what} is", "it") if n == 1 else (f"{n} {gone or ''}{was} {what}s are", "them")
+    if gone is None:
+        jobs = jobs.replace(" are", f" ({deleted} of them deleted) are")
     does = {"finished": f"finish {them}", "dropped": f"drop {them}", "open": f"reopen {them}"}[now]
     if target is not None:
         return (f"{jobs} in '{s.name}'. Moving {them} to '{target}' would {does}. "
                 f"Pick another {was} status for {them} instead.")
-    return (f"{jobs} in '{s.name}'. Changing the stage of this status would {does}. "
+    back = "" if not deleted else f"Put {'it' if n == 1 else 'the deleted ones'} back first. "
+    return (f"{jobs} in '{s.name}'. Changing the stage of this status would {does}. {back}"
             f"Move {them} to another {was} status first, or add a separate status for that stage.")
 
 
@@ -444,8 +451,11 @@ async def delete_status(
         from backend.models import Order, OrderStatusLog
         now = now_utc()
         orders = (await db.execute(select(Order).where(*_held_by(s)))).scalars().all()
-        if no := _stage_refusal(s, target.status_group, len(orders), target.name):
-            raise HTTPException(409, no)
+        if _stage_refusal(s, target.status_group, len(orders), target.name):
+            # deleted ones stay behind: the removed status keeps its stage, so put back they are as they were
+            orders = [o for o in orders if not o.archived]
+            if no := _stage_refusal(s, target.status_group, len(orders), target.name):
+                raise HTTPException(409, no)
         for o in orders:
             o.status = target.key
             o.status_entered_at = now

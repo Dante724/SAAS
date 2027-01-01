@@ -143,14 +143,46 @@ async def test_a_role_of_some_branches_has_only_their_drafts(shop):
                              permissions={"can_approve_agent_sends": True})
 
     async def seen(who):
-        rows = {x["body"] for x in (await shop.get("/api/sense/agents/drafts", who))["items"]}
+        got = await shop.get("/api/sense/agents/drafts", who)
+        rows = {x["body"] for x in got["items"]}
+        assert got["total"] == len(rows)
         assert (await shop.get("/api/home/overview", who))["drafts_count"] == len(rows)
         return rows
     assert await seen(H) == {"here"} and await seen(shop.owner) == {"here", "there", "nowhere"}
     for what, done in (("discard", "discarded"), ("approve", "approved")):
         r = await shop.client.post(f"/api/sense/agents/drafts/{what}", headers=H,
                                    json={"ids": [ids["there"], ids["nowhere"]]})
-        assert r.status_code == 200 and r.json() == {done: 0}
+        assert r.status_code == 200 and (r.json()[done], r.json()["not_allowed"], r.json()["failed"]) == (0, 2, 0)
     assert await seen(shop.owner) == {"here", "there", "nowhere"}
     r = await shop.client.post("/api/sense/agents/drafts/approve", headers=H, json={"ids": list(ids.values())})
-    assert r.json() == {"approved": 1} and await seen(shop.owner) == {"there", "nowhere"}
+    assert (r.json()["approved"], r.json()["not_allowed"]) == (1, 2) and await seen(shop.owner) == {"there", "nowhere"}
+
+
+async def test_what_became_of_each_message(shop):
+    now = datetime.utcnow()
+    cy, dad = await _person(shop, "Cy"), await _person(shop, "Dad")
+
+    async def draft(who, status="draft", at=now, to="a@home.test", event="agent.win_back:x"):
+        return await shop.add(NotificationLog(org_id=shop.org_id, scope="client", channel="email", status=status, body="x",
+                                              client_id=who, recipient=to, created_at=at, trigger_event=event))
+    ids = [await draft(cy), await draft(cy), await draft(dad), await draft(None, to="z@home.test"),
+           await draft(dad, at=now - 8 * DAY)]
+    sent, other = await draft(cy, "sent"), await draft(cy, event="order_ready")
+    got = await shop.get("/api/sense/agents/drafts")
+    assert (got["total"], got["people"]) == (5, 3)
+    assert [x["customer_id"] for x in got["items"]] == [dad, cy, cy, dad, None]
+    r = await shop.client.post("/api/sense/agents/drafts/discard", headers=shop.owner, json={"ids": [ids[0], sent]})
+    assert r.json() == {"discarded": 1, "failed": 1, "expired": 0, "not_allowed": 0}
+    r = (await shop.client.post("/api/sense/agents/drafts/approve", headers=shop.owner,
+                                json={"ids": [*ids, sent, other, "gone", ids[1]]})).json()
+    assert r.pop("send_at").endswith("Z")
+    assert r == {"approved": 3, "sent": 3, "failed": 4, "expired": 1, "not_allowed": 0}
+    assert (await shop.get("/api/sense/agents/drafts"))["total"] == 0
+
+
+async def test_the_real_number_waiting_past_the_lists_end(shop):
+    cy = await _person(shop, "Cy")
+    await shop.add(*[NotificationLog(org_id=shop.org_id, scope="client", channel="email", status="draft", body="x",
+                                     client_id=cy, recipient="a", trigger_event=f"agent.win_back:{i}") for i in range(203)])
+    got = await shop.get("/api/sense/agents/drafts")
+    assert (len(got["items"]), got["total"], got["people"]) == (200, 203, 1)

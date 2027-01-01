@@ -216,7 +216,9 @@ async def _invoice_detail(db, inv) -> dict:
     orders it bills."""
     from backend.models import Client
     from backend.services.invoicing import display_lines, has_folded_kits, invoice_orders
+    from backend.services.revenue import days_late
     out = _ser_invoice(inv)
+    out["days_late"] = (await days_late(db, inv.org_id, [inv.id])).get(inv.id, 0)
     out["lines"] = await display_lines(db, inv)
     out["has_folded_kits"] = await has_folded_kits(db, inv)     # the kit choice is offered only when it matters
     out["orders"] = [{"id": o.id, "order_number": o.order_number,
@@ -303,9 +305,11 @@ async def list_invoices(
     cids = {i.client_id for i in invs if i.client_id}
     names = dict((await db.execute(select(Client.id, Client.name).where(
         Client.org_id == current.org_id, Client.id.in_(cids)))).all()) if cids else {}
+    late = await money_rules.days_late(db, current.org_id, [i.id for i in invs])
     items = []
     for i in invs:
         d = _ser_invoice(i)
+        d["days_late"] = late.get(i.id, 0)
         d["order_number"] = numbers.get(i.order_id)
         d["client_name"] = names.get(i.client_id)
         d["created_at"] = i.created_at.isoformat() if getattr(i, "created_at", None) else None
