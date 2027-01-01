@@ -241,8 +241,8 @@ async def test_an_order_due_today_is_not_late(client, s, monkeypatch):
 @pytest.mark.skipif(not (os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL", "")).startswith("postgresql"),
                     reason="two requests only run side by side on Postgres")
 async def test_two_people_receiving_the_same_order_at_once_land_it_once(client, db, s):
-    for _ in range(5):
-        pid = await product(client, s["H"], s["loc"], qty=0)
+    for i in range(5):
+        pid = await product(client, s["H"], s["loc"], qty=0, name=f"Cable {i}")
         po = await purchase_order(client, s["H"], s["sup"], s["loc"], pid, qty=4)
         other, _e = await staff(client, s["H"], await limited_role(db, s["org"], ("can_manage_inventory",)))
         body = {"lines": [{"po_line_id": po["lines"][0]["id"], "qty": 4}]}
