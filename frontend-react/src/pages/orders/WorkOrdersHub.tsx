@@ -147,6 +147,11 @@ export default function WorkOrdersHub() {
     let live = true;
     const p = filterParams();
     if (view === "board") {
+      // The open-jobs number and the technician filter come with the list's facets, not with the board.
+      const f = new URLSearchParams(p); f.set("limit", "1"); f.set("facets", "true");
+      api.get<Partial<Facets>>(`/orders?${f}`)
+        .then((r) => live && setFacets({ status_counts: r.status_counts || {}, assignees: r.assignees || [], open_jobs: r.open_jobs ?? 0 }))
+        .catch(() => { /* the board itself says what is wrong */ });
       p.set("per_column", "50");
       api.get<{ columns: { cards: BoardCard[] }[]; status_counts?: Record<string, number> }>(`/orders/board?${p}`)
         .then((r) => { if (!live || moves.busy()) return; setOrders(r.columns.flatMap((c) => c.cards || []).map(cardToOrder)); setBoardCounts(r.status_counts || {}); setErr(null); })
