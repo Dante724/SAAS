@@ -193,6 +193,37 @@ async def _plan(client, H, sid, **body):
     return r.json()
 
 
+@pytest.mark.asyncio
+async def test_a_kit_cannot_be_switched_to_a_price_nobody_set(client):
+    H, T, *_ = await _shop(client, "can_view_item_prices", "can_create_sales")
+    kid = (await _kit(client, H, (await _svc(client, H))["id"]))["id"]
+    r = await client.put(f"/api/bundles/{kid}", headers=T, json={"name": "Kit", "price_mode": "fixed"})
+    assert r.status_code == 200, r.text
+    k = (await client.get("/api/bundles", headers=H)).json()["items"][0]
+    assert (k["price_mode"], k["effective_price"]) == ("sum", 120)
+
+
+@pytest.mark.asyncio
+async def test_what_a_plan_is_worth_needs_sight_of_prices_and_its_price_is_rounded(client):
+    H, T, *_ = await _shop(client, "can_view_item_prices", "can_create_sales")
+    plan = await _plan(client, H, (await _svc(client, H))["id"], price_yearly=99.999, price_monthly=9.994)
+    assert (plan["price_yearly"], plan["price_monthly"], plan["value_yearly"]) == (100, 9.99, 60)
+    seen = (await client.get("/api/memberships/plans", headers=T)).json()["items"][0]
+    assert seen["value_yearly"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_api_cannot_archive_a_service_still_in_use(client, tenant):
+    sid = (await _svc(client, tenant))["id"]
+    kid = (await _kit(client, tenant, sid))["id"]
+    K = await key(client, tenant)
+    r = await client.patch(f"/api/v2/services/{sid}", headers=K, json={"active": False})
+    assert r.status_code == 409 and "1 job kit" in r.text, r.text
+    assert (await client.delete(f"/api/bundles/{kid}", headers=tenant)).status_code == 200
+    r = await client.patch(f"/api/v2/services/{sid}", headers=K, json={"active": False})
+    assert r.status_code == 200 and r.json()["data"]["active"] is False
+
+
 async def _delete_refused(client, H, sid, *words):
     r = await client.delete(f"/api/catalog/services/{sid}", headers=H)
     assert r.status_code == 409, r.text

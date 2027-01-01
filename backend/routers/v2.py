@@ -441,6 +441,11 @@ async def update_service(sid: str, data: ServicePatch, db: AsyncSession = Depend
     s = await lsvc.own(db, Service, sid, p.org_id, "Service")
     _guard_cost_write(p, data)
     changes = data.model_dump(exclude_unset=True)
+    if changes.get("active") is False and s.active:      # same rule as deleting it on screen
+        from backend.services.catalog_links import catalog_usage, usage_sentence
+        used = await catalog_usage(db, p.org_id, "service", s.id)
+        if used:
+            raise HTTPException(409, f"This service is used in {usage_sentence(used)}. Remove it there first.")
     for k, v in changes.items():
         if v is not None or k == "barcode":
             setattr(s, k, v)

@@ -26,7 +26,8 @@ from backend.models import (
 from backend.services import memberships as svc
 from backend.services.auth import get_current_employee, has_perm, record_scope, require_perm
 from backend.services.dates import org_today, shop_today, shop_tzname, today_in
-from backend.services.money import MAX_MONEY
+from backend.services.money import MAX_MONEY, org_price_decimals, round_price
+from backend.services.redact import can_see_prices
 
 # PR E (isolation M2): role record scope on the {order_id} routes (the plan banner, apply, snooze)
 router = APIRouter(prefix="/api/memberships", tags=["memberships"], dependencies=[Depends(record_scope)])
@@ -127,7 +128,8 @@ async def _service_names(db: AsyncSession, org_id: str, ids: list[str]) -> dict:
         Service.org_id == org_id, Service.id.in_(ids)))).all())
 
 
-async def _plan_out(db: AsyncSession, p: MembershipPlan) -> dict:
+async def _plan_out(db: AsyncSession, p: MembershipPlan, *, worth: bool) -> dict:
+    """`worth`: the viewer may see item prices, so may see what the included services add up to."""
     items = await svc.plan_items(db, p.id)
     names = await _service_names(db, p.org_id, [i.service_id for i in items if i.service_id])
     prices = dict((await db.execute(select(Service.id, Service.price).where(
@@ -142,7 +144,7 @@ async def _plan_out(db: AsyncSession, p: MembershipPlan) -> dict:
         "color": p.color, "active": p.active, "members": members,
         # What the included services would cost a non-member over a year (the plan's "worth").
         "value_yearly": round(sum(float(prices.get(i.service_id) or 0) * (i.qty or 0)
-                                  for i in items if i.kind == "service"), 2),
+                                  for i in items if i.kind == "service"), 2) if worth else None,
         "items": [{"id": i.id, "kind": i.kind, "service_id": i.service_id, "label": i.label,
                    "service_name": names.get(i.service_id), "qty": i.qty, "pct": i.pct,
                    "applies_to": i.applies_to, "window_start": i.window_start,
@@ -273,7 +275,8 @@ async def list_plans(db: AsyncSession = Depends(get_db), current: Employee = Dep
     plans = (await db.execute(select(MembershipPlan).where(
         MembershipPlan.org_id == current.org_id).order_by(MembershipPlan.active.desc(),
                                                             MembershipPlan.name))).scalars().all()
-    return {"items": [await _plan_out(db, p) for p in plans]}
+    worth = await can_see_prices(db, current, till=True)
+    return {"items": [await _plan_out(db, p, worth=worth) for p in plans]}
 
 
 @router.get("/plans/starters")
@@ -287,8 +290,9 @@ async def _save_plan(db: AsyncSession, org_id: str, p: MembershipPlan, data: Pla
               "term", "season_start", "season_end", "presale_days", "late_join", "color", "active"):
         setattr(p, k, getattr(data, k))
     p.name = (p.name or "").strip()
-    p.price_monthly = p.price_monthly or None
-    p.price_yearly = p.price_yearly or None
+    decimals = await org_price_decimals(db, org_id)      # rounded like every other price
+    p.price_monthly = round_price(p.price_monthly or 0, decimals) or None
+    p.price_yearly = round_price(p.price_yearly or 0, decimals) or None
     if p.term != "season":
         p.season_start = p.season_end = None
     svc.validate_plan(p)
@@ -323,7 +327,7 @@ async def create_plan(data: PlanIn, db: AsyncSession = Depends(get_db),
     await db.flush()
     await _save_plan(db, current.org_id, p, data)
     await db.commit()
-    return await _plan_out(db, p)
+    return await _plan_out(db, p, worth=await can_see_prices(db, current, till=True))
 
 
 @router.put("/plans/{pid}")
@@ -332,7 +336,7 @@ async def update_plan(pid: str, data: PlanIn, db: AsyncSession = Depends(get_db)
     p = await _plan(db, current.org_id, pid)
     await _save_plan(db, current.org_id, p, data)
     await db.commit()
-    return await _plan_out(db, p)
+    return await _plan_out(db, p, worth=await can_see_prices(db, current, till=True))
 
 
 # ── memberships ──────────────────────────────────────────────────────────────────────────────────

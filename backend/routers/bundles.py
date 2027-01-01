@@ -266,8 +266,8 @@ async def update_bundle(
     await assert_perm(db, current, "can_manage_bundles")
     b = await get_bundle(db, current.org_id, bundle_id)
     sees = await can_see_prices(db, current)
-    if not sees:     # a form that showed no price can't wipe it
-        data = BundleIn(**data.model_dump(exclude_unset=True, exclude={"price"}))
+    if not sees:     # a form that showed no price can't wipe it, nor switch to a fixed price nobody set
+        data = BundleIn(**data.model_dump(exclude_unset=True, exclude={"price", "price_mode"}))
     b = await update_bundle_core(db, b, data, actor_id=current.id)
     return _seen(await _ser(db, b), sees)
 
