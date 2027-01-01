@@ -51,7 +51,7 @@ INVOICE_MAX_AGE = timedelta(days=120)                      # collections leaves 
 # Stopped because of something the shop did, not the customer: the message never counts as one of the
 # tries for that invoice or quote, so a right one can be written the same day.
 AMOUNT_CHANGED = "The amount owed changed since this was written"
-PAYER_CHANGED = "Someone else pays this now"
+PAYER_CHANGED = "This is for someone else now"
 NOT_DUE_YET = "The day to pay was moved later since this was written"
 SENT_AGAIN = "The quote was sent again since this was written"
 NOT_A_TRY = (AMOUNT_CHANGED, PAYER_CHANGED, NOT_DUE_YET, SENT_AGAIN, CUSTOMER_CHANGED)
