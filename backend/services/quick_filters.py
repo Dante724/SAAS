@@ -6,7 +6,7 @@ from typing import Optional
 
 from sqlalchemy import and_, case, func, or_, select
 
-from backend.models import Employee, Order, OrderStatus
+from backend.models import DocumentSignature, Employee, Order, OrderStatus
 
 A_CENT = 0.005   # a credit note shared between jobs can leave a remainder smaller than a cent
 OWED_DENIED = "Your role can't see what customers owe."
@@ -68,20 +68,36 @@ def parse_groups(value: Optional[str]) -> list:
     return groups
 
 
+def quote_sent():
+    """The customer was given this version of the estimate: emailed, texted, printed, its link copied
+    or opened from a message, or staff moved it to a status that says so (services/estimate_sharing)."""
+    return Order.estimate_shared_revision >= func.coalesce(Order.estimate_revision, 1)
+
+
+def quote_answered():
+    """The customer approved or declined this version, wherever the shop's statuses put it after."""
+    return or_(Order.estimate_approved_at.isnot(None), select(DocumentSignature.id).where(
+        DocumentSignature.order_id == Order.id, DocumentSignature.doc_type == "estimate",
+        DocumentSignature.revision == func.coalesce(Order.estimate_revision, 1)).exists())
+
+
 def quote_open(org_id: str) -> list:
-    """A quote the customer hasn't answered: not approved, not made into a job, not closed or
-    cancelled, not deleted."""
+    """A quote that is with the customer and hasn't been answered: sent, not approved or declined, not
+    made into a job, not closed or cancelled, not deleted. One nobody sent is never waiting for an
+    answer, and its customer is never chased about it."""
     done = select(OrderStatus.key).where(OrderStatus.org_id == org_id, OrderStatus.record_type == "estimate",
                                          OrderStatus.status_group.in_(("closed", "dropped")))
     return [Order.is_estimate == True, Order.archived == False,  # noqa: E712
-            Order.estimate_approved_at.is_(None), Order.converted_order_id.is_(None),
+            quote_sent(), ~quote_answered(), Order.converted_order_id.is_(None),
             Order.closed_at.is_(None), Order.status.not_in(done)]
 
 
 def quote_waiting(org_id: str, now, wait_days: int = QUOTE_WAIT_DAYS, max_days: int = QUOTE_MAX_DAYS) -> list:
-    """An open quote made `wait_days` to `max_days` ago. The brief, the list and the follow-up
-    messages all ask this."""
-    return [*quote_open(org_id), Order.created_at <= now - timedelta(days=wait_days),
+    """An open quote made `wait_days` to `max_days` ago, and in its status as long: a draft sent this
+    morning became Sent then. The brief, the list and the follow-up messages all ask this."""
+    since = now - timedelta(days=wait_days)
+    return [*quote_open(org_id), Order.created_at <= since,
+            or_(Order.status_entered_at.is_(None), Order.status_entered_at <= since),
             Order.created_at >= now - timedelta(days=max_days)]
 
 

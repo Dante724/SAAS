@@ -1,7 +1,7 @@
 """Build 144ca — per-user UI preferences (list column layouts + saved views),
 so a user's choices follow them across devices instead of living in one browser.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Annotated, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -77,6 +77,23 @@ def _checked(key: str, value: dict) -> dict:
         return shape.model_validate(value).model_dump(mode="json", exclude_none=True, exclude_unset=True)
     except ValidationError as e:
         raise HTTPException(422, f"Not a Home layout: {e.errors()[0]['msg']}") from None
+
+
+async def home_snoozes(db: AsyncSession, employee_id: str) -> dict:
+    """What this person put away in "needs you" and is still away now: {line: {until, count} | {never}}."""
+    value = (await db.execute(select(UserPref.value).where(
+        UserPref.employee_id == employee_id, UserPref.pref_key == "listview:home"))).scalar_one_or_none() or {}
+    now, out = now_utc(), {}
+    for key, s in (value.get("snooze") or {}).items():
+        if s.get("never"):
+            out[key] = {"never": True}
+        elif s.get("until"):
+            until = datetime.fromisoformat(str(s["until"]).replace("Z", "+00:00"))
+            if until.tzinfo:
+                until = until.astimezone(timezone.utc).replace(tzinfo=None)
+            if until > now:
+                out[key] = {"until": s["until"], "count": int(s.get("count") or 0)}
+    return out
 
 
 @router.get("/{pref_key}")

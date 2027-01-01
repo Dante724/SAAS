@@ -7,7 +7,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
-from backend.models import Account, Employee, NotificationLog, Organisation
+from backend.models import Account, DocumentSignature, Employee, NotificationLog, Order, Organisation
 from backend.services import sense, sense_agents
 from backend.tests.home_shop import NOW, Shop, freeze
 
@@ -262,6 +262,41 @@ async def test_a_cancelled_or_closed_quote_is_never_chased(shop):
     assert (await shop.get("/api/orders?quick=quotes"))["total"] == 1
 
 
+@pytest.mark.parametrize("given,waiting", [
+    (dict(status="est_draft", estimate_shared_revision=None), False),                     # still being written
+    (dict(status="est_draft", estimate_shared_revision=1), True),                         # its link was sent or copied
+    (dict(status="est_draft", estimate_shared_revision=1, estimate_revision=2), False),   # changed since it was sent
+    (dict(status="est_draft", estimate_shared_revision=2, estimate_revision=2), True),
+    (dict(status="est_sent", status_entered_at=NOW - timedelta(hours=1)), False),         # sent this morning
+    (dict(status="est_sent", estimate_approved_at=NOW), False),
+])
+async def test_only_an_estimate_the_customer_was_given_is_waiting(shop, given, waiting):
+    cy = await shop.customer()
+    await shop.job(is_estimate=True, client_id=cy, created_at=NOW - timedelta(days=5), **given)
+    assert len(await _drafts(shop, "quote_followup")) == waiting
+    assert (await shop.get("/api/orders?quick=quotes"))["total"] == waiting
+    b = await sense.build_brief(shop.db, shop.org_id, show_money=True, now=NOW)
+    assert any(a["key"] == "cold_quotes" for a in b["attention"]) is waiting
+
+
+async def test_a_declined_estimate_is_answered_whatever_its_status(shop):
+    """A shop can have no status for a declined one: it stays where it was."""
+    o = await shop.job(status="est_sent", is_estimate=True, client_id=await shop.customer(), created_at=NOW - timedelta(days=5))
+    assert len(await _drafts(shop, "quote_followup")) == 1
+    await shop.add(DocumentSignature(org_id=shop.org_id, order_id=o, doc_type="estimate", decision="decline", revision=1))
+    assert await _drafts(shop, "quote_followup") == []
+    assert (await sense_agents._still_due(shop.db, shop.org_id, "quote_followup", o))[0] is False
+
+
+async def test_a_waiting_follow_up_stops_when_the_estimate_has_a_new_version(shop):
+    """Written while it was with the customer; by the time it goes, they haven't been given this version."""
+    o = await shop.job(status="est_sent", is_estimate=True, client_id=await shop.customer(), created_at=NOW - timedelta(days=5))
+    assert (await sense_agents._still_due(shop.db, shop.org_id, "quote_followup", o))[0] is True
+    (await shop.db.get(Order, o)).estimate_revision = 2
+    await shop.db.commit()
+    assert (await sense_agents._still_due(shop.db, shop.org_id, "quote_followup", o))[0] is False
+
+
 @pytest.mark.parametrize("change,verdict", [
     ({}, "go"), ({"credited": 100}, "stop"), ({"credited": 30}, "stop"), ({"amount_paid": 100, "status": "paid"}, "stop"),
     ("drop", "stop"), ("delete", "stop")])
@@ -309,3 +344,27 @@ async def test_home_layout_is_checked_before_it_is_kept(shop):
                 {"v": 1, "snooze": {"overdue": {"count": 3}}}):
         assert await put(bad) == 422, bad
     assert (await shop.get("/api/prefs/listview:home"))["value"] == good
+
+
+# ── lines put away ────────────────────────────────────────────────────────────
+async def _put_away(shop, H=None, **snooze):
+    r = await shop.client.put("/api/prefs/listview:home", json={"value": {"v": 1, "snooze": snooze}}, headers=H or shop.owner)
+    assert r.status_code == 200, r.text
+
+
+async def test_a_line_put_away_is_returned_and_comes_back_when_it_grows(shop):
+    await shop.job(priority=1)
+    later, before = (NOW + timedelta(days=1)).isoformat() + "Z", (NOW - timedelta(minutes=1)).isoformat() + "Z"
+    await _put_away(shop, urgent={"until": later, "count": 1})
+    got = await shop.get("/api/reports/home-feed")
+    line = next(i for i in got["items"] if i["key"] == "urgent")
+    assert (line["count"], line["snoozed"], list(got["snoozed"])) == (1, True, ["urgent"])
+    hand, _ = await shop.person()
+    assert (await shop.get("/api/reports/home-feed", hand))["snoozed"] == {}             # each person's own
+    await shop.job(priority=1)
+    line = (await shop.feed())["urgent"]
+    assert (line["count"], line["snoozed"]) == (2, False)
+    await _put_away(shop, urgent={"never": True})
+    assert (await shop.feed())["urgent"]["snoozed"] is True
+    await _put_away(shop, urgent={"until": before, "count": 9})
+    assert (await shop.feed())["urgent"]["snoozed"] is False

@@ -2512,6 +2512,9 @@ async def home_feed(
     the number of rows that list shows this person. Deterministic (no AI); the order is roughly by
     urgency. Returns ok=True when the shop is all caught up.
 
+    Every line is returned, also the ones this person put away (prefs, listview:home), marked
+    `snoozed`: hidden until the moment they chose, or until the count passes what it was then.
+
     Low stock and tasks don't follow the picker: a minimum is set for the whole shop, and a task
     belongs to people, not to a branch."""
     from backend.models import Lead
@@ -2567,6 +2570,8 @@ async def home_feed(
     ).scalar() or 0
 
     items = []
+    from backend.routers.prefs import home_snoozes
+    put_away = await home_snoozes(db, current.id)
     # Re-check 24 Dec 2026: an item links to a page; someone who can't open that page doesn't get it
     # (a payroll-only role was sent to Inquiries). Same rights as the menu (frontend NAV_PERM).
     from backend.services.permissions import role_allows
@@ -2580,7 +2585,9 @@ async def home_feed(
         if need.get(key) in denied:
             return
         if n and n > 0:
-            items.append({"key": key, "kind": kind, "icon": icon, "count": int(n), "title": title, "to": to})
+            away = put_away.get(key)
+            items.append({"key": key, "kind": kind, "icon": icon, "count": int(n), "title": title, "to": to,
+                          "snoozed": bool(away and (away.get("never") or int(n) <= away["count"]))})
 
     add("overdue", "danger", "warning", overdue, f"{overdue} work order{'s' if overdue != 1 else ''} overdue", "/orders?quick=late")
     add("messages", "danger", "chat", unread, f"{unread} job{'s' if unread != 1 else ''} with unread customer messages", "/orders?quick=messages")
@@ -2592,4 +2599,4 @@ async def home_feed(
         "/tasks" if may_see else "/tasks?assignee=all")
     add("inquiries", "info", "mail", inquiries, f"{inquiries} inquir{'ies' if inquiries != 1 else 'y'} awaiting response", "/inquiries")
 
-    return {"items": items, "ok": len(items) == 0, "checked_at": utc_iso(now_utc())}
+    return {"items": items, "ok": len(items) == 0, "snoozed": put_away, "checked_at": utc_iso(now_utc())}
