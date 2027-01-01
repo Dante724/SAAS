@@ -48,7 +48,7 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
   const w = periodWords(period);
   const m = useMemo(() => (s ? chartModel(s, mode) : null), [s, mode]);
   const ahead = s ? aheadWords(s.total, s.previous_to_date, period, fmt) : null;
-  const to = s ? (count ? links.finished(s) : links.report("total_profit", s)) : null;
+  const to = s ? (count ? s.list_to || links.finished(s) : links.report("total_profit", s)) : null;
   const pastLabel = period === "month" ? "Last month" : period === "today" ? "Yesterday" : "Before";
   // Says why there is no forecast, and only claims a missing last-month line when there is none drawn.
   const hasBefore = !!s && s.previous_points.length > 0;

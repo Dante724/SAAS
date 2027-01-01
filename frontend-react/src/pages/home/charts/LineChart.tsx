@@ -32,9 +32,10 @@ export default function LineChart({ lines, length, xLabel, xTicks, format, short
   const now = lines.find((l) => l.tone === "now"), past = lines.find((l) => l.tone === "past");
   const last = Math.max(0, (now?.values.length ?? 1) - 1);
   const max = Math.max(0, ...lines.flatMap((l) => l.values), forecast?.value ?? 0, target?.value ?? 0);
-  const { top, ticks } = niceScale(max);
+  const min = Math.min(0, ...lines.flatMap((l) => l.values));
+  const { top, bottom, ticks } = niceScale(max, 2, min);
   const iw = Math.max(40, width - PAD.l - PAD.r), ih = Math.max(40, height - PAD.t - PAD.b);
-  const x = (i: number) => PAD.l + (length <= 1 ? 0 : i / (length - 1) * iw), y = (v: number) => PAD.t + (1 - v / top) * ih;
+  const x = (i: number) => PAD.l + (length <= 1 ? 0 : i / (length - 1) * iw), y = (v: number) => PAD.t + (top - v) / (top - bottom) * ih;
   const path = (v: number[]) => v.map((n, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(n).toFixed(1)}`).join(" ");
   const span = Math.max(now?.values.length ?? 0, 1);
   const pick = (clientX: number, box: DOMRect) => {

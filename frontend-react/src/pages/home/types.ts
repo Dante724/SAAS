@@ -19,7 +19,7 @@ export type SentenceData = {
 export type Measure = "sales" | "profit" | "jobs_finished";
 export type Stage = { group: string; count: number; to: string };
 export type Performance = {
-  target?: Block<{ pct: number; reached: boolean; target: number; to_go: number } | null>;
+  target?: Block<{ pct: number; /** Sales so far this month, as money. */ reached: number; target: number; to_go: number } | null>;
   on_time?: Block<P & { done: number; counted: number }>;
   hours_billed?: Block<P & { billed: number; clocked: number }>;
   estimates?: Block<P & { approved: number; counted: number }>;
@@ -45,6 +45,7 @@ export type Series = Common & {
   forecast_reason: "not_this_month" | "too_early" | "not_enough_history" | "not_for_profit" | null;
   target: number | null;
   measure?: Measure; unit?: Unit;
+  list_to?: string;   // jobs finished: the list of those jobs
 };
 /** What one point of a chart covers. A long custom range comes by the week. */
 export type Unit = "hour" | "day" | "week";
@@ -58,11 +59,11 @@ export type Business = Common & {
   top_services?: Block<{ name: string; amount: number; jobs: number }[]>;
   jobs?: Block<{ weeks: { from: string; created: number; finished: number }[] }>;
 };
-export type Person = { id: string; name: string; open: number; late: number; finished: number; billed_hours?: number; clocked_hours?: number; sales?: number; turnaround_hours: number | null; came_back: number; to: string };
+export type Person = { id: string; name: string; open: number; late: number; finished: number; billed_hours?: number; clocked_hours?: number; sales?: number; turnaround_hours: number | null; came_back: number; /** Their open jobs. */ to?: string; /** The jobs they finished in the period. */ finished_to?: string };
 export type Team = Common & {
   sentence?: Block<{ most_finished: { id: string; name: string; count: number } | null; came_back: { id: string; name: string; count: number } | null }>;
-  people?: Block<Person[]>; unassigned?: { open: number; late: number; finished?: number; sales?: number; to?: string };
-  to?: string;   // the Technician performance report for the same dates
+  people?: Block<Person[]>; unassigned?: { open: number; late: number; finished?: number; sales?: number; to?: string; finished_to?: string };
+  report_to?: string;   // the Technician performance report for the same dates
   // Quality, in plain words: how long repairs take against the shop's usual range, and what holds late jobs up.
   repair_time?: Block<RepairTime | null>;
   held_up?: Block<{ late_jobs: number; reasons: { key: string; label: string; jobs: number; to?: string }[] } | null>;

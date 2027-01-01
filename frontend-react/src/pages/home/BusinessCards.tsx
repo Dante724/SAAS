@@ -14,12 +14,18 @@ const Shell = ({ title, sub, children, link, label }: { title: string; sub?: str
     <h3 className="text-lg font-semibold leading-6 text-ink-primary">{title}</h3>
     {sub && <p className="text-label text-ink-tertiary">{sub}</p>}
     <div className="flex flex-1 flex-col justify-center py-2">{children}</div>
-    <div className="min-h-5">{link}</div>
+    <div className="flex min-h-5 flex-wrap items-baseline gap-x-4">{link}</div>
   </Card>
 );
 export const CardSkeleton = ({ label }: { label: string }) => <Card label={label} className="min-h-[300px] px-[22px] pt-[18px]"><span className="sr-only">Loading {label}</span><Sk className="h-5 w-64 max-w-full" /><Sk className="mt-2 h-3.5 w-80 max-w-full" /><Sk className="mt-5 h-40 w-full" /></Card>;
 const Failed = ({ label, onRetry }: { label: string; onRetry: () => void }) => <Card label={label} className="flex min-h-[300px] items-center justify-center"><BlockFailed what={label} onRetry={onRetry} /></Card>;
-const upDown = (now: number | null, before: number | null) => (now == null || before == null || before === 0 ? "" : now === before ? ", the same as before" : `, ${now > before ? "up" : "down"} ${Math.abs(Math.round((now - before) / Math.abs(before) * 100))}%`);
+/** ", up 27%". A percentage of a tiny or negative earlier figure says nothing ("up 570%"), so then the earlier figure itself is said. */
+const upDown = (now: number | null, before: number | null) => {
+  if (now == null || before == null) return "";
+  if (Math.round(now) === Math.round(before)) return ", the same as before";
+  const pct = before > 0 ? Math.abs(Math.round((now - before) / before * 100)) : null;
+  return pct != null && pct <= 200 ? `, ${now > before ? "up" : "down"} ${pct}%` : `, ${now > before ? "up" : "down"} from ${money(Math.round(before))}`;
+};
 /** A short window (a 720px laptop): the cards draw lower so all four stay on one screen. */
 function useShort() {
   const [short, setShort] = useState(() => typeof window !== "undefined" && window.innerHeight < 800);
@@ -59,7 +65,7 @@ export function TypesCard({ b, onRetry }: { b: B; onRetry: () => void }) {
     <Shell label="Sales by type" title={top && t.total > 0 ? `Most money comes from ${typeLabel(top).toLowerCase()}` : "No sales yet in this period"}
       sub={`Share of sales ${periodWords(b.period).now}${rows.some((r) => r.margin_pct != null) ? ", and how much of it is profit" : ""}.`} link={<OpenLink to={links.report("total_profit", b)}>Open Total profit</OpenLink>}>
       <div className="flex items-center gap-6 max-sm:flex-col max-sm:items-stretch">
-        <Donut size={short ? 140 : 168} slices={rows.map((r, i) => ({ id: r.key, value: Math.max(0, r.amount), tone: r.key === "other" ? "past" : TYPE_TONE[i] || "past" }))} big={top && t.total > 0 ? share(top.share_pct) : "–"} small={top && t.total > 0 ? typeLabel(top).toLowerCase() : "no sales"} />
+        <span className="shrink-0 max-sm:mx-auto"><Donut size={short ? 140 : 168} slices={rows.map((r, i) => ({ id: r.key, value: Math.max(0, r.amount), tone: r.key === "other" ? "past" : TYPE_TONE[i] || "past" }))} big={top && t.total > 0 ? share(top.share_pct) : "–"} small={top && t.total > 0 ? typeLabel(top).toLowerCase() : "no sales"} /></span>
         <ul className={legend}>
           {rows.map((r, i) => (
             <li key={r.key} className="flex items-baseline gap-2.5">
@@ -76,23 +82,25 @@ export function TypesCard({ b, onRetry }: { b: B; onRetry: () => void }) {
 
 const BUCKET: Record<string, { label: string; tone: string }> = {
   not_due: { label: "Not due yet", tone: "bg-slate-300" }, "1_7": { label: "1 to 7 days", tone: "bg-amber-500" }, "8_14": { label: "8 to 14 days", tone: "bg-amber-500" },
-  "15_30": { label: "15 to 30 days", tone: "bg-rose-600" }, "30_plus": { label: "Over 30 days", tone: "bg-rose-600" }, not_invoiced: { label: "Not invoiced", tone: "bg-blue-200" },
+  "15_30": { label: "15 to 30 days", tone: "bg-rose-600" }, "30_plus": { label: "Over 30 days", tone: "bg-rose-600" },
 };
 export function OwedCard({ b, onRetry }: { b: B; onRetry: () => void }) {
   const o = b.owed!;
   if (failed(o)) return <Failed label="Money owed" onRetry={onRetry} />;
-  // Finished work with no invoice yet is owed too: it stands first, so the bars add up to the total (and to "To collect").
+  // Work with prices but no invoice yet (mostly open jobs) is part of "To collect" but it isn't late money:
+  // it is one quiet line beside the link, and the bars are invoices only.
   const ni = o.not_invoiced && o.not_invoiced.amount > 0 ? o.not_invoiced : null;
-  const shown: { key: string; amount: number; invoices: number; jobs?: number }[] = [...(ni ? [{ key: "not_invoiced", amount: ni.amount, invoices: 0, jobs: ni.jobs }] : []), ...o.buckets.filter((k) => k.key !== "30_plus" || k.amount > 0)], max = Math.max(1, ...shown.map((k) => k.amount));
+  const shown: { key: string; amount: number; invoices: number; jobs?: number }[] = o.buckets.filter((k) => k.key !== "30_plus" || k.amount > 0), max = Math.max(1, ...shown.map((k) => k.amount));
   const young = o.buckets.filter((k) => k.key === "1_7" || k.key === "8_14").reduce((s, k) => s + k.amount, 0);
   return (
-    <Shell label="Money owed" title={o.overdue > 0 ? `${money(o.overdue)} is overdue` : o.total > 0 ? "Nothing is overdue" : "Nobody owes you money"}
-      sub={o.overdue > 0 ? `${young * 2 >= o.overdue ? "Most of it is less than two weeks late." : "Most of it is more than two weeks late."} Bars show days past the due date.` : o.total > 0 ? `${money(o.total)} is still to come in, none of it late${ni ? `. ${money(ni.amount)} of it has no invoice yet` : ""}.` : undefined}
-      link={<OpenLink to={links.invoices(o.overdue > 0 ? "overdue" : "unpaid")}>{o.overdue > 0 ? "Open overdue invoices" : "Open unpaid invoices"}</OpenLink>}>
+    <Shell label="Money owed" title={o.overdue > 0 ? `${money(Math.round(o.overdue))} is overdue` : o.total > 0 ? "Nothing is overdue" : "Nobody owes you money"}
+      sub={o.overdue > 0 ? `${young * 2 >= o.overdue ? "Most of it is less than two weeks late." : "Most of it is more than two weeks late."} Bars show days past the due date.` : o.total > 0 ? `${money(Math.round(o.total))} is still to come in, none of it late.` : undefined}
+      link={<><OpenLink to={links.invoices(o.overdue > 0 ? "overdue" : "unpaid")}>{o.overdue > 0 ? "Open overdue invoices" : "Open unpaid invoices"}</OpenLink>
+        {ni && <span className="ml-auto text-label text-ink-tertiary" title="Jobs that already have prices and no invoice yet. It is part of To collect, and it isn't late.">Not invoiced yet, {plural(ni.jobs, "job")}: <span className="tabular-nums text-ink-secondary">{money(Math.round(ni.amount))}</span></span>}</>}>
       {o.total > 0 && (
         <ul className="flex h-[190px] items-end gap-4 border-b [@media(max-height:800px)]:h-[140px] border-slate-300 px-4 sm:gap-7 sm:px-10" aria-label="Money owed by how late it is">
           {shown.map((k) => (
-            <li key={k.key} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end" aria-label={`${BUCKET[k.key]?.label}: ${money(k.amount)}, ${k.jobs != null ? plural(k.jobs, "job") : plural(k.invoices, "invoice")}`} title={k.jobs != null ? `Finished work on ${plural(k.jobs, "job")} that has no invoice yet` : undefined}>
+            <li key={k.key} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end" aria-label={`${BUCKET[k.key]?.label}: ${money(k.amount)}, ${plural(k.invoices, "invoice")}`}>
               <span className="whitespace-nowrap text-sm font-medium tabular-nums text-ink-primary">{k.amount > 0 && shown.length > 4 ? shortMoney(k.amount) : money(k.amount)}</span>
               <span aria-hidden className={`w-full max-w-[72px] rounded-t ${BUCKET[k.key]?.tone || "bg-slate-300"}`} style={{ height: `${k.amount > 0 ? Math.max(3, k.amount / max * 78) : 0}%` }} />
             </li>
@@ -115,7 +123,7 @@ export function EstimatesCard({ b, onRetry }: { b: B; onRetry: () => void }) {
       sub={pctNow == null || e.previous_pct == null ? undefined : Math.round(pctNow) === Math.round(e.previous_pct) ? `The same as ${w.before}.` : pctNow > e.previous_pct ? `Better than ${w.before}.` : `Lower than ${w.before}, when it was ${Math.round(e.previous_pct)}%.`}
       link={<OpenLink to={links.quick("quotes")}>Open waiting estimates</OpenLink>}>
       <div className="flex items-center gap-6 max-sm:flex-col max-sm:items-stretch">
-        <Donut size={short ? 140 : 168} slices={rows.map(([l, v, tone]) => ({ id: l, value: v, tone }))} big={pctNow == null ? "–" : `${Math.round(pctNow)}%`} small="approved" />
+        <span className="shrink-0 max-sm:mx-auto"><Donut size={short ? 140 : 168} slices={rows.map(([l, v, tone]) => ({ id: l, value: v, tone }))} big={pctNow == null ? "–" : `${Math.round(pctNow)}%`} small="approved" /></span>
         <ul className={legend}>{rows.map(([l, v, tone]) => <li key={l} className="flex items-baseline gap-2.5"><span aria-hidden className={`h-2.5 w-2.5 shrink-0 self-center rounded-sm ${SLICE_DOT[tone]}`} /><span className="min-w-0 flex-1 truncate text-ink-primary">{l}</span><span className="font-medium tabular-nums text-ink-primary">{v}</span></li>)}</ul>
       </div>
     </Shell>

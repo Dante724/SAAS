@@ -23,7 +23,7 @@ const ok = <T,>(b: Block<T> | undefined): b is T => b !== undefined && !failed(b
 /** Which rings there are for this person. A ring with nothing to measure yet is left out, and the rest close up. */
 export function ringSpecs(p: Perf, period: Period, d: Dates, hideMoney = false): RingSpec[] {
   const out: RingSpec[] = [];
-  if (ok(p.target) && p.target) out.push({ id: "target", title: "Monthly target", pct: p.target.pct, note: p.target.reached ? "Reached" : hideMoney ? "" : `${money(Math.round(p.target.to_go))} to go`, good: p.target.reached, to: links.report("total_profit", d) });
+  if (ok(p.target) && p.target) out.push({ id: "target", title: "Monthly target", pct: p.target.pct, note: p.target.to_go <= 0 ? "Reached" : hideMoney ? "" : `${money(Math.round(p.target.to_go))} to go`, good: p.target.to_go <= 0, to: links.report("total_profit", d) });
   if (ok(p.on_time) && p.on_time.value != null) out.push({ id: "on_time", title: "Done on time", pct: p.on_time.value, ...change(p.on_time, period), to: links.finished(d) });
   if (ok(p.hours_billed) && p.hours_billed.value != null) out.push({ id: "hours_billed", title: "Hours billed", pct: p.hours_billed.value, ...change(p.hours_billed, period), to: links.report("labor_utilization", d) });
   if (ok(p.first_time) && p.first_time.value != null) out.push({ id: "first_time", title: "Fixed first time", pct: p.first_time.value, ...change(p.first_time, period), to: links.finished(d), hint: firstTimeHint(p.first_time) });

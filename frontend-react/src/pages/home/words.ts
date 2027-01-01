@@ -35,11 +35,12 @@ export function overviewSentence(s: SentenceData, period: Period, own = false): 
   const from = s.driver ? `, mostly from ${s.driver.kind === "type" ? typeName(s.driver.name) : s.driver.name}` : "";
   if (s.measure === "jobs") {
     const n = Math.abs(Math.round(s.change)), who = own ? "You finished" : "The shop finished";
-    if (!s.previous_exists) return own ? `Your finished jobs ${w.now} show here once there is an earlier period to compare with.` : `Nothing to compare with yet. Finished jobs ${w.now} show against ${w.before} once there is one.`;
+    if (!s.previous_exists) return n > 0 ? `${who} ${n} ${n === 1 ? "job" : "jobs"} so far ${w.now}.` : own ? `You haven't finished a job yet ${w.now}.` : `No jobs finished yet ${w.now}.`;
     if (s.direction === "same" || n === 0) return `${who} as many jobs ${w.now} as ${w.beforeSoFar}.`;
     return `${who} ${n} ${s.direction === "up" ? "more" : "fewer"} ${n === 1 ? "job" : "jobs"} ${w.now} than ${w.beforeSoFar}.`;
   }
-  if (!s.previous_exists) return `Nothing to compare with yet. Sales ${w.now} show against ${w.before} once there is one.`;
+  // Nothing earlier to compare with (a new shop, or the first day of a month): say what there is.
+  if (!s.previous_exists) return s.change > 0 ? `${money(Math.round(s.change))} in sales so far ${w.now}.` : `No sales yet ${w.now}.`;
   if (s.direction === "same") return `Sales are level with ${w.beforeSoFar}.`;
   const pct = s.change_pct == null ? null : Math.abs(Math.round(s.change_pct));
   if (s.direction === "up") return `Sales are up ${pct == null ? money(Math.abs(s.change)) : `${pct}%`} ${w.now}${from}.`;
@@ -78,7 +79,7 @@ export function repairTime(hours: number | null | undefined): string {
 
 /** "₹96,000 ahead of last month", said calmly when behind. */
 export function aheadWords(total: number, before: number | null, period: Period, fmt: (n: number) => string): { text: string; good: boolean } | null {
-  if (before == null) return null;
+  if (before == null || before === 0) return null;   // nothing earlier to be ahead of (a new shop, or the first hours of a period)
   const w = periodWords(period), d = total - before;
   if (Math.round(d) === 0) return { text: `Level with ${w.before}`, good: false };
   return d > 0 ? { text: `${fmt(d)} ahead of ${w.before}`, good: true } : { text: `${fmt(-d)} behind ${w.before} so far`, good: false };

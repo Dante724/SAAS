@@ -27,7 +27,7 @@ function Detail({ p }: { p: Person }) {
       {p.sales != null && <span>Sales <b className="ml-1 font-medium text-ink-primary">{money(p.sales)}</b></span>}
       <span>Repair time <b className="ml-1 font-medium text-ink-primary">{repairTime(p.turnaround_hours)}</b></span>
       <span>Came back <b className="ml-1 font-medium text-ink-primary">{plural(p.came_back, "job")}</b></span>
-      <span className="ml-auto"><OpenLink to={p.to}>Open {first(p.name)}'s report</OpenLink></span>
+      {p.finished > 0 && <span className="ml-auto"><OpenLink to={p.finished_to}>Open {first(p.name)}'s finished jobs</OpenLink></span>}
     </div>
   );
 }
@@ -55,21 +55,21 @@ export default function TeamTable({ team, loading, error, onRetry }: { team: Tea
           {rows.map((p) => (
             <Fragment key={p.id}>
               <tr className={open === p.id ? "" : "border-b border-hairline"}>
-                <td className="h-14 px-[22px]">
+                <td className="h-[52px] px-[22px]">
                   <button type="button" aria-expanded={open === p.id} onClick={() => toggle(p.id)} className="hit44 flex max-w-full items-center gap-2.5 rounded-sm text-left font-medium text-ink-primary outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/40">
                     <Avatar name={p.name} personId={p.id} size={26} /><span className="truncate" title={p.name}>{p.name}</span>{open === p.id ? <ChevronDown aria-hidden className="h-4 w-4 shrink-0 text-ink-tertiary" /> : <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-ink-tertiary" />}
                   </button>
                 </td>
-                <td className="px-4 text-right tabular-nums"><NumLink to={links.assignee(p.id)} label={`${p.name}: ${p.open} open. Open the list`}>{num(p.open)}</NumLink></td>
+                <td className="px-4 text-right tabular-nums"><NumLink to={p.to || links.assignee(p.id)} label={`${p.name}: ${p.open} open. Open the list`}>{num(p.open)}</NumLink></td>
                 <td className="px-4 text-right tabular-nums">{num(p.late, true)}</td>
-                <td className="px-4 text-right tabular-nums">{num(p.finished)}</td>
+                <td className="px-4 text-right tabular-nums"><NumLink to={p.finished ? p.finished_to : null} label={`${p.name}: ${p.finished} finished. Open the list`}>{num(p.finished)}</NumLink></td>
                 {hours && <td className="px-[22px]">{hoursPct(p) != null && <span className="flex items-center gap-3"><Ring pct={hoursPct(p)} size={40} stroke={5} label={`${Math.round(hoursPct(p)!)}% of clocked hours billed`}>{Math.round(hoursPct(p)!)}</Ring><span className="text-label text-ink-secondary">{Math.round(p.billed_hours!)} of {Math.round(p.clocked_hours!)} hours</span></span>}</td>}
               </tr>
               {open === p.id && <tr className="border-b border-hairline"><td colSpan={hours ? 5 : 4} className="bg-slate-50 px-[22px] py-2.5"><Detail p={p} /></td></tr>}
             </Fragment>
           ))}
-          {un && unShown && <tr><td className="h-14 px-[22px] text-ink-secondary"><span className="flex items-center gap-2.5"><span aria-hidden className="h-[26px] w-[26px] rounded-full border border-dashed border-slate-300" />Nobody yet</span></td>
-            <td className="px-4 text-right tabular-nums"><NumLink to={links.assignee(null)} label={`${un.open} open jobs with nobody on them. Open the list`}>{num(un.open)}</NumLink></td><td className="px-4 text-right tabular-nums">{num(un.late, true)}</td><td className="px-4 text-right tabular-nums">{un.finished != null && num(un.finished)}</td><td className={hours ? "" : "hidden"} /></tr>}
+          {un && unShown && <tr><td className="h-[52px] px-[22px] text-ink-secondary"><span className="flex items-center gap-2.5"><span aria-hidden className="h-[26px] w-[26px] rounded-full border border-dashed border-slate-300" />Nobody yet</span></td>
+            <td className="px-4 text-right tabular-nums"><NumLink to={links.assignee(null)} label={`${un.open} open jobs with nobody on them. Open the list`}>{num(un.open)}</NumLink></td><td className="px-4 text-right tabular-nums">{num(un.late, true)}</td><td className="px-4 text-right tabular-nums">{un.finished != null && <NumLink to={un.finished ? un.finished_to : null}>{num(un.finished)}</NumLink>}</td><td className={hours ? "" : "hidden"} /></tr>}
         </tbody>
       </table>
       <ul className="divide-y divide-hairline sm:hidden">
@@ -86,9 +86,9 @@ export default function TeamTable({ team, loading, error, onRetry }: { team: Tea
         ))}
         {un && unShown && <li className="px-3.5 py-3 text-sm text-ink-secondary">Nobody yet: {un.finished ? `${un.finished} finished, ` : ""}<NumLink to={links.assignee(null)}>{plural(un.open, "open job")}</NumLink></li>}
       </ul>
-      {(people.length > FIRST_FEW || team.to) && <div className="flex flex-wrap items-center gap-x-5 border-t border-hairline px-[22px] py-2.5 max-sm:px-3.5">
+      {(people.length > FIRST_FEW || team.report_to) && <div className="flex flex-wrap items-center gap-x-5 border-t border-hairline px-[22px] py-2.5 max-sm:px-3.5">
         {people.length > FIRST_FEW && <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="hit44 text-label font-medium text-primary hover:underline">{all ? "Show fewer" : `See all ${people.length}`}</button>}
-        {team.to && <OpenLink to={team.to}>Open Technician performance</OpenLink>}
+        {team.report_to && <OpenLink to={team.report_to}>Open Technician performance</OpenLink>}
       </div>}
     </Card>
   );
@@ -101,10 +101,11 @@ export function repairVerdict(r: RepairTime | null, before: string): { title: st
   const avg = days(r.average_days);
   if (!r.usual) return { title: `Repair time is ${avg}`, sub: historyWords(r.history), band: false };
   const slow = r.unusual.filter((u) => u.days > r.usual!.to).length, quick = r.unusual.length - slow;
-  const sub = r.unusual.length === 0 ? "Every day was inside the usual range."
+  const sub0 = r.unusual.length === 0 ? "Every day was inside the usual range."
     : [slow ? `${slow === 1 ? "One day was" : `${slow} days were`} slower than usual` : "", quick ? `${quick === 1 ? "one day was" : `${quick} days were`} quicker` : ""].filter(Boolean).join(", ").replace(/^o/, "O") + ".";
+  const sub = `${Math.abs((r.previous_days ? (r.average_days - r.previous_days) / r.previous_days : 0)) < 0.1 ? "" : `Against ${before}. `}${sub0}`;
   const d = r.previous_days ? (r.average_days - r.previous_days) / r.previous_days : 0;
-  const title = Math.abs(d) < 0.1 ? `Repair time is steady at ${avg}` : d > 0 ? `Repairs are taking longer: ${avg}, up from ${days(r.previous_days!)} ${before}` : `Repairs are quicker: ${avg}, down from ${days(r.previous_days!)} ${before}`;
+  const title = Math.abs(d) < 0.1 ? `Repair time is steady at ${avg}` : d > 0 ? `Repairs take ${avg}, up from ${days(r.previous_days!)}` : `Repairs take ${avg}, down from ${days(r.previous_days!)}`;
   return { title, sub, band: true };
 }
 
@@ -131,11 +132,11 @@ export function HeldUpCard({ team, onRetry }: { team: Team; onRetry: () => void 
   const w = periodWords(team.period), rows = [...(h?.reasons || [])].filter((r) => r.jobs > 0).sort((a, b) => b.jobs - a.jobs), max = Math.max(1, ...rows.map((r) => r.jobs));
   if (!h || !rows.length) return <QCard label="What holds jobs up" title={`No jobs ran late ${w.now}`} sub="When a job takes longer than promised, the reason shows here." />;
   return (
-    <QCard label="What holds jobs up" title={`${rows[0].label} holds up the most jobs`} sub={`Why ${plural(h.late_jobs, "job")} took longer than promised ${w.now}. Each job counts once, under what took most of its time.`}>
+    <QCard label="What holds jobs up" title={`${rows[0].label} holds up the most jobs`} sub={`Why ${plural(h.late_jobs, "job")} took longer than promised ${w.now}, each under what took most of its time.`}>
       <ul className="grid gap-y-3 pt-1 text-sm">
         {rows.slice(0, 5).map((r) => (
           <li key={r.key} className="grid grid-cols-[minmax(0,11rem)_1fr_4.5rem] items-center gap-3 max-sm:grid-cols-[minmax(0,8rem)_1fr_4rem]">
-            <NumLink to={r.to} className="truncate text-ink-primary">{r.label}</NumLink><span aria-hidden className="h-3"><span className="block h-full rounded-r bg-primary" style={{ width: `${Math.max(3, r.jobs / max * 100)}%` }} /></span><span className="text-right font-medium tabular-nums text-ink-primary">{plural(r.jobs, "job")}</span>
+            <span className="min-w-0 leading-5 text-ink-primary sm:truncate" title={r.label}>{r.label}</span><span aria-hidden className="h-3"><span className="block h-full rounded-r bg-primary" style={{ width: `${Math.max(3, r.jobs / max * 100)}%` }} /></span><span className="text-right font-medium tabular-nums text-ink-primary">{plural(r.jobs, "job")}</span>
           </li>
         ))}
       </ul>

@@ -24,13 +24,13 @@ const P = (value: number | null, previous: number | null, more = {}) => ({ value
 const overview = () => ({ ...common,
   sentence: { measure: "sales", direction: "up", change_pct: 12, change: 96000, previous_exists: true, driver: { kind: "service", name: "Screen repairs" }, next: { kind: "quotes", count: 4, amount: 86400, to: "/orders?quick=quotes" } },
   measures: ["sales", "profit", "jobs_finished"], jobs: { waiting_to_start: 12, in_progress: 18, ready: 7, urgent: 3, stages: [] }, to_collect: { amount: 12345678, invoices: 14, overdue_amount: 38900 },
-  performance: { target: { pct: 70, reached: false, target: 1300000, to_go: 388000 }, on_time: P(92, 88), hours_billed: P(86, 86), first_time: P(96, 94) }, watchdog_count: 2, drafts_count: 3 });
+  performance: { target: { pct: 70, reached: 912000, target: 1300000, to_go: 388000 }, on_time: P(92, 88), hours_billed: P(86, 86), first_time: P(96, 94) }, watchdog_count: 2, drafts_count: 3 });
 const series = () => ({ ...common, points: [10, 20, 30].map((value, i) => ({ date: `2027-01-0${i + 1}`, value })), previous_points: [5, 5, 5, 5].map((value, i) => ({ date: `2026-12-0${i + 1}`, value })), total: 60, previous_to_date: 15, previous_total: 20, forecast: { total: 600, points: [] }, forecast_reason: null, target: 1000 });
 const feed = () => ({ ok: true, items: [
   { key: "overdue", kind: "danger", icon: "schedule", count: 3, title: "3 jobs are late", to: "/orders?quick=late" }, { key: "messages", kind: "info", icon: "chat", count: 2, title: "2 customers are waiting for a reply", to: "/orders?quick=messages" },
   { key: "ready", kind: "success", icon: "check", count: 7, title: "7 jobs are ready for pickup", to: "/orders?group=ready" }, { key: "unpaid", kind: "warning", icon: "receipt", count: 5, title: "5 invoices are overdue", to: "/invoices?status=overdue" }] });
 const team = () => ({ ...common, sentence: { most_finished: { id: "e0", name: "Rahul Sharma", count: 31 }, came_back: null },
-  people: [{ id: "e0", name: "Rahul Sharma", open: 3, late: 1, finished: 31, billed_hours: 112, clocked_hours: 118, sales: 184000, turnaround_hours: 50, came_back: 0, to: "/reports?report=technicians" }], unassigned: { open: 4, late: 1 },
+  people: [{ id: "e0", name: "Rahul Sharma", open: 3, late: 1, finished: 31, billed_hours: 112, clocked_hours: 118, sales: 184000, turnaround_hours: 50, came_back: 0, to: "/orders?assignee=e0&quick=open", finished_to: "/orders?closed_from=2027-01-01&closed_to=2027-01-21&assignee=e0" }], unassigned: { open: 4, late: 1 },
   repair_time: null, held_up: { late_jobs: 5, reasons: [{ key: "start", label: "Waiting to start", jobs: 1 }, { key: "part", label: "Waiting for a part", jobs: 4 }] } });
 const business = () => ({ ...common, profit: { value: 238000, previous: 187000, points: series().points, previous_points: series().previous_points },
   sales_types: { total: 100, rows: [{ key: "parts", amount: 38, share_pct: 38, margin_pct: 24 }, { key: "labour", amount: 48, share_pct: 48, margin_pct: 71 }, { key: "counter", amount: 14, share_pct: 14 }] },
@@ -397,12 +397,12 @@ describe("what the server changed", () => {
     expect(await screen.findByText("Fees and rounding")).toBeTruthy();
     expect(screen.getByRole("heading", { name: /^Most money comes from lab/ })).toBeTruthy();   // never "from other"
     expect(document.body.textContent).not.toMatch(/NaN|null%/);
-    expect(screen.getByRole("listitem", { name: "Not invoiced: ₹6,000, 3 jobs" })).toBeTruthy();
+    expect(screen.getByText(/^Not invoiced yet, 3 jobs:/).textContent).toBe("Not invoiced yet, 3 jobs: ₹6,000");
   });
   it("Team: nobody's finished jobs show, a held-up reason is not a link, and missing history is said in numbers", async () => {
     const u = userEvent.setup();
     const t = team();
-    answers["/home/team"] = { ...t, to: "/reports?report=technicians&basis=earned", unassigned: { open: 0, late: 0, finished: 6 },
+    answers["/home/team"] = { ...t, report_to: "/reports?report=technicians&basis=earned", unassigned: { open: 0, late: 0, finished: 6 },
       repair_time: { average_days: 2.5, previous_days: 2, usual: null, points: [1, 2, 3].map((d) => ({ date: `2027-01-0${d}`, days: d, jobs: 2 })), unusual: [], history: { days: 12, jobs: 30, needed_days: 20, needed_jobs: 30 } } };
     show();
     await u.click(await screen.findByRole("tab", { name: "Team" }));

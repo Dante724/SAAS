@@ -131,7 +131,7 @@ describe("chart numbers", () => {
     expect(running([1, 2, 3])).toEqual([1, 3, 6]);
   });
   it("an empty chart has one zero line, not a broken axis", () => {
-    expect(niceScale(0)).toEqual({ top: 1, ticks: [0] });
+    expect(niceScale(0)).toEqual({ top: 1, bottom: 0, ticks: [0] });
     for (const max of [212_471, 4.6, 1_300_000, 31, 9, 100]) expect(niceScale(max).ticks.filter((t) => t > 0).length, String(max)).toBeGreaterThanOrEqual(2);
     const s = niceScale(1_300_000);
     expect(s.top).toBeGreaterThan(1_300_000); expect(new Set(s.ticks).size).toBe(s.ticks.length);
@@ -141,7 +141,7 @@ describe("chart numbers", () => {
 describe("rights and empty shops", () => {
   const P = (value: number | null, previous: number | null = null) => ({ value, previous });
   it("a ring without a right, or with nothing to measure, is left out", () => {
-    const all = ringSpecs({ target: { pct: 70, reached: false, target: 100, to_go: 30 }, on_time: { ...P(92, 88), done: 1, counted: 1 }, hours_billed: { ...P(86, 86), billed: 1, clocked: 1 }, first_time: { ...P(96, 94), came_back: 0, finished: 1 } }, "month", {});
+    const all = ringSpecs({ target: { pct: 70, reached: 70, target: 100, to_go: 30 }, on_time: { ...P(92, 88), done: 1, counted: 1 }, hours_billed: { ...P(86, 86), billed: 1, clocked: 1 }, first_time: { ...P(96, 94), came_back: 0, finished: 1 } }, "month", {});
     expect(all.map((r) => r.title)).toEqual(["Monthly target", "Done on time", "Hours billed", "Fixed first time"]);
     expect(all[1].note).toBe("up from 88%"); expect(all[2].note).toBe("same as last month");
     expect(ringSpecs({ target: null, on_time: { ...P(92), done: 1, counted: 1 } }, "month", {}).map((r) => r.id)).toEqual(["on_time"]);
@@ -166,8 +166,8 @@ describe("repair time title follows the data", () => {
   const r = (over: Partial<RepairTime>): RepairTime => ({ average_days: 2.4, previous_days: 2.3, usual: { from: 1.6, to: 3.2 }, points: pts(8), unusual: [], ...over });
   it("steady, slower, quicker, or not enough yet", () => {
     expect(repairVerdict(r({}), "last month").title).toBe("Repair time is steady at 2.4 days");
-    expect(repairVerdict(r({ average_days: 3.4 }), "last month").title).toBe("Repairs are taking longer: 3.4 days, up from 2.3 days last month");
-    expect(repairVerdict(r({ average_days: 1.8 }), "last month").title).toMatch(/^Repairs are quicker: 1.8 days/);
+    expect(repairVerdict(r({ average_days: 3.4 }), "last month").title).toBe("Repairs take 3.4 days, up from 2.3 days");
+    expect(repairVerdict(r({ average_days: 1.8 }), "last month").title).toMatch(/^Repairs take 1.8 days, down from/);
     expect(repairVerdict(r({ unusual: [{ date: "2027-01-03", days: 4.6 }] }), "last month").sub).toBe("One day was slower than usual.");
     const few = repairVerdict(r({ points: pts(2) }), "last month");
     expect(few.title).toMatch(/Not enough finished jobs yet/); expect(few.band).toBe(false);
@@ -207,5 +207,14 @@ describe("a long range comes by the week", () => {
     expect(m.weekly).toBe(true); expect(m.hourly).toBe(false);
     expect(m.length).toBe(14);
     expect(m.label(1)).toMatch(/^Week of /);
+  });
+});
+
+describe("a line under zero", () => {
+  it("gets lines below zero and stays inside the chart", async () => {
+    const { niceScale } = await import("./charts/scale");
+    const s = niceScale(66000, 2, -170000);
+    expect(s.ticks).toEqual([-100000, 0]);
+    expect(s.bottom).toBeLessThan(-170000); expect(s.top).toBeGreaterThan(66000);
   });
 });
