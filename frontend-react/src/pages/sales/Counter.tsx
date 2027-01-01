@@ -31,7 +31,7 @@ import { binsBlock, binsChanged, chosen, heldAt, pickedQty, type BinPick } from 
 import PaymentBox from "./PaymentBox";
 import { usePayment } from "./usePayment";
 import { ReceiptActions } from "./Receipt";
-import { useCart, type Cart } from "./carts";
+import { signedIn, useCart, type Cart } from "./carts";
 import { useNumberFieldScan } from "./fieldScan";
 import { cash, lineProblem, lineTotal, newLine, qtyText, stockChip, taxLabel, withQty, type CartLine, type ClientLite, type Item, type Quote, type Till } from "./types";
 
@@ -49,7 +49,7 @@ type Done = { id: string; number: string; total: number; due: number; paid: bool
 export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }: {
   onFlash: (m: string) => void; readerOk: boolean; onOpenSale: (id: string) => void; onTill: (t: Till) => void;
 }) {
-  const { can, me } = useMe();
+  const { can, me, refresh: readMe } = useMe();
   const who = me?.id || "me";
   const binsOn = useBinsEnabled();
   // "Needs approval" counts as allowed here: the server asks for a manager's PIN when it is charged.
@@ -121,8 +121,15 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const edit = (key: string, fn: (l: CartLine) => CartLine) => change((c) => ({ ...c, lines: c.lines.map((l) => (l.key === key ? fn(l) : l)) }));
   const setQty = (key: string, qty: number) => edit(key, (l) => ({ ...withQty(l, qty), serials: (l.serials || []).slice(0, Math.max(0, qty)) }));
   const setPicks = (key: string, picks: BinPick[]) => edit(key, (l) => ({ ...l, picks, qty: pickedQty(picks) || l.qty }));
-  const [phone, setPhone] = useState<ClientLite | null>(null);      // shown, but not kept on the device
-  const setClient = (client: ClientLite | null) => { setPhone(client); return change((c) => ({ ...c, client: client && { id: client.id, name: client.name } })); };
+  // Phone numbers are shown but not kept on the device; nor are names once a session has expired: read them again.
+  const [people, setPeople] = useState<Record<string, ClientLite>>({});
+  const nameOf = (c: ClientLite) => c.name || people[c.id]?.name || "Customer";
+  const unnamed = [...new Set([client, ...box.held.map((h) => h.client)].filter((c) => c && !c.name && !people[c.id]).map((c) => c!.id))].join(",");
+  useEffect(() => {
+    for (const id of unnamed ? unnamed.split(",") : [])
+      api.get<ClientLite>(`/clients/${id}`).then((c) => { if (alive.current && c.name) setPeople((m) => ({ ...m, [id]: { id, name: c.name, phone: c.phone } })); }).catch(() => undefined);
+  }, [unnamed]);
+  const setClient = (client: ClientLite | null) => { if (client) setPeople((m) => ({ ...m, [client.id]: client })); return change((c) => ({ ...c, client: client && { id: client.id, name: client.name } })); };
   const setDiscount = (discount: number) => change((c) => ({ ...c, discount }));
   const setCoupon = (coupon: string) => change((c) => ({ ...c, coupon }));
   const setPoints = (points: number) => change((c) => ({ ...c, points }));
@@ -240,11 +247,26 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
     void autoPrintForSale(r.id);                     // whatever is switched on to print when a sale is made
     list.reload(); void loadTill();
   }
-  /** Ask the server what became of a sale whose answer never came. "none": it wasn't made, and never will be. */
-  async function settle(id: string): Promise<"done" | "none" | "unknown"> {
+  // Another person may have signed in on this device, in another tab, while this page is still the first one's.
+  const [others, setOthers] = useState("");          // the unsure cart whose sale this sign-in can't be told about
+  /** Make this page the counter of whoever is signed in now. The cart here stays, as it is, for the person it belongs to. */
+  async function handOver() {
+    setBusy(true);
+    try {
+      const now = await api.get<{ id: string; name?: string }>("/auth/me");
+      if (now.id === who) { await checkAgain(); return; }      // the first person is back
+      await readMe();
+      flash(`${now.name || "Someone else"} is signed in on this device now. This is their own sale.`);
+    } catch { flash("Couldn't open your own sale. Try again."); } finally { setBusy(false); }
+  }
+  /** Ask the server what became of a sale whose answer never came. "none": it wasn't made, and never
+   *  will be. "other": another person made it; only they are told, so the cart and its key stay. */
+  async function settle(id: string): Promise<"done" | "none" | "other" | "unknown"> {
     box.doubt(id);
-    let r: { state: "done" | "none" | "running" | "check"; deleted?: boolean; sale?: any };
+    let r: { state: "done" | "none" | "other" | "running" | "check"; deleted?: boolean; sale?: any };
     try { r = await api.post(`/sales/sent/${id}`); } catch { return "unknown"; }      // still no connection
+    if (alive.current) setOthers(r.state === "other" ? id : "");
+    if (r.state === "other") return "other";
     if (!alive.current || !["done", "none", "check"].includes(r.state)) return "unknown";      // the server is still at it
     if (r.state === "none") { box.reopen(id); return "none"; }
     if (r.state === "done" && r.deleted) { box.reopen(id); flash(`Sale ${r.sale.sale_number} went through and was deleted since. Charge again only if it is still wanted.`); return "done"; }
@@ -286,6 +308,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
     if (how === "pay" && canPay && quote.due > 0 && (!accountId || pay.short || pay.bad)) return;
     const unnamed = unnamedUnits(cart);
     if (unnamed.length) { flash(`Scan the IMEI / serial of each ${unnamed[0].description}`); return; }
+    if (me && signedIn() && signedIn() !== who) { await handOver(); return; }      // a cart is only ever its own person's sale
     const ask = quote.approval;
     if (ask?.needed && ask.denied) { flash(ask.message || "Your role can't do this. Ask a manager."); return; }
     const out: Record<string, unknown> = {
@@ -481,8 +504,8 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
         ) : (<>
           <div className="form-sheet border-b border-hairline px-5 py-2.5 max-sm:px-4">
             {client ? (
-              <div className="flex min-h-[34px] items-center gap-2.5"><Avatar name={client.name} size={28} />
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-ink-primary">{client.name}</span>{phone?.id === client.id && phone.phone && <span className="block text-xs tabular-nums text-ink-tertiary">{phone.phone}</span>}</span>
+              <div className="flex min-h-[34px] items-center gap-2.5"><Avatar name={nameOf(client)} size={28} />
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-ink-primary">{nameOf(client)}</span>{people[client.id]?.phone && <span className="block text-xs tabular-nums text-ink-tertiary">{people[client.id].phone}</span>}</span>
                 {!locked && <button type="button" onClick={() => { setClient(null); setClientQ(""); }} className={LINK}>Change</button>}</div>
             ) : (
               <div className="relative">
@@ -575,7 +598,8 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
               {canPay && cart.length > 0 && !free && <PaymentBox pay={pay} picked={accountId} onPick={setAccountId} due={due} disabled={busy || waiting} onEnter={() => void charge()} />}
               {till && mayTake && accounts.length === 0 && <SetUpCashbox option="cash" onCreated={() => void loadTill()} />}
               {problem(quoteErr || undefined)}
-              {waitingHere && <div role="alert" className="text-sm text-amber-800">{shown.state === "sending" ? "This sale is being charged, maybe in another tab." : "The connection dropped before the answer came, so this sale may have gone through."} Check before charging again. <button type="button" onClick={() => void checkAgain()} disabled={busy} className={LINK}>Check now</button></div>}
+              {waitingHere && others === shown.id && <div role="alert" className="text-sm text-amber-800">This sale was started by someone else. They have to sign in to check it. <button type="button" onClick={() => void handOver()} disabled={busy} className={LINK}>Start my own sale</button></div>}
+              {waitingHere && others !== shown.id && <div role="alert" className="text-sm text-amber-800">{shown.state === "sending" ? "This sale is being charged, maybe in another tab." : "The connection dropped before the answer came, so this sale may have gone through."} Check before charging again. <button type="button" onClick={() => void checkAgain()} disabled={busy} className={LINK}>Check now</button></div>}
               {quote?.approval?.needed && <p className="text-label text-ink-tertiary">{quote.approval.denied ? quote.approval.message : "Needs a manager's PIN"}</p>}
               <div className="flex flex-wrap items-center gap-2.5">
                 <ControlButton touch variant="main" onClick={() => void charge()} busy={busy} disabled={mainOff} className="min-w-[132px] tabular-nums">{busy ? "One moment…" : main}</ControlButton>
@@ -594,7 +618,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
           <ul className="divide-y divide-[rgb(var(--c-hairline))] border-y border-hairline">
             {held.map((h) => (
               <li key={h.id} className="flex items-center gap-3 py-2.5">
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-ink-primary">{h.client?.name || h.lines[0]?.description}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-ink-primary">{h.client ? nameOf(h.client) : h.lines[0]?.description}</span>
                   <span className="block text-xs tabular-nums text-ink-tertiary">{h.lines.length} {h.lines.length === 1 ? "line" : "lines"}, {cash(h.lines.reduce((s, l) => s + lineTotal(l), 0) - h.discount)}</span></span>
                 <ControlButton onClick={() => resume(h)}>Open</ControlButton>
                 <button type="button" aria-label="Remove this sale" title="Remove this sale" onClick={() => drop(h)} className={STEP}><M n="close" c="text-sm" /></button>

@@ -5,6 +5,7 @@
 // One set per person, forgotten after two days. Gift card codes stay in memory only.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { idempotencyKey } from "../../api/client";
+import { CART_PREFIX as PREFIX, cartKeys as keys } from "../../lib/savedCarts";
 import type { CartLine, ClientLite } from "./types";
 
 export type CartState = "open" | "sending" | "unsure";
@@ -19,7 +20,6 @@ export type Cart = {
 const HOUR = 3600 * 1000;
 // The server remembers a sale's key for 48 hours: an unanswered cart must not outlive that.
 const KEEP_MS = 48 * HOUR, KEEP_SENT_MS = 47 * HOUR;
-const PREFIX = "pos_cart_";
 const nowKey = (who: string) => `${PREFIX}now_${who}`, heldKey = (who: string) => `${PREFIX}held_${who}`;
 const codes = new Map<string, string>();             // cart id → gift card code
 
@@ -41,7 +41,10 @@ function cartOf(v: any): Cart | null {
 const sold = (c: Cart) => JSON.stringify([c.client?.id || null, c.discount, c.coupon, c.points, c.lines.map((l) => [l.kind, l.ref_id, l.qty, l.unit_price, l.discount, l.serials || [], l.picks || []])]);
 const readNow = (who: string) => cartOf(parse(raw(nowKey(who))));
 const readHeld = (who: string): Cart[] => { const v = parse(raw(heldKey(who))); return Array.isArray(v) ? v.map(cartOf).filter((c): c is Cart => !!c) : []; };
-const keys = () => { try { return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) || "").filter((k) => k.startsWith(PREFIX)); } catch { return []; } };
+/** Whose sign-in requests from this device go out with now: another tab may have changed it. "" = can't tell. */
+export function signedIn(): string {
+  try { return JSON.parse(atob((localStorage.getItem("ros_tok") || "").split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub || ""; } catch { return ""; }
+}
 
 /** Forget what is out of date, whoever it belongs to, and write what an older version left without its gift card code. */
 export function tidyCarts() {

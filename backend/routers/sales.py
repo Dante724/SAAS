@@ -300,20 +300,21 @@ async def sale_payments(db, sale: Sale) -> list[dict]:
     A single-method sale has one row; a split payment one per method."""
     from backend.models import Account, ClientReturn, Refund, Transaction
     legs = (await db.execute(
-        select(Transaction.account_id, Transaction.txn_type, Transaction.amount, Account.name, Account.payment_option)
+        select(Transaction.account_id, Transaction.txn_type, Transaction.amount, Account.name, Account.payment_option, Account.active)
         .join(Account, Account.id == Transaction.account_id)
         .where(Transaction.org_id == sale.org_id, Transaction.ref_type == "sale", Transaction.ref_id == sale.id,
                Transaction.txn_type.in_(("income", "expense")),
                func.coalesce(Transaction.status, "active") != "deleted")
         .order_by(Transaction.created_at, Transaction.id))).all()
     out: dict[str, dict] = {}
-    for aid, kind, amount, name, opt in legs:
+    for aid, kind, amount, name, opt, active in legs:
         row = out.setdefault(aid, {"account_id": aid, "account_name": name, "payment_option": opt or "cash",
-                                   "amount": 0.0, "refunded": 0.0})
+                                   "amount": 0.0, "refunded": 0.0, "closed": not active})
         if kind == "income":
             row["amount"] += float(amount or 0)
         else:                                    # a card reader refund of this sale
             row["refunded"] += abs(float(amount or 0))
+    instead = 0.0                                # given back out of a cashbox that stood in for a closed one
     for aid, back in (await db.execute(
             select(Refund.account_id, func.coalesce(func.sum(Refund.amount), 0.0))
             .join(ClientReturn, Refund.return_id == ClientReturn.id)
@@ -321,7 +322,18 @@ async def sale_payments(db, sale: Sale) -> list[dict]:
             .group_by(Refund.account_id))).all():
         if aid in out:
             out[aid]["refunded"] += float(back or 0)
+        else:
+            instead += float(back or 0)
     rows = [r for r in out.values() if r["amount"] > 0]
+    if len(rows) > 1:
+        for r in rows:
+            over = max(r["refunded"] - r["amount"], 0)
+            r["refunded"] -= over
+            instead += over
+        for r in sorted(rows, key=lambda r: not r["closed"]):
+            part = min(instead, max(r["amount"] - r["refunded"], 0))
+            r["refunded"] += part
+            instead -= part
     for r in rows:
         r["amount"], r["refunded"] = q2(r["amount"]), q2(r["refunded"])
         r["room"] = q2(max(r["amount"] - r["refunded"], 0))
@@ -1000,13 +1012,14 @@ async def get_sale(
     from backend.services.dates import utc_iso
     row = (await till.sale_rows(db, current, [sale]))[0]
     tax_lines = await receipt_taxes(db, await _org(db, current.org_id), lines)
+    pays = await sale_payments(db, sale)
     return {
         **row, "location_id": sale.location_id, "account_id": sale.account_id,
         "discount": sale.discount, "tax": sale_tax_added(sale, lines), "tax_lines": tax_lines,
         "subtotal": q2(sum(float(ln.total or 0) for ln in lines)),
         "marketing": {"source": sale.source or None, "campaign": sale.campaign, "medium": sale.medium},   # P3-06
         "gift_card": await sale_gift_card_paid(db, sale.id), "due": await sale_amount_due(db, sale),
-        "payments": await sale_payments(db, sale),     # one per method (split payment)
+        "payments": pays, "refund_anywhere": await _refund_anywhere(db, sale, pays),     # one per method (split payment)
         "returns": await _sale_returns(db, sale), "left": await _left_to_return(db, sale),
         "whole_units": await till.rounder(db, current.org_id) is not q2, "voided_by": await _name(db, sale.voided_by_id),
         "created_at": utc_iso(sale.created_at),
@@ -1053,7 +1066,7 @@ async def _sale_returns(db, sale: Sale) -> list[dict]:
              "reason": (x.reason or "").removeprefix(f"Sale {sale.sale_number}").removeprefix(": ") or None,
              "refunds": legs.get(x.id, []), "to_pay": q2(sum(owed.get(x.id, {}).values())),
              "to_pay_by": [{"account_id": p["account_id"], "account_name": p["account_name"], "amount": owed[x.id][p["account_id"]],
-                            "room": p["room"]} for p in pays if owed.get(x.id, {}).get(p["account_id"])]}
+                            "room": p["room"], "closed": p["closed"]} for p in pays if owed.get(x.id, {}).get(p["account_id"])]}
             for x, name in rets]
 
 
@@ -1068,12 +1081,41 @@ async def _left_to_return(db, sale: Sale) -> dict:
             "money": await sale_money_kept(db, sale)}
 
 
-def _assert_refund_box(sale: Sale, acc, pays: list) -> None:
+async def _open_place(db, sale: Sale) -> Optional[str]:
+    """The name of the sale's branch, or None when it is closed (or the sale has none)."""
+    from backend.models import Location
+    return (await db.execute(select(Location.name).where(
+        Location.id == sale.location_id, Location.org_id == sale.org_id, Location.active == True))).scalar_one_or_none()  # noqa: E712
+
+
+async def _refund_anywhere(db, sale: Sale, pays: list) -> bool:
+    """A closed branch or cashbox must not keep a customer's money: any open cashbox may give it back."""
+    return any(p["closed"] for p in pays) or await _open_place(db, sale) is None
+
+
+async def _assert_refund_box(db, sale: Sale, acc, pays: list) -> None:
     """Money goes back out of the sale's own branch, a cashbox every branch shares, or the one that
     took it. Out of another branch's drawer, that drawer would close short."""
-    if acc.location_id and acc.location_id != sale.location_id and acc.id not in {p["account_id"] for p in pays}:
-        raise HTTPException(422, f"“{acc.name}” belongs to another branch. Give the money back out of the sale's "
-                                 "own branch or a company-wide cashbox.")
+    from backend.services import scoping
+    if not acc.active:
+        raise HTTPException(422, f"“{acc.name}” is closed. Choose an open cashbox.")
+    scoping.assert_account_allowed(db, acc.id)
+    if acc.location_id and acc.location_id != sale.location_id and acc.id not in {p["account_id"] for p in pays} \
+            and not await _refund_anywhere(db, sale, pays):
+        raise HTTPException(422, f"“{acc.name}” belongs to another branch. Refund from a cashbox of "
+                                 f"{await _open_place(db, sale)} or a company-wide one.")
+
+
+def _closed_part(pays: list, acc, amount: float) -> tuple[float, Optional[str]]:
+    """The most this cashbox may give back of a split sale: what it took and, in place of the closed
+    ones, what they took. And how the closed part was paid, when it would now go back in cash."""
+    from backend.services.refunds import tender_of
+    own = next((p["room"] for p in pays if p["account_id"] == acc.id), 0.0)
+    closed = [p for p in pays if p["closed"] and p["account_id"] != acc.id]
+    most = q2(own + sum(p["room"] for p in closed))
+    others = [p["payment_option"] for p in closed if p["payment_option"] != "cash" and p["room"] > 0]
+    cash = sum(p["room"] for p in closed if p["payment_option"] == "cash")
+    return most, others[0] if others and tender_of(acc) == "cash" and amount > own + cash + 0.005 else None
 
 
 async def _load_sale(db, current, sale_id, lock=False) -> Sale:
@@ -1374,11 +1416,15 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
     if money_back > 0 and (len(pays) > 1 or data.refunds):
         # Split payment: each method gets back what it paid (card back to card), never more than
         # that method took and hasn't given back yet.
-        legs = await _refund_parts(db, current, pays, money_back, data)
+        legs, in_cash = await _refund_parts(db, current, sale, pays, money_back, data)
         from backend.services import refunds
         for leg_acc, _amt in legs:
             await refunds.assert_refund_right(db, current, leg_acc)
-            await refunds.require_drawer(db, current.org_id, leg_acc, sale.location_id)
+            await refunds.require_drawer(db, current.org_id, leg_acc, await _drawer_place(db, sale))
+        if in_cash:
+            tender_ok = await refunds.check_sale_tender(db, current, sale, in_cash[0], money_back,
+                                                        [{"line_id": r.line_id, "qty": r.qty} for r in data.lines],
+                                                        data.approval_id, paid_by=in_cash[1])
     elif money_back > 0:
         if not data.account_id:
             raise HTTPException(422, "Choose the cashbox the refund comes out of")
@@ -1386,12 +1432,12 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
             Account.id == data.account_id, Account.org_id == current.org_id))).scalar_one_or_none()
         if not acc:
             raise HTTPException(404, "Cashbox not found")
-        _assert_refund_box(sale, acc, pays)
+        await _assert_refund_box(db, sale, acc, pays)
         # PR C1: the right for this payment type, cash back only for a cash sale (else a manager's
         # PIN), and an open drawer where this location uses drawers.
         from backend.services import refunds
         await refunds.assert_refund_right(db, current, acc)
-        await refunds.require_drawer(db, current.org_id, acc, sale.location_id)
+        await refunds.require_drawer(db, current.org_id, acc, await _drawer_place(db, sale))
         tender_ok = await refunds.check_sale_tender(db, current, sale, acc, money_back,
                                                     [{"line_id": r.line_id, "qty": r.qty} for r in data.lines],
                                                     data.approval_id)
@@ -1502,7 +1548,7 @@ async def return_to_pay(db, sale: Sale) -> dict:
             continue
         left = q2(left - owed)
         if room is None:
-            room = {p["account_id"]: p["room"] for p in await sale_payments(db, sale)}
+            room = {p["account_id"]: p["room"] for p in sorted(await sale_payments(db, sale), key=lambda p: not p["closed"])}
         want: dict = {}                       # each way of paying what it still owes, then wherever there is room
         for r in own:
             want[r.account_id] = want.get(r.account_id, 0.0) + float(r.amount or 0)
@@ -1537,13 +1583,16 @@ async def refund_sale_return(db, current, ret, acc, amount: float, *, reason: st
         raise HTTPException(400, f"At most {group_amount(owed)} of this return is still to be paid back." if owed
                             else "This return is already paid back.")
     pays = await sale_payments(db, sale)
-    _assert_refund_box(sale, acc, pays)
-    await refunds.require_drawer(db, current.org_id, acc, sale.location_id)
+    await _assert_refund_box(db, sale, acc, pays)
+    await refunds.require_drawer(db, current.org_id, acc, await _drawer_place(db, sale))
     approval = None
     if len(pays) > 1:
-        room = next((p["room"] for p in pays if p["account_id"] == acc.id), 0.0)
-        if amount > room + 0.005:
+        most, paid_by = _closed_part(pays, acc, amount)
+        if amount > most + 0.005:
             raise HTTPException(400, "This sale was paid " + _paid_by_words(pays) + ". Refund each part to where it was paid.")
+        if paid_by:
+            approval = await refunds.check_sale_tender(db, current, sale, acc, amount,
+                                                       [{"line_id": ret.id, "qty": 1}], approval_id, paid_by=paid_by)
     else:
         approval = await refunds.check_sale_tender(db, current, sale, acc, amount,
                                                    [{"line_id": ret.id, "qty": 1}], approval_id)
@@ -1566,15 +1615,23 @@ async def refund_sale_return(db, current, ret, acc, amount: float, *, reason: st
     return {"id": r.id, "amount": q2(amount)}
 
 
-async def _refund_parts(db, current, pays: list, money_back: float, data: "SaleReturnIn") -> list:
+async def _drawer_place(db, sale: Sale) -> Optional[str]:
+    """Where a cash drawer has to be open for a shared cashbox: nobody can open one in a closed branch."""
+    return sale.location_id if await _open_place(db, sale) is not None else None
+
+
+async def _refund_parts(db, current, sale: Sale, pays: list, money_back: float, data: "SaleReturnIn") -> tuple:
     """Where a split sale's money goes back: the cashier's parts when sent (an old one-account body
     is one part), else each method its share of what it can still give back. Only cashboxes the
-    sale was paid into, never more than each took and hasn't given back, adding up to the refund."""
+    sale was paid into, never more than each took and hasn't given back, adding up to the refund. A
+    closed cashbox's part comes out of the open one chosen (account_id). Also returned: that cashbox
+    and how the part was paid, when it would go back in cash instead."""
     from backend.models import Account
     room = {p["account_id"]: p for p in pays}
+    closed = [p for p in pays if p["closed"] and p["room"] > 0]
     if data.refunds:
         want = [(r.account_id, q2(r.amount)) for r in data.refunds]
-    elif data.account_id:
+    elif data.account_id and not closed:
         want = [(data.account_id, money_back)]
     else:
         total = sum(p["room"] for p in pays)
@@ -1585,7 +1642,10 @@ async def _refund_parts(db, current, pays: list, money_back: float, data: "SaleR
             give = max(min(diff, pays[i]["room"] - amts[i]), -amts[i])
             amts[i] = q2(amts[i] + give)
             diff = q2(diff - give)
-        want = [(p["account_id"], a) for p, a in zip(pays, amts) if a > 0]
+        for p, a in zip(pays, amts):
+            if p["closed"] and a > 0 and not data.account_id:
+                raise HTTPException(422, f"{p['account_name']} is closed. Choose an open cashbox for its part of the refund.")
+        want = [(data.account_id if p["closed"] else p["account_id"], a) for p, a in zip(pays, amts) if a > 0]
     got = q2(sum(a for _, a in want))
     if abs(got - money_back) > 0.005:
         raise HTTPException(400, f"The refund parts add up to {group_amount(got)}, but {group_amount(money_back)} goes back. "
@@ -1593,6 +1653,23 @@ async def _refund_parts(db, current, pays: list, money_back: float, data: "SaleR
     per: dict[str, float] = {}
     for aid, a in want:
         per[aid] = q2(per.get(aid, 0) + a)
+    accs = {a.id: a for a in (await db.execute(select(Account).where(
+        Account.id.in_(list(per)), Account.org_id == current.org_id))).scalars().all()}
+    if closed:
+        over = []                            # the cashbox that gives back more than it took
+        for aid, a in per.items():
+            acc = accs.get(aid)
+            if acc is None:
+                raise HTTPException(404, "Cashbox not found")
+            await _assert_refund_box(db, sale, acc, pays)
+            most, paid_by = _closed_part(pays, acc, a)
+            if a > most + 0.005:
+                raise HTTPException(400, f"At most {group_amount(most)} can go back from {acc.name}.")
+            if a > (room[aid]["room"] if aid in room else 0) + 0.005:
+                over.append((acc, paid_by))
+        if len(over) > 1:
+            raise HTTPException(400, "Put what the closed cashbox took on one open cashbox.")
+        return [(accs[aid], a) for aid, a in per.items()], over[0] if over and over[0][1] else None
     for aid, a in per.items():
         p = room.get(aid)
         if p is None:
@@ -1601,9 +1678,7 @@ async def _refund_parts(db, current, pays: list, money_back: float, data: "SaleR
         if a > p["room"] + 0.005:
             raise HTTPException(400, f"Only {group_amount(p['room'])} can go back to {p['account_name']}: that's what it "
                                      f"took and hasn't given back yet. Put the rest on the other payment.")
-    accs = {a.id: a for a in (await db.execute(select(Account).where(
-        Account.id.in_(list(per)), Account.org_id == current.org_id))).scalars().all()}
-    return [(accs[aid], a) for aid, a in want if aid in accs]
+    return [(accs[aid], a) for aid, a in want if aid in accs], None
 
 
 async def _units_coming_back(db, org_id: str, ln: SaleLine, r: SaleReturnLineIn) -> list:

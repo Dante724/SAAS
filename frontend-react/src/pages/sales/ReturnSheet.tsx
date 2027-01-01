@@ -8,7 +8,7 @@ import { BinSelect } from "../../components/BinPicker";
 import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
 import { api, idempotencyKey } from "../../api/client";
 import { approvalNeeded, managerApprovalDialog } from "../../lib/dialog";
-import { cash, qtyText, returnWorth, type Account, type SaleDetail } from "./types";
+import { cash, closedLabel, closedWays, qtyText, refundBox, returnWorth, type Account, type SaleDetail } from "./types";
 
 const qtyBtn = "hit44 grid h-[34px] w-9 place-items-center rounded-md text-ink-secondary hover:bg-slate-50 hover:text-ink-primary disabled:opacity-40 disabled:hover:bg-transparent max-sm:h-11 max-sm:w-11";
 
@@ -28,7 +28,7 @@ export default function ReturnSheet({ saleId, accounts, failed, onRetry, onClose
   const bins = useLocationBins(sale?.location_id, useBinsEnabled());
   const [into, setInto] = useState<Record<string, string>>({});   // the bin a line goes back into ("" = where it was sold from)
   const [picked, setAcct] = useState("");
-  const acct = (accounts.find((a) => a.id === picked) || accounts.find((a) => a.id === sale?.account_id) || accounts.find((a) => a.payment_option === "cash") || accounts[0])?.id || "";
+  const acct = accounts.find((a) => a.id === picked)?.id || refundBox(sale, accounts);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   // A double tap on Return makes one return; a changed return is a new request.
@@ -41,12 +41,13 @@ export default function ReturnSheet({ saleId, accounts, failed, onRetry, onClose
   const some = Object.values(qty).some((n) => n > 0);
   // A split payment (cash + card): the money goes back the way it was paid, each method its share,
   // card back to card. The server works out the shares; there is no account to pick.
-  const split = (sale?.payments?.length || 0) > 1;
+  // Unless a cashbox was closed since: then its share needs an open one.
+  const split = (sale?.payments?.length || 0) > 1, closed = closedWays(sale), choose = !split || closed.length > 0;
 
   async function submit() {
     if (!sale) return;
     setBusy(true); setErr(null);
-    const body: Record<string, unknown> = { account_id: split ? null : (acct || null), reason: reason.trim() || null,
+    const body: Record<string, unknown> = { account_id: choose ? acct || null : null, reason: reason.trim() || null,
       lines: Object.entries(qty).filter(([, n]) => n > 0).map(([line_id, n]) => ({ line_id, qty: n, ...(units[line_id]?.length ? { serials: units[line_id] } : {}), ...(into[line_id] ? { bin_id: into[line_id] } : {}) })) };
     const sig = JSON.stringify(body);
     if (returnKey.current.sig !== sig) returnKey.current = { sig, key: idempotencyKey() };
@@ -73,7 +74,7 @@ export default function ReturnSheet({ saleId, accounts, failed, onRetry, onClose
     <Dialog size="form" z={70} title="Return items" onClose={onClose}
       sub={sale ? `Sale ${sale.sale_number}, ${cash(sale.total)}` : err ? undefined : "Loading…"}
       footer={sale ? <>
-        <ControlButton variant="main" onClick={submit} busy={busy} disabled={!some || (refund > 0 && !acct && !split)} className="tabular-nums max-sm:h-11">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</ControlButton>
+        <ControlButton variant="main" onClick={submit} busy={busy} disabled={!some || (refund > 0 && !acct && choose)} className="tabular-nums max-sm:h-11">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</ControlButton>
         <ControlButton onClick={onClose} className="max-sm:h-11">Cancel</ControlButton></> : undefined}>
       {!sale && err && <p role="alert" className="text-sm text-rose-600">{err}</p>}
       {sale && (<>
@@ -109,10 +110,10 @@ export default function ReturnSheet({ saleId, accounts, failed, onRetry, onClose
           ))}
         </ul>
         <div className="mt-4 space-y-3">
-          {split ? (
-            <p className="text-label tabular-nums text-ink-secondary">Goes back the way it was paid: {sale.payments!.map((p) => `${p.account_name} ${cash(p.amount)}`).join(", ")}. Each gets its share back.</p>
-          ) : accounts.length > 0 ? (
-            <div><label htmlFor="pos-return-account" className="mb-1 block text-label text-ink-secondary">Refund from</label>
+          {split && (
+            <p className="text-label tabular-nums text-ink-secondary">Goes back the way it was paid: {sale.payments!.map((p) => `${p.account_name} ${cash(p.amount)}`).join(", ")}. Each gets its share back.</p>)}
+          {!choose ? null : accounts.length > 0 ? (
+            <div><label htmlFor="pos-return-account" className="mb-1 block text-label text-ink-secondary">{split ? closedLabel(closed) : "Refund from"}</label>
               <TeklySelect id="pos-return-account" value={acct} onChange={(e) => setAcct(e.target.value)} className="glass-input w-full">
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </TeklySelect></div>

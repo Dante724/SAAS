@@ -396,14 +396,17 @@ async def today(db, current, location_id: Optional[str]) -> Optional[dict]:
 
 async def sent(db, current, key: str) -> dict:
     """What became of the sale sent with this key? Asked by a till that never got its answer. "none"
-    is final: a request with this key that arrives later is refused (idempotency.settle)."""
+    is final: a request with this key that arrives later is refused (idempotency.settle). "other": it
+    was made, but by somebody else, who has to sign in to be told about it."""
     from backend.services.idempotency import settle
     org_id, me = current.org_id, current.id
     state, reply = await settle(db, org_id, "sales.create", key)
     if state != "done":
         return {"state": state}
-    found = (await db.execute(select(Sale.voided_at).where(
-        Sale.id == reply.get("id"), Sale.org_id == org_id, Sale.seller_id == me))).one_or_none()
+    found = (await db.execute(select(Sale.voided_at, Sale.seller_id).where(
+        Sale.id == reply.get("id"), Sale.org_id == org_id))).one_or_none()
     if found is None:
-        return {"state": "none"}                # somebody else's sale: nothing of it is told
+        return {"state": "none"}
+    if found.seller_id != me:
+        return {"state": "other"}
     return {"state": "done", "sale": reply, "deleted": found.voided_at is not None}

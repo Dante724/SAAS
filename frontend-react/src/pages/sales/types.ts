@@ -46,9 +46,10 @@ export type SaleRow = {
 export type SaleDetail = SaleRow & {
   account_id?: string | null; gift_card: number; location_id?: string | null; subtotal?: number; discount?: number; tax?: number;
   tax_lines?: { name: string; rate: number; amount: number; included: boolean }[]; voided_by?: string | null;
-  payments?: { account_id: string; account_name: string; amount: number; room: number; refunded?: number }[];   // one per method
+  payments?: { account_id: string; account_name: string; amount: number; room: number; refunded?: number; payment_option?: string; closed?: boolean }[];   // one per method
+  refund_anywhere?: boolean;                   // its branch or a cashbox of it is closed: any open cashbox may give the money back
   returns?: { id: string; created_at?: string | null; by?: string | null; amount?: number | null; reason?: string | null; to_pay: number;
-    to_pay_by?: { account_id: string; account_name: string; amount: number; room: number }[];      // of a split payment: what each way of paying still owes
+    to_pay_by?: { account_id: string; account_name: string; amount: number; room: number; closed?: boolean }[];      // of a split payment: what each way of paying still owes
     refunds: { id: string; amount: number; account_name: string; voided: boolean }[] }[];
   /** What returns can still give back: the items' worth, and of that the gift card's and the money's part. */
   left?: { value: number; gift_card: number; money: number };
@@ -69,6 +70,15 @@ export function returnWorth(sale: SaleDetail, qty: Record<string, number>): { re
   if (sale.lines.every((l) => l.returnable - (qty[l.id] || 0) <= 1e-9)) { value = left.value; gift = left.gift_card; }      // the last items take what is left
   value = Math.min(value, left.value); gift = Math.min(gift, value);
   return { refund: Math.min(roundTo(value - gift), left.money), gift };
+}
+/** The ways a split sale was paid whose cashbox is closed since: their part comes out of an open one. */
+export const closedWays = (sale?: SaleDetail | null) => ((sale?.payments?.length || 0) > 1 ? sale!.payments!.filter((p) => p.closed && p.room > 0) : []);
+export const closedLabel = (ways: { account_name: string }[]) => `${ways.map((p) => p.account_name).join(" and ")} ${ways.length > 1 ? "are" : "is"} closed. ${ways.length > 1 ? "Their" : "Its"} part comes from`;
+/** The cashbox a refund comes out of unless another is picked: the one that was paid into, else one of the same kind. */
+export function refundBox(sale: SaleDetail | null, accounts: Account[]): string {
+  const ways = sale?.payments || [], of = closedWays(sale)[0] || ways[0];
+  return ((ways.length > 1 ? undefined : accounts.find((a) => a.id === sale?.account_id)) || accounts.find((a) => a.payment_option === of?.payment_option)
+    || accounts.find((a) => a.payment_option === "cash") || accounts[0])?.id || "";
 }
 export const cash = (n?: number | null) => money(n ?? 0);
 export const qtyText = (n: number) => String(Math.round(n * 10000) / 10000);

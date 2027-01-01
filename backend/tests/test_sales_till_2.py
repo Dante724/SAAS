@@ -111,6 +111,23 @@ async def test_a_sale_deleted_since_says_so(client, db):
     assert got["state"] == "done" and got["deleted"] is True and got["sale"]["id"] == made["id"]
 
 
+@pytest.mark.asyncio
+async def test_somebody_elses_sale_is_said_to_be_that_and_stays_findable(client, db):
+    H, org, loc = await C.shop(client)
+    pid, acc = await C.product(client, H, loc), await C.account(client, H, "Till")
+    rid = await C.role(db, org, **SELL)
+    A, _ = await C.staff(client, H, rid, location_id=loc)
+    B, _ = await C.staff(client, H, rid, location_id=loc)
+    k, body = key(), {"lines": [line(pid)], "account_id": acc}
+    made = ok(await client.post("/api/sales", json=body, headers={**A, **k}))
+    for who in (B, H):
+        assert await sent(client, who, k) == {"state": "other"}            # and nothing about the sale
+    got = await sent(client, A, k)
+    assert got["state"] == "done" and got["sale"]["id"] == made["id"]
+    ok(await client.post("/api/sales", json=body, headers={**B, **key()}))      # a sale of their own
+    assert await C.sales_count(db, org) == 2
+
+
 # ── branches ────────────────────────────────────────────────────────────────────────────────────
 @pytest.mark.asyncio
 async def test_only_branches_the_person_can_sell_from_are_offered(client, db):
@@ -217,6 +234,122 @@ async def test_money_goes_back_out_of_the_sales_branch(client, db):
     await db.execute(update(Account).where(Account.id == mine).values(location_id=other))
     await db.commit()
     ok(await back(mine))
+
+
+async def shut(db, *, boxes=(), places=()):
+    from backend.models import Account, Location
+    await db.execute(update(Account).where(Account.id.in_(boxes)).values(active=False))
+    await db.execute(update(Location).where(Location.id.in_(places)).values(active=False))
+    await db.commit()
+
+
+async def bring_back(client, H, sid, acc, qty=1, **more):
+    return await client.post(f"/api/sales/{sid}/returns", headers={**H, **key()}, json={
+        "account_id": acc, "lines": [{"line_id": await line_id(client, H, sid), "qty": qty}], **more})
+
+
+@pytest.mark.asyncio
+async def test_another_branchs_cashbox_says_which_ones_to_use(client, db):
+    H, org, loc = await C.shop(client)
+    other = await branch(db, org, "Airport")
+    far, mine = await C.account(client, H, "Airport drawer", location_id=other), await C.account(client, H, "Main", location_id=loc)
+    made = await sell(client, H, far, [line(await C.product(client, H, other))], location_id=other)
+    assert ok(await client.get(f"/api/sales/{made['id']}", headers=H))["refund_anywhere"] is False
+    r = await bring_back(client, H, made["id"], mine)
+    assert r.status_code == 422 and "a cashbox of Airport or a company-wide one" in r.json()["detail"], r.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("what", ["branch", "cashbox"])
+async def test_a_closed_branch_or_cashbox_never_keeps_the_customers_money(client, db, what):
+    H, org, loc = await C.shop(client)
+    other = await branch(db, org, "Airport")
+    far, mine = await C.account(client, H, "Airport drawer", location_id=other), await C.account(client, H, "Main", location_id=loc)
+    theirs = await C.account(client, H, "Back office", location_id=loc)
+    made = await sell(client, H, far, [line(await C.product(client, H, other), 3)], location_id=other)
+    await shut(db, **({"places": [other], "boxes": [far]} if what == "branch" else {"boxes": [far]}))
+    assert ok(await client.get(f"/api/sales/{made['id']}", headers=H))["refund_anywhere"] is True
+    x = await bring_back(client, H, made["id"], far)
+    assert x.status_code == 422 and "closed" in x.json()["detail"], x.text
+    S, _ = await C.staff(client, H, await limited(db, org, {"account_ids": [mine]}, can_create_returns=True, can_refund_cash=True), location_id=loc)
+    assert (await bring_back(client, S, made["id"], theirs)).status_code == 403      # only one they may use
+    r = ok(await bring_back(client, S, made["id"], mine))
+    assert await C.balance(client, H, mine) == -30
+    # the refund is deleted: it is given back the same way
+    ok(await client.delete(f"/api/returns/refunds/{r['refund_id']}", headers=H))
+    again = {"amount": 30, "return_id": r["return_id"], "reason": "x"}
+    x = await client.post("/api/returns/refunds", json={**again, "account_id": far}, headers={**H, **key()})
+    assert x.status_code == 422, x.text
+    ok(await client.post("/api/returns/refunds", json={**again, "account_id": mine}, headers={**H, **key()}))
+    assert await C.balance(client, H, mine) == -30
+
+
+@pytest.mark.asyncio
+async def test_a_closed_branchs_drawer_need_not_be_open_for_a_shared_cashbox(client, db):
+    """Nobody can open a drawer in a closed branch; any open one in the shop will do."""
+    from backend.models import CashShift
+    from backend.services.dates import now_utc
+    H, org, loc = await C.shop(client)
+    other = await branch(db, org, "Airport")
+    safe = await C.account(client, H, "Safe")
+    made = await sell(client, H, safe, [line(await C.product(client, H, other), 2)], location_id=other)
+    _, me = await C.staff(client, H, await C.role(db, org, **SELL), location_id=loc)
+    db.add(CashShift(location_id=other, opened_by_id=me, closed_at=now_utc()))
+    db.add(CashShift(location_id=loc, opened_by_id=me))
+    await db.commit()
+    assert (await bring_back(client, H, made["id"], safe)).status_code == 409
+    await shut(db, places=[other])
+    ok(await bring_back(client, H, made["id"], safe))
+
+
+@pytest.mark.asyncio
+async def test_a_split_sales_closed_cashbox_is_paid_out_of_an_open_one(client, db):
+    H, org, loc = await C.shop(client)
+    a, b, spare = await C.account(client, H, "Till"), await C.account(client, H, "Card", "card"), await C.account(client, H, "Bank", "cashless")
+    made = ok(await client.post("/api/sales", headers={**H, **key()}, json={
+        "lines": [line(await C.product(client, H, loc, price=50), 2, 50)],
+        "payments": [{"account_id": a, "amount": 60}, {"account_id": b, "amount": 40}]}))
+    sid = made["id"]
+    assert (await bring_back(client, H, sid, spare)).status_code == 400        # both open: back the way it was paid
+    await shut(db, boxes=[b])
+    got = ok(await client.get(f"/api/sales/{sid}", headers=H))
+    assert got["refund_anywhere"] and {p["account_id"]: p["closed"] for p in got["payments"]} == {a: False, b: True}
+    x = await bring_back(client, H, sid, None)
+    assert x.status_code == 422 and "Card is closed" in x.json()["detail"], x.text
+    r = ok(await bring_back(client, H, sid, spare))
+    assert {x["account_id"]: x["amount"] for x in r["refunds"]} == {a: 30, spare: 20}
+    # the closed one's refund deleted and given back again, never more than its part
+    gone = next(x for x in r["refunds"] if x["account_id"] == spare)
+    ok(await client.delete(f"/api/returns/refunds/{gone['refund_id']}", headers=H))
+    ret = ok(await client.get(f"/api/sales/{sid}", headers=H))["returns"][0]
+    assert ret["to_pay"] == 20 and sum(p["amount"] for p in ret["to_pay_by"]) == 20
+    again = {"return_id": ret["id"], "reason": "x"}
+    ok(await client.post("/api/returns/refunds", json={**again, "amount": 20, "account_id": spare}, headers={**H, **key()}))
+    # the rest: everything comes back, and no more than was paid
+    r = ok(await bring_back(client, H, sid, spare))
+    assert {x["account_id"]: x["amount"] for x in r["refunds"]} == {a: 30, spare: 20}
+    assert await C.balance(client, H, a) == 0 and await C.balance(client, H, spare) == -40
+
+
+@pytest.mark.asyncio
+async def test_a_closed_card_cashbox_is_not_paid_back_in_cash_without_a_manager(client, db):
+    H, org, loc = await C.shop(client)
+    me = await C.owner_pin(client, H)
+    a, b = await C.account(client, H, "Till"), await C.account(client, H, "Card", "card")
+    drawer = await C.account(client, H, "Drawer")
+    made = ok(await client.post("/api/sales", headers={**H, **key()}, json={
+        "lines": [line(await C.product(client, H, loc, price=100), 1, 100)],
+        "payments": [{"account_id": a, "amount": 60}, {"account_id": b, "amount": 40}]}))
+    await shut(db, boxes=[b])
+    for box in (drawer, a):
+        r = await bring_back(client, H, made["id"], box)
+        assert r.status_code == 409 and r.json()["detail"]["code"] == "needs_approval", r.text
+    lid = await line_id(client, H, made["id"])
+    yes = ok(await client.post("/api/manager-approvals", headers=H, json={
+        "action": "refund.other_tender", "approver_id": me, "pin": C.GOOD_PIN, "reason": "Terminal gone",
+        "body": {"sale_id": made["id"], "account_id": a, "lines": [{"line_id": lid, "qty": 1}]}}))
+    r = ok(await bring_back(client, H, made["id"], a, approval_id=yes["approval_id"]))
+    assert sum(x["amount"] for x in r["refunds"]) == 100 and await C.balance(client, H, a) == -40
 
 
 @pytest.mark.asyncio

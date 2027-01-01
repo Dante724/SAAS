@@ -319,7 +319,7 @@ async def test_the_sale_that_went_through_is_found_by_its_key(client, db):
     got = (await client.post(f"/api/sales/sent/{k['Idempotency-Key']}", headers=H)).json()
     assert got["state"] == "done" and got["sale"]["id"] == made["id"]
     S, _ = await C.staff(client, H, await C.role(db, org, **SELL), location_id=loc)
-    assert (await client.post(f"/api/sales/sent/{k['Idempotency-Key']}", headers=S)).json() == {"state": "none"}
+    assert (await client.post(f"/api/sales/sent/{k['Idempotency-Key']}", headers=S)).json() == {"state": "other"}
 
 
 @pytest.mark.asyncio

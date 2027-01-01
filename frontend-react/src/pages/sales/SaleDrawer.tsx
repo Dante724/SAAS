@@ -15,16 +15,17 @@ import PaymentBox from "./PaymentBox";
 import { usePayment } from "./usePayment";
 import ReturnSheet from "./ReturnSheet";
 import { ReceiptDialog } from "./Receipt";
-import { cash, qtyText, saleState, taxLabel, type Account, type SaleDetail, type Till } from "./types";
+import { cash, closedLabel, closedWays, qtyText, refundBox, saleState, taxLabel, type Account, type SaleDetail, type Till } from "./types";
 
 const H = "text-base font-semibold text-ink-primary";
 const Row = ({ label, value, strong = false }: { label: React.ReactNode; value: React.ReactNode; strong?: boolean }) => (
   <div className={`flex items-baseline justify-between gap-4 text-sm ${strong ? "font-semibold text-ink-primary" : "text-ink-secondary"}`}><span className="min-w-0">{label}</span><span className="shrink-0 tabular-nums text-ink-primary">{value}</span></div>
 );
 
-/** The cashboxes of a sale's branch that money may go back out of. */
+/** The cashboxes of a sale's branch that money may go back out of. No branch = every open one (said
+ *  outright, or the branch picked at the top of the app would narrow it). */
 export async function refundAccounts(locationId: string | null | undefined, base?: string): Promise<Account[]> {
-  const r = await api.get<{ items: Account[] }>(`/cash/accounts${locationId ? `?location_id=${locationId}` : ""}`);
+  const r = await api.get<{ items: Account[] }>(`/cash/accounts?location_id=${locationId || ""}`);
   return (r.items || []).filter((a) => (!base || !a.currency_code || a.currency_code.toUpperCase() === base.toUpperCase())
     && (!a.allowed_actions || a.allowed_actions.includes("expense")));
 }
@@ -46,7 +47,7 @@ export default function SaleDrawer({ id, onClose, onChanged, onFlash }: { id: st
   useEffect(() => { void load(); }, [load]);
   const mayList = can("can_take_payments") || can("can_view_finance");
   const mayReturn = can("can_create_returns");
-  const place = sale?.location_id, loaded = !!sale;
+  const place = sale?.refund_anywhere ? null : sale?.location_id, loaded = !!sale;
   const loadBoxes = useCallback(() => {
     if (!loaded || !mayReturn || !mayList) return;
     setBoxesFailed(false);
@@ -196,14 +197,18 @@ type Owed = NonNullable<SaleDetail["returns"]>[number];
  *  paid, so each way of paying has its own amount and its own button. */
 function GiveBack({ sale, ret, accounts, onClose, onDone }: { sale: SaleDetail; ret: Owed; accounts: Account[]; onClose: () => void; onDone: (m: string, all: boolean) => void }) {
   const parts = (sale.payments?.length || 0) > 1 ? ret.to_pay_by || [] : null;
-  const [from, setFrom] = useState((accounts.find((a) => a.id === sale.account_id) || accounts[0])?.id || "");
+  const closed = closedWays(sale).filter((w) => parts?.some((p) => p.closed && p.account_id === w.account_id));
+  const [from, setFrom] = useState(() => refundBox(sale, accounts));
+  const choose = (label: string) => (<>
+    <label htmlFor="give-back-from" className="mb-1 block text-label text-ink-secondary">{label}</label>
+    <TeklySelect id="give-back-from" value={from} disabled={!!busy} onChange={(e) => setFrom(e.target.value)} className="glass-input w-full">{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></>);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const sent = useRef<Record<string, string>>({});      // one key for each amount out of each cashbox
-  async function give(account: string, amount: number) {
+  async function give(account: string, amount: number, row = account) {
     const body: Record<string, unknown> = { account_id: account, amount, return_id: ret.id, reason: "Paid back for returned items" };
     const sig = `${account} ${amount}`;
-    setBusy(account); setErr(null);
+    setBusy(row); setErr(null);
     try {
       try { await api.postOnce("/returns/refunds", body, sent.current[sig] ||= idempotencyKey()); }
       catch (e) {
@@ -226,11 +231,10 @@ function GiveBack({ sale, ret, accounts, onClose, onDone }: { sale: SaleDetail; 
         <ul className="divide-y divide-[rgb(var(--c-hairline))] border-y border-hairline">
           {parts.map((p) => <li key={p.account_id} className="flex items-center gap-3 py-2.5">
             <span className="min-w-0 flex-1 truncate text-sm text-ink-primary">{p.account_name}</span>
-            <ControlButton onClick={() => void give(p.account_id, p.amount)} busy={busy === p.account_id} disabled={!!busy} className="tabular-nums max-sm:h-11">Give back {cash(p.amount)}</ControlButton>
+            <ControlButton onClick={() => void give(p.closed ? from : p.account_id, p.amount, p.account_id)} busy={busy === p.account_id} disabled={!!busy || (p.closed && !from)} className="tabular-nums max-sm:h-11">Give back {cash(p.amount)}</ControlButton>
           </li>)}
-        </ul></>) : (<>
-        <label htmlFor="give-back-from" className="mb-1 block text-label text-ink-secondary">Refund from</label>
-        <TeklySelect id="give-back-from" value={from} onChange={(e) => setFrom(e.target.value)} className="glass-input w-full">{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></>)}
+        </ul>
+        {closed.length > 0 && <div className="mt-4">{choose(closedLabel(closed))}</div>}</>) : choose("Refund from")}
       {err && <p role="alert" className="mt-3 text-label text-rose-600">{err}</p>}
     </Dialog>
   );

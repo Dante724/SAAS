@@ -10,9 +10,9 @@ import { returnWorth, type SaleDetail } from "./types";
 
 const reply = (b: unknown, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => b, text: async () => JSON.stringify(b) }) as Response;
 const CASH = { id: "c1", name: "Till", payment_option: "cash" }, CARD = { id: "c2", name: "Card", payment_option: "card" };
-let sale: any, refunds: any[], boxes: "ok" | "fail", payFails = false, asked: string[] = [];
+let sale: any, refunds: any[], boxes: "ok" | "fail", payFails = false, asked: string[] = [], open_boxes: any[] = [], returned: any;
 beforeEach(() => {
-  refunds = []; boxes = "ok"; payFails = false; asked = [];
+  localStorage.clear(); open_boxes = [CASH, CARD]; returned = null; refunds = []; boxes = "ok"; payFails = false; asked = [];
   sale = { id: "s9", sale_number: "S-9", total: 100, paid: true, gift_card: 0, account_id: null, location_id: "l1", kinds: ["cash", "card"],
     payments: [{ account_id: "c1", account_name: "Till", amount: 60, room: 60 }, { account_id: "c2", account_name: "Card", amount: 40, room: 40 }],
     returns: [{ id: "r1", amount: 50, to_pay: 50, refunds: [], to_pay_by: [{ account_id: "c1", account_name: "Till", amount: 30, room: 60 }, { account_id: "c2", account_name: "Card", amount: 20, room: 40 }] }],
@@ -20,7 +20,8 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url, "http://x"), p = u.pathname, b = init?.body ? JSON.parse(String(init.body)) : null;
     asked.push(p + u.search);
-    if (p === "/api/cash/accounts") return boxes === "fail" ? reply({ detail: "x" }, 500) : reply({ items: [CASH, CARD] });
+    if (p === "/api/cash/accounts") return boxes === "fail" ? reply({ detail: "x" }, 500) : reply({ items: open_boxes });
+    if (p === "/api/sales/s9/returns") { returned = b; return reply({ refunded: 50, gift_card: 0 }, 201); }
     if (p === "/api/returns/refunds") {
       refunds.push(b);
       const r = sale.returns[0];
@@ -46,6 +47,25 @@ describe("giving back money whose refund was deleted", () => {
     await u.click(screen.getByRole("button", { name: "Give back $20" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Give the money back" })).toBeNull());
     expect(refunds.map((r) => [r.account_id, r.amount, r.return_id])).toEqual([["c1", 30, "r1"], ["c2", 20, "r1"]]);
+  });
+
+  it("what a closed cashbox took comes out of an open one, of any branch", async () => {
+    sale = { ...sale, refund_anywhere: true, payments: [sale.payments[0], { ...sale.payments[1], payment_option: "card", closed: true }],
+      returns: [{ ...sale.returns[0], to_pay_by: [sale.returns[0].to_pay_by[0], { ...sale.returns[0].to_pay_by[1], closed: true }] }] };
+    open_boxes = [CASH, { id: "c3", name: "Main card", payment_option: "card" }];
+    localStorage.setItem("ros_loc", "l7");                       // the branch picked at the top must not narrow it
+    const u = userEvent.setup(); open();
+    await u.click(await screen.findByRole("button", { name: "Give it back" }));
+    expect(asked).toContain("/api/cash/accounts?location_id=");
+    expect(screen.getByText("Card is closed. Its part comes from")).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "Give back $20" }));
+    await waitFor(() => expect(refunds.map((r) => [r.account_id, r.amount])).toEqual([["c3", 20]]));
+    await u.click(screen.getByRole("button", { name: "Cancel" }));
+    await u.click(screen.getByRole("button", { name: "Return items" }));
+    await u.click(await screen.findByRole("button", { name: "Return one more Cable" }));
+    expect(screen.getByText("Card is closed. Its part comes from")).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: /^Return and refund/ }));
+    await waitFor(() => expect(returned).toMatchObject({ account_id: "c3" }));
   });
 
   it("cashboxes that couldn't be loaded are not shown as none", async () => {
