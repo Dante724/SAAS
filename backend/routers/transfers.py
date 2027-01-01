@@ -18,9 +18,9 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -34,7 +34,9 @@ from backend.models import (
     StockTransferLine,
     StorageBin,
 )
-from backend.services import bin_picks
+from backend.core import paging as _paging
+from backend.services import bin_picks, scoping, stock_places
+from backend.services import warehouses as _whs
 from backend.services.auth import get_current_employee, require_perm
 from backend.services import serial_log, stock_rows, stock_posting
 from backend.services.batching import names_by_id, rows_by
@@ -62,11 +64,73 @@ router = APIRouter(prefix="/api/transfers", tags=["transfers"])
 ORDERED = ["draft", "ready", "in_transit", "received", "completed"]
 
 
-def _visible(r, t) -> bool:
-    """SEC-04: a transfer is visible when either end is a warehouse the person can reach."""
-    from backend.services import warehouses as _whs
-    return _whs.reachable(r, t.from_location_id, getattr(t, "from_warehouse_id", None)) or \
-        _whs.reachable(r, t.to_location_id, getattr(t, "to_warehouse_id", None))
+# ── Who does what ───────────────────────────────────────────────────────────────────────────────
+# A transfer belongs to both its ends: either one sees it, and plans it (a branch that runs out drafts
+# what it needs). Only the sending end packs and ships it; only the receiving end takes it in.
+
+def _ends(places, t) -> tuple[bool, bool]:
+    """(works at the sending end, works at the receiving end)"""
+    return places.holds(t.from_location_id, t.from_warehouse_id), places.holds(t.to_location_id, t.to_warehouse_id)
+
+
+async def _mine(db, current, tid: str, *, lock: bool = False) -> StockTransfer:
+    """One transfer with an end this person works at, or 404 / 403."""
+    q = select(StockTransfer).where(StockTransfer.id == tid, StockTransfer.org_id == current.org_id)
+    t = (await db.execute(q.with_for_update().execution_options(populate_existing=True) if lock else q)
+         ).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(404, "Transfer not found")
+    if not any(_ends(await stock_places.places_for(db, current), t)):
+        raise scoping.forbid(scoping.OUT_OF_SCOPE_LOCATION)
+    return t
+
+
+async def _may(db, current, location_id: str, warehouse_id: Optional[str]) -> Optional[HTTPException]:
+    """None when this person may do transfers at this end, else why not."""
+    w = await _whs.of_document(db, current.org_id, warehouse_id) if warehouse_id else \
+        await _whs.resolve(db, current.org_id, location_id=location_id)
+    try:
+        await _whs.guard_person(db, current, "transfer", w)
+    except HTTPException as e:
+        return e
+    return None
+
+
+async def _name_of(db, location_id: str) -> str:
+    return (await db.execute(select(Location.name).where(Location.id == location_id))).scalar() or "the other location"
+
+
+async def _guard_source(db, current, t, *, packing: bool) -> None:
+    if packing:       # what is packed already may always go on, or back
+        _whs.permits(await _whs.resolve(db, current.org_id, warehouse_id=t.from_warehouse_id,
+                                        location_id=t.from_location_id), "transfer")
+    if await _may(db, current, t.from_location_id, t.from_warehouse_id):
+        raise scoping.forbid(f"This transfer leaves {await _name_of(db, t.from_location_id)}. Only someone who can do "
+                             f"transfers there can send it.")
+
+
+async def _guard_destination(db, current, t) -> None:
+    if await _may(db, current, t.to_location_id, t.to_warehouse_id):
+        raise scoping.forbid(f"This transfer goes to {await _name_of(db, t.to_location_id)}. Only someone who can do "
+                             f"transfers there can receive it.")
+
+
+async def _guard_plan(db, current, *ends) -> None:
+    """Planning moves nothing: one end is enough. The sending warehouse has to allow transfers at all."""
+    (from_loc, from_wh), (to_loc, to_wh) = ends
+    _whs.permits(await _whs.resolve(db, current.org_id, warehouse_id=from_wh, location_id=from_loc), "transfer")
+    no = await _may(db, current, from_loc, from_wh)
+    if no and await _may(db, current, to_loc, to_wh):
+        raise no
+
+
+async def _rights(db, current, t) -> dict:
+    """What this person can do with the transfer as it stands, for the screen to show those buttons only."""
+    from backend.services.auth import has_perm
+    manage = await has_perm(db, current, "can_manage_inventory")
+    send = manage and not await _may(db, current, t.from_location_id, t.from_warehouse_id)
+    receive = manage and not await _may(db, current, t.to_location_id, t.to_warehouse_id)
+    return {"edit": send or receive, "send": send, "receive": receive}
 
 
 async def _lines(db, tid):
@@ -117,25 +181,32 @@ def _place(u, location_id, warehouse_id):
 
 
 async def _packed_from(db, t) -> dict:
-    """{part_id: {bin: qty}} a transfer took off the source's shelves, from its transfer_out movements
-    (one written before they named a bin counts as unbinned)."""
+    """{part_id: {(bin, warehouse): qty}} a transfer took off the source's shelves, from its transfer_out
+    movements (one written before they named a bin counts as unbinned). The warehouse is named for stock in
+    no bin that wasn't in the source's default one."""
     out: dict = {}
-    for pid, b, q in (await db.execute(select(StockMovement.part_id, StockMovement.bin_id, StockMovement.qty).where(
+    for pid, b, w, q in (await db.execute(select(
+            StockMovement.part_id, StockMovement.bin_id, StockMovement.warehouse_id, StockMovement.qty).where(
             StockMovement.ref_type == "transfer", StockMovement.ref_id == t.id,
             StockMovement.movement_type == "transfer_out").order_by(StockMovement.created_at))).all():
         held = out.setdefault(pid, {})
-        held[b] = held.get(b, 0.0) - float(q or 0)
+        at = (b, None if b else await stock_rows.elsewhere(db, t.from_location_id, w))
+        held[at] = held.get(at, 0.0) - float(q or 0)
     return out
 
 
 async def _take_back(db, t, l, units, packed: dict, location_id: str, warehouse_id, *, loose_to_default: bool) -> list:
     """A canceled line's stock goes on the shelf at `location_id`: into the bins it was packed from
     when they are there, else the default bin. Returns [(bin, qty)]; the units go with it."""
-    parts, rest = stock_rows.pick_back(packed.get(l.part_id, {}), float(l.qty or 0), first=[u.bin_id for u in units])
+    parts, rest = stock_rows.pick_back(packed.get(l.part_id, {}), float(l.qty or 0), first=[(u.bin_id, None) for u in units])
+    if location_id == t.from_location_id:
+        parts = stock_rows.at_places(parts)
+    else:       # another location: it has its own warehouses
+        parts = [(b, q) for (b, _w), q in parts]
     landed = await stock_rows.landing(db, t.org_id, location_id, [*parts, (None, rest)],
                                       loose_to_default=loose_to_default, warehouse_id=warehouse_id)
-    for b, q in landed:
-        await stock_rows.add(db, l.part_id, location_id, q, bin_id=b)
+    for b in landed:
+        await stock_rows.add(db, l.part_id, location_id, b[1], bin_id=b[0], warehouse_id=b.warehouse_id)
     for u in units:
         _place(u, location_id, warehouse_id)
     stock_rows.place_units(units, landed)
@@ -236,9 +307,8 @@ def _unit_chunks(units) -> list:
 def _point_units(units, landed: dict) -> None:
     for u in units:
         c = float(u.unit_cost or 0)
-        b = next((v for k, v in landed.items() if abs(k - c) < 0.005), None) or next(iter(landed.values()), None)
-        if b is not None:
-            u.batch_id = b.id
+        if landed:       # the layer at its own cost
+            u.batch_id = landed[min(landed, key=lambda k: abs(k - c))].id
 
 
 def _ser(t, loc_names, line_data, by=None):
@@ -251,14 +321,27 @@ def _ser(t, loc_names, line_data, by=None):
 
 @router.get("")
 async def list_transfers(
+    search: Optional[str] = Query(None, max_length=200),
+    skip: int = _paging.skip_query(), limit: int = _paging.limit_query(100),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    rows = (await db.execute(select(StockTransfer).where(StockTransfer.org_id == current.org_id)
-        .order_by(*stock_rows.newest(StockTransfer.created_at, StockTransfer.transfer_number)).limit(100))).scalars().all()
-    from backend.services import warehouses as _whs
-    r = await _whs.reach(db, current)          # SEC-04: transfers touching a warehouse they can reach
-    rows = [t for t in rows if _visible(r, t)]
+    places = await stock_places.places_for(db, current)
+    T = StockTransfer
+    q = select(T).where(T.org_id == current.org_id)
+    if not places.all:       # either end
+        q = q.where(or_(and_(true(), *places.stock(T.from_location_id, T.from_warehouse_id)),
+                        and_(true(), *places.stock(T.to_location_id, T.to_warehouse_id))))
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        at = select(Location.id).where(Location.org_id == current.org_id, Location.name.ilike(like))
+        q = q.where(or_(T.transfer_number.ilike(like), T.note.ilike(like),
+                        T.from_location_id.in_(at), T.to_location_id.in_(at),
+                        T.id.in_(select(StockTransferLine.transfer_id).join(Part, Part.id == StockTransferLine.part_id)
+                                 .where(or_(Part.name.ilike(like), Part.sku.ilike(like))))))
+    total = (await db.execute(select(func.count()).select_from(q.with_only_columns(T.id).subquery()))).scalar() or 0
+    rows = (await db.execute(q.order_by(*stock_rows.newest(T.created_at, T.transfer_number), T.id)
+                             .offset(skip).limit(_paging.clamp(limit)))).scalars().all()
     loc_names = {l.id: l.name for l in (await db.execute(
         select(Location).where(Location.org_id == current.org_id))).scalars().all()}
     lines_by = await rows_by(db, StockTransferLine, StockTransferLine.transfer_id, [t.id for t in rows])
@@ -272,7 +355,7 @@ async def list_transfers(
         out.append(_ser(t, loc_names,
                         [{"id": l.id, "line_id": l.id, "part_id": l.part_id, "part_name": part_names.get(l.part_id),
                           "qty": l.qty, "qty_received": l.qty_received, "serials": sns.get(l.id, [])} for l in ls]))
-    return {"items": out}
+    return {"items": out, "total": total}
 
 
 @router.get("/{tid}")
@@ -283,13 +366,7 @@ async def transfer_detail(
 ):
     """One transfer with enriched lines + its lifecycle event feed."""
     from backend.models import EventFeedItem
-    t = (await db.execute(select(StockTransfer).where(
-        StockTransfer.id == tid, StockTransfer.org_id == current.org_id))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Transfer not found")
-    from backend.services import warehouses as _whs
-    if not _visible(await _whs.reach(db, current), t):      # SEC-04
-        raise HTTPException(403, "You don't have access to this transfer's warehouses")
+    t = await _mine(db, current, tid)
     loc_names = {l.id: l.name for l in (await db.execute(
         select(Location).where(Location.org_id == current.org_id))).scalars().all()}
     ls = await _lines(db, tid)
@@ -310,7 +387,7 @@ async def transfer_detail(
             return []
         if l.bins or n_lines[l.part_id] > 1:      # two lines of one product share their movements
             return l.bins or []
-        return [{"bin_id": b, "qty": q} for b, q in packed.get(l.part_id, {}).items() if q > 1e-9]
+        return [{"bin_id": b, "qty": q} for (b, _w), q in packed.get(l.part_id, {}).items() if q > 1e-9]
     bin_ids = {b["bin_id"] for l in ls for b in from_bins(l)} | {l.to_bin_id for l in ls}
     bin_names = dict((await db.execute(select(StorageBin.id, StorageBin.name).where(
         StorageBin.id.in_(bin_ids - {None}), StorageBin.org_id == current.org_id))).all()) if ls else {}
@@ -340,6 +417,7 @@ async def transfer_detail(
     base["line_count"] = len(line_data)
     base["total_qty"] = total_qty
     base["total_value"] = q2(total_val)
+    base["may"] = await _rights(db, current, t)
     return base
 
 
@@ -381,9 +459,7 @@ async def _check_ends(db, current, data: TransferIn) -> None:
     await require_location(db, current.org_id, data.from_location_id)
     await require_location(db, current.org_id, data.to_location_id)
     await require_owned_ids(db, Part, [li.part_id for li in data.lines], current.org_id, "product", status=404)
-    # Stock leaves the source: only someone who works with it may plan that (the destination is sent to).
-    from backend.services import warehouses as _whs
-    await _whs.guard_action(db, current, "transfer", location_id=data.from_location_id)
+    await _guard_plan(db, current, (data.from_location_id, None), (data.to_location_id, None))
 
 
 async def _create_transfer(data: TransferIn, db: AsyncSession, current: Employee):
@@ -409,15 +485,10 @@ async def edit_draft(
 ):
     """Correct a draft: its places, note and lines. Nothing has left the shelf yet, so nothing needs
     undoing; once it is ready, cancel it instead."""
-    t = (await db.execute(select(StockTransfer).where(
-        StockTransfer.id == tid, StockTransfer.org_id == current.org_id)
-        .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
-    from backend.services import warehouses as _whs
-    if t is None or not _visible(await _whs.reach(db, current), t):
-        raise HTTPException(404, "Transfer not found")
+    t = await _mine(db, current, tid, lock=True)
     if t.status != "draft":
         raise HTTPException(409, "Only a draft transfer can be changed. Cancel it and make another.")
-    await _whs.guard_action(db, current, "transfer", location_id=t.from_location_id)
+    await _guard_plan(db, current, (t.from_location_id, t.from_warehouse_id), (t.to_location_id, t.to_warehouse_id))
     await _check_ends(db, current, data)
     t.from_location_id, t.to_location_id, t.note = data.from_location_id, data.to_location_id, data.note
     for ln in await _lines(db, tid):
@@ -482,10 +553,7 @@ async def change_status(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
-    t = (await db.execute(select(StockTransfer).where(
-        StockTransfer.id == tid, StockTransfer.org_id == current.org_id))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Transfer not found")
+    t = await _mine(db, current, tid)
     if t.status in ("completed", "canceled"):
         raise HTTPException(409, f"Transfer is {humanize(t.status)}. It can't change any more")
     new = data.status
@@ -498,6 +566,14 @@ async def change_status(
         raise HTTPException(400, "Goods already shipped: pass return_location_id to choose the warehouse taking them back")
     if new == "canceled" and data.return_location_id:
         await require_location(db, current.org_id, data.return_location_id)
+    if new in ("received", "completed"):
+        await _guard_destination(db, current, t)
+    elif new != "canceled" or prev == "ready":       # packing, shipping, or unpacking at the source
+        await _guard_source(db, current, t, packing=new == "ready")
+    elif prev == "draft":
+        await _guard_plan(db, current, (t.from_location_id, t.from_warehouse_id), (t.to_location_id, t.to_warehouse_id))
+    elif no := await _may(db, current, data.return_location_id, None):      # the goods land there
+        raise no
     if new == "ready":
         # council M7: holds past their date used to block the box-up until someone opened the
         # reservations list. Released before the claim below, so nothing of this move is committed yet.
@@ -533,8 +609,10 @@ async def change_status(
                     await stock_rows.reserve(db, l.part_id, t.from_location_id, -l.qty,
                                              ref_type="transfer", ref_id=t.id)
                 else:
-                    for b, q in landed_in:
-                        db.add(StockMovement(part_id=l.part_id, location_id=t.from_location_id, bin_id=b,
+                    for b in landed_in:
+                        q = b[1]
+                        db.add(StockMovement(part_id=l.part_id, location_id=t.from_location_id, bin_id=b[0],
+                                             warehouse_id=b.warehouse_id,
                                              movement_type="transfer_cancel", qty=q,
                                              ref_type="transfer", ref_id=t.id))
                 for u in units:
@@ -635,8 +713,10 @@ async def change_status(
             chunks = (await _take_layers(db, parts[l.part_id], t.from_location_id, float(l.qty), units)
                       if l.part_id in parts else [(float(l.qty), 0.0)])
             stamp = now_utc()
-            for i, (b, q, c) in enumerate(_by_bin_and_cost(stock_rows.per_bin(drawn), chunks)):
+            for i, left in enumerate(_by_bin_and_cost(stock_rows.per_bin(drawn), chunks)):
+                b, q, c = left
                 db.add(StockMovement(part_id=l.part_id, location_id=t.from_location_id, bin_id=b,
+                                     warehouse_id=left.warehouse_id,
                                      movement_type="transfer_out", qty=-q, unit_cost=c,
                                      ref_type="transfer", ref_id=t.id, created_by_id=current.id,
                                      created_at=stamp + timedelta(microseconds=i)))
@@ -738,11 +818,8 @@ async def receive_lines(
     """
     # Audit INV-11: locked and read fresh — a complete (or cancel) that claimed the transfer first
     # is seen here, and one that comes after waits for this receive (its claim updates this row).
-    t = (await db.execute(select(StockTransfer).where(
-        StockTransfer.id == tid, StockTransfer.org_id == current.org_id)
-        .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Transfer not found")
+    t = await _mine(db, current, tid, lock=True)
+    await _guard_destination(db, current, t)
     if t.status not in ("in_transit", "received"):
         raise HTTPException(409, f"Can't verify a transfer that is {humanize(t.status)}")
 
@@ -837,10 +914,8 @@ async def scan_transfer_line(
 ):
     """Build lines by scanning items into the box. Repeat scans add up rather than
     replacing, which is what pointing a scanner at a shelf actually means."""
-    t = (await db.execute(select(StockTransfer).where(
-        StockTransfer.id == tid, StockTransfer.org_id == current.org_id))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Transfer not found")
+    t = await _mine(db, current, tid)
+    await _guard_plan(db, current, (t.from_location_id, t.from_warehouse_id), (t.to_location_id, t.to_warehouse_id))
     if t.status != "draft":
         raise HTTPException(409, "Lines can only be added while the transfer is a draft")
 

@@ -10,7 +10,7 @@ from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import StorageBin, StockLevel, StockMovement, Location, Organisation, Part
-from backend.services import numbering, stock_rows
+from backend.services import bin_picks, numbering, scoping, stock_places, stock_rows
 from backend.services import warehouses as _wh
 from backend.services.auth import get_current_employee, require_perm, Employee
 from backend.services.money import Qty  # NUMERIC input bounds (N3)
@@ -81,6 +81,15 @@ async def find_by_name(db, org_id: str, name: str, *, location_id: str, warehous
     return (here or named or [None])[0]
 
 
+async def _here(db, current, location_id: str, warehouse_id: Optional[str]) -> None:
+    """403 unless this person works with the warehouse the bin is in."""
+    places = await stock_places.places_for(db, current)
+    if places.locations is not None and location_id not in places.locations:
+        raise scoping.forbid(scoping.OUT_OF_SCOPE_LOCATION)
+    if not places.holds(location_id, warehouse_id):
+        raise await _wh.deny(db, location_id, warehouse_id)
+
+
 @router.get("")
 async def list_bins(
     location_id: Optional[str] = None,
@@ -94,9 +103,8 @@ async def list_bins(
     if warehouse_id:
         q = q.where(StorageBin.warehouse_id == warehouse_id)
     rows = (await db.execute(q.order_by(StorageBin.name))).scalars().all()
-    from backend.services import warehouses as _whs
-    _r = await _whs.reach(db, current)            # SEC-04: bins of warehouses they can reach
-    rows = [b for b in rows if _whs.reachable(_r, b.location_id, b.warehouse_id)]
+    places = await stock_places.places_for(db, current)
+    rows = [b for b in rows if places.holds(b.location_id, b.warehouse_id)]
     defaults = await _default_bin_ids(db, current.org_id)
     # on-hand per bin, one query
     qty = dict((await db.execute(select(StockLevel.bin_id, func.coalesce(func.sum(StockLevel.qty_available), 0))
@@ -117,9 +125,7 @@ async def bin_contents(
         StorageBin.id == bin_id, StorageBin.org_id == current.org_id))).scalar_one_or_none()
     if not b:
         raise HTTPException(404, "Bin not found")
-    from backend.services import warehouses as _whs
-    if not _whs.reachable(await _whs.reach(db, current), b.location_id, b.warehouse_id):   # SEC-04
-        raise HTTPException(403, "You don't have access to this warehouse")
+    await _here(db, current, b.location_id, b.warehouse_id)
     rows = (await db.execute(select(StockLevel, Part).join(Part, Part.id == StockLevel.part_id).where(
         StockLevel.bin_id == b.id, Part.org_id == current.org_id,
         (StockLevel.qty_available != 0) | (StockLevel.qty_reserved != 0)).order_by(Part.name))).all()
@@ -225,7 +231,7 @@ async def create_bin(
     if not loc:
         raise HTTPException(404, "Warehouse not found")
     wid = await _warehouse_for(db, current.org_id, data.location_id, data.warehouse_id)
-    await _wh.require_reach(db, data.location_id, wid, current)
+    await _here(db, current, data.location_id, wid)
     code = (data.barcode or "").strip()
     if code:
         code = _label_code(data.barcode_type, code)
@@ -256,7 +262,7 @@ async def update_bin(
         StorageBin.id == bin_id, StorageBin.org_id == current.org_id))).scalar_one_or_none()
     if not b:
         raise HTTPException(404, "Bin not found")
-    await _wh.require_reach(db, b.location_id, b.warehouse_id, current)
+    await _here(db, current, b.location_id, b.warehouse_id)
     if not b.warehouse_id:
         b.warehouse_id = await _warehouse_for(db, current.org_id, b.location_id, None)
     name = (data.name or "").strip() or b.name
@@ -291,7 +297,7 @@ async def delete_bin(
         StorageBin.id == bin_id, StorageBin.org_id == current.org_id))).scalar_one_or_none()
     if not b:
         raise HTTPException(404, "Bin not found")
-    await _wh.require_reach(db, b.location_id, b.warehouse_id, current)
+    await _here(db, current, b.location_id, b.warehouse_id)
     qty = (await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0))
         .join(Part, Part.id == StockLevel.part_id)
         .where(StockLevel.bin_id == b.id, Part.org_id == current.org_id))).scalar() or 0
@@ -358,6 +364,8 @@ async def transfer_stock_between_bins(
     loc_id = src.location_id if src else (data.location_id or dst.location_id)
     if dst.location_id != loc_id:
         raise HTTPException(409, "Both bins must be at the same location. Use a stock transfer between locations")
+    for b in bins:
+        await _here(db, current, b.location_id, b.warehouse_id)
     part = (await db.execute(select(Part).where(
         Part.id == data.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
     if not part:
@@ -426,7 +434,6 @@ async def create_batch(
     other now: quantity, movement, FIFO layer, moving average and units move together through
     `stock_posting.apply_receipt_line`."""
     from backend.services import serial_intake, stock_posting
-    from backend.services import warehouses as _wh
     from backend.services.owned import require_location
     part = (await db.execute(select(Part).where(
         Part.id == data.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
@@ -435,7 +442,7 @@ async def create_batch(
     await require_location(db, current.org_id, data.location_id)
     # The warehouse must allow posting and this employee must be allowed to post here — the
     # guard /inventory/parts/{id}/adjust applies (Build 89); this route skipped it.
-    await _wh.guard_action(db, current, "post", location_id=data.location_id)
+    w = await bin_picks.guard(db, current, "post", data.location_id, [data.bin_id])
     stock_rows.check_whole(part, data.qty)
     # Same serial rules as postings and PO receiving (one per unit, no repeats, none already in stock).
     serials = await serial_intake.validate_intake(db, current.org_id, part, data.qty, data.serials)
@@ -443,7 +450,8 @@ async def create_batch(
     await stock_posting.apply_receipt_line(
         db, org_id=current.org_id, part=part, location_id=data.location_id, qty=data.qty,
         unit_cost=float(data.unit_cost), created_by_id=current.id, ref_type="batch",
-        bin_id=data.bin_id, serials=serials or None, cost_known=True, out=made)
+        bin_id=data.bin_id, serials=serials or None, cost_known=True, out=made,
+        warehouse_id=w.id if w else None)
     # The layer this receipt made — not the product's newest by received_at, which is another
     # request's layer when one commits in between.
     batch_id = made["batch"].id if made.get("batch") else None
@@ -462,11 +470,14 @@ async def part_stock_detail(
     from backend.models import Part, StockItemBatch, SerializedItem, StorageBin
     from backend.services.owned import get_owned_or_404
     await get_owned_or_404(db, Part, part_id, current.org_id, "product")
+    places = await stock_places.places_for(db, current)
     batches = (await db.execute(select(StockItemBatch).where(
-        StockItemBatch.org_id == current.org_id, StockItemBatch.part_id == part_id)
+        StockItemBatch.org_id == current.org_id, StockItemBatch.part_id == part_id,
+        *places.stock(StockItemBatch.location_id, StockItemBatch.warehouse_id))
         .order_by(StockItemBatch.received_at))).scalars().all()
     serials = (await db.execute(select(SerializedItem).where(
-        SerializedItem.org_id == current.org_id, SerializedItem.part_id == part_id)
+        SerializedItem.org_id == current.org_id, SerializedItem.part_id == part_id,
+        *places.stock(SerializedItem.location_id, SerializedItem.warehouse_id))
         .order_by(SerializedItem.created_at))).scalars().all()
     bin_names = {}
     for b in (await db.execute(select(StorageBin).where(StorageBin.org_id == current.org_id))).scalars().all():

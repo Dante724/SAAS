@@ -262,14 +262,13 @@ async def _reach_or_404(db, current, *, warehouse_id=None, location_id=None, wha
     Without this, print_write_off / print_return / the transfer print let a person limited to one
     place open another's document by guessing its id (its list already hides it). 404, like the list."""
     from backend.models import Warehouse
-    from backend.services import warehouses as _wh
-    r = await _wh.reach(db, current)
-    if r is None:
+    places = await stock_places.places_for(db, current)
+    if places.all:
         return
     loc = location_id
     if warehouse_id and loc is None:
         loc = (await db.execute(select(Warehouse.location_id).where(Warehouse.id == warehouse_id))).scalar_one_or_none()
-    if not _wh.reachable(r, loc, warehouse_id):
+    if not places.holds(loc, warehouse_id):
         raise HTTPException(404, f"{what} not found")
 
 
@@ -355,9 +354,8 @@ async def print_transfer(
         raise HTTPException(404, "Transfer not found")
     # A transfer is openable by someone who can reach either end; a person limited to an unrelated
     # place can't open it by its id (its list already hides it).
-    from backend.services import warehouses as _wht
-    _r = await _wht.reach(db, current)
-    if _r is not None and not (_wht.reachable(_r, t.from_location_id) or _wht.reachable(_r, t.to_location_id)):
+    places = await stock_places.places_for(db, current)
+    if not (places.holds(t.from_location_id, t.from_warehouse_id) or places.holds(t.to_location_id, t.to_warehouse_id)):
         raise HTTPException(404, "Transfer not found")
     lines = (await db.execute(select(StockTransferLine, Part.name, Part.sku)
         .join(Part, StockTransferLine.part_id == Part.id)
