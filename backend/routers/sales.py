@@ -4,12 +4,13 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core import paging as _paging
 from backend.db.database import get_db
 from backend.models import (
     Employee,
@@ -2218,14 +2219,24 @@ async def discard_stocktake(
 
 @st_router.get("")
 async def list_stocktakes(
+    search: Optional[str] = Query(None, max_length=200),     # the location, category, bin or note
+    skip: int = _paging.skip_query(), limit: int = _paging.limit_query(100),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
     from backend.models import Category, Location, StorageBin
     places = await stock_places.places_for(db, current)
-    rows = (await db.execute(select(Stocktake).where(
+    q = select(Stocktake).where(
         Stocktake.org_id == current.org_id, *places.conds(Stocktake.location_id, Stocktake.warehouse_id))
-        .order_by(Stocktake.created_at.desc(), Stocktake.id.desc()).limit(100))).scalars().all()
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        q = q.where(or_(Stocktake.note.ilike(like),
+                        Stocktake.location_id.in_(select(Location.id).where(Location.name.ilike(like))),
+                        Stocktake.category_id.in_(select(Category.id).where(Category.name.ilike(like))),
+                        Stocktake.bin_id.in_(select(StorageBin.id).where(StorageBin.name.ilike(like)))))
+    total = (await db.execute(select(func.count()).select_from(q.with_only_columns(Stocktake.id).subquery()))).scalar() or 0
+    rows = (await db.execute(q.order_by(Stocktake.created_at.desc(), Stocktake.id.desc())
+                             .offset(skip).limit(_paging.clamp(limit)))).scalars().all()
     # Batch the lookups instead of 4 queries per stocktake (was up to 400 round-trips): resolve all
     # location + bin names in one query each, and both line counts in one grouped query.
     loc_ids = {s.location_id for s in rows if s.location_id}
@@ -2256,7 +2267,7 @@ async def list_stocktakes(
                     "note": s.note, "lines": n, "counted": counted,
                     "created_at": s.created_at.isoformat() if s.created_at else None,
                     "posted_at": s.posted_at.isoformat() if s.posted_at else None})
-    return {"items": out}
+    return {"items": out, "total": total}
 
 
 # ── Build 91: stocktake depth ────────────────────────────────────────────────
