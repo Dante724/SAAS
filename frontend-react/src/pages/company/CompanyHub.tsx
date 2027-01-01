@@ -25,7 +25,7 @@ import { fmtServerTime } from "../../lib/serverTime";
 import { humanize } from "../../lib/humanize";
 import { Avatar } from "../orders/look";
 import { TAG } from "../orders/jobSheet";
-import { Panel } from "../timesheets/parts";
+import { Panel, onClock, type OnClock } from "../timesheets/parts";
 
 const CO_PAGE = 50;
 
@@ -92,9 +92,6 @@ type Dash = {
 type Entry = {
   id: string; employee_id?: string; employee_name?: string; order_id?: string | null; order_number?: string | null; category?: string; state?: string;
   started_at?: string | null; ended_at?: string | null; duration_min?: number; running?: boolean; can_open?: boolean;
-};
-type RosterRow = {
-  employee_id: string; employee_name?: string; elapsed_sec?: number;
 };
 
 // Home = the company overview landing. Catalog (services/products/job kits) moved to
@@ -307,13 +304,13 @@ export function EmployeeHours() {
   // gives them their own entries only.
   const { me, can } = useMe();
   const mayViewOthers = !!me && can("can_manage_payroll");
-  const [roster, setRoster] = useState<RosterRow[] | null>(null);
+  const [roster, setRoster] = useState<OnClock[] | null>(null);
   const [rosterErr, setRosterErr] = useState(false);
   // Time entries page on the server (the API serves at most 200 rows per request).
   const ep = useServerPage<Entry>("/timeclock/entries", {}, { pageSize: CO_PAGE });
   const entries = ep.err ? null : ep.rows;
   useVisibleInterval(() => {
-    api.get<{ on_shift: RosterRow[] }>("/timeclock/roster").then((r) => { setRoster(r.on_shift || []); setRosterErr(false); }).catch(() => setRosterErr(true));
+    api.get<Parameters<typeof onClock>[0]>("/timeclock/roster").then((r) => { setRoster(onClock(r)); setRosterErr(false); }).catch(() => setRosterErr(true));
   }, 30000, mayViewOthers);
   const kind = (e: Entry) => humanize(e.category || "") || "—";
   const state = (e: Entry) => e.running ? <span className={`${TAG} bg-blue-100 text-blue-900`}>Running</span> : e.state === "void" ? <span className={`${TAG} bg-slate-100 text-ink-tertiary`}>Void</span>
@@ -329,7 +326,7 @@ export function EmployeeHours() {
               {roster.map((r) => (
                 <li key={r.employee_id} className="flex items-center gap-2.5">
                   <Avatar personId={r.employee_id} name={r.employee_name} size={28} />
-                  <span><span className="block text-sm font-medium text-ink-primary">{r.employee_name}</span><span className="block text-xs tabular-nums text-emerald-700">{hm((r.elapsed_sec ?? 0) / 60)}</span></span>
+                  <span><span className="block text-sm font-medium text-ink-primary">{r.employee_name}</span><span className="block text-xs text-ink-tertiary"><span className="font-medium tabular-nums text-emerald-700">{hm(r.elapsed_sec / 60)}</span>{r.doing && ` · ${r.doing}`}</span></span>
                 </li>
               ))}
             </ul>}

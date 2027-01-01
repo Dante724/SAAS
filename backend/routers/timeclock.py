@@ -1354,6 +1354,10 @@ async def void_entry(
     _audit(db, e, "void", current.id, field="state", old=e.state, new="void")
     e.state = "void"
     e.paused = False
+    if e.disputed:                               # voiding it answers the dispute
+        from backend.services.time_disputes import tell_settled
+        await tell_settled(db, e, current)
+        e.disputed = False
     warn = await _apply_labour_billing(db, e, remove=True)   # drop any labour line it created
     if e.shared:                                 # the jobs it ran beside get their time back
         await db.flush()
@@ -1551,11 +1555,14 @@ async def dispute_entry(
         raise HTTPException(404, "Entry not found")
     if not await _can_manage_emp(db, current, e.employee_id):
         raise HTTPException(403, "Not allowed")
+    from backend.services.time_disputes import tell_managers
+    again = bool(e.disputed) and e.dispute_note == data.note      # a repeated press tells nobody twice
     e.disputed = True
     e.dispute_note = data.note
     _audit(db, e, "dispute", current.id, field="disputed", old=False, new=(data.note or "disputed"))
+    told = 0 if again else await tell_managers(db, e, current)
     await db.commit()
-    return {"ok": True, "disputed": True}
+    return {"ok": True, "disputed": True, "told": told}
 
 
 @router.post("/entries/{eid}/resolve-dispute")
@@ -1570,6 +1577,9 @@ async def resolve_dispute(
     if not e:
         raise HTTPException(404, "Entry not found")
     await _assert_manage_emp(db, current, e.employee_id)
+    if e.disputed:
+        from backend.services.time_disputes import tell_settled
+        await tell_settled(db, e, current)
     e.disputed = False
     _audit(db, e, "resolve_dispute", current.id, field="disputed", old=True, new=False)
     await db.commit()

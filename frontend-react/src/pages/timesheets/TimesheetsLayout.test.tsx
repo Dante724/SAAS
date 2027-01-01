@@ -3,6 +3,7 @@
 // sit together on the right (actions left, filters right).
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 vi.mock("../../components/DateField", () => ({
@@ -24,14 +25,14 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("Timesheets layout", () => {
   it("shows regular hours as the number and overtime as its own line", async () => {
-    render(<TimesheetsHub />);
+    render(<MemoryRouter><TimesheetsHub /></MemoryRouter>);
     expect(await screen.findByText("Regular hours")).toBeInTheDocument();
     expect(await screen.findByText("1h 30m overtime")).toBeInTheDocument();
     expect(screen.queryByText(/\dm \/ \d/)).not.toBeInTheDocument();
   });
 
   it("keeps Employee, From and To together in one group on the right", async () => {
-    render(<TimesheetsHub />);
+    render(<MemoryRouter><TimesheetsHub /></MemoryRouter>);
     const emp = await screen.findByLabelText("Employee");
     const group = emp.closest("[data-filters]") as HTMLElement;
     expect(group).not.toBeNull();

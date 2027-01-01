@@ -11,6 +11,7 @@ let allowed = new Set<string>();
 vi.mock("../../context/Me", () => ({ useMe: () => ({ me: { id: "e1" }, can: (c?: string) => !c || allowed.has(c) }) }));
 
 import BayChecklist from "./BayChecklist";
+import { onClock } from "./parts";
 import MyWorkHub from "./MyWorkHub";
 import TimesheetsHub from "./TimesheetsHub";
 
@@ -34,7 +35,7 @@ beforeEach(() => {
   }));
 });
 afterEach(() => vi.unstubAllGlobals());
-const show = (el: React.ReactElement) => render(<MemoryRouter>{el}</MemoryRouter>);
+const show = (el: React.ReactElement, at = "/") => render(<MemoryRouter initialEntries={[at]}>{el}</MemoryRouter>);
 /** The usual answers, with this one in place of its own. */
 const only = (part: string, body: unknown) => {
   const usual = fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
@@ -62,6 +63,17 @@ describe("My work", () => {
     expect(within(job).queryByRole("link")).toBeNull();
     expect(within(job).queryByRole("button", { name: "Move to Ready" })).toBeNull();
     expect(within(job).getByRole("button", { name: /Clock in/ })).toBeInTheDocument();
+  });
+});
+
+describe("On the clock now", () => {
+  it("counts someone who only started a job, and lists a person once", () => {
+    const ana = { employee_id: "e1", employee_name: "Ana", location_name: "Main" }, ben = { employee_id: "e2", employee_name: "Ben", location_name: "—" };
+    expect(onClock({ on_shift: [{ ...ana, elapsed_sec: 7200 }], timers: [{ ...ana, order_number: "WO-7", elapsed_sec: 60 }, { ...ben, order_number: "WO-8", elapsed_sec: 90 }, { ...ben, category: "admin", elapsed_sec: 30 }] })).toEqual([
+      { employee_id: "e1", employee_name: "Ana", elapsed_sec: 7200, doing: "WO-7 · Main" },
+      { employee_id: "e2", employee_name: "Ben", elapsed_sec: 90, doing: "WO-8 · Admin" },
+    ]);
+    expect(onClock({})).toEqual([]);
   });
 });
 
@@ -104,6 +116,20 @@ describe("Timesheets", () => {
     finish();
     await waitFor(() => expect(asked("/timeclock/timesheet")).toHaveLength(before + 1));
     expect(asked("/timeclock/timesheet").slice(-1)[0].url).toContain("employee_id=e2");
+  });
+
+  it("a notice about someone's hours opens that person on that day", async () => {
+    allowed = new Set(["can_manage_payroll"]);
+    show(<TimesheetsHub />, "/timesheets?employee=e2&on=2026-12-30");
+    await screen.findByText("Disputed");
+    expect(asked("/timeclock/timesheet").slice(-1)[0].url).toContain("employee_id=e2&date_from=2026-12-30&date_to=2026-12-30");
+    expect(screen.getByLabelText("Employee")).toHaveValue("e2");
+  });
+
+  it("a notice's link passed on to someone who may not see that person leaves them on their own", async () => {
+    show(<TimesheetsHub />, "/timesheets?employee=e2&on=2026-12-30");
+    await screen.findByText("WO-8");
+    expect(asked("/timeclock/timesheet").every((c) => c.url.includes("employee_id=e1"))).toBe(true);
   });
 
   it("nobody but the owner is offered to approve their own hours", async () => {
