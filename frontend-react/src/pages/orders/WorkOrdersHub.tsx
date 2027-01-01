@@ -1,9 +1,10 @@
 import { NO_CUSTOMER } from "../../lib/noCustomer";
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
 import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/DataTable";
-import { TableCount, useClientSort } from "../../components/Table";
+import { useClientSort } from "../../components/Table";
 import TeklySelect from "../../components/TeklySelect";
-import { buttonClass } from "../../components/Button";
+import { controlClass } from "../../components/ControlButton";
+import ViewSwitch from "../../components/ViewSwitch";
 import Drawer from "../../components/Drawer";
 import { fmtDay } from "../../lib/serverTime";
 import PageSummary, { type SummaryStat } from "../../components/PageSummary";
@@ -74,7 +75,7 @@ export default function WorkOrdersHub() {
   // Right-click on a selected row opens the bulk actions at the pointer; their menus then open there too.
   const [rowAt, setRowAt] = useState<{ x: number; y: number } | null>(null);
   const bulkAnchor = (m: Menu) => `[data-wo-menu="${rowAt ? "row" : m}"]`;
-  const toolBtn = buttonClass("secondary", "md", "flex-shrink-0");
+  const toolBtn = controlClass("plain", false, "max-sm:h-11");
   const [fAssignee, setFAssignee] = useState("");              // "" any · "__none" unassigned · else employee id
   const [fPriority, setFPriority] = useState("");              // "" any · "0"|"1"|"2" · "urgent" = 1 or 2
   const [kpis, setKpis] = useState<Kpis | null>(null);
@@ -236,10 +237,10 @@ export default function WorkOrdersHub() {
   const clearFilters = () => { setFilter(null); setFAssignee(""); setFPriority(""); setFScheduled(""); setFCustomer(""); setQ(""); };
   const emptyState = filtersOn ? (
     <EmptyState size="section" icon={<M n="search_off" c="text-lg" />} title="No work orders match these filters."
-      action={<button onClick={clearFilters} className={buttonClass("secondary", "md")}>Clear filters</button>} />
+      action={<button onClick={clearFilters} className={controlClass("plain", false, "max-sm:h-11")}>Clear filters</button>} />
   ) : (
     <EmptyState size="section" icon={<M n="build" c="text-lg" />} title="No work orders yet."
-      action={<Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 inline-flex items-center gap-1.5"><M n="add" c="text-sm" />Order</button></Gate>} />
+      action={<Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className={controlClass("main", false, "max-sm:h-11")}><M n="add" c="text-base" />Order</button></Gate>} />
   );
   // Numbered pagination — table view only (board = kanban columns, scheduler = calendar).
   const woPages = Math.max(1, Math.ceil(total / WO_PAGE_SIZE));
@@ -287,38 +288,38 @@ export default function WorkOrdersHub() {
     return new Date(o.due_at!).getTime() - Date.now() < 24 * 60 * 60 * 1000 ? "due_soon" as const : null;
   };
   const colDefs: ColumnDef<Order>[] = [
-    { key: "sel", label: <input type="checkbox" aria-label="Select all work orders" checked={rows.length > 0 && sel.size === rows.length} onChange={toggleAll} />, width: 48, resizable: false, draggable: false,
+    { key: "sel", label: <input type="checkbox" aria-label="Select all work orders" checked={rows.length > 0 && sel.size === rows.length} onChange={toggleAll} />, width: 42, resizable: false, draggable: false,
       render: (o) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${o.order_number || o.id}`} checked={sel.has(o.id)} onChange={() => toggle(o.id)} /></span> },
-    { key: "priority", label: "Priority", sortField: "priority", width: 84, render: (o) => (o.priority || 0) >= 1 ? (
-      <span className={`inline-flex items-center gap-1 text-xs font-semibold ${(o.priority || 0) >= 2 ? "text-rose-600" : "text-amber-700"}`}><M n={(o.priority || 0) >= 2 ? "priority_high" : "flag"} c="text-sm" />{(o.priority || 0) >= 2 ? "Urgent" : "High"}</span>
+    { key: "priority", label: "Priority", sortField: "priority", width: 88, render: (o) => (o.priority || 0) >= 1 ? (
+      <span className={`flex items-center gap-1 text-label font-medium ${(o.priority || 0) >= 2 ? "text-rose-700" : "text-amber-700"}`}><M n={(o.priority || 0) >= 2 ? "priority_high" : "flag"} c="text-sm" />{(o.priority || 0) >= 2 ? "Urgent" : "High"}</span>
     ) : null },
-    { key: "order_id", label: "Work order", sortField: "order_number", width: 114, render: (o) => (
+    { key: "order_id", label: "Work order", sortField: "order_number", width: 112, render: (o) => (
       <span className="inline-flex items-center gap-1.5 font-medium tabular-nums text-primary whitespace-nowrap">{o.order_number || o.id}
         {!!(o.client_msg_unread && o.client_msg_unread > 0) && <span role="img" aria-label={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} title={`${o.client_msg_unread} unread customer message${o.client_msg_unread === 1 ? "" : "s"}`} className="inline-flex items-center gap-0.5 text-xs font-semibold text-primary"><M n="forum" c="text-xs" />{o.client_msg_unread}</span>}
         {o.checklists_pending && <span role="img" aria-label="Checklist incomplete" title="Checklist incomplete" className="w-2 h-2 rounded-full bg-amber-500" />}
       </span>
     ) },
-    { key: "client", label: "Customer", sortField: "client", width: 188, render: (o) => <span className="flex items-center gap-2.5"><Avatar name={o.client?.name} size={30} /><span className="min-w-0"><span className={`block text-sm truncate ${o.client?.name ? "font-semibold text-ink-primary" : "text-ink-secondary"}`}>{o.client?.name || NO_CUSTOMER}</span>{o.client?.phone && <span className="text-xs font-normal text-ink-tertiary block truncate">{o.client.phone}</span>}</span></span> },
-    ...(!assets ? [] : [{ key: "device", label: "Device / Asset", sortField: "device", width: 134, render: (o: Order) => <span className="text-ink-primary font-semibold">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</span> }]),
-    { key: "status", label: "Status", sortField: "status", width: 140, render: (o) => {
-      const st = stOf(o), look = pill(o.status, st);
+    { key: "client", label: "Customer", sortField: "client", width: 174, render: (o) => <span className="flex min-h-[42px] items-center gap-2.5"><Avatar name={o.client?.name} size={28} /><span className="min-w-0"><span className={`block truncate ${o.client?.name ? "font-medium text-ink-primary" : "text-ink-secondary"}`}>{o.client?.name || NO_CUSTOMER}</span>{o.client?.phone && <span className="text-xs font-normal text-ink-tertiary block truncate">{o.client.phone}</span>}</span></span> },
+    ...(!assets ? [] : [{ key: "device", label: "Device / Asset", sortField: "device", width: 170, render: (o: Order) => <span className="text-ink-primary">{deviceName(o.device) === "—" ? "" : deviceName(o.device)}</span> }]),
+    { key: "status", label: "Status", sortField: "status", width: 122, render: (o) => {
+      const st = stOf(o), look = pill(o.status, st, true);
       return (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
           {sel.has(o.id) && !o.is_estimate
-            ? <button type="button" title={`Set all ${sel.size} selected to ${st?.name || o.status}`} onClick={(e) => { e.stopPropagation(); pickStatus(norm(o.status), st?.name || o.status || ""); }} className="rounded-full max-w-full ring-2 ring-primary/40 hover:ring-primary">{look}</button>
+            ? <button type="button" title={`Set all ${sel.size} selected to ${st?.name || o.status}`} onClick={(e) => { e.stopPropagation(); pickStatus(norm(o.status), st?.name || o.status || ""); }} className="flex rounded-full max-w-full ring-2 ring-primary/40 hover:ring-primary">{look}</button>
             : look}
           {stalledTag(o.id)}<PartArrivedTag parts={arrived[o.id]} />
         </div>
       );
     } },
-    { key: "assignee", label: "Technician", sortField: "assignee", width: 130, render: (o) => o.assigned_to?.name ? <span className="flex items-center gap-2"><Avatar personId={o.assigned_to.id} name={o.assigned_to.name} size={22} />{o.assigned_to.name}</span> : null },
-    { key: "scheduled", label: "Scheduled", sortField: "scheduled_for", width: 108, render: (o) => o.scheduled_for ? fmtDay(o.scheduled_for) : null },
-    { key: "due", label: "Due", sortField: "due_at", width: 118, render: (o) => {
+    { key: "assignee", label: "Technician", sortField: "assignee", width: 134, render: (o) => o.assigned_to?.name ? <span className="flex items-center gap-2"><Avatar personId={o.assigned_to.id} name={o.assigned_to.name} size={22} /><span className="min-w-0 truncate">{o.assigned_to.name}</span></span> : null },
+    { key: "scheduled", label: "Scheduled", sortField: "scheduled_for", width: 108, render: (o) => o.scheduled_for ? <span className="whitespace-nowrap text-label text-ink-secondary">{fmtDay(o.scheduled_for)}</span> : null },
+    { key: "due", label: "Due", sortField: "due_at", width: 100, render: (o) => {
       const urg = urgency(o);
-      if (!urg) return o.due_at ? fmtDay(o.due_at) : null;
-      return <span className={`inline-flex items-center gap-1 text-xs font-semibold ${urg === "overdue" ? "text-rose-600" : "text-amber-700"}`}><M n="schedule" c="text-sm" />{dueText(o.due_at, true)?.[0]}</span>;
+      if (!urg) return o.due_at ? <span className="whitespace-nowrap text-label text-ink-secondary">{fmtDay(o.due_at)}</span> : null;
+      return <span className={`flex items-center gap-1 text-label font-medium ${urg === "overdue" ? "text-rose-700" : "text-amber-700"}`}><M n="schedule" c="text-sm" />{dueText(o.due_at, true)?.[0]}</span>;
     } },
-    { key: "estimate", label: "Total", sortField: "total", num: true, width: 92, render: (o) => <span className="tabular-nums font-semibold text-ink-primary">{money(o.total)}</span> },
+    { key: "estimate", label: "Total", sortField: "total", num: true, width: 94, render: (o) => <span className="tabular-nums font-medium text-ink-primary">{money(o.total)}</span> },
   ];
   const colPrefs = useColumnPrefs("work-orders", colDefs);
   // The server sends the newest first; a header click sorts the rows on this page.
@@ -326,8 +327,10 @@ export default function WorkOrdersHub() {
   const pageRows = woSort.sorted(rows, (o, f) => f === "client" ? o.client?.name || NO_CUSTOMER : f === "device" ? deviceName(o.device) : f === "assignee" ? o.assigned_to?.name
     : f === "status" ? stOf(o)?.name || o.status : f === "priority" ? o.priority || 0 : o[f as keyof Order]);
   const orderLabel = (id: string) => (orders || []).find((o) => o.id === id)?.order_number || id.slice(0, 8);
-  const bulkBtn = buttonClass("secondary", "sm");
-  const rowItem = "w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary";
+  const bulkBtn = controlClass("plain");
+  const rowItem = "flex min-h-[34px] w-full items-center gap-2 rounded-md px-2.5 py-1 text-left text-sm font-medium text-ink-primary outline-none hover:bg-slate-50 focus:bg-slate-50 max-sm:min-h-[44px]";
+  const menuHead = "px-2.5 py-1 text-label text-ink-tertiary";
+  const menuLine = "my-1 border-t border-hairline";
   const archiveReq = (): BulkRequest => ({ action: "archive", title: `Archive ${sel.size} work order${sel.size === 1 ? "" : "s"}` });
   // Archived orders overlay (backend: GET /orders/archived).
   const [archived, setArchived] = useState<any[] | null | "loading">(null);
@@ -339,36 +342,31 @@ export default function WorkOrdersHub() {
 
   return (
     <Shell title="Work orders">
-      <div className="flex-1 overflow-y-auto p-6 space-y-4">
-        <PageSummary stats={kpiStats} />
+      <div className="flex-1 space-y-4 overflow-y-auto px-6 pb-6 pt-5 max-sm:px-4">
+        <PageSummary stats={kpiStats} sheet />
 
         {/* Toolbar: actions on the left (main one first), the view switch, then search and filters on the right. */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card p-4 space-y-3.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5 whitespace-nowrap transition-all"><M n="add" c="text-sm" />Order</button></Gate>
-            <Gate perm="can_create_estimates"><button onClick={() => setCreate("estimate")} className={toolBtn}><M n="add" c="text-sm" />Estimate</button></Gate>
-            <button data-wo-menu="views" aria-expanded={menu === "views"} aria-label="Saved views" title="Saved views" onClick={() => toggleMenu("views")} className={toolBtn}><M n="bookmark" c="text-sm" /><span className="hidden 2xl:inline">Saved views</span></button>
-            <button onClick={openArchived} aria-label="Archived" title="Archived" className={toolBtn}><M n="inventory" c="text-sm" /><span className="hidden 2xl:inline">Archived</span></button>
-            <div className="h-9 flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200/70 text-xs flex-shrink-0" role="group" aria-label="View">
-              {([["table", "table_rows", "Table"], ["board", "view_kanban", "Board"], ["scheduler", "calendar_month", "Scheduler"]] as const).map(([v, icon, label]) => (
-                <button key={v} onClick={() => setView(v)} aria-label={label} title={label} aria-pressed={view === v}
-                  className={`hit44 h-full px-2.5 rounded-lg font-semibold flex items-center gap-1 ${view === v ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n={icon} c="text-xs" /><span className="hidden 2xl:inline">{label}</span></button>
-              ))}
-            </div>
-            <div className="ml-auto flex shrink-0 items-center gap-2">
-              <div className="relative w-56"><M n="search" c="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary text-sm pointer-events-none" /><input value={q} onChange={(e) => setQ(e.target.value)} className="glass-input h-9 w-full rounded-xl pl-9 pr-3 text-sm" aria-label="Search work orders" placeholder="Search work orders…" /></div>
-              <button data-wo-menu="filter" aria-expanded={menu === "filter"} aria-label="Filter" title="Filter" onClick={() => toggleMenu("filter")} className={`${toolBtn} flex-shrink-0 ${activeFacets ? "!bg-primary/10 !text-primary !border-primary/30" : ""}`}><M n="filter_list" c="text-sm" /><span className="hidden xl:inline">Filter</span>{/* The count keeps its space (hidden at 0), so Search never shifts when a filter is applied. */}<span className={`ml-0.5 px-1.5 rounded-lg bg-primary text-white text-xs font-semibold tabular-nums ${activeFacets ? "" : "invisible"}`} aria-hidden={!activeFacets || undefined}>{activeFacets || 0}</span></button>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className={controlClass("main", false, "max-sm:h-11")}><M n="add" c="text-base" />Order</button></Gate>
+            <Gate perm="can_create_estimates"><button onClick={() => setCreate("estimate")} className={toolBtn}><M n="add" c="text-base text-ink-tertiary" />Estimate</button></Gate>
+            <button data-wo-menu="views" aria-expanded={menu === "views"} aria-label="Saved views" title="Saved views" onClick={() => toggleMenu("views")} className={toolBtn}><M n="bookmark" c="text-base text-ink-tertiary" /><span className="hidden min-[1440px]:inline">Saved views</span></button>
+            <button onClick={openArchived} aria-label="Archived" title="Archived" className={toolBtn}><M n="inventory" c="text-base text-ink-tertiary" /><span className="hidden min-[1440px]:inline">Archived</span></button>
+            <ViewSwitch tight label="View" value={view} onChange={setView} views={[{ id: "table", label: "Table", icon: "table_rows" }, { id: "board", label: "Board", icon: "view_kanban" }, { id: "scheduler", label: "Scheduler", icon: "calendar_month" }]} />
+            <div className="form-sheet ml-auto flex shrink-0 items-center gap-2.5 max-sm:w-full">
+              <div className="relative w-56 max-sm:w-auto max-sm:flex-1"><M n="search" c="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base text-ink-tertiary" /><input value={q} onChange={(e) => setQ(e.target.value)} className="glass-input w-full !pl-9" aria-label="Search work orders" placeholder="Search work orders…" /></div>
+              <button data-wo-menu="filter" aria-expanded={menu === "filter"} aria-label="Filter" title="Filter" onClick={() => toggleMenu("filter")} className={`${toolBtn} ${activeFacets ? "!bg-blue-50 !text-primary" : ""}`}>{/* The count takes the icon's place, so Search never shifts when a filter is applied. */}<span className="grid h-[18px] w-[18px] place-items-center">{activeFacets ? <span className="grid h-full w-full place-items-center rounded bg-primary text-xs leading-none text-white tabular-nums">{activeFacets}</span> : <M n="filter_list" c="text-base text-ink-tertiary" />}</span><span className="max-[1023px]:hidden">Filter</span></button>
             </div>
           </div>
           {menu === "views" && (
             <FloatingMenu anchorSel='[data-wo-menu="views"]' onClose={closeMenu} width={240}>
-              <button onClick={() => { closeMenu(); saveView(); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-primary text-xs font-semibold"><M n="add" c="text-sm" />Save current view</button>
-              <div className="border-t border-slate-100 my-1" />
+              <button onClick={() => { closeMenu(); saveView(); }} className={`${rowItem} !text-primary`}><M n="add" c="text-base" />Save current view</button>
+              <div className={menuLine} />
               {views.length === 0 && <EmptyState size="inline" className="px-2" title="No saved views yet." />}
               {views.map((v) => (
-                <div key={v.id} className="group flex items-center gap-1 rounded-lg hover:bg-slate-50 focus-within:bg-slate-50">
-                  <button onClick={() => applyView(v)} className="flex-1 min-w-0 flex items-center gap-2 px-2 py-1.5 text-left text-xs font-medium text-ink-primary outline-none">
-                    <M n="bookmark_added" c="text-sm text-ink-tertiary" /><span className="truncate">{v.name}</span>
+                <div key={v.id} className="group flex items-center gap-1 rounded-md hover:bg-slate-50 focus-within:bg-slate-50">
+                  <button onClick={() => applyView(v)} className={`${rowItem} min-w-0 flex-1`}>
+                    <M n="bookmark_added" c="text-base text-ink-tertiary" /><span className="truncate">{v.name}</span>
                   </button>
                   {v.mine && <button aria-label={`Delete view ${v.name}`} title="Delete view" onClick={(e) => deleteView(v.id, e)} className="mr-1 w-6 h-6 grid place-items-center rounded-md opacity-0 group-hover:opacity-100 focus:opacity-100 focus-visible:ring-2 focus-visible:ring-primary/40 outline-none text-ink-tertiary hover:text-rose-600"><M n="delete" c="text-xs" /></button>}
                 </div>
@@ -377,31 +375,31 @@ export default function WorkOrdersHub() {
           )}
           {menu === "filter" && (
             <FloatingMenu anchorSel='[data-wo-menu="filter"]' onClose={closeMenu} width={256}>
-              <div className="p-1.5 space-y-3">
-                <div className="flex items-center justify-between"><span className="text-xs font-semibold text-ink-tertiary">Filter work orders</span>{activeFacets ? <button onClick={() => { setFAssignee(""); setFPriority(""); setFScheduled(""); setFCustomer(""); }} className="text-xs font-semibold text-primary">Clear</button> : null}</div>
-                <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Technician</span>
-                  <TeklySelect value={fAssignee} onChange={(e) => setFAssignee(e.target.value)} className="glass-input h-9 w-full rounded-xl px-3 text-sm"><option value="">Any</option><option value="__none">Unassigned</option>{assignees.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></label>
+              <div className="form-sheet space-y-3.5 p-2">
+                <div className="flex items-center justify-between"><span className="text-sm font-medium text-ink-primary">Filter work orders</span>{activeFacets ? <button onClick={() => { setFAssignee(""); setFPriority(""); setFScheduled(""); setFCustomer(""); }} className="hit44 text-label font-medium text-primary hover:underline">Clear</button> : null}</div>
+                <label className="block space-y-1.5"><span className="text-label font-medium text-ink-secondary">Technician</span>
+                  <TeklySelect value={fAssignee} onChange={(e) => setFAssignee(e.target.value)} className="glass-input w-full"><option value="">Any</option><option value="__none">Unassigned</option>{assignees.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></label>
                 {fAssignee && fAssignee !== "__none" && (
-                  <JobLabelsButton pick={{ assignedToId: fAssignee }} label="Print QR labels for all their open jobs" className="text-xs font-semibold text-primary hover:underline text-left" />
+                  <JobLabelsButton pick={{ assignedToId: fAssignee }} label="Print QR labels for all their open jobs" className="text-label font-medium text-primary hover:underline text-left" />
                 )}
-                <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Priority</span>
-                  <TeklySelect value={fPriority} onChange={(e) => setFPriority(e.target.value)} className="glass-input h-9 w-full rounded-xl px-3 text-sm"><option value="">Any</option><option value="0">Normal</option><option value="1">High</option><option value="2">Urgent</option><option value="urgent">High or urgent</option></TeklySelect></label>
-                {view !== "scheduler" && <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Scheduling</span>
-                  <TeklySelect value={fScheduled} onChange={(e) => setFScheduled(e.target.value as "" | "yes" | "no")} className="glass-input h-9 w-full rounded-xl px-3 text-sm"><option value="">Any</option><option value="yes">Scheduled</option><option value="no">Unscheduled</option></TeklySelect></label>}
-                {view !== "scheduler" && <label className="block space-y-1"><span className="text-xs font-semibold text-ink-secondary">Customer</span>
-                  <TeklySelect value={fCustomer} onChange={(e) => setFCustomer(e.target.value as "" | "__none")} className="glass-input h-9 w-full rounded-xl px-3 text-sm"><option value="">Any</option><option value="__none">No customer</option></TeklySelect></label>}
+                <label className="block space-y-1.5"><span className="text-label font-medium text-ink-secondary">Priority</span>
+                  <TeklySelect value={fPriority} onChange={(e) => setFPriority(e.target.value)} className="glass-input w-full"><option value="">Any</option><option value="0">Normal</option><option value="1">High</option><option value="2">Urgent</option><option value="urgent">High or urgent</option></TeklySelect></label>
+                {view !== "scheduler" && <label className="block space-y-1.5"><span className="text-label font-medium text-ink-secondary">Scheduling</span>
+                  <TeklySelect value={fScheduled} onChange={(e) => setFScheduled(e.target.value as "" | "yes" | "no")} className="glass-input w-full"><option value="">Any</option><option value="yes">Scheduled</option><option value="no">Unscheduled</option></TeklySelect></label>}
+                {view !== "scheduler" && <label className="block space-y-1.5"><span className="text-label font-medium text-ink-secondary">Customer</span>
+                  <TeklySelect value={fCustomer} onChange={(e) => setFCustomer(e.target.value as "" | "__none")} className="glass-input w-full"><option value="">Any</option><option value="__none">No customer</option></TeklySelect></label>}
               </div>
             </FloatingMenu>
           )}
           {/* Status chips. The scheduler shows every scheduled job in its date range, so there they stay
               in place but greyed out: the list below never jumps up or down when the view changes. */}
-          <div className={`flex flex-wrap items-center gap-2 pt-3.5 text-xs border-t border-slate-100 ${view === "scheduler" ? "opacity-40 select-none" : ""}`}>
+          <div role="group" aria-label="Status" className={`-mx-4 flex items-center gap-1 overflow-x-auto px-4 py-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 ${view === "scheduler" ? "opacity-40 select-none" : ""}`}>
             {[{ id: "__all", k: null as string | null, name: "All", n: countAll }, ...statuses.map((s) => { const k = s.key || norm(s.name); return { id: s.id, k, name: s.name || k, n: countFor(k) }; })].map((c) => {
               const on = filter === c.k;
               return (
                 <button key={c.id} onClick={() => setFilter(c.k)} aria-pressed={on} disabled={view === "scheduler"}
-                  className={`hit44 px-3 min-h-8 py-1 rounded-xl text-xs inline-flex items-center gap-1.5 transition-colors ${on ? "font-medium bg-primary/10 text-primary ring-1 ring-inset ring-primary/20" : "font-medium bg-white text-ink-secondary ring-1 ring-inset ring-slate-200 hover:bg-slate-50 hover:text-ink-primary"}`}>
-                  {c.name}{" "}<span className={`tabular-nums ${on ? "text-primary/70" : "text-ink-tertiary"}`}>{c.n}</span>
+                  className={`hit44 inline-flex h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors max-sm:h-11 ${on ? "bg-white text-primary shadow-control" : "text-ink-secondary hover:bg-slate-100 hover:text-ink-primary"}`}>
+                  {c.name}{" "}<span className={`font-normal tabular-nums ${on ? "text-primary" : "text-ink-tertiary"}`}>{orders || facets ? c.n : "\u00a0"}</span>
                 </button>
               );
             })}
@@ -410,50 +408,50 @@ export default function WorkOrdersHub() {
 
         {menu === "bulk-status" && (
           <FloatingMenu anchorSel={bulkAnchor("bulk-status")} onClose={closeMenu} width={220}>
-            <div className="px-2 py-1 text-xs font-semibold text-ink-tertiary">Set status to</div>
-            {statuses.map((st) => <button key={st.id} onClick={() => pickStatus(st.key || norm(st.name), st.name || st.key || "")} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary">{pill(st.key, st, true)}</button>)}
+            <div className={menuHead}>Set status to</div>
+            {statuses.map((st) => <button key={st.id} onClick={() => pickStatus(st.key || norm(st.name), st.name || st.key || "")} className={rowItem}>{pill(st.key, st, true)}</button>)}
           </FloatingMenu>
         )}
         {menu === "bulk-assign" && canAssign && (
           <FloatingMenu anchorSel={bulkAnchor("bulk-assign")} onClose={closeMenu} width={220}>
-            <div className="px-2 py-1 text-xs font-semibold text-ink-tertiary">Assign to</div>
-            {!emps && <div className="px-2 py-1.5 text-xs text-ink-tertiary">Loading…</div>}
-            {(emps || []).map((e) => <button key={e.id} onClick={() => { closeMenu(); setBulk({ action: "assign", value: e.id, title: `Assign to ${e.name}` }); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary"><Avatar name={e.name} size={20} />{e.name}</button>)}
-            <div className="border-t border-slate-100 my-1" />
-            <button onClick={() => { closeMenu(); setBulk({ action: "assign", value: "", title: "Remove the technician" }); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-secondary">Nobody (unassign)</button>
+            <div className={menuHead}>Assign to</div>
+            {!emps && <div className={menuHead}>Loading…</div>}
+            {(emps || []).map((e) => <button key={e.id} onClick={() => { closeMenu(); setBulk({ action: "assign", value: e.id, title: `Assign to ${e.name}` }); }} className={rowItem}><Avatar name={e.name} size={20} />{e.name}</button>)}
+            <div className={menuLine} />
+            <button onClick={() => { closeMenu(); setBulk({ action: "assign", value: "", title: "Remove the technician" }); }} className={`${rowItem} !text-ink-secondary`}>Nobody (unassign)</button>
           </FloatingMenu>
         )}
         {menu === "bulk-priority" && canPriority && (
           <FloatingMenu anchorSel={bulkAnchor("bulk-priority")} onClose={closeMenu} width={200}>
             {([["0", "Normal"], ["1", "High"], ["2", "Urgent, same day"]] as const).map(([v, l]) => (
-              <button key={v} onClick={() => { closeMenu(); setBulk({ action: "set_priority", value: v, title: `Set priority to ${l}` }); }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary">{l}</button>
+              <button key={v} onClick={() => { closeMenu(); setBulk({ action: "set_priority", value: v, title: `Set priority to ${l}` }); }} className={rowItem}>{l}</button>
             ))}
           </FloatingMenu>
         )}
         {rowAt && <span data-wo-menu="row" aria-hidden="true" className="fixed w-px h-px" style={{ left: rowAt.x, top: rowAt.y }} />}
         {rowAt && menu === "row" && (
           <FloatingMenu key={`${rowAt.x}-${rowAt.y}`} anchorSel='[data-wo-menu="row"]' onClose={closeMenu} width={208}>
-            <div className="px-2 py-1 text-xs font-semibold text-ink-tertiary">{sel.size} selected</div>
-            <button onClick={() => setMenu("bulk-status")} className={rowItem}><M n="flag" c="text-sm text-ink-tertiary" />Change status</button>
-            {canAssign && <button onClick={() => { setMenu("bulk-assign"); loadEmps(); }} className={rowItem}><M n="engineering" c="text-sm text-ink-tertiary" />Assign</button>}
-            {canPriority && <button onClick={() => setMenu("bulk-priority")} className={rowItem}><M n="priority_high" c="text-sm text-ink-tertiary" />Priority</button>}
-            <button onClick={() => { closeMenu(); printReceipts(rows.filter((o) => sel.has(o.id)), (o) => stOf(o)?.name); }} className={rowItem}><M n="print" c="text-sm text-ink-tertiary" />Print receipts</button>
-            {canArchive && <button onClick={() => { closeMenu(); setBulk(archiveReq()); }} className={rowItem}><M n="archive" c="text-sm text-ink-tertiary" />Archive</button>}
-            <div className="border-t border-slate-100 my-1" />
-            <button onClick={() => { closeMenu(); setSel(new Set()); }} className={rowItem}><M n="close" c="text-sm text-ink-tertiary" />Clear selection</button>
+            <div className={menuHead}>{sel.size} selected</div>
+            <button onClick={() => setMenu("bulk-status")} className={rowItem}><M n="flag" c="text-base text-ink-tertiary" />Change status</button>
+            {canAssign && <button onClick={() => { setMenu("bulk-assign"); loadEmps(); }} className={rowItem}><M n="engineering" c="text-base text-ink-tertiary" />Assign</button>}
+            {canPriority && <button onClick={() => setMenu("bulk-priority")} className={rowItem}><M n="priority_high" c="text-base text-ink-tertiary" />Priority</button>}
+            <button onClick={() => { closeMenu(); printReceipts(rows.filter((o) => sel.has(o.id)), (o) => stOf(o)?.name); }} className={rowItem}><M n="print" c="text-base text-ink-tertiary" />Print receipts</button>
+            {canArchive && <button onClick={() => { closeMenu(); setBulk(archiveReq()); }} className={rowItem}><M n="archive" c="text-base text-ink-tertiary" />Archive</button>}
+            <div className={menuLine} />
+            <button onClick={() => { closeMenu(); setSel(new Set()); }} className={rowItem}><M n="close" c="text-base text-ink-tertiary" />Clear selection</button>
           </FloatingMenu>
         )}
         {menu === "bulk-more" && (
           <FloatingMenu anchorSel='[data-wo-menu="bulk-more"]' onClose={closeMenu} width={248}>
-            {canInvoice && <button onClick={() => { closeMenu(); setBulk({ action: "group_invoice", title: "One invoice per customer" }); }} className="w-full flex flex-col items-start px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary">
+            {canInvoice && <button onClick={() => { closeMenu(); setBulk({ action: "group_invoice", title: "One invoice per customer" }); }} className={rowItem}>
               One invoice per customer
             </button>}
-            <button disabled className="w-full flex flex-col items-start px-2 py-1.5 rounded-lg outline-none text-left text-xs font-medium text-ink-disabled cursor-not-allowed">
+            <button disabled className="flex w-full flex-col items-start rounded-md px-2.5 py-1.5 text-left text-sm font-medium text-ink-disabled outline-none cursor-not-allowed">
               Restore<span className="text-xs font-normal text-ink-tertiary">These aren't archived. Open Archived to restore work orders.</span>
             </button>
-            <div className="border-t border-slate-100 my-1" />
-            <button onClick={() => { closeMenu(); printReceipts(rows.filter((o) => sel.has(o.id)), (o) => stOf(o)?.name); }} className="w-full px-2 py-1.5 rounded-lg hover:bg-slate-50 focus:bg-slate-50 outline-none text-left text-xs font-medium text-ink-primary">Print receipts</button>
-            <div className="px-1"><JobLabelsButton pick={{ orderIds: [...sel] }} label="Print QR labels" className="w-full text-left px-1 py-1.5 rounded-lg text-xs font-medium text-ink-primary hover:bg-slate-50" /></div>
+            <div className={menuLine} />
+            <button onClick={() => { closeMenu(); printReceipts(rows.filter((o) => sel.has(o.id)), (o) => stOf(o)?.name); }} className={rowItem}>Print receipts</button>
+            <JobLabelsButton pick={{ orderIds: [...sel] }} label="Print QR labels" className={rowItem} />
           </FloatingMenu>
         )}
         {bulk && <BulkPreview ids={[...sel]} req={bulk} labelOf={orderLabel} onClose={() => setBulk(null)} onDone={bulkDone} />}
@@ -461,25 +459,24 @@ export default function WorkOrdersHub() {
 
         {/* Table */}
         {view === "table" && (
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
+        <div className="sheet-table overflow-hidden rounded-lg bg-white shadow-control">
           {/* Phones: one card per order instead of the wide table. */}
-          <ul className="sm:hidden divide-y divide-slate-100" aria-label="Work orders">
-            {err && <li className="p-4 text-xs text-status-overdue-ink">Couldn't load the work orders. {err}</li>}
-            {!orders && !err && <li className="p-4 text-xs text-ink-tertiary">Loading orders…</li>}
+          <ul className="sm:hidden divide-y divide-hairline" aria-label="Work orders">
+            {err && <li className="p-4 text-sm text-status-overdue-ink">Couldn't load the work orders. {err}</li>}
+            {!orders && !err && <li className="p-4 text-sm text-ink-tertiary">Loading orders…</li>}
             {orders && rows.length === 0 && <li>{emptyState}</li>}
             {pageRows.map((o) => (
               <li key={o.id}>
-                <button onClick={() => setOpen(o)} className={`w-full text-left px-4 py-3 flex flex-col gap-1 hover:bg-slate-50/80 ${sel.has(o.id) ? "bg-primary/5" : ""}`}>
+                <button onClick={() => setOpen(o)} className={`w-full text-left px-4 py-3.5 flex flex-col gap-0.5 hover:bg-slate-50 ${sel.has(o.id) ? "bg-primary/5" : ""}`}>
                   <span className="flex items-center gap-2">
-                    <span className="font-medium tabular-nums text-primary text-xs whitespace-nowrap">{o.order_number || o.id}</span>
-                    {!!(o.client_msg_unread) && <span role="img" className="w-1.5 h-1.5 rounded-full bg-primary" aria-label="Unread customer message" />}
-                    <span className="ml-auto">{pill(o.status, stOf(o))}</span>
+                    <span className={`truncate text-sm font-medium ${o.client?.name ? "text-ink-primary" : "text-ink-secondary"}`}>{o.client?.name || NO_CUSTOMER}</span>
+                    {!!(o.client_msg_unread) && <span role="img" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-label="Unread customer message" />}
+                    <span className="ml-auto flex shrink-0">{pill(o.status, stOf(o), true)}</span>
                   </span>
-                  <span className="flex items-baseline gap-2">
-                    <span className={`text-sm truncate ${o.client?.name ? "font-semibold text-ink-primary" : "text-ink-secondary"}`}>{o.client?.name || NO_CUSTOMER}</span>
-                    <span className="ml-auto tabular-nums font-semibold text-ink-primary text-xs">{money(o.total)}</span>
+                  <span className="flex items-baseline gap-2 text-label text-ink-secondary">
+                    <span className="min-w-0 truncate"><span className="mr-2 font-medium tabular-nums text-primary">{o.order_number || o.id}</span>{[deviceName(o.device), o.assigned_to?.name].filter((x) => x && x !== "—").join(" · ")}</span>
+                    <span className="ml-auto shrink-0 font-medium tabular-nums text-ink-primary">{money(o.total)}</span>
                   </span>
-                  <span className="text-xs text-ink-secondary truncate">{[deviceName(o.device), o.assigned_to?.name].filter((x) => x && x !== "—").join(" · ")}</span>
                 </button>
               </li>
             ))}
@@ -514,8 +511,7 @@ export default function WorkOrdersHub() {
               emptyState={emptyState}
             />
           </div>
-          {orders && <TableCount total={total} noun="work orders" />}
-          {orders && rows.length > 0 && <Pager total={total} page={Math.min(woPage, woPages)} pageSize={WO_PAGE_SIZE} onPage={setWoPage} noun="work orders" />}
+          {orders && rows.length > 0 && <Pager total={total} page={Math.min(woPage, woPages)} pageSize={WO_PAGE_SIZE} onPage={setWoPage} noun="work orders" sheet />}
         </div>
         )}
 
@@ -534,17 +530,17 @@ export default function WorkOrdersHub() {
       {create && <CreateOrderDrawer isEstimate={create === "estimate"} prefillAssignee={createPrefill?.assigneeId} prefillScheduledFor={createPrefill?.scheduledFor} onClose={() => { setCreate(null); setCreatePrefill(null); }} onCreated={refetch} />}
       {archived !== null && (
         <Drawer title="Archived work orders" label="Archived work orders" onClose={() => setArchived(null)} size="md" z={50} flush>
-            <div className="p-4 text-xs">
+            <div className="p-4 text-sm">
               {archived === "loading" && <p className="text-ink-tertiary p-4">Loading…</p>}
               {Array.isArray(archived) && archived.length === 0 && <p className="text-ink-tertiary p-4">No archived work orders.</p>}
               {Array.isArray(archived) && archived.length > 0 && (
-                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden divide-y divide-slate-100">
+                <div className="divide-y divide-hairline overflow-hidden rounded-lg bg-white shadow-control">
                   {archived.map((o) => (
                     <div key={o.id} className="px-4 py-2.5 flex items-center gap-3">
                       <span className="font-medium tabular-nums text-ink-primary">{o.order_number || o.id?.slice(0, 8)}</span>
                       <span className="flex-1 text-ink-secondary truncate">{[o.client, o.archive_reason].filter(Boolean).join(" · ")}</span>
                       <span className="text-ink-tertiary capitalize">{stOf(o)?.name || (o.status || "").replace(/_/g, " ")}</span>
-                      {canArchive && <button onClick={() => restoreOne(o.id)} className="hit44 flex items-center gap-1 px-2.5 min-h-8 py-1 rounded-xl text-xs font-semibold text-primary border border-primary/30 hover:bg-primary/10"><M n="restore" c="text-sm" />Restore</button>}
+                      {canArchive && <button onClick={() => restoreOne(o.id)} className={controlClass("plain")}><M n="restore" c="text-base text-ink-tertiary" />Restore</button>}
                     </div>
                   ))}
                 </div>
