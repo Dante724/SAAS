@@ -59,11 +59,12 @@ async def test_each_figure_equals_its_list(s):
                              expected_at=(today + timedelta(days=days)).isoformat())
     got = await _figures_equal_lists(s, s["H"])
     assert got == {"low": 2, "out": 1, "orders": {"open": 3, "late": 1, "draft": 1},
-                   "worth": {"value": 170.0, "products": 2}}
+                   "worth": {"value": 170.0, "products": 2}, "own_places": False}
     one, _ = await staff(s["client"], s["H"], await limited_role(
         s["db"], s["org"], ALL, location_scope="selected", location_ids=[away]))
     got = await _figures_equal_lists(s, one)
     assert got["orders"] == {"open": 1, "late": 0, "draft": 0} and got["worth"] == {"value": 20.0, "products": 1}
+    assert got["own_places"] is True
 
 
 async def test_worth_is_the_stock_valuation_report(s):

@@ -62,7 +62,8 @@ async def summary(db, current, *, purchasing: bool, worth: bool) -> dict:
     low = (await low_stock_for(db, current)).subquery()
     n_low, n_out = (await db.execute(select(
         func.count(), func.count().filter(low.c.qty <= 0)).select_from(low))).one()
-    out = {"low": n_low, "out": n_out, "orders": None, "worth": None}
+    out = {"low": n_low, "out": n_out, "orders": None, "worth": None,
+           "own_places": not places.all}     # the figures cover only the places this person works with
     if purchasing:
         base = select(func.count()).select_from(PurchaseOrder).join(
             Supplier, PurchaseOrder.supplier_id == Supplier.id).where(

@@ -19,12 +19,12 @@ const LATE = { id: "a", po_number: "PO-1", supplier_name: "Acme", status: "order
 const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, statusText: "", headers: new Headers({ "content-type": "application/json" }), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 const LOW = { id: "p1", name: "Screen", qty_available: 1, min_stock: 5, low_stock: true, sell_price: 10 };
 const OK = { id: "p2", name: "Battery", qty_available: 9, sell_price: 5 };
-let urls: string[] = [], down = false;
+let urls: string[] = [], down = false, ownPlaces = false;
 beforeEach(() => {
-  urls = []; down = false; perms.deny = new Set();
+  urls = []; down = false; ownPlaces = false; perms.deny = new Set();
   vi.stubGlobal("fetch", vi.fn(async (u: string) => {
     const url = String(u); urls.push(url);
-    if (url.includes("/inventory/summary")) return down ? reply({ detail: "no" }, 500) : reply(SUMMARY);
+    if (url.includes("/inventory/summary")) return down ? reply({ detail: "no" }, 500) : reply({ ...SUMMARY, own_places: ownPlaces });
     if (/\/inventory\/po(\?|$)/.test(url)) return reply({ items: url.includes("show=late") ? [LATE] : [LATE, { ...LATE, id: "b", po_number: "PO-2", late: false }], total: url.includes("show=late") ? 1 : 2 });
     if (/\/catalog\/products(\?|$)/.test(url)) return reply(url.includes("low") ? { items: [LOW], total: 1 } : { items: [LOW, OK], total: 2 });
     return reply({ items: [] });
@@ -43,6 +43,12 @@ describe("Inventory strip", () => {
     await userEvent.click(screen.getByRole("button", { name: "Actions" }));
     await userEvent.click(screen.getByRole("button", { name: /Write off damaged stock/ }));
     expect(await within(await screen.findByRole("dialog")).findByRole("option", { name: /Battery/ })).toBeInTheDocument();
+  });
+  it("says the list is for the person's own locations when their role is limited to some", async () => {
+    ownPlaces = true;
+    await hub();
+    await userEvent.click(figure(/Running out/));
+    expect(await screen.findByText("Low stock at your locations")).toBeInTheDocument();
   });
   it("On its way opens purchase orders, and Late lists the late ones", async () => {
     await hub();

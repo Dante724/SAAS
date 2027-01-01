@@ -9,6 +9,7 @@ export type Summary = {
   low: number; out: number;
   orders: { open: number; late: number; draft: number } | null;
   worth: { value: number; products: number } | null;
+  own_places?: boolean;          // only the locations this person works with, while the full list shows every branch
 };
 export type PoView = "open" | "late" | "draft";
 

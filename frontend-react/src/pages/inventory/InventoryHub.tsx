@@ -633,7 +633,7 @@ export default function InventoryHub() {
           )}
           <StockStrip sum={sum} failed={sumFailed} view={sideView} orders={canPOs} worth={canCost}
             onLow={() => openSide("low")} onWorth={() => openSide("worth")} onOrders={() => { setPoQ(""); setPoView("open"); setTab("purchase-orders"); }} />
-          {sideView && <LinkFilter label={linkLow ? "Low stock" : "Stock worth"} onClear={clearLink} />}
+          {sideView && <LinkFilter label={`${linkLow ? "Low stock" : "Stock worth"}${sum?.own_places ? " at your locations" : ""}`} onClear={clearLink} />}
           {mergedMsg && (
             <div role="status" className="flex items-center gap-2 rounded-md bg-emerald-50 py-1 pl-3 pr-1 text-sm text-emerald-800">
               <span className="flex-1">{mergedMsg}</span>
