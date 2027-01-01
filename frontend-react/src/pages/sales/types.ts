@@ -23,6 +23,7 @@ export type CartLine = {
   typed?: boolean;
   stock?: number | null;                       // at the branch that sells; null = not counted
   whole?: boolean;
+  gone?: boolean;                              // archived since it was put in the sale
   serialized?: boolean; serials?: string[];    // one IMEI / serial per unit of a serialized product
   held?: HeldBin[]; picks?: BinPick[];         // where the product is at this branch, and what the line takes from
 };
@@ -47,12 +48,28 @@ export type SaleDetail = SaleRow & {
   tax_lines?: { name: string; rate: number; amount: number; included: boolean }[]; voided_by?: string | null;
   payments?: { account_id: string; account_name: string; amount: number; room: number; refunded?: number }[];   // one per method
   returns?: { id: string; created_at?: string | null; by?: string | null; amount?: number | null; reason?: string | null; to_pay: number;
+    to_pay_by?: { account_id: string; account_name: string; amount: number; room: number }[];      // of a split payment: what each way of paying still owes
     refunds: { id: string; amount: number; account_name: string; voided: boolean }[] }[];
+  /** What returns can still give back: the items' worth, and of that the gift card's and the money's part. */
+  left?: { value: number; gift_card: number; money: number };
+  whole_units?: boolean;                       // a currency without decimals
   lines: { id: string; kind: string; description: string; qty: number; unit_price?: number; discount?: number; total: number; returned?: number; returnable: number;
     serials?: string[]; serials_out?: string[]; sold_from?: string[]; sold_loose?: boolean }[];
 };
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
+/** Half up on the written number, as the server rounds: 1.005 is 1.01, which plain Math.round on cents misses. */
+export const roundTo = (n: number, whole?: boolean) => (whole ? Math.round(n) : Math.abs(n) < 1e-6 ? 0 : Number(`${Math.round(Number(`${n}e2`))}e-2`));
+/** What bringing these quantities back refunds, worked out as the server does it. */
+export function returnWorth(sale: SaleDetail, qty: Record<string, number>): { refund: number; gift: number } {
+  const base = roundTo(sale.lines.reduce((s, l) => s + l.total, 0)), left = sale.left || { value: sale.total, gift_card: sale.gift_card, money: sale.total - sale.gift_card };
+  if (!base || !sale.total || !sale.lines.some((l) => qty[l.id] > 0)) return { refund: 0, gift: 0 };
+  let value = roundTo((sale.lines.reduce((s, l) => s + (qty[l.id] ? (l.total * qty[l.id]) / l.qty : 0), 0) * sale.total) / base, sale.whole_units);
+  let gift = Math.min(roundTo((value * sale.gift_card) / sale.total, sale.whole_units), left.gift_card);
+  if (sale.lines.every((l) => l.returnable - (qty[l.id] || 0) <= 1e-9)) { value = left.value; gift = left.gift_card; }      // the last items take what is left
+  value = Math.min(value, left.value); gift = Math.min(gift, value);
+  return { refund: Math.min(roundTo(value - gift), left.money), gift };
+}
 export const cash = (n?: number | null) => money(n ?? 0);
 export const qtyText = (n: number) => String(Math.round(n * 10000) / 10000);
 
@@ -97,6 +114,7 @@ export function newLine(it: Item, placeId?: string): CartLine {
 
 /** Why this line can't be sold as it is, or null. A bin's trouble is told by the bin picker itself. */
 export function lineProblem(l: CartLine, place: string): string | null {
+  if (l.gone) return "No longer sold. Take it off the sale.";
   if (!(l.qty > 0)) return "Enter a quantity";
   if (l.whole && !Number.isInteger(l.qty)) return "Sold in whole pieces";
   if (l.stock != null && l.qty > l.stock) return l.stock > 0 ? `Only ${qtyText(l.stock)} in stock${place ? ` at ${place}` : ""}` : `Out of stock${place ? ` at ${place}` : ""}`;

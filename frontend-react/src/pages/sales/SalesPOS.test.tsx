@@ -79,7 +79,11 @@ beforeEach(() => {
       lookups.push(code);
       return reply({ code, items: lookupItems[code] || [] });
     }
-    if (u.pathname === "/api/sales/items") return reply({ items: products, total: products.length });
+    if (u.pathname === "/api/sales/items") {
+      const ids = u.searchParams.get("ids")?.split(",");      // a cart read again: the items it holds, wherever they were found
+      const all = ids ? [...products, ...Object.values(lookupItems).flat()].filter((x: any, i, a) => ids.includes(x.id) && a.findIndex((y: any) => y.id === x.id) === i) : products;
+      return reply({ items: all, total: all.length });
+    }
     return reply({ items: [] });
   }));
 });

@@ -2,6 +2,7 @@
 // (localStorage "ros_tok"); signing in happens on the shared /login page, which sends people back here.
 import { goQueue } from "./lib/offlineQueue";
 import { forgetHome } from "../pages/home/landing";
+import { forgetCarts } from "../pages/sales/carts";
 import { disablePush } from "./lib/push";
 import { clearCurrencySymbol } from "../pages/orders/types";
 
@@ -20,6 +21,7 @@ export async function signOut() {
   await disablePush().catch(() => { /* silent: push may not be registered */ });   // before the token goes: unsubscribing needs it
   try { await fetch("/api/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${localStorage.getItem("ros_tok") || ""}` } }); } catch { /* best effort */ }
   try { localStorage.removeItem("ros_tok"); } catch { /* ignore */ } forgetHome();
+  forgetCarts();
   clearCurrencySymbol();   // F12
   navigator.serviceWorker?.controller?.postMessage("CLEAR_DATA");
   window.location.replace(LOGIN_URL);

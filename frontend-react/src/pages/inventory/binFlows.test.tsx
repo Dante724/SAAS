@@ -62,6 +62,7 @@ beforeEach(() => {
     if (p === "/catalog/products/p1") return reply({ product: P1 });
     if (p === "/catalog/products") return reply({ items: [{ ...P1, bins: on ? now : [] }] });
     if (p === "/sales/items") return reply({ items: [{ ...P1, kind: "product", bins: on ? now : [] }], total: 1 });
+    if (p.startsWith("/sales/sent/")) return reply({ state: "none" });
     if (p === "/sales/till") return reply({ location: { id: "L1", name: "Main" }, branches: [{ id: "L1", name: "Main" }], accounts: [{ id: "till", name: "Till", payment_option: "cash" }], account_id: "till", take_payments: true, services: true, today: null });
     if (p === "/sales/lookup") return reply({ items: [{ ...P1, bins: TWO }] });
     if (p === "/sales/quote") { const t = body.lines.reduce((s: number, l: any) => s + l.qty * l.unit_price, 0); return reply({ subtotal: t, discount: 0, discount_total: 0, taxes: [], tax_total: 0, tax_included: 0, total: t, due: t, gift_card: 0, cash_tendered: null, change_due: null, problems: {} }); }

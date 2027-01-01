@@ -8,13 +8,13 @@ import { BinSelect } from "../../components/BinPicker";
 import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
 import { api, idempotencyKey } from "../../api/client";
 import { approvalNeeded, managerApprovalDialog } from "../../lib/dialog";
-import { cash, qtyText, type Account, type SaleDetail } from "./types";
+import { cash, qtyText, returnWorth, type Account, type SaleDetail } from "./types";
 
 const qtyBtn = "hit44 grid h-[34px] w-9 place-items-center rounded-md text-ink-secondary hover:bg-slate-50 hover:text-ink-primary disabled:opacity-40 disabled:hover:bg-transparent max-sm:h-11 max-sm:w-11";
 
 // B5: items coming back. Products go back on the shelf; the customer gets their share of what was
 // paid (discounts and tax included): the cash part from a cashbox, any gift-card part onto the card.
-export default function ReturnSheet({ saleId, accounts, onClose, onDone }: { saleId: string; accounts: Account[]; onClose: () => void; onDone: (m: string) => void }) {
+export default function ReturnSheet({ saleId, accounts, failed, onRetry, onClose, onDone }: { saleId: string; accounts: Account[]; failed?: boolean; onRetry?: () => void; onClose: () => void; onDone: (m: string) => void }) {
   const [sale, setSale] = useState<SaleDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [qty, setQty] = useState<Record<string, number>>({});
@@ -27,27 +27,18 @@ export default function ReturnSheet({ saleId, accounts, onClose, onDone }: { sal
   });
   const bins = useLocationBins(sale?.location_id, useBinsEnabled());
   const [into, setInto] = useState<Record<string, string>>({});   // the bin a line goes back into ("" = where it was sold from)
-  const [acct, setAcct] = useState("");
+  const [picked, setAcct] = useState("");
+  const acct = (accounts.find((a) => a.id === picked) || accounts.find((a) => a.id === sale?.account_id) || accounts.find((a) => a.payment_option === "cash") || accounts[0])?.id || "";
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   // A double tap on Return makes one return; a changed return is a new request.
   const returnKey = useRef({ sig: "", key: idempotencyKey() });
   useEffect(() => {
-    api.get<SaleDetail>(`/sales/${saleId}`).then((r) => {
-      setSale(r);
-      setAcct((accounts.find((a) => a.id === r.account_id) || accounts.find((a) => a.payment_option === "cash") || accounts[0])?.id || "");
-    }).catch((e) => setErr(e.message || "Couldn't load the sale"));
-  }, [saleId]);   // eslint-disable-line react-hooks/exhaustive-deps
+    api.get<SaleDetail>(`/sales/${saleId}`).then(setSale).catch((e) => setErr(e.message || "Couldn't load the sale"));
+  }, [saleId]);
 
-  // The same share the server refunds: the items' part of the lines, scaled to what the sale took. The
-  // last items back take what is left of it, so the parts add up to the sale.
-  const base = sale ? sale.lines.reduce((s, l) => s + l.total, 0) : 0;
-  const share = sale && base ? sale.lines.reduce((s, l) => s + (l.total * (qty[l.id] || 0)) / l.qty, 0) * sale.total / base : 0;
-  const last = !!sale && sale.lines.every((l) => l.returnable - (qty[l.id] || 0) <= 1e-9);
-  const value = last && sale ? sale.total - (sale.returns || []).reduce((s, r) => s + (r.amount || 0), 0) : share;
-  const gift = sale && sale.total ? value * sale.gift_card / sale.total : 0;
-  const refund = Math.round((value - gift) * 100) / 100;
-  const picked = Object.values(qty).some((n) => n > 0);
+  const { refund, gift } = sale ? returnWorth(sale, qty) : { refund: 0, gift: 0 };
+  const some = Object.values(qty).some((n) => n > 0);
   // A split payment (cash + card): the money goes back the way it was paid, each method its share,
   // card back to card. The server works out the shares; there is no account to pick.
   const split = (sale?.payments?.length || 0) > 1;
@@ -82,7 +73,7 @@ export default function ReturnSheet({ saleId, accounts, onClose, onDone }: { sal
     <Dialog size="form" z={70} title="Return items" onClose={onClose}
       sub={sale ? `Sale ${sale.sale_number}, ${cash(sale.total)}` : err ? undefined : "Loading…"}
       footer={sale ? <>
-        <ControlButton variant="main" onClick={submit} busy={busy} disabled={!picked || (refund > 0 && !acct && !split)} className="tabular-nums max-sm:h-11">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</ControlButton>
+        <ControlButton variant="main" onClick={submit} busy={busy} disabled={!some || (refund > 0 && !acct && !split)} className="tabular-nums max-sm:h-11">{busy ? "Returning…" : `Return and refund ${cash(refund)}`}</ControlButton>
         <ControlButton onClick={onClose} className="max-sm:h-11">Cancel</ControlButton></> : undefined}>
       {!sale && err && <p role="alert" className="text-sm text-rose-600">{err}</p>}
       {sale && (<>
@@ -125,7 +116,8 @@ export default function ReturnSheet({ saleId, accounts, onClose, onDone }: { sal
               <TeklySelect id="pos-return-account" value={acct} onChange={(e) => setAcct(e.target.value)} className="glass-input w-full">
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </TeklySelect></div>
-          ) : refund > 0 && <p className="text-label text-amber-800">There is no cashbox you can refund from. Ask someone who takes payments.</p>}
+          ) : failed ? <p role="alert" className="text-label text-rose-600">Couldn't load the cashboxes. {onRetry && <button type="button" onClick={onRetry} className="hit44 font-medium text-primary hover:underline">Try again</button>}</p>
+          : refund > 0 && <p className="text-label text-amber-800">There is no cashbox you can refund from. Ask someone who takes payments.</p>}
           <div><label htmlFor="pos-return-reason" className="mb-1 block text-label text-ink-secondary">Reason (optional)</label>
             <input id="pos-return-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} className="glass-input w-full" /></div>
           {gift > 0.005 && <p className="text-label tabular-nums text-ink-tertiary">{cash(gift)} goes back onto the gift card.</p>}

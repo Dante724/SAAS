@@ -20,7 +20,7 @@ import { Avatar } from "../orders/look";
 import { currencySymbol } from "../orders/types";
 import { api, getLocationScope, idempotencyKey } from "../../api/client";
 import { useMe } from "../../context/Me";
-import { useClientSearch } from "../../hooks/useClientSearch";
+import { useClientSearchState } from "../../hooks/useClientSearch";
 import { useCategories } from "../../hooks/useCategories";
 import { useDebounced, useServerPage } from "../../hooks/useServerPage";
 import { useBinsEnabled } from "../../hooks/useBins";
@@ -31,7 +31,7 @@ import { binsBlock, binsChanged, chosen, heldAt, pickedQty, type BinPick } from 
 import PaymentBox from "./PaymentBox";
 import { usePayment } from "./usePayment";
 import { ReceiptActions } from "./Receipt";
-import { heldCarts, keepCart, loadCart, saveHeld, type HeldCart } from "./carts";
+import { useCart, type Cart } from "./carts";
 import { useNumberFieldScan } from "./fieldScan";
 import { cash, lineProblem, lineTotal, newLine, qtyText, stockChip, taxLabel, withQty, type CartLine, type ClientLite, type Item, type Quote, type Till } from "./types";
 
@@ -43,7 +43,7 @@ const STEP = "hit44 grid h-[32px] w-8 shrink-0 place-items-center rounded-md tex
 const PAGE = 24;
 type Kind = "" | "product" | "service";
 // A saved sale the card reader didn't take the money for: the cart stays, locked, until it is paid.
-type Pending = { id: string; number: string; due: number };
+type Pending = { id: string; number: string; total: number; due: number; cart: Cart; code: string };
 type Done = { id: string; number: string; total: number; due: number; paid: boolean; change: number | null };
 
 export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }: {
@@ -57,14 +57,24 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const mayPrice = can("can_edit_sale_price") || me?.levels?.sale_price === "approval";
 
   // ── where it is sold, and the cashboxes there ──
-  const [place, setPlace] = useState("");            // a branch picked here; "" = what the server says
+  const box = useCart(who);
+  const { change, look } = box;
+  const alive = useRef(true);                        // an answer that comes after this page is left is asked for again when it is back
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const [till, setTill] = useState<Till | null>(null);
   const [tillFailed, setTillFailed] = useState(false);
-  const loadTill = useCallback(() => {
+  const loadTill = useCallback((place?: string) => {
     setTillFailed(false);
-    return api.get<Till>(`/sales/till?today_at=${getLocationScope() || ""}${place ? `&location_id=${place}` : ""}`).then((t) => { setTill(t); onTill(t); }).catch(() => setTillFailed(true));
-  }, [place, onTill]);
+    const at = place ?? look().place;                 // the branch picked here last; none = what the server says
+    return api.get<Till>(`/sales/till?today_at=${getLocationScope() || ""}${at ? `&location_id=${at}` : ""}`).then((t) => { setTill(t); onTill(t); return t; }, () => { setTillFailed(true); return null; });
+  }, [look, onTill]);
   useEffect(() => { void loadTill(); }, [loadTill]);
+  async function pickPlace(id: string) {
+    setBusy(true);
+    const t = await loadTill(id);
+    setBusy(false);
+    if (t) change((c) => ({ ...c, place: t.location.id })); else flash("Couldn't open that branch. Try again.");
+  }
   const here = till?.location.id || "", hereName = (till?.branches.length || 0) > 1 ? till!.location.name : "";
   const accounts = useMemo(() => till?.accounts || [], [till]);
   const mayTake = !!till?.take_payments;
@@ -84,49 +94,59 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const cats = useCategories(kind === "service" ? "service" : "product").cats;
 
   // ── the sale ──
-  const [saved] = useState(() => loadCart(who));
-  const [cart, setCart] = useState<CartLine[]>(saved?.lines || []);
-  const [client, setClient] = useState<ClientLite | null>(saved?.client || null);
-  const [discount, setDiscount] = useState(saved?.discount || 0);
-  const [coupon, setCoupon] = useState(saved?.coupon || ""), [giftCard, setGiftCard] = useState(saved?.giftCard || ""), [points, setPoints] = useState(saved?.points || 0);
-  const [showDiscount, setShowDiscount] = useState(!!saved?.discount), [showCodes, setShowCodes] = useState(!!(saved?.coupon || saved?.giftCard || saved?.points));
-  const [editing, setEditing] = useState("");        // the line whose price and discount are open
   const [pending, setPending] = useState<Pending | null>(null);
+  const shown = pending ? pending.cart : box.cart;
+  const { lines: cart, client, discount, coupon, points } = shown;
+  const giftCard = pending ? pending.code : box.gift;
+  const giftAgain = !pending && !!shown.gift && !giftCard;      // used before the page was reloaded; the code isn't kept
+  const [showDiscount, setShowDiscount] = useState(!!discount), [showCodes, setShowCodes] = useState(!!(coupon || shown.gift || points));
+  const [editing, setEditing] = useState("");        // the line whose price and discount are open
   const [done, setDone] = useState<Done | null>(null);
   const [busy, setBusy] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);   // phones: the sale is a full screen over the items
-  const [held, setHeld] = useState<HeldCart[]>(() => heldCarts(who));
+  const { held } = box;
   const [heldOpen, setHeldOpen] = useState(false);
-  const locked = !!pending;
-  const lockedRef = useRef(false); lockedRef.current = locked;
-  const snapshot = { lines: cart, client: client && { id: client.id, name: client.name }, discount, coupon, giftCard, points, place };
-  const shot = JSON.stringify(snapshot);
-  useEffect(() => { keepCart(who, locked ? null : JSON.parse(shot)); }, [who, shot, locked]);
+  const waiting = !pending && shown.state !== "open";           // sent, and its answer isn't known yet
+  const locked = !!pending || waiting;
+  const pendingRef = useRef(false); pendingRef.current = !!pending;
+  /** Why nothing can be added or changed now, or "". */
+  const closed = useCallback(() => pendingRef.current ? "Finish or delete the unpaid sale first"
+    : ({ open: "", sending: "This sale is being charged. Nothing was added to it.", unsure: "Check the last sale first. Nothing was added to it." })[look().state], [look]);
+  // Another cart is on the screen (the next sale, a held one, another tab's): its own boxes are open.
+  useEffect(() => {
+    setShowDiscount(!!discount); setShowCodes(!!(coupon || shown.gift || points)); setEditing("");
+  }, [shown.id]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  function clearSale() {
-    setCart([]); setClient(null); setDiscount(0); setCoupon(""); setGiftCard(""); setPoints(0); setShowDiscount(false); setShowCodes(false); setEditing("");
-    pay.reset(); payLater.reset(); setUnsure(false);
-  }
-  const edit = (key: string, fn: (l: CartLine) => CartLine) => setCart((c) => c.map((l) => (l.key === key ? fn(l) : l)));
+  function clearSale() { if (!closed()) { box.drop(look().id); pay.reset(); payLater.reset(); } }
+  const edit = (key: string, fn: (l: CartLine) => CartLine) => change((c) => ({ ...c, lines: c.lines.map((l) => (l.key === key ? fn(l) : l)) }));
   const setQty = (key: string, qty: number) => edit(key, (l) => ({ ...withQty(l, qty), serials: (l.serials || []).slice(0, Math.max(0, qty)) }));
   const setPicks = (key: string, picks: BinPick[]) => edit(key, (l) => ({ ...l, picks, qty: pickedQty(picks) || l.qty }));
+  const [phone, setPhone] = useState<ClientLite | null>(null);      // shown, but not kept on the device
+  const setClient = (client: ClientLite | null) => { setPhone(client); return change((c) => ({ ...c, client: client && { id: client.id, name: client.name } })); };
+  const setDiscount = (discount: number) => change((c) => ({ ...c, discount }));
+  const setCoupon = (coupon: string) => change((c) => ({ ...c, coupon }));
+  const setPoints = (points: number) => change((c) => ({ ...c, points }));
 
   const [lit, setLit] = useState("");                // the line that just changed
   const litTimer = useRef<ReturnType<typeof setTimeout>>();
-  const add = useCallback((it: Item) => {
-    if (lockedRef.current) { flash("Finish or delete the unpaid sale first"); return; }
+  /** Put an item in the sale. Returns why it couldn't be, or "". */
+  const add = useCallback((it: Item): string => {
     const k = it.kind === "service" ? "service" : "product", serial = it.serial || null;
-    setDone(null);                                   // the next customer: the last receipt makes room
-    setCart((c) => {
-      const ex = c.find((l) => l.ref_id === it.id && l.kind === k);
-      if (!ex) return [...c, newLine(it, here)];
-      if (serial && (ex.serials || []).includes(serial)) return c;            // the same phone scanned twice
+    let why = closed();
+    if (!why) change((c) => {
+      const ex = c.lines.find((l) => l.ref_id === it.id && l.kind === k);
+      if (!ex) return { ...c, lines: [...c.lines, newLine(it, here)] };
+      if (serial && (ex.serials || []).includes(serial)) { why = `${serial} is already in this sale`; return c; }      // the same phone scanned twice
       // a scanned IMEI first fills a unit still waiting for one (row tapped, then the phone scanned)
       const fills = !!serial && (ex.serials || []).length < ex.qty;
-      return c.map((l) => (l === ex ? { ...withQty(l, fills ? l.qty : l.qty + 1), serials: serial ? [...(l.serials || []), serial] : l.serials } : l));
+      return { ...c, lines: c.lines.map((l) => (l === ex ? { ...withQty(l, fills ? l.qty : l.qty + 1), serials: serial ? [...(l.serials || []), serial] : l.serials } : l)) };
     });
+    if (why) return why;
+    setDone(null);                                   // the next customer: the last receipt makes room
     setLit(it.id); clearTimeout(litTimer.current); litTimer.current = setTimeout(() => setLit(""), 900);
-  }, [here, flash]);
+    return "";
+  }, [change, closed, here]);
+  const addScanned = useCallback((it: Item) => { const why = add(it); scanBeep(!why); flash(why || `Added ${it.name}`); }, [add, flash]);
   // Read what is in the cart again: the stock and bins move while it waits, and with the branch.
   const refresh = useCallback(async (lines: CartLine[], at: string) => {
     const ids = [...new Set(lines.map((l) => l.ref_id))];
@@ -134,15 +154,17 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
     try {
       const r = await api.get<{ items: Item[] }>(`/sales/items?location_id=${at}&limit=200&ids=${ids.join(",")}`);
       const now = new Map((r.items || []).map((x) => [x.id, x]));
-      setCart((c) => c.map((l) => {
+      const asked = new Set(ids);
+      change((c) => ({ ...c, lines: c.lines.map((l) => {
         const it = now.get(l.ref_id);
-        if (!it || l.kind === "service") return l;
-        const next = { ...l, stock: it.track_inventory === false ? null : it.qty_available ?? 0, held: l.serialized || !it.bins ? undefined : heldAt(it.bins, at) };
+        if (!it) return asked.has(l.ref_id) && !l.gone ? { ...l, gone: true } : l;      // archived since it was put in
+        if (l.kind === "service") return l.gone ? { ...l, gone: false } : l;
+        const next = { ...l, gone: false, stock: it.track_inventory === false ? null : it.qty_available ?? 0, held: l.serialized || !it.bins ? undefined : heldAt(it.bins, at) };
         // bins the till filled in follow the shelves; bins a person chose stay, and the picker says if one ran out
         return next.held && !chosen(l.picks) && JSON.stringify(next.held) !== JSON.stringify(l.held) ? withQty({ ...next, picks: undefined }, l.qty) : next;
-      }));
+      }) }));
     } catch { /* the charge still checks the stock */ }
-  }, []);
+  }, [change]);
   useEffect(() => { if (here) void refresh(cart, here); }, [here]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── scan ──
@@ -157,20 +179,21 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
     try {
       const r = await api.get<{ items: Item[]; sale?: { id: string; sale_number: string } | null }>(`/sales/lookup?code=${encodeURIComponent(code)}${here ? `&location_id=${here}` : ""}`);
       const items = r.items || [];
-      if (items.length === 1) { add(items[0]); scanBeep(true); flash(`Added ${items[0].name}`); return; }
+      if (items.length === 1) { addScanned(items[0]); return; }
       if (items.length > 1) { setMatches({ code, items }); return; }
       if (r.sale) { scanBeep(true); onOpenSale(r.sale.id); return; }         // the code on a receipt
       if (fromSearch) {
         // words, not a code: the one thing they find is what Enter means
         const found = await api.get<{ items: Item[]; total: number }>(`/sales/items?limit=2&q=${encodeURIComponent(code)}${kind ? `&kind=${kind}` : ""}${here ? `&location_id=${here}` : ""}`);
-        if (found.total === 1) { add(found.items[0]); flash(`Added ${found.items[0].name}`); return; }
+        if (found.total === 1) { addScanned(found.items[0]); return; }
         if (found.total > 1) { back(); return; }
       }
       scanBeep(false); back(); setMiss(true); setTimeout(() => setMiss(false), 900);
       flash(`Nothing here has the code "${code}"`);
     } catch (e: any) { scanBeep(false); back(); flash(e.message || "Couldn't look up that code"); }
-  }, [add, flash, here, kind, onOpenSale]);
-  const inNumber = useNumberFieldScan((c) => void scan(c));
+  }, [addScanned, flash, here, kind, onOpenSale]);
+  // a scan into a quantity box changed the line while it was typed: the sale goes back to what it was before
+  const inNumber = useNumberFieldScan((c) => void scan(c), () => { const was = look(); return () => change((c) => (c.id === was.id ? was : c)); });
 
   // ── price: the server prices every change, and the charge sends the amount shown back ──
   const body = useMemo(() => cart.length === 0 || cart.some((l) => !(l.qty > 0)) ? null : {
@@ -191,7 +214,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
         // the price list may ask another price at this quantity; a price typed here stays
         const list = r.list_prices || [];
         if (cart.some((l, i) => !l.typed && list[i] != null && Math.abs(list[i]! - l.unit_price) > 0.004))
-          setCart((c) => c.map((l, i) => (!l.typed && list[i] != null && cart[i]?.key === l.key ? { ...l, unit_price: list[i]! } : l)));
+          change((c) => ({ ...c, lines: c.lines.map((l, i) => (!l.typed && list[i] != null && cart[i]?.key === l.key ? { ...l, unit_price: list[i]! } : l)) }));
       }).catch((e: any) => { if (live) setQuoteErr(e.message || "Couldn't price this sale"); });
     }, 150);
     return () => { live = false; clearTimeout(t); };
@@ -203,35 +226,63 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const pay = usePayment(accounts, accountId, due, !!quote);
   const payLater = usePayment(accounts, accountId, pending?.due || 0);
   const wrong = new Map(cart.map((l) => [l.key, lineProblem(l, hereName)]));
-  const blocked = !quote || Object.keys(quote.problems || {}).length > 0 || [...wrong.values()].some(Boolean) || (binsOn && cart.some((l) => !!l.held && !!binsBlock(l.held, l.picks, l.qty)));
+  const blocked = giftAgain || !quote || Object.keys(quote.problems || {}).length > 0 || [...wrong.values()].some(Boolean) || (binsOn && cart.some((l) => !!l.held && !!binsBlock(l.held, l.picks, l.qty)));
 
   // ── charge ──
-  // One key per sale as it is sent: a double click or a retry makes one sale, a changed cart is another.
-  const sent = useRef({ sig: "", key: "" });
-  const [unsure, setUnsure] = useState(false);       // the connection dropped before the answer came
+  // The cart's id is its sale's key, and the cart is marked as sent on this device before it goes out. When
+  // the answer gets lost the server is asked what became of that key; if it has no sale, it also refuses
+  // one that arrives later. So a cart is charged once, however often it is sent, reloaded or open twice.
   const [reader, setReader] = useState<Pending | null>(null);
+  const sending = useRef("");                        // the cart this page is sending now
   function finish(r: any, paid = !!r.paid) {
-    sent.current = { sig: "", key: "" };
-    clearSale();
+    pay.reset(); payLater.reset();
     setDone({ id: r.id, number: r.sale_number, total: r.total, due: r.due, paid, change: r.change_due && r.change_due > 0 ? r.change_due : null });
     void autoPrintForSale(r.id);                     // whatever is switched on to print when a sale is made
     list.reload(); void loadTill();
   }
-  /** No answer came back: ask the server whether the sale went through. True = it did, or nobody knows yet. */
-  async function settled(): Promise<boolean> {
-    setUnsure(true);
-    try {
-      const r = await api.get<{ state: "done" | "none" | "running" | "check"; sale?: any }>(`/sales/sent/${sent.current.key}`);
-      if (r.state === "done") { flash(`Sale ${r.sale.sale_number} went through`); finish(r.sale); return true; }
-      if (r.state === "check") { clearSale(); sent.current = { sig: "", key: "" }; flash("The sale went through. Its receipt is in Recent sales."); return true; }
-      if (r.state === "none") { setUnsure(false); sent.current = { sig: "", key: "" }; return false; }
-    } catch { /* still no connection */ }
-    return true;
+  /** Ask the server what became of a sale whose answer never came. "none": it wasn't made, and never will be. */
+  async function settle(id: string): Promise<"done" | "none" | "unknown"> {
+    box.doubt(id);
+    let r: { state: "done" | "none" | "running" | "check"; deleted?: boolean; sale?: any };
+    try { r = await api.post(`/sales/sent/${id}`); } catch { return "unknown"; }      // still no connection
+    if (!alive.current || !["done", "none", "check"].includes(r.state)) return "unknown";      // the server is still at it
+    if (r.state === "none") { box.reopen(id); return "none"; }
+    if (r.state === "done" && r.deleted) { box.reopen(id); flash(`Sale ${r.sale.sale_number} went through and was deleted since. Charge again only if it is still wanted.`); return "done"; }
+    const here = look().id === id;                    // another tab may have shown its receipt already
+    box.drop(id);
+    if (!here) flash("That sale went through");
+    else if (r.state === "check") { pay.reset(); list.reload(); flash("The sale went through. Its receipt is in Recent sales."); }
+    else { flash(`Sale ${r.sale.sale_number} went through`); finish(r.sale); }
+    return "done";
   }
-  const checkAgain = async () => { setBusy(true); try { if (!(await settled())) flash("That sale wasn't made. You can charge it now."); } finally { setBusy(false); } };
+  const asking = useRef(false);
+  const checkAgain = async (quiet = false) => {
+    const c = look();
+    if (c.state === "open" || asking.current || sending.current) return;
+    asking.current = true;
+    if (!quiet) setBusy(true);
+    const r = await settle(c.id);
+    asking.current = false;
+    if (!alive.current) return;
+    if (!quiet) setBusy(false);
+    if (r === "none") flash(c.lines.length ? "That sale wasn't made. You can charge it now." : "Your last sale before you signed out wasn't made.");
+    else if (r === "unknown" && !quiet) flash("No answer yet. Try again in a moment.");
+  };
+  const check = useRef(checkAgain); check.current = checkAgain;
+  // The page was left or reloaded while a sale was on its way: ask before anything else. Then again when
+  // the connection is back, and every few seconds while the server is still at it.
+  const waitingHere = waiting && sending.current !== shown.id;
+  useEffect(() => { void check.current(true); }, []);
+  useEffect(() => {
+    if (!waitingHere) return;
+    const ask = () => void check.current(true), t = setInterval(ask, 5000);
+    window.addEventListener("online", ask);
+    return () => { clearInterval(t); window.removeEventListener("online", ask); };
+  }, [waitingHere, shown.id]);
+
   const working = useRef(false);                     // a second click lands before the button greys
   async function charge(how: "pay" | "later" | "reader" = "pay") {
-    if (!body || !quote || blocked || working.current || unsure) return;
+    if (!body || !quote || blocked || working.current || locked) return;
     if (how === "pay" && canPay && quote.due > 0 && (!accountId || pay.short || pay.bad)) return;
     const unnamed = unnamedUnits(cart);
     if (unnamed.length) { flash(`Scan the IMEI / serial of each ${unnamed[0].description}`); return; }
@@ -243,78 +294,93 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
       lines: cart.map((l) => ({ kind: l.kind, ref_id: l.ref_id, description: l.description, qty: l.qty, unit_price: l.unit_price, discount: l.discount,
         ...(l.serialized ? { serials: l.serials || [] } : binsOn && l.picks?.length ? { bins: l.picks } : {}) })),
     };
+    const code = giftCard;
+    let seen = shown;
     working.current = true;
     try {
-      if (ask?.needed) {
-        const id = await managerApprovalDialog({ message: ask.message || "This needs a manager's PIN.", action: ask.action || "sale.discount", body: out, pct: ask.requested_pct });
-        if (!id) return;
-        out.approval_id = id;
+      let need = ask?.needed ? { message: ask.message || "This needs a manager's PIN.", action: ask.action || "sale.discount", pct: ask.requested_pct } : null;
+      for (;;) {
+        if (need) {
+          const ok = await managerApprovalDialog({ message: need.message, action: need.action, body: out, pct: need.pct });
+          if (!ok) return;
+          out.approval_id = ok;
+        }
+        const id = box.begin(seen, out);
+        if (!id) { flash("This sale changed in the meantime. Check it and charge it again."); return; }
+        sending.current = id; setBusy(true);
+        try {
+          const r = await api.postOnce<any>("/sales", out, id);
+          if (!alive.current) return;                // the cart is still marked as sent: its receipt shows when the page is back
+          try { if (accountId && how === "pay") localStorage.setItem(LAST_ACCT, accountId); } catch { /* ignore */ }
+          box.drop(id);
+          if (how === "reader" && r.due > 0) {
+            const p: Pending = { id: r.id, number: r.sale_number, total: r.total, due: r.due, cart: seen, code };
+            setPending(p); setReader(p);
+          } else finish(r);
+          return;
+        } catch (e: any) {
+          if (!alive.current) return;
+          // now over the limit after all: ask once, then send it again (the refused one did nothing)
+          need = out.approval_id ? null : approvalNeeded(e);
+          if (need) { seen = box.reopen(id); setBusy(false); continue; }
+          const lost = e.status === 0 || e.status === 408 || e.status >= 500;
+          // 409 and 422 may also be about the key itself (the other tab was first): the server knows
+          if (lost || e.status === 409 || e.status === 422) {
+            if (await settle(id) !== "none") return;
+            if (!alive.current) return;
+          } else box.reopen(id);
+          flash(lost ? "That sale wasn't made. You can charge it now." : e.message || "Couldn't make the sale. Try again.");
+          setAgain((n) => n + 1);
+          if (e.status === 409 || binsChanged(e)) { void refresh(cart, here); list.reload(); }
+          return;
+        }
       }
-      setBusy(true);
-      const s = JSON.stringify(out);
-      if (sent.current.sig !== s) sent.current = { sig: s, key: idempotencyKey() };
-      let r: any;
-      try { r = await api.postOnce<any>("/sales", out, sent.current.key); }
-      catch (e) {
-        // now over the limit after all: ask once, then send it as a new request (the refused one did nothing)
-        const need = !out.approval_id ? approvalNeeded(e) : null;
-        if (!need) throw e;
-        const id = await managerApprovalDialog({ message: need.message, action: need.action, body: out, pct: need.pct });
-        if (!id) { setAgain((n) => n + 1); return; }
-        sent.current = { sig: "", key: idempotencyKey() };
-        r = await api.postOnce<any>("/sales", { ...out, approval_id: id }, sent.current.key);
-      }
-      try { if (accountId && how === "pay") localStorage.setItem(LAST_ACCT, accountId); } catch { /* ignore */ }
-      if (how === "reader" && r.due > 0) {
-        sent.current = { sig: "", key: "" };
-        const p = { id: r.id, number: r.sale_number, due: r.due };
-        setPending(p); setReader(p);
-        return;
-      }
-      finish(r);
-    } catch (e: any) {
-      if ((e.status === 0 || e.status === 408 || e.status >= 502) && sent.current.key && await settled()) return;
-      flash(e.message || "Couldn't make the sale. Try again."); setAgain((n) => n + 1);
-      if (e.status === 409 || binsChanged(e)) { void refresh(cart, here); list.reload(); }
-    } finally { working.current = false; setBusy(false); }
+    } finally { sending.current = ""; working.current = false; setBusy(false); }
   }
 
   const paidKey = useRef({ sig: "", key: "" });
+  const lostChange = useRef<number | null>(null);    // the change of a payment whose answer got lost
   async function takePending() {
     if (!pending || working.current || payLater.short || payLater.bad || !accountId) return;
+    const p = pending, paid = (due: number, change: number | null) => { setPending(null); finish({ id: p.id, sale_number: p.number, total: p.total, due, change_due: change }, true); };
     working.current = true; setBusy(true);
     try {
-      const b = payLater.body(), s = pending.id + JSON.stringify(b);
+      const b = payLater.body(), s = p.id + JSON.stringify(b);
       if (paidKey.current.sig !== s) paidKey.current = { sig: s, key: idempotencyKey() };
-      const r = await api.postOnce<{ due: number; change_due: number | null }>(`/sales/${pending.id}/pay`, b, paidKey.current.key);
-      setPending(null); finish({ id: pending.id, sale_number: pending.number, total: r.due, due: r.due, change_due: r.change_due }, true);
-    } catch (e: any) { flash(e.message || "Couldn't take the payment"); } finally { working.current = false; setBusy(false); }
+      const r = await api.postOnce<{ due: number; change_due: number | null }>(`/sales/${p.id}/pay`, b, paidKey.current.key);
+      paid(r.due, r.change_due);
+    } catch (e: any) {
+      // it may be paid already: by a request whose answer got lost, or by somebody else
+      const lost = e.status === 0 || e.status === 408 || e.status >= 500;
+      if (lost) lostChange.current = payLater.change;
+      if (lost || e.status === 409) {
+        const now = await api.get<{ paid: boolean; voided_at?: string | null }>(`/sales/${p.id}`).catch(() => null);
+        if (now?.voided_at) { setPending(null); flash(`Sale ${p.number} was deleted`); return; }
+        if (now?.paid) { paid(p.due, lostChange.current); return; }
+      }
+      flash(e.message || "Couldn't take the payment");
+    } finally { working.current = false; setBusy(false); }
   }
   async function deletePending() {
     if (!pending) return;
     setBusy(true);
-    try { await api.del(`/sales/${pending.id}?reason=${encodeURIComponent("Not paid")}`); flash(`Sale ${pending.number} deleted. The items are still in the sale.`); setPending(null); list.reload(); void refresh(cart, here); }
+    try { await api.del(`/sales/${pending.id}?reason=${encodeURIComponent("Not paid")}`); flash(`Sale ${pending.number} deleted. The items are still in the sale.`); box.putBack(pending.cart, pending.code); setPending(null); list.reload(); void refresh(cart, here); }
     catch (e: any) { flash(e.message || "Couldn't delete the sale"); } finally { setBusy(false); }
   }
 
   // ── hold ──
-  function hold() {
-    const all = [...held, { ...snapshot, id: idempotencyKey(), at: Date.now() }];
-    setHeld(all); saveHeld(who, all); clearSale(); flash("Sale on hold");
+  function hold() { if (box.hold()) { pay.reset(); flash("Sale on hold"); } }
+  async function resume(h: Cart) {
+    const got = box.resume(h.id);
+    if (!got) { flash(closed() || "That sale was opened or removed in another tab"); return; }
+    pay.reset(); setDone(null); setHeldOpen(false);
+    if (got.place && got.place !== here) await pickPlace(got.place); else void refresh(got.lines, here);
   }
-  function resume(h: HeldCart) {
-    const rest = held.filter((x) => x.id !== h.id);
-    const all = cart.length ? [...rest, { ...snapshot, id: idempotencyKey(), at: Date.now() }] : rest;      // what was open changes places with it
-    setHeld(all); saveHeld(who, all);
-    setCart(h.lines); setClient(h.client); setDiscount(h.discount); setCoupon(h.coupon); setGiftCard(h.giftCard); setPoints(h.points);
-    setShowDiscount(!!h.discount); setShowCodes(!!(h.coupon || h.giftCard || h.points)); pay.reset(); setDone(null); setHeldOpen(false);
-    void refresh(h.lines, here);
-  }
-  const drop = (h: HeldCart) => { const all = held.filter((x) => x.id !== h.id); setHeld(all); saveHeld(who, all); if (!all.length) setHeldOpen(false); };
+  const drop = (h: Cart) => { box.dropHeld(h.id); if (held.length <= 1) setHeldOpen(false); };
 
   // ── customer ──
   const [clientQ, setClientQ] = useState(""), [finding, setFinding] = useState(false), [adding, setAdding] = useState(false);
-  const found = useClientSearch<ClientLite>(clientQ, finding && !client, 6);
+  const { items: found, state: search, retry } = useClientSearchState<ClientLite>(clientQ, finding && !client, 6);
 
   useWedgeScanner((c) => void scan(c), { enabled: !reader && !adding && !matches && !heldOpen });
   const next = () => { setDone(null); setCartOpen(false); };
@@ -324,7 +390,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const rows = list.rows || [];
   const free = !!quote && quote.due <= 0;            // nothing left to pay (a gift card, or a discount)
   const main = !canPay || free ? `Save sale${quote ? ` ${cash(quote.due)}` : ""}` : quote ? `Charge ${cash(quote.due)}` : "Charge";
-  const mainOff = busy || unsure || blocked || (canPay && !free && (!accountId || pay.short || pay.bad));
+  const mainOff = busy || locked || blocked || (canPay && !free && (!accountId || pay.short || pay.bad));
 
   return (
     <div className="flex min-h-0 flex-1">
@@ -357,7 +423,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
                       const inCart = cart.find((l) => l.ref_id === it.id && l.kind === (it.kind || "product"))?.qty || 0;
                       const gone = !service && it.track_inventory !== false && (it.qty_available || 0) <= 0;
                       return (
-                        <button key={it.id} type="button" disabled={gone} onClick={() => add(it)} title={gone ? `Out of stock${hereName ? ` at ${hereName}` : ""}` : undefined}
+                        <button key={it.id} type="button" disabled={gone} onClick={() => { const why = add(it); if (why) { scanBeep(false); flash(why); } }} title={gone ? `Out of stock${hereName ? ` at ${hereName}` : ""}` : undefined}
                           className="flex min-h-[60px] min-w-0 items-center gap-3 bg-white px-4 py-2 text-left transition-colors hover:bg-slate-50 active:bg-slate-100 disabled:cursor-not-allowed disabled:hover:bg-white focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40">
                           {it.image_data ? <img src={it.image_data} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover" />
                             : <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-slate-100 text-ink-tertiary"><M n={service ? "build" : "inventory_2"} c="text-base" /></span>}
@@ -387,11 +453,11 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
         className={`w-[340px] shrink-0 flex-col border-l border-hairline bg-white lg:w-[380px] max-md:w-full max-md:border-0 ${cartOpen ? "flex max-md:fixed max-md:inset-0 max-md:z-[60]" : "hidden md:flex"}`}>
         <div className="flex min-h-[54px] items-center gap-3 border-b border-hairline px-5 max-sm:px-4">
           <h2 className="whitespace-nowrap text-base font-semibold text-ink-primary">{done ? "Receipt" : "Sale"}</h2>
-          {!done && (till?.branches.length || 0) > 1 && <div className="form-sheet min-w-0 max-w-[170px] flex-1"><TeklySelect aria-label="Selling from" value={here} disabled={locked || busy} onChange={(e) => setPlace(e.target.value)} className="glass-input w-full">
+          {!done && (till?.branches.length || 0) > 1 && <div className="form-sheet min-w-0 max-w-[170px] flex-1"><TeklySelect aria-label="Selling from" value={here} disabled={locked || busy} onChange={(e) => void pickPlace(e.target.value)} className="glass-input w-full">
             {till!.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</TeklySelect></div>}
           <span className="ml-auto flex items-center gap-3">
-            {held.length > 0 && !locked && <button type="button" onClick={() => setHeldOpen(true)} className={`${LINK} whitespace-nowrap`}>{held.length} on hold</button>}
-            {cart.length > 0 && !locked && !done && <button type="button" onClick={clearSale} disabled={busy} className="hit44 text-label font-medium text-ink-secondary hover:text-ink-primary">Clear</button>}
+            {held.length > 0 && !pending && <button type="button" onClick={() => setHeldOpen(true)} disabled={busy || waiting} className={`${LINK} whitespace-nowrap`}>{held.length} on hold</button>}
+            {cart.length > 0 && !pending && !done && <button type="button" onClick={clearSale} disabled={busy || waiting} className="hit44 text-label font-medium text-ink-secondary enabled:hover:text-ink-primary disabled:opacity-50">Clear</button>}
             <button type="button" onClick={() => setCartOpen(false)} aria-label="Back to items" className="hit44 grid h-9 w-9 place-items-center rounded-md text-ink-tertiary hover:bg-slate-100 md:hidden"><M n="close" c="text-base" /></button>
           </span>
         </div>
@@ -416,7 +482,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
           <div className="form-sheet border-b border-hairline px-5 py-2.5 max-sm:px-4">
             {client ? (
               <div className="flex min-h-[34px] items-center gap-2.5"><Avatar name={client.name} size={28} />
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-ink-primary">{client.name}</span>{client.phone && <span className="block text-xs tabular-nums text-ink-tertiary">{client.phone}</span>}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-ink-primary">{client.name}</span>{phone?.id === client.id && phone.phone && <span className="block text-xs tabular-nums text-ink-tertiary">{phone.phone}</span>}</span>
                 {!locked && <button type="button" onClick={() => { setClient(null); setClientQ(""); }} className={LINK}>Change</button>}</div>
             ) : (
               <div className="relative">
@@ -426,7 +492,9 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
                 {finding && (<>
                   <div className="fixed inset-0 z-[9]" aria-hidden="true" onClick={() => setFinding(false)} />
                   <div className="absolute inset-x-0 z-10 mt-1 max-h-72 overflow-y-auto rounded-lg bg-white p-1.5 shadow-clay-drawer ring-1 ring-[rgb(var(--c-hairline))]">
-                    {clientQ.trim() && found.length === 0 && <div className="px-2.5 py-2 text-label text-ink-tertiary">No customer matches "{clientQ.trim()}"</div>}
+                    {search === "failed" ? <div role="alert" className="px-2.5 py-2 text-label text-rose-600">Couldn't search, <button type="button" onClick={retry} className={LINK}>try again</button></div>
+                      : found.length === 0 && search === "searching" ? <div className="px-2.5 py-2 text-label text-ink-tertiary">Searching…</div>
+                      : clientQ.trim() && found.length === 0 && <div className="px-2.5 py-2 text-label text-ink-tertiary">No customer matches "{clientQ.trim()}"</div>}
                     {found.map((r) => <button key={r.id} type="button" onClick={() => { setClient(r); setFinding(false); }} className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm hover:bg-slate-50"><Avatar name={r.name} size={24} /><span className="truncate font-medium text-ink-primary">{r.name}</span><span className="ml-auto text-xs tabular-nums text-ink-tertiary">{r.phone}</span></button>)}
                     <button type="button" onClick={() => { setAdding(true); setFinding(false); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm font-medium text-primary hover:bg-slate-50"><M n="person_add" c="text-base" />+ Customer{clientQ.trim() ? ` "${clientQ.trim()}"` : ""}</button>
                   </div></>)}
@@ -452,7 +520,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
                       {mayDiscount || mayPrice
                         ? <button type="button" disabled={locked} aria-expanded={editing === l.key} aria-label={`Change price of ${l.description}`} onClick={() => setEditing(editing === l.key ? "" : l.key)} className="hit44 min-w-0 truncate text-label tabular-nums text-ink-secondary underline decoration-slate-300 underline-offset-2 hover:text-primary">{cash(l.unit_price)} each{l.discount ? `, ${qtyText(l.discount)}% off` : ""}</button>
                         : <span className="min-w-0 truncate text-label tabular-nums text-ink-tertiary">{cash(l.unit_price)} each</span>}
-                      <button type="button" aria-label="Remove item" title="Remove item" disabled={locked} onClick={() => setCart((c) => c.filter((x) => x.key !== l.key))} className={`${STEP} -mr-2 ml-auto text-ink-tertiary hover:!text-rose-600`}><M n="close" c="text-sm" /></button>
+                      <button type="button" aria-label="Remove item" title="Remove item" disabled={locked} onClick={() => change((c) => ({ ...c, lines: c.lines.filter((x) => x.key !== l.key) }))} className={`${STEP} -mr-2 ml-auto text-ink-tertiary hover:!text-rose-600`}><M n="close" c="text-sm" /></button>
                     </div>
                     {editing === l.key && !locked && (
                       <div className="form-sheet mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -488,14 +556,14 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
               {quote?.taxes.map((t) => <div key={`${t.name}-${t.rate}-${t.mode}`}>{figure(taxLabel(t.name, t.rate, t.mode === "included"), cash(t.amount))}</div>)}
               {mayDiscount && showDiscount && (
                 <div className="form-sheet flex items-center justify-between gap-3"><label htmlFor="pos-discount" className="text-label text-ink-secondary">Discount ({currencySymbol()})</label>
-                  <input id="pos-discount" type="number" min={0} step="any" inputMode="decimal" value={discount || ""} placeholder="0" onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))} className="glass-input w-28 text-right tabular-nums" /></div>)}
-              {showCodes && (
+                  <input id="pos-discount" type="number" min={0} step="any" inputMode="decimal" value={discount || ""} placeholder="0" disabled={locked} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))} className="glass-input w-28 text-right tabular-nums" /></div>)}
+              {(showCodes || giftAgain) && (
                 <div className="form-sheet space-y-2">
-                  <div className="flex items-center justify-between gap-3"><label htmlFor="pos-coupon" className="text-label text-ink-secondary">Coupon code</label><input id="pos-coupon" value={coupon} onChange={(e) => setCoupon(e.target.value.toUpperCase())} className="glass-input w-40" /></div>
+                  <div className="flex items-center justify-between gap-3"><label htmlFor="pos-coupon" className="text-label text-ink-secondary">Coupon code</label><input id="pos-coupon" value={coupon} disabled={locked} onChange={(e) => setCoupon(e.target.value.toUpperCase())} className="glass-input w-40" /></div>
                   {problem(quote?.problems.coupon)}
-                  <div className="flex items-center justify-between gap-3"><label htmlFor="pos-gift" className="text-label text-ink-secondary">Gift card</label><input id="pos-gift" value={giftCard} onChange={(e) => setGiftCard(e.target.value.toUpperCase())} placeholder="GC-XXXX-XXXX" className="glass-input w-52" /></div>
-                  {problem(quote?.problems.gift_card)}
-                  <div className="flex items-center justify-between gap-3"><label htmlFor="pos-points" className="text-label text-ink-secondary">Loyalty points</label><input id="pos-points" type="number" min={0} value={points || ""} placeholder="0" title={client ? undefined : "Add the customer first"} onChange={(e) => setPoints(Math.max(0, Number(e.target.value) || 0))} disabled={!client} className="glass-input w-28 text-right tabular-nums disabled:opacity-50" /></div>
+                  <div className="flex items-center justify-between gap-3"><label htmlFor="pos-gift" className="text-label text-ink-secondary">Gift card</label><input id="pos-gift" value={giftCard} disabled={locked} onChange={(e) => box.setGift(e.target.value.toUpperCase())} placeholder="GC-XXXX-XXXX" className="glass-input w-52" /></div>
+                  {giftAgain && !waiting ? <p role="alert" className="text-label text-amber-800">Enter the gift card code again. It isn't kept on this device. <button type="button" onClick={() => box.setGift("")} className={LINK}>Go without it</button></p> : problem(quote?.problems.gift_card)}
+                  <div className="flex items-center justify-between gap-3"><label htmlFor="pos-points" className="text-label text-ink-secondary">Loyalty points</label><input id="pos-points" type="number" min={0} value={points || ""} placeholder="0" title={client ? undefined : "Add the customer first"} onChange={(e) => setPoints(Math.max(0, Number(e.target.value) || 0))} disabled={!client || locked} className="glass-input w-28 text-right tabular-nums disabled:opacity-50" /></div>
                   {problem(quote?.problems.loyalty)}
                 </div>)}
               {cart.length > 0 && (!showCodes || (mayDiscount && !showDiscount)) && <div className="flex flex-wrap gap-x-5">
@@ -504,23 +572,23 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
               </div>}
               <div className="flex items-baseline justify-between"><span className="text-sm font-medium text-ink-primary">Total</span><span data-testid="sale-total" className="text-xl font-semibold tabular-nums text-ink-primary">{cash(total)}</span></div>
               {!!quote?.gift_card && <>{figure("Gift card pays", `−${cash(quote.gift_card)}`)}{figure("To pay", cash(quote.due))}</>}
-              {canPay && cart.length > 0 && !free && <PaymentBox pay={pay} picked={accountId} onPick={setAccountId} due={due} disabled={busy} onEnter={() => void charge()} />}
+              {canPay && cart.length > 0 && !free && <PaymentBox pay={pay} picked={accountId} onPick={setAccountId} due={due} disabled={busy || waiting} onEnter={() => void charge()} />}
               {till && mayTake && accounts.length === 0 && <SetUpCashbox option="cash" onCreated={() => void loadTill()} />}
               {problem(quoteErr || undefined)}
-              {unsure && <div role="alert" className="text-sm text-amber-800">The connection dropped before the answer came, so this sale may have gone through. Check before charging again. <button type="button" onClick={checkAgain} disabled={busy} className={LINK}>Check now</button></div>}
+              {waitingHere && <div role="alert" className="text-sm text-amber-800">{shown.state === "sending" ? "This sale is being charged, maybe in another tab." : "The connection dropped before the answer came, so this sale may have gone through."} Check before charging again. <button type="button" onClick={() => void checkAgain()} disabled={busy} className={LINK}>Check now</button></div>}
               {quote?.approval?.needed && <p className="text-label text-ink-tertiary">{quote.approval.denied ? quote.approval.message : "Needs a manager's PIN"}</p>}
               <div className="flex flex-wrap items-center gap-2.5">
                 <ControlButton touch variant="main" onClick={() => void charge()} busy={busy} disabled={mainOff} className="min-w-[132px] tabular-nums">{busy ? "One moment…" : main}</ControlButton>
-                {canPay && !free && <ControlButton touch onClick={() => void charge("later")} disabled={busy || unsure || blocked} title="Save the sale now and take the payment later">Pay later</ControlButton>}
-                <ControlButton touch onClick={hold} disabled={busy || unsure || !cart.length} title="Put this sale aside on this device and serve someone else">Hold</ControlButton>
-                {readerOk && <ControlButton touch onClick={() => void charge("reader")} disabled={busy || unsure || blocked || free || pay.split}>Charge on reader</ControlButton>}
+                {canPay && !free && <ControlButton touch onClick={() => void charge("later")} disabled={busy || waiting || blocked} title="Save the sale now and take the payment later">Pay later</ControlButton>}
+                <ControlButton touch onClick={hold} disabled={busy || waiting || !cart.length} title="Put this sale aside on this device and serve someone else">Hold</ControlButton>
+                {readerOk && <ControlButton touch onClick={() => void charge("reader")} disabled={busy || waiting || blocked || free || pay.split}>Charge on reader</ControlButton>}
               </div>
             </>)}
           </div>
         </>)}
       </aside>
 
-      {matches && <MatchPicker code={matches.code} items={matches.items} onPick={(m) => { add(m); flash(`Added ${m.name}`); setMatches(null); setQ(""); }} onClose={() => setMatches(null)} />}
+      {matches && <MatchPicker code={matches.code} items={matches.items} onPick={(m) => { addScanned(m); setMatches(null); setQ(""); }} onClose={() => setMatches(null)} />}
       {heldOpen && (
         <Dialog size="form" title="Sales on hold" sub="Kept on this device for two days" onClose={() => setHeldOpen(false)}>
           <ul className="divide-y divide-[rgb(var(--c-hairline))] border-y border-hairline">
@@ -538,7 +606,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
         onClose={(c) => {
           const p = reader;
           setReader(null);
-          if (c?.status === "succeeded") { setPending(null); finish({ id: p.id, sale_number: p.number, total: p.due, due: p.due, change_due: null }, true); }
+          if (c?.status === "succeeded") { setPending(null); finish({ id: p.id, sale_number: p.number, total: p.total, due: p.due, change_due: null }, true); }
           else flash(`Sale ${p.number} wasn't paid. Try the card again or take payment another way.`);
         }} />}
       {adding && <NewClientDrawer asks prefillName={clientQ.trim()} onClose={() => setAdding(false)} onUse={(c) => { setClient(c); setAdding(false); setClientQ(""); }} onCreated={(c) => { setClient(c); setAdding(false); setClientQ(""); flash(`${c.name} added to the sale`); }} />}

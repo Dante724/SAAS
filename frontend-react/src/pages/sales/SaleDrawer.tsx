@@ -36,7 +36,8 @@ export default function SaleDrawer({ id, onClose, onChanged, onFlash }: { id: st
   const [failed, setFailed] = useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [open, setOpen] = useState<"" | "pay" | "return" | "receipt">("");
-  const [payBack, setPayBack] = useState<{ id: string; amount: number } | null>(null);
+  const [payBack, setPayBack] = useState("");      // the return whose money is given back
+  const [boxesFailed, setBoxesFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
     setFailed(false);
@@ -46,10 +47,12 @@ export default function SaleDrawer({ id, onClose, onChanged, onFlash }: { id: st
   const mayList = can("can_take_payments") || can("can_view_finance");
   const mayReturn = can("can_create_returns");
   const place = sale?.location_id, loaded = !!sale;
-  useEffect(() => {
+  const loadBoxes = useCallback(() => {
     if (!loaded || !mayReturn || !mayList) return;
-    refundAccounts(place, me?.currency_code || undefined).then(setAccounts).catch(() => setAccounts([]));
+    setBoxesFailed(false);
+    refundAccounts(place, me?.currency_code || undefined).then(setAccounts).catch(() => setBoxesFailed(true));
   }, [loaded, place, mayList, mayReturn, me?.currency_code]);
+  useEffect(loadBoxes, [loadBoxes]);
   const changed = () => { void load(); onChanged(); };
 
   async function remove() {
@@ -64,6 +67,7 @@ export default function SaleDrawer({ id, onClose, onChanged, onFlash }: { id: st
     } catch (e: any) { await alertDialog(e.message || "Couldn't delete the sale"); } finally { setBusy(false); }
   }
 
+  const owing = sale?.returns?.find((r) => r.id === payBack && r.to_pay > 0);
   const state = sale && saleState(sale);
   const live = !!sale && !sale.voided_at;
   const returnable = !!sale && sale.lines.some((l) => l.returnable > 0), came = (sale?.returns || []).length > 0;
@@ -132,7 +136,8 @@ export default function SaleDrawer({ id, onClose, onChanged, onFlash }: { id: st
                       <div className="text-sm text-ink-primary">{fmtAt(r.created_at, tz)}{r.by ? `, ${r.by}` : ""}</div>
                       <div className="text-xs text-ink-tertiary">{[r.reason, ...r.refunds.map((x) => `${cash(x.amount)} from ${x.account_name}${x.voided ? " (deleted)" : ""}`)].filter(Boolean).join(", ")}</div>
                       {r.to_pay > 0 && <div className="mt-1 flex flex-wrap items-center gap-x-3 text-label text-amber-800"><span className="tabular-nums">{cash(r.to_pay)} still to give back</span>
-                        {mayReturn && accounts.length > 0 && <button type="button" onClick={() => setPayBack({ id: r.id, amount: r.to_pay })} className="hit44 font-medium text-primary hover:underline">Give it back</button>}</div>}
+                        {mayReturn && accounts.length > 0 && <button type="button" onClick={() => setPayBack(r.id)} className="hit44 font-medium text-primary hover:underline">Give it back</button>}
+                        {mayReturn && boxesFailed && <span className="text-rose-600">Couldn't load the cashboxes. <button type="button" onClick={loadBoxes} className="hit44 font-medium text-primary hover:underline">Try again</button></span>}</div>}
                     </div>
                     <span className="text-sm font-medium tabular-nums text-ink-primary">−{cash(r.amount || 0)}</span>
                   </li>))}
@@ -140,9 +145,9 @@ export default function SaleDrawer({ id, onClose, onChanged, onFlash }: { id: st
             </section>)}
         </div>)}
       {open === "pay" && sale && <PaySale sale={sale} onClose={() => setOpen("")} onPaid={(m) => { setOpen("receipt"); onFlash(m); changed(); }} />}
-      {open === "return" && sale && <ReturnSheet saleId={sale.id} accounts={accounts} onClose={() => setOpen("")} onDone={(m) => { setOpen(""); onFlash(m); changed(); }} />}
+      {open === "return" && sale && <ReturnSheet saleId={sale.id} accounts={accounts} failed={boxesFailed} onRetry={loadBoxes} onClose={() => setOpen("")} onDone={(m) => { setOpen(""); onFlash(m); changed(); }} />}
       {open === "receipt" && sale && <ReceiptDialog saleId={sale.id} number={sale.sale_number} onClose={() => setOpen("")} onFlash={onFlash} />}
-      {payBack && sale && <GiveBack sale={sale} ret={payBack} accounts={accounts} onClose={() => setPayBack(null)} onDone={(m) => { setPayBack(null); onFlash(m); changed(); }} />}
+      {owing && sale && <GiveBack sale={sale} ret={owing} accounts={accounts} onClose={() => setPayBack("")} onDone={(m, all) => { if (all) setPayBack(""); onFlash(m); changed(); }} />}
     </Drawer>
   );
 }
@@ -156,7 +161,7 @@ export function PaySale({ sale, onClose, onPaid }: { sale: Pick<SaleDetail, "id"
   const due = sale.due || 0;
   const pay = usePayment(accounts || [], picked, due);
   const sent = useRef({ sig: "", key: "" });   // the key belongs to one request: another split is a new one
-  const load = () => { setErr(null); api.get<Till>(`/sales/till${sale.location_id ? `?location_id=${sale.location_id}` : ""}`)
+  const load = () => { setErr(null); api.get<Till>(`/sales/till?for_sale=${sale.id}`)
     .then((t) => { setAccounts(t.accounts || []); setPicked(t.account_id || ""); }).catch((e) => setErr(e.message || "Couldn't load the cashboxes")); };
   useEffect(load, [sale.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   const off = busy || !picked || pay.short || pay.bad;
@@ -168,7 +173,12 @@ export function PaySale({ sale, onClose, onPaid }: { sale: Pick<SaleDetail, "id"
     try {
       const r = await api.postOnce<{ due: number; change_due: number | null }>(`/sales/${sale.id}/pay`, body, sent.current.key);
       onPaid(`Sale ${sale.sale_number} paid, ${cash(r.due)}${r.change_due ? `. Give ${cash(r.change_due)} change` : ""}`, r.change_due);
-    } catch (e: any) { setErr(e.message || "Couldn't take the payment"); } finally { setBusy(false); }
+    } catch (e: any) {
+      // paid already: by this payment, whose answer got lost, or by somebody else
+      const now = e.status === 409 || e.status === 0 || e.status >= 500 ? await api.get<SaleDetail>(`/sales/${sale.id}`).catch(() => null) : null;
+      if (now?.paid && !now.voided_at) { onPaid(`Sale ${sale.sale_number} is paid`, null); return; }
+      setErr(e.message || "Couldn't take the payment");
+    } finally { setBusy(false); }
   }
   return (
     <Dialog size="form" z={70} title="Take payment" sub={`Sale ${sale.sale_number}`} onClose={onClose}
@@ -181,34 +191,46 @@ export function PaySale({ sale, onClose, onPaid }: { sale: Pick<SaleDetail, "id"
   );
 }
 
-/** Money of a return whose refund was deleted: pay it out again. */
-function GiveBack({ sale, ret, accounts, onClose, onDone }: { sale: SaleDetail; ret: { id: string; amount: number }; accounts: Account[]; onClose: () => void; onDone: (m: string) => void }) {
+type Owed = NonNullable<SaleDetail["returns"]>[number];
+/** Money of a return whose refund was deleted: pay it out again. A split payment goes back the way it was
+ *  paid, so each way of paying has its own amount and its own button. */
+function GiveBack({ sale, ret, accounts, onClose, onDone }: { sale: SaleDetail; ret: Owed; accounts: Account[]; onClose: () => void; onDone: (m: string, all: boolean) => void }) {
+  const parts = (sale.payments?.length || 0) > 1 ? ret.to_pay_by || [] : null;
   const [from, setFrom] = useState((accounts.find((a) => a.id === sale.account_id) || accounts[0])?.id || "");
   const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const sent = useRef({ sig: "", key: "" });
-  async function submit() {
-    const body: Record<string, unknown> = { account_id: from, amount: ret.amount, return_id: ret.id, reason: "Paid back for returned items" };
-    if (sent.current.sig !== from) sent.current = { sig: from, key: idempotencyKey() };
-    setBusy(true); setErr(null);
+  const [busy, setBusy] = useState("");
+  const sent = useRef<Record<string, string>>({});      // one key for each amount out of each cashbox
+  async function give(account: string, amount: number) {
+    const body: Record<string, unknown> = { account_id: account, amount, return_id: ret.id, reason: "Paid back for returned items" };
+    const sig = `${account} ${amount}`;
+    setBusy(account); setErr(null);
     try {
-      try { await api.postOnce("/returns/refunds", body, sent.current.key); }
+      try { await api.postOnce("/returns/refunds", body, sent.current[sig] ||= idempotencyKey()); }
       catch (e) {
         const need = approvalNeeded(e);
         if (!need) throw e;
-        const id = await managerApprovalDialog({ message: need.message, action: need.action, body: { sale_id: sale.id, account_id: from, lines: [{ line_id: ret.id, qty: 1 }] } });
+        const id = await managerApprovalDialog({ message: need.message, action: need.action, body: { sale_id: sale.id, account_id: account, lines: [{ line_id: ret.id, qty: 1 }] } });
         if (!id) return;
-        sent.current = { sig: from, key: idempotencyKey() };
-        await api.postOnce("/returns/refunds", { ...body, approval_id: id }, sent.current.key);
+        sent.current[sig] = idempotencyKey();
+        await api.postOnce("/returns/refunds", { ...body, approval_id: id }, sent.current[sig]);
       }
-      onDone(`${cash(ret.amount)} given back on sale ${sale.sale_number}`);
-    } catch (e: any) { setErr(e.message || "Couldn't give the money back"); } finally { setBusy(false); }
+      delete sent.current[sig];
+      onDone(`${cash(amount)} given back on sale ${sale.sale_number}`, ret.to_pay - amount < 0.005);
+    } catch (e: any) { setErr(e.message || "Couldn't give the money back"); } finally { setBusy(""); }
   }
   return (
     <Dialog size="form" z={70} title="Give the money back" sub={`Sale ${sale.sale_number}`} onClose={onClose}
-      footer={<><ControlButton variant="main" onClick={submit} busy={busy} disabled={!from} className="tabular-nums max-sm:h-11">Give back {cash(ret.amount)}</ControlButton><ControlButton onClick={onClose} className="max-sm:h-11">Cancel</ControlButton></>}>
-      <label htmlFor="give-back-from" className="mb-1 block text-label text-ink-secondary">Refund from</label>
-      <TeklySelect id="give-back-from" value={from} onChange={(e) => setFrom(e.target.value)} className="glass-input w-full">{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect>
+      footer={<>{!parts && <ControlButton variant="main" onClick={() => void give(from, ret.to_pay)} busy={!!busy} disabled={!from} className="tabular-nums max-sm:h-11">Give back {cash(ret.to_pay)}</ControlButton>}<ControlButton onClick={onClose} className="max-sm:h-11">Cancel</ControlButton></>}>
+      {parts ? (<>
+        <p className="mb-3 text-label text-ink-secondary">It goes back the way it was paid.</p>
+        <ul className="divide-y divide-[rgb(var(--c-hairline))] border-y border-hairline">
+          {parts.map((p) => <li key={p.account_id} className="flex items-center gap-3 py-2.5">
+            <span className="min-w-0 flex-1 truncate text-sm text-ink-primary">{p.account_name}</span>
+            <ControlButton onClick={() => void give(p.account_id, p.amount)} busy={busy === p.account_id} disabled={!!busy} className="tabular-nums max-sm:h-11">Give back {cash(p.amount)}</ControlButton>
+          </li>)}
+        </ul></>) : (<>
+        <label htmlFor="give-back-from" className="mb-1 block text-label text-ink-secondary">Refund from</label>
+        <TeklySelect id="give-back-from" value={from} onChange={(e) => setFrom(e.target.value)} className="glass-input w-full">{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</TeklySelect></>)}
       {err && <p role="alert" className="mt-3 text-label text-rose-600">{err}</p>}
     </Dialog>
   );
