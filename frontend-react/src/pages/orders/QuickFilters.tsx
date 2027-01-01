@@ -42,9 +42,9 @@ function note(k: Quick, c: QuickCounts): string {
   return c.owed_finished ? `${money(c.owed_finished)} on finished jobs` : `On ${jobs(c.owed_jobs || 0)}`;
 }
 
-export default function QuickFilters({ counts, statuses, value, onChange }: { counts: QuickCounts | null; statuses: St[]; value: Quick | ""; onChange: (q: Quick | "") => void }) {
+export default function QuickFilters({ counts, statuses, value, onChange, mayOwe }: { counts: QuickCounts | null; statuses: St[]; value: Quick | ""; onChange: (q: Quick | "") => void; mayOwe: boolean }) {
   // What customers owe isn't sent to a role that may not see it, so its part isn't there either.
-  const keys = KEYS.filter((k) => k !== "owed" || (counts ? counts.owed != null : true));
+  const keys = KEYS.filter((k) => k !== "owed" || (counts ? counts.owed != null : mayOwe));
   return (
     <div role="group" aria-label="Quick filters" className="grid grid-cols-2 gap-px overflow-hidden rounded-lg bg-[rgb(var(--c-hairline))] shadow-control lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
       {keys.map((k) => {
@@ -52,7 +52,7 @@ export default function QuickFilters({ counts, statuses, value, onChange }: { co
         const bar = counts ? parts(k, counts, statuses).filter((p) => p.n > 0) : [];
         const say = (p: Part) => (k === "owed" ? `${money(p.n)} ${p.label}` : `${p.n} ${p.label}`);
         return (
-          <button key={k} type="button" aria-pressed={on} onClick={() => onChange(on ? "" : k)}
+          <button key={k} type="button" disabled={k === "owed" && !counts} aria-pressed={on} onClick={() => onChange(on ? "" : k)}
             title={[bar.map(say).join(", "), on ? "Click again to show all" : ""].filter(Boolean).join(". ") || undefined}
             className={`min-w-0 px-4 pb-3.5 pt-3 text-left transition-colors max-sm:px-3 ${on ? "bg-blue-50 shadow-[inset_0_2px_0_rgb(var(--c-primary-text))]" : "bg-white hover:bg-slate-50"}`}>
             <span className={`block truncate text-label ${on ? "font-medium text-primary" : "text-ink-tertiary"}`}>{QUICK_LABEL[k]}</span>

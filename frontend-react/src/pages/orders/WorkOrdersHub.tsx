@@ -240,6 +240,8 @@ export default function WorkOrdersHub() {
   );
   // Numbered pagination — table view only (board = kanban columns, scheduler = calendar).
   const woPages = Math.max(1, Math.ceil(total / WO_PAGE_SIZE));
+  // The last page can empty itself when its jobs leave the filter: step back instead of showing nothing.
+  useEffect(() => { if (view === "table" && orders && woPage > woPages) setWoPage(woPages); }, [view, orders, woPage, woPages]);
   // Back to page 1 when the filtered set or view changes; a selection never outlives the rows it was made on.
   useEffect(() => { setWoPage(1); setSel(new Set()); }, [q, filter, quick, view, fAssignee, fPriority, fScheduled, fCustomer]);
   useEffect(() => { setSel(new Set()); }, [woPage]);
@@ -339,7 +341,7 @@ export default function WorkOrdersHub() {
   return (
     <Shell title="Work orders">
       <div className="flex-1 space-y-4 overflow-y-auto px-6 pb-6 pt-5 max-sm:px-4">
-        <QuickFilters counts={counts} statuses={statuses} value={view === "scheduler" ? "" : quick} onChange={pickQuick} />
+        <QuickFilters mayOwe={can("can_view_finance") && can("can_view_invoices") && can("can_view_item_prices")} counts={counts} statuses={statuses} value={view === "scheduler" ? "" : quick} onChange={pickQuick} />
 
         {/* Toolbar: actions on the left (main one first), the view switch, then search and filters on the right. */}
         <div className="space-y-3">
