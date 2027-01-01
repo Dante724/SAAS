@@ -1,4 +1,6 @@
 export type Order = {
+  /** Left to pay; sent only with the To collect filter. */
+  owed?: number | null;
   id: string;
   order_number?: string;
   status?: string;

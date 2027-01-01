@@ -38,6 +38,7 @@ import {
   LogOut, Menu as MenuIcon, PackageOpen, Info, UserCheck, KeyRound, MapPin, Crown,
   CircleDot, CloudOff, Footprints, Hand, Infinity as InfinityIcon, LayoutGrid, LogIn, MessageSquareText, MessagesSquare, MoveRight, Redo2, SquareCheck, Star, ThumbsDown, ThumbsUp, TriangleAlert, UserX,
   ListOrdered, Quote, Repeat,
+  Flame,
 } from "lucide-react";
 import { loadFailed } from "../lib/notice";
 import { supportContact } from "../lib/support";
@@ -68,7 +69,7 @@ const ICONS: Record<string, any> = {
   settings: SettingsIcon, tune: SlidersHorizontal,
   pending_actions: ClipboardList, fact_check: ClipboardCheck,
   attach_money: Banknote, currency_rupee: IndianRupee,
-  priority_high: AlertCircle, warning: AlertTriangle, flag: Flag, bolt: Zap,
+  priority_high: AlertCircle, local_fire_department: Flame, warning: AlertTriangle, flag: Flag, bolt: Zap,
   add: Plus, remove: Minus, close: X, menu: MenuIcon, check: Check, check_circle: CheckCircle2,
   delete: Trash2, delete_sweep: Trash2, undo: Undo2, assignment_return: Undo2,
   swap_horiz: ArrowLeftRight, sync_alt: RefreshCw,

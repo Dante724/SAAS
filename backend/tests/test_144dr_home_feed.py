@@ -44,7 +44,7 @@ async def test_overdue_order_surfaces(client, tenant, db):
     overdue = [i for i in body["items"] if i["key"] == "overdue"]
     assert overdue, body
     assert overdue[0]["count"] >= 1
-    assert overdue[0]["to"] == "/orders"
+    assert overdue[0]["to"] == "/orders?quick=late"
     assert body["ok"] is False
 
 

@@ -96,7 +96,7 @@ export default function BoardView({ statuses, rows, countFor, norm, tags, onOpen
     );
   };
   // The pipeline's column: a soft track as tall as the screen allows, its cards scrolling inside.
-  const colCls = "flex h-[max(420px,calc(100vh-388px))] w-[82vw] shrink-0 flex-col rounded-lg transition-colors sm:w-auto sm:min-w-[260px] sm:flex-1 sm:basis-0";
+  const colCls = "flex h-[max(420px,calc(100vh-340px))] w-[82vw] shrink-0 flex-col rounded-lg transition-colors sm:w-auto sm:min-w-[260px] sm:flex-1 sm:basis-0";
   const headCls = "flex h-11 shrink-0 items-center justify-between gap-2 px-3.5";
   const listCls = "min-h-0 flex-1 space-y-2.5 overflow-y-auto px-2.5 pb-2.5 pt-px";
   const optCls = "flex min-h-[34px] cursor-pointer items-center gap-2 rounded-md px-2.5 text-sm font-medium text-ink-primary hover:bg-slate-50 max-sm:min-h-[44px]";

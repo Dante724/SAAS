@@ -1,6 +1,8 @@
 import { NO_CUSTOMER } from "../../lib/noCustomer";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { M } from "../../components/Shell";
+import { controlClass } from "../../components/ControlButton";
+import ViewSwitch from "../../components/ViewSwitch";
 import { Order } from "./types";
 import { api } from "../../api/client";
 import { clickable } from "../../lib/clickable";
@@ -267,19 +269,18 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
 
   const fmtLong = (d: Date) => d.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
   const nWeeks = monthWeeks();
+  const arrow = controlClass("plain", false, "w-[34px] !px-0 max-sm:h-11 max-sm:w-11");
 
   return (
     <div>
-      <div className="flex items-center gap-2 mb-3 flex-wrap">
-        <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/70 text-xs">
-          {MODES.map(([m, l]) => <button key={m} aria-pressed={schedMode === m} onClick={() => setSchedMode(m)} className={`hit44 px-2.5 py-1 rounded-md font-semibold ${schedMode === m ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}>{l}</button>)}
-        </div>
-        <button aria-label="Previous" onClick={() => step(-1)} className="hit44 w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-ink-secondary"><M n="chevron_left" c="text-base" /></button>
-        <button onClick={() => { const d = new Date(); d.setHours(0, 0, 0, 0); setAnchor(d); }} className="hit44 px-3 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink-secondary">Today</button>
-        <button aria-label="Next" onClick={() => step(1)} className="hit44 w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-ink-secondary"><M n="chevron_right" c="text-base" /></button>
-        <span className="text-sm font-semibold text-ink-primary ml-1">{label}</span>
-        {sched === null && <span className="text-xs text-ink-tertiary ml-2">Loading…</span>}
-        <span className="ml-auto text-xs font-semibold text-ink-tertiary">{list.length} scheduled</span>
+      <div className="mb-3.5 flex flex-wrap items-center gap-2.5">
+        <ViewSwitch label="Calendar" value={schedMode} onChange={setSchedMode} views={MODES.map(([id, label]) => ({ id, label }))} />
+        <button aria-label="Previous" onClick={() => step(-1)} className={arrow}><M n="chevron_left" c="text-base" /></button>
+        <button onClick={() => { const d = new Date(); d.setHours(0, 0, 0, 0); setAnchor(d); }} className={controlClass("plain", false, "max-sm:h-11")}>Today</button>
+        <button aria-label="Next" onClick={() => step(1)} className={arrow}><M n="chevron_right" c="text-base" /></button>
+        <span className="ml-1 text-sm font-medium text-ink-primary">{label}</span>
+        {sched === null && <span className="ml-2 text-label text-ink-tertiary">Loading…</span>}
+        <span className="ml-auto text-label tabular-nums text-ink-tertiary">{list.length} scheduled</span>
       </div>
 
       {overCapacity && (

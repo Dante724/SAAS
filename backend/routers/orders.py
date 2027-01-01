@@ -564,11 +564,13 @@ def _apply_order_filters(q, org_id: str, *, status=None, location_id=None, searc
                          type_id=None, assigned_to_id=None, priority=None, priority_min=None,
                          client_id=None, brand=None, model=None, is_estimate=None,
                          created_from=None, created_to=None, include_archived=False,
-                         scheduled=None, tz=None):
+                         scheduled=None, tz=None, quick=()):
     """The work-order list filters, shared by the list, its facet counts and the board, so a
     total always counts exactly the rows the filters select. Device/client filters use
     subqueries (not joins) so rows never duplicate and the count stays a plain count."""
     from backend.models import Device
+    if quick:                                 # services/quick_filters.conditions
+        q = q.where(*quick)
     if is_estimate is not None:
         q = q.where(Order.is_estimate == is_estimate)
     if not include_archived:
@@ -723,6 +725,21 @@ def _order_list_options():
             selectinload(Order.assigned_to), selectinload(Order.manager))
 
 
+@router.get("/quick-counts")
+async def quick_counts(location_id: Optional[str] = None, db: AsyncSession = Depends(get_db),
+                       current: Employee = Depends(get_current_employee)):
+    """The figures on the quick filters above the list; each counts exactly what `quick=` selects."""
+    from backend.services import quick_filters, scoping
+    return await quick_filters.counts(db, current, await scoping.role_for(db, current), location_id)
+
+
+async def _quick(db, current, quick: Optional[str]) -> list:
+    from backend.services import quick_filters
+    if quick == "owed" and not await quick_filters.may_see_owed(db, current):
+        raise HTTPException(403, quick_filters.OWED_DENIED)
+    return await quick_filters.conditions(db, current.org_id, quick)
+
+
 @router.get("")
 async def list_orders(
     status: Optional[str] = None,
@@ -742,6 +759,7 @@ async def list_orders(
     created_to: Optional[str] = None,
     include_archived: bool = False,
     facets: bool = False,                     # also return status counts + assignees for the toolbar
+    quick: Optional[str] = Query(None, pattern="^(open|urgent|late|owed)$"),
     open_first: bool = False,                 # open jobs (closed_at unset) before closed, then newest first
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=1000),
@@ -755,7 +773,8 @@ async def list_orders(
                assigned_to_id=assigned_to_id, priority=priority, priority_min=priority_min,
                client_id=client_id, brand=brand, model=model, is_estimate=is_estimate,
                created_from=created_from, created_to=created_to,
-               include_archived=include_archived, scheduled=scheduled)
+               include_archived=include_archived, scheduled=scheduled,
+               quick=await _quick(db, current, quick))
     if created_from or created_to:
         from backend.services.dates import shop_tzname
         flt["tz"] = await shop_tzname(db, current.org_id)
@@ -797,9 +816,15 @@ async def list_orders(
     wall_now = await wall_now_for(db, current.org_id)
     show_info = await has_perm(db, current, "can_view_client_info")
     show_money = await has_perm(db, current, "can_view_item_prices")
+    owed = {}
+    if quick == "owed":
+        from backend.services.quick_filters import owed_by_order
+        owed = await owed_by_order(db, current.org_id, oids)
     items = []
     for o in orders:
         row = _serialize_order_row(o, o.device_id in with_img, wall_now(o.location_id))
+        if owed:
+            row["owed"] = owed.get(o.id)
         row["invoice_status"] = inv_status.get(o.id)  # None = not invoiced
         row["checklists_pending"] = o.id in pending_cl
         if not show_money:
@@ -2198,6 +2223,7 @@ async def board(
     assigned_to_id: Optional[str] = None,     # "__none" = unassigned
     priority_min: Optional[int] = Query(None, ge=0, le=9),
     scheduled: Optional[str] = Query(None, pattern="^(yes|no)$"),
+    quick: Optional[str] = Query(None, pattern="^(open|urgent|late|owed)$"),
     per_column: int = Query(50, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
@@ -2234,12 +2260,14 @@ async def board(
     from backend.services import scoping
     _brole = await scoping.role_for(db, current)
 
+    quick_conds = await _quick(db, current, quick)
+
     def _scoped(base):
         base = scoping.scope_orders(base.where(Order.org_id == current.org_id), _brole, current)
         return _apply_order_filters(base, current.org_id, is_estimate=is_estimate,
                                     location_id=location_id, search=search,
                                     assigned_to_id=assigned_to_id, priority_min=priority_min,
-                                    scheduled=scheduled)
+                                    scheduled=scheduled, quick=quick_conds)
 
     status_counts = dict((await db.execute(_scoped(select(Order.status, func.count(Order.id)))
                                            .group_by(Order.status))).all())
