@@ -428,6 +428,10 @@ async def roster(db: AsyncSession = Depends(get_db),
     open_shifts = (await db.execute(select(Shift).where(
         Shift.ended_at.is_(None), Shift.location_id.in_(list(locs.keys()) or [""]))
         .order_by(Shift.started_at))).scalars().all()
+    from backend.services.payroll_views import payroll_scope_ids
+    scope = await payroll_scope_ids(db, current)    # the people whose time the role may see, as on /entries
+    mine = (lambda eid: True) if scope is None else (lambda eid: eid in scope or eid == current.id)
+    open_shifts = [s for s in open_shifts if mine(s.employee_id)]
     on_shift = [{
         "employee_id": s.employee_id, "employee_name": names.get(s.employee_id, "—"),
         "location_id": s.location_id, "location_name": locs.get(s.location_id, "—"),
@@ -438,6 +442,7 @@ async def roster(db: AsyncSession = Depends(get_db),
     running = (await db.execute(select(TimeEntry).where(
         TimeEntry.org_id == current.org_id, TimeEntry.state == "running",
         TimeEntry.ended_at.is_(None)).order_by(TimeEntry.started_at))).scalars().all()
+    running = [e for e in running if mine(e.employee_id)]
     await load_live(db, running)
     order_nos = await _order_nos(db, current.org_id, [e.order_id for e in running])
     timers = []

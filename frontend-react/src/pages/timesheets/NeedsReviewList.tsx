@@ -1,6 +1,7 @@
 import { useState } from "react";
-import Card, { Badge } from "../../components/Card";
-import Button from "../../components/Button";
+import ControlButton from "../../components/ControlButton";
+import { Panel } from "./parts";
+import { TAG } from "../orders/jobSheet";
 import Drawer from "../../components/Drawer";
 import DateField from "../../components/DateField";
 import { Field, Input } from "../../components/Field";
@@ -30,7 +31,7 @@ export function flaggedFrom(err: unknown): Flagged[] | null {
   } catch { return null; }
 }
 
-const dayText = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const dayText = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const path = (f: Flagged) => f.kind === "shift" ? `/timeclock/shifts/${f.id}` : `/timeclock/entries/${f.id}`;
 const local = (iso?: string | null) => (iso ? isoDateTimeLocal(new Date(iso)) : "");
 
@@ -76,41 +77,37 @@ export default function NeedsReviewList({ items, onDone }: { items: Flagged[]; o
 
   if (!rows.length) return null;
   return (
-    <section aria-label="Needs review">
-      <Card padded={false}>
-        <div className="p-3.5 border-b border-slate-100 flex items-center gap-2">
-          {rows.length > 1 && <Button variant="primary" size="sm" busy={busy === "all"} disabled={!!busy && busy !== "all"} onClick={confirmAll}>Confirm all</Button>}
-          <span className="text-xs font-semibold text-ink-primary">Needs review</span>
-          <Badge tone="warning" size="sm">{rows.length}</Badge>
-          <span className="text-xs text-ink-tertiary">Confirm or edit each one, then approve again.</span>
-        </div>
-        {err && <div className="mx-4 mt-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
-        <ul className="divide-y divide-slate-100">
+    <>
+      <Panel title="Needs review" note={`${rows.length} to go. Confirm or edit each one, then approve again.`}
+        action={rows.length > 1 && <ControlButton variant="main" busy={busy === "all"} disabled={!!busy && busy !== "all"} onClick={confirmAll} className="max-sm:h-11">Confirm all</ControlButton>}>
+        {err && <p role="alert" className="px-4 pt-3 text-label font-medium text-rose-700">{err}</p>}
+        <ul className="divide-y divide-hairline">
           {rows.map((f) => (
-            <li key={`${f.kind}:${f.id}`} className="px-4 py-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <li key={`${f.kind}:${f.id}`} className="px-4 py-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
               <div className="flex items-center gap-2">
-                <Button variant="primary" size="sm" busy={busy === f.id} disabled={busy === "all"} onClick={() => confirm(f)}>Confirm</Button>
-                <Button size="sm" disabled={busy === f.id || busy === "all"} onClick={() => setEditing(f)}>Edit</Button>
+                <ControlButton className="max-sm:h-11" busy={busy === f.id} disabled={busy === "all"} onClick={() => confirm(f)}>Confirm</ControlButton>
+                <ControlButton className="max-sm:h-11" disabled={busy === f.id || busy === "all"} onClick={() => setEditing(f)}>Edit</ControlButton>
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="font-semibold text-ink-primary">{f.employee_name}</span>
+                  <span className="font-medium text-ink-primary">{f.employee_name}</span>
                   <span className="text-ink-secondary tabular-nums">{dayText(f.date)}</span>
-                  {f.kind === "shift" && <Badge size="sm">Shift</Badge>}
-                  {f.request && <Badge size="sm">Request</Badge>}
+                  {f.kind === "shift" && <span className={`${TAG} bg-slate-100 text-ink-secondary`}>Shift</span>}
+                  {f.request && <span className={`${TAG} bg-amber-100 text-amber-900`}>Request</span>}
                 </div>
-                <div className="text-ink-tertiary mt-0.5">{f.reason}</div>
+                <div className="mt-0.5 text-label text-ink-tertiary">{f.reason}</div>
               </div>
             </li>
           ))}
         </ul>
-      </Card>
+      </Panel>
       {editing && <EditFlagged item={editing} onClose={() => setEditing(null)} onSaved={() => { const id = editing.id; setEditing(null); drop(id); }} />}
-    </section>
+    </>
   );
 }
 
-function EditFlagged({ item, onClose, onSaved }: { item: Flagged; onClose: () => void; onSaved: () => void }) {
+/** Fix the times of one entry or shift. `reason` is why it needs a look, when there is one. */
+export function EditFlagged({ item, onClose, onSaved }: { item: Flagged; onClose: () => void; onSaved: () => void }) {
   const shift = item.kind === "shift";
   const [start, setStart] = useState(local(item.started_at));
   const [end, setEnd] = useState(local(item.ended_at));
@@ -132,12 +129,14 @@ function EditFlagged({ item, onClose, onSaved }: { item: Flagged; onClose: () =>
   const title = shift ? "Edit shift" : "Edit time entry";
   return (
     <Drawer title={title} label={title} size="sm" sub={`${item.employee_name}, ${dayText(item.date)}`} onClose={onClose}
-      footer={<><Button variant="primary" busy={busy} onClick={save}>Save</Button><Button onClick={onClose}>Cancel</Button></>}>
-      {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2">{err}</div>}
-      <div className="rounded-lg bg-amber-50 border border-amber-200/60 text-amber-700 text-xs px-3 py-2">{item.reason}</div>
+      footer={<><ControlButton variant="main" busy={busy} onClick={save} className="max-sm:h-11">Save</ControlButton><ControlButton onClick={onClose} className="max-sm:h-11">Cancel</ControlButton></>}>
+      <div className="form-sheet space-y-4">
+      {err && <p role="alert" className="text-label font-medium text-rose-700">{err}</p>}
+      {item.reason && <p className="text-label font-medium text-amber-800">{item.reason}</p>}
       <Field label="Started at"><DateField mode="datetime" value={start} onChange={setStart} label="Started at" /></Field>
       <Field label="Ended at"><DateField mode="datetime" value={end} onChange={setEnd} label="Ended at" /></Field>
       <Field label="Reason" htmlFor="nr-reason"><Input id="nr-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder={shift ? "e.g. forgot to clock out at 5 pm" : "e.g. checked with the technician"} /></Field>
+      </div>
     </Drawer>
   );
 }

@@ -74,3 +74,24 @@ async def test_manager_can_read_any_timesheet(client, tenant):
         headers=H)
     assert r.status_code == 200
     assert r.json()["employee_id"] == wid
+
+
+@pytest.mark.asyncio
+async def test_roster_lists_only_people_inside_the_managers_payroll_scope(client, tenant, db):
+    from backend.models import Employee, Role
+    worker, wid = await _emp_headers(client, tenant, perms={"can_manage_payroll": False})
+    other, oid = await _emp_headers(client, tenant, perms={"can_manage_payroll": False})
+    for h in (worker, other):
+        assert (await client.post("/api/timeclock/shift/clock-in", headers=h)).status_code == 201
+        assert (await client.post("/api/timeclock/start", json={"category": "admin"}, headers=h)).status_code in (200, 201)
+    boss, bid = await _emp_headers(client, tenant, perms={"can_manage_payroll": True})
+    role = await db.get(Role, (await db.get(Employee, bid)).role_id)
+    role.payroll_scope, role.payroll_employee_ids = "selected", [wid]
+    await db.commit()
+
+    body = (await client.get("/api/timeclock/roster", headers=boss)).json()
+    assert {r["employee_id"] for r in body["on_shift"]} == {wid}
+    assert {r["employee_id"] for r in body["timers"]} <= {wid}
+    assert body["counts"] == {"on_shift": len(body["on_shift"]), "running_timers": len(body["timers"])}
+    everyone = (await client.get("/api/timeclock/roster", headers=tenant)).json()
+    assert {wid, oid} <= {r["employee_id"] for r in everyone["on_shift"]}

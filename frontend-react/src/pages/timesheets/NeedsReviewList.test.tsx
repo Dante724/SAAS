@@ -56,7 +56,7 @@ describe("NeedsReviewList", () => {
     const rows = screen.getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(within(rows[0]).getByText("Ana Silva")).toBeTruthy();
-    expect(within(rows[0]).getByText(/5 Aug 2026/)).toBeTruthy();
+    expect(within(rows[0]).getByText(/Aug 5, 2026/)).toBeTruthy();
     expect(within(rows[0]).getByText(ENTRY.reason)).toBeTruthy();
     expect(within(rows[1]).getByText(/Shift/)).toBeTruthy();
     const names = within(rows[0]).getAllByRole("button").map((b) => b.textContent);
