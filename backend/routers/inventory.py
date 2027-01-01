@@ -2146,7 +2146,7 @@ async def edit_po(
                         raise HTTPException(409, "Can't change the product on a line that has already been received")
                     if float(ln.qty_ordered or 0) < got - 1e-9:
                         raise HTTPException(409, f"{got:g} of this line has already been received. "
-                                                 "the quantity can't go below that")
+                                                 "The quantity can't go below that")
                     if _cost_changed(new_cost, row.unit_cost):
                         raise HTTPException(409, "Can't change the price on a line that has already been received")
                 row.part_id = ln.part_id

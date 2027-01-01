@@ -397,8 +397,21 @@ async def list_returns(
     from backend.services.redact import can_see_costs
     costs = await can_see_costs(db, current)
     first = await _first_names(db, current, lines)
-    return {"items": [{**_ser_return(r, lines.get(r.id, []), costs), **_summary(lines.get(r.id, []), first)}
+    sups = await names_by_id(db, Supplier.id, Supplier.name, [r.supplier_id for r in rows],
+                             org_col=Supplier.org_id, org_id=current.org_id)
+    at = await _places(db, current, rows)
+    return {"items": [{**_ser_return(r, lines.get(r.id, []), costs), **_summary(lines.get(r.id, []), first),
+                       "supplier_name": sups.get(r.supplier_id), "location_name": at.get(r.warehouse_id)}
                       for r in rows]}
+
+
+async def _places(db, current, docs) -> dict:
+    """{warehouse id: the location it stands at}. Every location's own warehouse is called "Main stock"."""
+    from backend.models import Location, Warehouse
+    ids = {d.warehouse_id for d in docs if d.warehouse_id}
+    return dict((await db.execute(select(Warehouse.id, func.coalesce(Location.name, Warehouse.name)).outerjoin(
+        Location, Location.id == Warehouse.location_id).where(
+        Warehouse.id.in_(ids), Warehouse.org_id == current.org_id))).all()) if ids else {}
 
 
 def _summary(lines: list, names: dict) -> dict:
@@ -505,6 +518,8 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
     if data.settlement == "cash":
         if not data.supplier_id:
             raise HTTPException(422, "Choose the supplier the cash refund comes from")
+        if not data.account_id:
+            raise HTTPException(422, "Choose the account the refund goes into")
         from backend.services.auth import assert_perm
         await assert_perm(db, current, "can_create_incomes")
     w = await wh.guard_action(db, current, "writeoff",
@@ -692,7 +707,9 @@ async def list_write_offs(
     rows = await _reachable_docs(db, current, rows)      # SEC-04
     by_doc = await rows_by(db, WriteOffLine, WriteOffLine.write_off_id, [d.id for d in rows])
     first = await _first_names(db, current, by_doc)     # a readable row (part_name, qty)
-    return {"items": [{**_ser_wo(d, by_doc.get(d.id, [])), **_summary(by_doc.get(d.id, []), first)} for d in rows]}
+    at = await _places(db, current, rows)
+    return {"items": [{**_ser_wo(d, by_doc.get(d.id, [])), **_summary(by_doc.get(d.id, []), first),
+                       "location_name": at.get(d.warehouse_id)} for d in rows]}
 
 
 @router.get("/write-offs/suggestions")

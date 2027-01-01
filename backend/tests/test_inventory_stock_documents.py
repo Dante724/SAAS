@@ -183,3 +183,14 @@ async def test_goods_with_no_warehouse_named_go_to_the_default_one(s):
     held = {w == second: float(q) for w, q in (await s["db"].execute(select(
         StockLevel.warehouse_id, StockLevel.qty_available).where(StockLevel.part_id == pid))).all()}
     assert held == {True: 50, False: 4}
+
+
+async def test_a_cash_refund_names_the_account_it_goes_into(s):
+    """Without one the stock would leave and the refund would be written nowhere."""
+    pid = await product(s["client"], s["H"], s["loc"], qty=5)
+    sup = await supplier(s["client"], s["H"])
+    r = await s["client"].post("/api/stock-docs/returns", headers=s["H"], json={
+        "location_id": s["loc"], "supplier_id": sup, "settlement": "cash", "lines": [{"part_id": pid, "qty": 2}]})
+    assert r.status_code == 422, r.text
+    assert "account" in r.json()["detail"]
+    assert await on_hand(s["db"], pid, s["loc"]) == 5
