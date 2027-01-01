@@ -36,7 +36,8 @@ it("never ticks Register unknown itself, so Enter twice creates nothing", async 
   await userEvent.type(box, "NOPE{Enter}");
   expect(await screen.findByRole("alert")).toHaveTextContent("Nothing matches");
   expect(tick()).not.toBeChecked();
-  await userEvent.type(box, "{Enter}");
+  await userEvent.type(box, "{Enter}");            // the box is empty again: nothing to count
+  await userEvent.type(box, "NOPE{Enter}");
   await waitFor(() => expect(scans).toHaveLength(2));
   expect(scans.map((s) => s.register_unknown)).toEqual([false, false]);
 });

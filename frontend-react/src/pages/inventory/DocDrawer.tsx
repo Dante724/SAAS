@@ -14,7 +14,7 @@ import { Fact, INPUT, LABEL } from "../orders/jobSheet";
 import { Facts, Lines, Said, shopTime } from "./ui";
 import { money } from "./types";
 
-type DocLine = { id: string; part_id: string; part_name?: string; serial?: string | null; qty: number; unit_cost?: number };
+type DocLine = { id: string; part_id: string; part_name?: string; serial?: string | null; qty: number; unit_cost?: number | null };
 type Doc = { id: string; number?: string; status: string; reason?: string | null; note?: string | null; created_at?: string; created_by?: string | null;
   location_name?: string | null; warehouse_name?: string | null; supplier_name?: string | null; settlement?: string; paid?: boolean; total?: number; total_cost?: number; lines: DocLine[] };
 
@@ -22,6 +22,23 @@ const KIND = {
   "write-off": { path: "write-offs", what: "Write-off", undo: "Undo write-off", ask: "The products go back on the shelf at the cost they left at." },
   return: { path: "returns", what: "Return to supplier", undo: "Undo return", ask: "The products go back on the shelf, and a credit to your balance with the supplier is taken back." },
 } as const;
+
+/** The warehouse it came from was deleted since: what the server says, and where the stock can go instead. */
+type Gone = { message: string; into: string; into_name: string };
+function warehouseGone(e: any): Gone | null {
+  try { const d = JSON.parse(e?.body || "")?.detail; return d?.code === "warehouse_deleted" && d.into ? d : null; } catch { return null; }
+}
+/** Runs a step that puts stock back; if its warehouse is gone, asks before it goes into the location's own one. False: they said no. */
+async function putBack(step: (into: string) => Promise<unknown>): Promise<boolean> {
+  try { await step(""); return true; }
+  catch (e) {
+    const g = warehouseGone(e);
+    if (!g) throw e;
+    if (!(await confirmDialog(g.message, { title: `Put it into ${g.into_name}?`, confirmLabel: `Put into ${g.into_name}` }))) return false;
+    await step(`?into=${encodeURIComponent(g.into)}`);
+    return true;
+  }
+}
 
 export default function DocDrawer({ kind, id, onClose, onChanged }: { kind: keyof typeof KIND; id: string; onClose: () => void; onChanged: () => void }) {
   useShopTz();
@@ -49,7 +66,7 @@ export default function DocDrawer({ kind, id, onClose, onChanged }: { kind: keyo
     setBusy(true); setErr(null);
     try {
       if (words) await api.patch(url, wo ? f : { note: f.note });
-      for (const l of d.lines.filter(changed)) await api.patch(`${url}/lines/${l.id}`, { qty: Number(qty[l.id]) });
+      for (const l of d.lines.filter(changed)) if (!(await putBack((into) => api.patch(`${url}/lines/${l.id}${into}`, { qty: Number(qty[l.id]) })))) return;
       showDone("Saved"); onChanged(); await load();
     } catch (e: any) { setErr(e?.message || "Couldn't save. Try again."); await api.get<Doc>(url).then(setD).catch(() => { /* the message above says it */ }); }
     finally { setBusy(false); }
@@ -57,7 +74,7 @@ export default function DocDrawer({ kind, id, onClose, onChanged }: { kind: keyo
   async function undo() {
     if (!(await confirmDialog(k.ask, { title: `${k.undo}?`, danger: true, confirmLabel: k.undo }))) return;
     setBusy(true); setErr(null);
-    try { await api.del(url); showDone("Undone. The stock is back."); onChanged(); onClose(); }
+    try { if (!(await putBack((into) => api.del(`${url}${into}`)))) { setBusy(false); return; } showDone("Undone. The stock is back."); onChanged(); onClose(); }
     catch (e: any) { setErr(e?.message || "Couldn't undo it. Try again."); setBusy(false); }
   }
 
@@ -93,7 +110,7 @@ export default function DocDrawer({ kind, id, onClose, onChanged }: { kind: keyo
                     ? <input inputMode="decimal" aria-label={`Quantity of ${l.part_name || "product"}`} aria-invalid={!(Number(qty[l.id]) > 0)} value={qty[l.id] ?? ""}
                         onChange={(e) => setQty((q) => ({ ...q, [l.id]: e.target.value.replace(/[^\d.]/g, "") }))} className="glass-input w-20 text-right tabular-nums" />
                     : l.qty}</td>
-                  {costs && <td className="text-right tabular-nums max-sm:hidden">{money(l.unit_cost)}</td>}
+                  {costs && <td className="text-right tabular-nums max-sm:hidden">{l.unit_cost == null ? <span title="Its cost wasn't known">—</span> : money(l.unit_cost)}</td>}
                 </tr>
               ))}
             </tbody>

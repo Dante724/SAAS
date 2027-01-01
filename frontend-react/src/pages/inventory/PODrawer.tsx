@@ -7,7 +7,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { M } from "../../components/Shell";
 import { api, idempotencyKey, openAuthedDoc } from "../../api/client";
 import DateField from "../../components/DateField";
-import { Product, money } from "./types";
+import { money } from "./types";
 import { confirmDialog } from "../../lib/dialog";
 import { fmtDay } from "../../lib/serverTime";
 import { useShopTz } from "../../lib/shopTime";
@@ -22,7 +22,8 @@ import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
 import { Badge, type BadgeTone } from "../../components/Card";
 import { Fact, INPUT, LABEL, SheetSection } from "../orders/jobSheet";
 import { TEXT_BTN } from "../timesheets/parts";
-import { Facts, Lines, Said, SheetDrawer, shopDay } from "./ui";
+import { ProductSelect, useProducts } from "./products";
+import { Facts, Lines, Said, SheetDrawer, maybeSaved, shopDay } from "./ui";
 import { fileForUpload } from "../../lib/media";
 
 /** One purchase order: what was ordered, what has arrived, and the next step. */
@@ -55,6 +56,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   useShopTz();                   // its dates are the shop's days
   const [po, setPo] = useState<PODetail | null>(null);
   const [recv, setRecv] = useState<Record<string, number>>({});
+  const now = useRef(recv); now.current = recv;
   // 16b: serial-tracked lines are received by scanning each unit's serial / IMEI
   const [serials, setSerials] = useState<Record<string, string[]>>({});
   const [serState, setSerState] = useState<Record<string, { blocked: number; checking: boolean }>>({});
@@ -68,27 +70,31 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   // edit mode + send
   const [editing, setEditing] = useState(false);
   const [ed, setEd] = useState<any>(null);           // editable working copy
-  const [pool, setPool] = useState<Product[]>([]);
+  const pool = useProducts([], { on: editing });
   const [menu, setMenu] = useState<"" | "send" | "stage">("");
   const [loadErr, setLoadErr] = useState(false);
   const recvKey = useRef(idempotencyKey());      // one delivery: a double click or a retry lands it once
   const [pipeline, setPipeline] = useState<WfStatus[]>([]);   // configurable PO workflow stages
-  const [receipts, setReceipts] = useState<{ id: string; part: string; qty: number; unit_cost: number; by?: string | null; at: string }[]>([]);
+  const [receipts, setReceipts] = useState<{ id: string; part: string; qty: number; unit_cost: number | null; by?: string | null; at: string }[]>([]);
   const [scan, setScan] = useState("");
 
-  function load() {
+  /** Read the order again. What was typed to receive stays, except on the first load and once it has been received (`fresh`). */
+  const was = useRef<Record<string, number>>({});        // what was still to come on each line, last time
+  function load(fresh = false) {
     setLoadErr(false);
     api.get<PODetail>(`/inventory/po/${poId}`).then((p) => {
       setPo(p);
-      setInv(p.supplier_invoice_total != null ? String(p.supplier_invoice_total) : "");
-      // default each line's receive qty to the outstanding remainder
-      setRecv(Object.fromEntries(p.lines.map((l) => [l.id, l.serialized ? 0 : Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0)])));
-      setSerials({}); setSerState({});
+      // each line starts at what is still to come
+      const left: Record<string, number> = Object.fromEntries(p.lines.map((l) => [l.id, l.serialized ? 0 : Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0)]));
+      const before = was.current; was.current = left;
+      if (fresh) {
+        setInv(p.supplier_invoice_total != null ? String(p.supplier_invoice_total) : "");
+        setRecv(left); setSerials({}); setSerState({});
+      } else setRecv((r) => Object.fromEntries(Object.entries(left).map(([id, n]) => [id, r[id] === undefined || r[id] === before[id] ? n : Math.min(r[id], n)])));
     }).catch(() => setLoadErr(true));
     api.get<any>(`/inventory/po/${poId}/receipts`).then((r) => setReceipts(r.items || [])).catch(loadFailed("purchase order receipts"));
   }
-  useEffect(load, [poId]);
-  useEffect(() => { api.get<any>("/catalog/products").then((r) => setPool(r.items || [])).catch(loadFailed("products")); }, []);
+  useEffect(() => load(true), [poId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { api.get<any>("/statuses?record_type=purchase_order").then((r) => setPipeline(r.items || [])).catch(loadFailed("statuses")); }, []);
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 4000); };
   // A refusal the user must read and act on: red, persistent, announced to screen readers.
@@ -115,7 +121,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   const canManage = can("can_manage_inventory"), canSend = can("can_create_purchase_orders");
   const [pasting, setPasting] = useState(false);   // 13b: paste the supplier's sheet into this PO
   function edImport(lines: ImportedLine[]) {
-    setPool((xs) => [...xs, ...lines.filter((l) => l.created && !xs.some((x) => x.id === l.part_id)).map((l) => ({ id: l.part_id, name: l.name, cost_price: l.cost } as any))]);
+    pool.add(lines.filter((l) => !pool.get(l.part_id)).map((l) => ({ id: l.part_id, name: l.name, cost_price: l.cost ?? undefined })));
     setEd((e: any) => ({ ...e, lines: [...e.lines.filter((l: any) => l.part_id), ...lines.map((l) => ({ part_id: l.part_id, qty_ordered: l.qty, unit_cost: l.cost }))] }));
     setPasting(false);
   }
@@ -127,7 +133,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
 
   async function saveEdit() {
     if (!po || !ed) return;
-    const lines = ed.lines.filter((l: any) => l.part_id && l.qty_ordered > 0)
+    const odd = ed.lines.find((l: any) => l.part_id && !(Number(l.qty_ordered) > 0));
+    if (odd) { fail(`Type a quantity of ${nameOf(odd)} above zero, or remove the line.`); return; }
+    const lines = ed.lines.filter((l: any) => l.part_id)
       // B6: a blank line cost stays blank (null) so the server falls back to the product's average
       // cost on receipt — never coerced to 0, which would book the goods as free. A typed 0 is a free line.
       .map((l: any) => {
@@ -156,42 +164,40 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     } catch (e: any) { fail(e.message || "Couldn't save"); } finally { setBusy(false); }
   }
 
+  const sendKeys = useRef<Record<string, string>>({});      // a second press after a lost reply sends nothing twice
   async function sendPo(channel: string) {
     if (!po) return;
     setMenu(""); setErr(null); setBusy(true);
+    const key = (sendKeys.current[channel] ||= idempotencyKey());
     try {
-      const r = await api.post<any>(`/inventory/po/${po.id}/send`, { channel });
+      const r = await api.postOnce<any>(`/inventory/po/${po.id}/send`, { channel }, key);
+      delete sendKeys.current[channel];          // answered: the next press is a new message
       // The server says what really happened (sent | not_set_up | failed), in words to show as they are.
       if (r.status === "sent") { flash(r.message || `Sent to the supplier${r.to ? ` (${r.to})` : ""}.`); onChanged(); load(); }
       else fail(r.message || "It wasn't sent. Try again.");
     } catch (e: any) { fail(e.message || "Couldn't send"); } finally { setBusy(false); }
   }
 
-  const prodName = (id: string) => pool.find((p) => p.id === id)?.name || po?.lines.find((l) => l.part_id === id)?.part || "Product";
+  const prodName = (id: string) => pool.get(id)?.name || po?.lines.find((l) => l.part_id === id)?.part || "Product";
   const nameOf = (l: { part_id: string; part?: string }) => l.part || prodName(l.part_id);
 
-  // barcode receiving: scan a code → match a PO line by the product's sku/barcode/code → +1 to receive
+  // barcode receiving: scan a code, the server says what it is (SKU, barcodes, UPC / EAN forms), +1 on that line
   async function onScan(code: string) {
-    const c = code.trim().toLowerCase();
-    if (!c || !po) return;
-    const p: any = pool.find((x: any) => [x.sku, x.barcode, x.code].some((v: any) => (v || "").toLowerCase() === c));
-    let line = p && po.lines.find((l) => l.part_id === p.id);
-    if (!line) {
-      // the server also knows extra barcodes, UPC / EAN forms and scanner prefixes
-      const hit = await api.post<any>("/scan/resolve", { code: code.trim() }).catch(() => null);
-      if (hit?.type === "product") line = po.lines.find((l) => l.part_id === hit.id);
-      // ii144c: a bin label says where this delivery is being put away
-      if (hit?.type === "bin" && (!(po as any).location_id || hit.location_id === (po as any).location_id)) {
-        setRecvBin({ id: hit.id, name: hit.label }); flash(`Putting away into bin ${hit.label}`); setScan(""); return;
-      }
-      if (!line) { flash(`No line on this PO matches "${code}"`); setScan(""); return; }
+    if (!code.trim() || !po) return;
+    setScan("");                                  // at once, so the next scan starts in an empty box
+    const hit = await api.post<any>("/scan/resolve", { code: code.trim() }).catch(() => null);
+    // ii144c: a bin label says where this delivery is being put away
+    if (hit?.type === "bin" && (!(po as any).location_id || hit.location_id === (po as any).location_id)) {
+      setRecvBin({ id: hit.id, name: hit.label }); flash(`Putting away into bin ${hit.label}`); return;
     }
-    if (line.serialized) { flash(`${prodName(line.part_id)} is tracked by serial. Scan each unit's serial in the box under it.`); setScan(""); return; }
+    const line = hit?.type === "product" && po.lines.find((l) => l.part_id === hit.id);
+    if (!line) { flash(`No line on this PO matches "${code}"`); return; }
+    if (line.serialized) { flash(`${nameOf(line)} is tracked by serial. Scan each unit's serial in the box under it.`); return; }
     const remain = Math.max((line.qty_ordered || 0) - (line.qty_received || 0), 0);
-    const cur = recv[line.id] ?? 0;
-    if (cur >= remain) { flash(`${prodName(line.part_id)} already at max (${remain})`); setScan(""); return; }
-    setRecv({ ...recv, [line.id]: cur + 1 });
-    flash(`+1 ${prodName(line.part_id)}`); setScan("");
+    const cur = now.current[line.id] ?? 0;        // not `recv`: another scan may have come in since this one was read
+    if (cur >= remain) { flash(`${nameOf(line)} already at max (${remain})`); return; }
+    setRecv(now.current = { ...now.current, [line.id]: cur + 1 });
+    flash(`+1 ${nameOf(line)}`);
   }
 
   const outstanding = (po?.lines || []).reduce((n, l) => n + Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0), 0);
@@ -231,8 +237,13 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       const r = await api.postOnce<any>(`/inventory/po/${po.id}/receive`, body, recvKey.current);
       recvKey.current = idempotencyKey();
       flash(r.status === "received" ? "Fully received. Stock posted." : "Part received. Stock posted.");
-      setShipFreight(""); onChanged(); load();
-    } catch (e: any) { fail(e.message || "Couldn't receive this delivery. Try again."); } finally { setBusy(false); }
+      setShipFreight(""); onChanged(); load(true);
+    } catch (e: any) {
+      if (maybeSaved(e)) {          // an earlier try, its reply lost, may have brought some of it in
+        recvKey.current = idempotencyKey();
+        fail("This delivery may already be received. Check the Received column, then receive only what is missing."); load();
+      } else fail(e.message || "Couldn't receive this delivery. Try again.");
+    } finally { setBusy(false); }
   }
 
   async function setStatus(status: string) {
@@ -344,7 +355,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     <SheetDrawer label={po?.po_number ? `Purchase order ${po.po_number}` : "Purchase order"} onClose={onClose} footer={footer || undefined}
       title={<span className="flex flex-wrap items-center gap-2">{po?.po_number || "Purchase order"}{po && <Badge tone={canceled ? "danger" : TONE[st] || "neutral"}>{WORD[st] || humanize(po.status)}</Badge>}</span>}
       sub={po?.supplier?.name}>
-      {loadErr && !po ? <LoadFailed what="this purchase order" onRetry={load} /> : !po ? <p role="status" className="text-sm text-ink-tertiary">Loading…</p> : editing && ed ? (<>
+      {loadErr && !po ? <LoadFailed what="this purchase order" onRetry={() => load(true)} /> : !po ? <p role="status" className="text-sm text-ink-tertiary">Loading…</p> : editing && ed ? (<>
         <div className="grid grid-cols-2 gap-x-5 gap-y-4 max-sm:grid-cols-1">
           <label className="block"><span className={LABEL}>Supplier invoice number</span>
             <input value={ed.supplier_invoice_no} onChange={(e) => edSet({ supplier_invoice_no: e.target.value })} className={INPUT} /></label>
@@ -364,14 +375,11 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                     {(l.qty_received || 0) > 0 ? (
                       <span className="font-medium text-ink-primary">{nameOf(l)} <span className="text-xs font-normal text-ink-tertiary">{l.qty_received} received, so it stays</span></span>
                     ) : (
-                      <TeklySelect aria-label={`Product, line ${i + 1}`} value={l.part_id} onChange={(e) => { const p: any = pool.find((x) => x.id === e.target.value); edLine(i, { part_id: e.target.value, unit_cost: !l.part_id && l.unit_cost !== "" ? l.unit_cost : knownCost(p) }); }} className={INPUT}>
-                        <option value="">Select product…</option>
-                        {l.part_id && !pool.some((p) => p.id === l.part_id) && <option value={l.part_id}>{nameOf(l)}</option>}
-                        {pool.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</option>)}
-                      </TeklySelect>
+                      <ProductSelect pool={pool} label={`Product, line ${i + 1}`} value={l.part_id} name={l.part_id ? nameOf(l) : undefined} className={INPUT}
+                        onPick={(id) => edLine(i, { part_id: id, part: undefined, unit_cost: !l.part_id && l.unit_cost !== "" ? l.unit_cost : knownCost(pool.get(id)) })} />
                     )}
                   </td>
-                  <td data-label="Qty"><input type="number" aria-label={`Quantity, line ${i + 1}`} min={0} value={l.qty_ordered} onChange={(e) => edLine(i, { qty_ordered: Math.max(0, Number(e.target.value) || 0) })} className={`${INPUT} text-right tabular-nums`} /></td>
+                  <td data-label="Qty"><input type="number" aria-label={`Quantity, line ${i + 1}`} min={0} value={l.qty_ordered} onChange={(e) => edLine(i, { qty_ordered: e.target.value })} className={`${INPUT} text-right tabular-nums`} /></td>
                   <td data-label="Unit cost" className="text-right">{(canCost || !l.id)
                     /* A role that can't see prices still types the cost of a NEW line; an existing line's stays hidden. */
                     ? <input type="number" aria-label={`Unit cost, line ${i + 1}`} min={0} value={l.unit_cost ?? ""} disabled={(l.qty_received || 0) > 0} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; edLine(i, { unit_cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className={`${INPUT} text-right tabular-nums`} />
@@ -549,7 +557,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
                 <li key={r.id} className="flex items-center gap-3 py-2 text-sm">
                   <span className="min-w-0 flex-1"><span className="block truncate text-ink-primary">{r.part}</span><span className="block text-xs text-ink-tertiary">{[d(r.at), r.by].filter(Boolean).join(", ")}</span></span>
                   <span className="tabular-nums text-ink-primary">+{r.qty}</span>
-                  {canCost && <span className="w-20 text-right tabular-nums text-ink-secondary">{money(r.unit_cost)}</span>}
+                  {canCost && <span className="w-20 text-right tabular-nums text-ink-secondary">{r.unit_cost == null ? <span title="Its cost wasn't known">—</span> : money(r.unit_cost)}</span>}
                 </li>
               ))}
             </ul>

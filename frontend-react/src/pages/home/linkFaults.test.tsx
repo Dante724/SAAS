@@ -97,7 +97,9 @@ describe("LISTS", () => {
     const u = userEvent.setup(); low = [all[0]];
     at("/inventory?avail=low", <InventoryHub />);
     await screen.findByText("Display");
-    expect(calls.filter((c) => c.includes("/catalog/products")).some((c) => !c.includes("low_stock"))).toBe(true);
+    await u.click(screen.getByRole("button", { name: "Actions" }));
+    await u.click(screen.getByRole("button", { name: /Write off damaged stock/ }));
+    expect(await within(await screen.findByRole("dialog")).findByRole("option", { name: /Cable/ })).toBeInTheDocument();
   });
   it("I3 a slow low-stock answer after Clear doesn't leave only low items", async () => {
     const u = userEvent.setup(); low = [all[0]];

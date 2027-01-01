@@ -1,5 +1,5 @@
 // Inventory's records, one list layout for all of them: one row of controls, then a white sheet.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { M } from "../../components/Shell";
 import ControlButton from "../../components/ControlButton";
 import EmptyState from "../../components/EmptyState";
@@ -7,7 +7,7 @@ import SkeletonRows from "../../components/SkeletonRows";
 import Pager from "../../components/Pager";
 import { Badge } from "../../components/Card";
 import { BODY, HEAD, RowsFailed, SearchBox, TABLE, TableSheet, Toolbar } from "../../components/Sheet";
-import { api } from "../../api/client";
+import { useDebounced, useServerPage } from "../../hooks/useServerPage";
 import { clickableRow } from "../../lib/clickable";
 import { humanize } from "../../lib/humanize";
 import { useShopTz } from "../../lib/shopTime";
@@ -18,7 +18,7 @@ import { NumberLink, shopDay as day } from "./ui";
 export type HistoryTab = "postings" | "reservations" | "conversions" | "transfers" | "stock-takes" | "write-offs" | "returns";
 type Row = Record<string, any>;
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
-type Col = { h: string; cell: (r: Row) => ReactNode; /** what the search looks at */ text?: (r: Row) => string; num?: boolean; /** left out on a phone */ wide?: boolean; /** a document's number: a link to the document */ link?: boolean;
+type Col = { h: string; cell: (r: Row) => ReactNode; /** what the search looks at, in a list that arrives whole */ text?: (r: Row) => string; num?: boolean; /** left out on a phone */ wide?: boolean; /** a document's number: a link to the document */ link?: boolean;
   /** on a phone it is a small line under the first column instead of a column */ under?: boolean };
 
 // A raw API value ("partially_received") as sentence-case words ("Partially received").
@@ -31,7 +31,7 @@ const status = (get: (r: Row) => [string, Tone]): Col => ({ h: "Status", cell: (
 const MOVE: Record<string, string> = { receive: "Received", adjust: "Corrected", posting_undone: "Posting undone" };
 const MOVED: Record<string, Tone> = { completed: "success", in_transit: "info", received: "warning", ready: "warning" };
 
-type Spec = { title: string; sub: string; why: string; url: string; noun: string; cols: (o: { bins: boolean; costs: boolean }) => Col[] };
+type Spec = { title: string; sub: string; why: string; url: string; noun: string; /** the server sends every row: searched and paged here */ whole?: boolean; cols: (o: { bins: boolean; costs: boolean }) => Col[] };
 export const HISTORY: Record<HistoryTab, Spec> = {
   transfers: {
     title: "Transfers", sub: "Stock moved between locations.", url: "/transfers", noun: "transfers",
@@ -69,7 +69,7 @@ export const HISTORY: Record<HistoryTab, Spec> = {
       words("Posting", (r) => r.posting_number, { wide: true, link: true }), num("Qty", (r) => (r.qty > 0 ? `+${r.qty}` : r.qty))],
   },
   reservations: {
-    title: "Reservations", sub: "Products set aside for open jobs and booked appointments.", url: "/inventory/reservations", noun: "reservations",
+    title: "Reservations", sub: "Products set aside for open jobs and booked appointments.", url: "/inventory/reservations", noun: "reservations", whole: true,
     why: "Products are held here when you add them to a work order or a confirmed appointment, so nobody sells them twice.",
     cols: () => [words("Product", (r) => r.part), words("Held for", (r) => r.order_number || "Appointment"), words("Location", (r) => r.location_name, { wide: true }),
       { h: "Held until", cell: (r) => day(r.expires_at), wide: true }, num("Qty", (r) => r.qty)],
@@ -85,43 +85,42 @@ export const HISTORY: Record<HistoryTab, Spec> = {
 
 const PAGE = 50;
 /** One of the record lists. `onOpen` answers whether a row opens something. */
-export default function History({ tab, add, refresh, bins, costs, onOpen }: {
+export default function History(props: Parameters<typeof Records>[0]) {
+  return <Records key={props.tab} {...props} />;       // another tab starts afresh: its own search, page and rows
+}
+function Records({ tab, add, refresh, bins, costs, onOpen }: {
   tab: HistoryTab; add?: { word: string; name: string; run: () => void }; refresh: number; bins: boolean; costs: boolean; onOpen?: (r: Row) => (() => void) | undefined;
 }) {
   const spec = HISTORY[tab];
   useShopTz();                   // the dates below are the shop's days
-  const [got, setGot] = useState<{ tab: HistoryTab; rows: Row[] } | null>(null);
-  const [err, setErr] = useState(false);
-  const [again, setAgain] = useState(0);
   const [q, setQ] = useState("");
-  const [page, setPage] = useState(1);
-  useEffect(() => {
-    let live = true;
-    setErr(false);
-    api.get<any>(spec.url).then((r) => { if (live) setGot({ tab, rows: r.items || [] }); }).catch(() => { if (live) setErr(true); });
-    return () => { live = false; };
-  }, [tab, spec.url, refresh, again]);
-  useEffect(() => { setQ(""); setPage(1); }, [tab]);
-  const all = got?.tab === tab ? got.rows : null;
+  const find = useDebounced(q.trim());
+  const list = useServerPage<Row>(spec.url, { search: spec.whole ? undefined : find }, { pageSize: PAGE });
+  const { rows: got, page, setPage, reload } = list, err = !!list.err;
+  const first = useRef(true);
+  useEffect(() => { if (first.current) first.current = false; else reload(); }, [refresh]); // eslint-disable-line react-hooks/exhaustive-deps
   const cols = spec.cols({ bins, costs });
   const under = cols.filter((c) => c.under);
-  const needle = q.trim().toLowerCase();
-  const rows = (all || []).filter((r) => !needle || cols.some((c) => c.text?.(r).toLowerCase().includes(needle)));
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE)), at = Math.min(page, pages);
+  const needle = spec.whole ? q.trim().toLowerCase() : "";
+  const match = (got || []).filter((r) => !needle || cols.some((c) => c.text?.(r).toLowerCase().includes(needle)));
+  const total = spec.whole ? match.length : list.total;
+  const rows = spec.whole ? match.slice((page - 1) * PAGE, page * PAGE) : match;
+  // the last row of the last page went: show the page before it
+  useEffect(() => { if (got && !rows.length && total > 0 && page > 1) setPage(Math.ceil(total / PAGE)); }, [got, rows.length, total, page, setPage]);
   const start = add && <ControlButton variant="main" className="min-w-[10.5rem] max-sm:h-11 max-sm:min-w-0" aria-label={add.name} onClick={add.run} icon={<M n="add" c="text-base" />}>{add.word}</ControlButton>;
   const cls = (c: Col) => `${c.num ? "text-right tabular-nums" : ""} ${c.wide || c.under ? "max-sm:hidden" : ""}`;
   return (
     <>
-      <Toolbar>{start}<div className="ml-auto max-sm:min-w-0 max-sm:flex-1"><SearchBox value={q} onChange={(v) => { setQ(v); setPage(1); }} label={`Search ${spec.noun}`} placeholder={`Search ${spec.noun}…`} /></div></Toolbar>
-      <TableSheet footer={!err && rows.length > 0 && <Pager total={rows.length} page={at} pageSize={PAGE} onPage={setPage} noun={spec.noun} sheet />}>
+      <Toolbar>{start}<div className="ml-auto max-sm:min-w-0 max-sm:flex-1"><SearchBox value={q} onChange={(v) => { setQ(v); if (spec.whole) setPage(1); }} label={`Search ${spec.noun}`} placeholder={`Search ${spec.noun}…`} /></div></Toolbar>
+      <TableSheet footer={!err && total > 0 && <Pager total={total} page={page} pageSize={PAGE} onPage={setPage} noun={spec.noun} sheet />}>
         <table className={`${TABLE} fit-phone sm:min-w-[640px]`}>
           <thead><tr className={HEAD}>{cols.map((c) => <th key={c.h} className={cls(c)}>{c.h}</th>)}</tr></thead>
           <tbody className={BODY}>
-            {err ? <RowsFailed cols={cols.length} what={spec.noun} onRetry={() => setAgain((n) => n + 1)} /> : !all && <SkeletonRows cols={cols.length} />}
-            {!err && all && !rows.length && <tr><td colSpan={cols.length} className="p-0">{all.length
+            {err ? <RowsFailed cols={cols.length} what={spec.noun} onRetry={reload} /> : !got && <SkeletonRows cols={cols.length} />}
+            {!err && got && !rows.length && <tr><td colSpan={cols.length} className="p-0">{find || needle
               ? <EmptyState icon={<M n="search_off" c="text-lg" />} title={`No ${spec.noun} match "${q.trim()}"`} />
               : <EmptyState icon={<M n="inventory_2" c="text-lg" />} title={`No ${spec.noun} yet`} body={spec.why} />}</td></tr>}
-            {!err && rows.slice((at - 1) * PAGE, at * PAGE).map((r, i) => {
+            {!err && rows.map((r, i) => {
               const open = onOpen?.(r);
               return (
                 <tr key={r.id || i} {...clickableRow(open)} className={open ? "cursor-pointer hover:bg-slate-50" : ""}>

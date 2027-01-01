@@ -6,32 +6,36 @@ import { M } from "../../components/Shell";
 import { api, idempotencyKey } from "../../api/client";
 import { alertDialog } from "../../lib/dialog";
 import DateField from "../../components/DateField";
-import { Product, Supplier, money } from "./types";
+import { Supplier, money } from "./types";
 import PasteImport, { ImportedLine } from "./PasteImport";
 import { useMe } from "../../context/Me";
 import { loadFailed } from "../../lib/notice";
 import { FIELD_LABELS, FIELD_ORDER, fileToGrid, gridToRows, mapByHeader, knownCost, postingCost, type PasteField } from "./pasteMap";
 import { INPUT, LABEL } from "../orders/jobSheet";
 import { TEXT_BTN } from "../timesheets/parts";
-import { Lines, Said, SheetDrawer, homePlace } from "./ui";
+import { ProductSelect, useProducts } from "./products";
+import { Lines, Said, SheetDrawer, homePlace, saveError } from "./ui";
 
 /** Create a purchase order: supplier, location and lines, then POST /inventory/po. */
 type Loc = { id: string; name: string };
 // cost "" = blank (use the product's average cost on receipt, never silently 0); a typed 0 is a free line (B6).
-type Row = { part_id: string; qty: number; cost: number | "" };
+// The quantity stays as typed (a half is fine) and is checked on save.
+type Row = { part_id: string; qty: string; cost: number | "" };
+const blankRow = (): Row => ({ part_id: "", qty: "1", cost: "" });
+const many = (r: Row) => { const n = Number(r.qty); return Number.isFinite(n) && n > 0 ? n : 0; };
 
-export default function NewPODrawer({ products, onClose, onCreated }:
-  { products: Product[]; onClose: () => void; onCreated: () => void }) {
+export default function NewPODrawer({ onClose, onCreated }:
+  { onClose: () => void; onCreated: () => void }) {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [locs, setLocs] = useState<Loc[]>([]);
   const [supplierId, setSupplierId] = useState("");
   const [locId, setLocId] = useState("");
   const [onCredit, setOnCredit] = useState(true);
   const [expected, setExpected] = useState("");
-  const [rows, setRows] = useState<Row[]>([{ part_id: "", qty: 1, cost: "" }]);
+  const [rows, setRows] = useState<Row[]>([blankRow()]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [pool, setPool] = useState<Product[]>(products);
+  const pool = useProducts();
   // inline quick-create so an empty system is never a dead end
   const [newSup, setNewSup] = useState(false); const [supName, setSupName] = useState(""); const [supBusy, setSupBusy] = useState(false);
   const { can, me } = useMe();
@@ -47,26 +51,24 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   useEffect(() => {
     api.get<any>("/suppliers").then((r) => setSuppliers(r.items || r || [])).catch(loadFailed("suppliers"));
     api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocs(it); setLocId(homePlace(it, me?.location_id)); }).catch(loadFailed("locations"));
-    // The stock page's list may be filtered or still on its way, so the form always reads the whole one.
-    api.get<any>("/catalog/products").then((r) => setPool(r.items || [])).catch(loadFailed("products"));
   }, []);
 
   // 13b: imported lines fill the empty first row, then append; new products join the picker.
   function addImported(lines: ImportedLine[]) {
-    setPool((xs) => [...xs, ...lines.filter((l) => l.created && !xs.some((x) => x.id === l.part_id)).map((l) => ({ id: l.part_id, name: l.name, cost_price: l.cost } as any))]);
-    setRows((rs) => [...rs.filter((r) => r.part_id), ...lines.map((l): Row => ({ part_id: l.part_id, qty: l.qty, cost: l.cost ?? "" }))]);
+    pool.add(lines.filter((l) => !pool.get(l.part_id)).map((l) => ({ id: l.part_id, name: l.name, cost_price: l.cost ?? undefined })));
+    setRows((rs) => [...rs.filter((r) => r.part_id), ...lines.map((l): Row => ({ part_id: l.part_id, qty: String(l.qty), cost: l.cost ?? "" }))]);
     setPasting(false);
   }
   const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => j === i ? { ...r, ...patch } : r));
-  const addRow = () => setRows((rs) => [...rs, { part_id: "", qty: 1, cost: "" }]);
+  const addRow = () => setRows((rs) => [...rs, blankRow()]);
   const delRow = (i: number) => setRows((rs) => rs.filter((_, j) => j !== i));
-  const total = rows.reduce((n, r) => n + (r.qty > 0 ? r.qty : 0) * (r.cost || 0), 0);
+  const total = rows.reduce((n, r) => n + many(r) * (r.cost || 0), 0);
 
   // when a product is chosen, prefill a real cost if the product has one; otherwise leave the line
   // blank (never 0) so a never-priced product — or one whose cost is hidden from the role — is not
   // saved and received as free (B6).
   function pickPart(i: number, pid: string) {
-    const p = pool.find((x) => x.id === pid) as any;
+    const p = pool.get(pid);
     // A cost typed before the product was picked is the supplier's price: it stays.
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, part_id: pid, cost: !r.part_id && r.cost !== "" ? r.cost : knownCost(p) } : r)));
   }
@@ -75,14 +77,16 @@ export default function NewPODrawer({ products, onClose, onCreated }:
     setErr(null);
     if (!supplierId) return setErr("Pick a supplier.");
     if (!locId) return setErr("Pick a location.");
-    const lines = rows.filter((r) => r.part_id && r.qty > 0).map((r) => ({ part_id: r.part_id, qty_ordered: r.qty, unit_cost: (r.cost === "" || r.cost == null) ? null : Number(r.cost) }));
+    const chosen = rows.filter((r) => r.part_id), odd = chosen.find((r) => !many(r));
+    if (odd) return setErr(`Type a quantity of ${pool.get(odd.part_id)?.name || "each product"} above zero, or remove the line.`);
+    const lines = chosen.map((r) => ({ part_id: r.part_id, qty_ordered: many(r), unit_cost: (r.cost === "" || r.cost == null) ? null : Number(r.cost) }));
     if (lines.length === 0) return setErr("Add at least one product line.");
     setBusy(true);
     try {
       const r = await api.postOnce<{ po_number?: string; needs_approval?: boolean }>("/inventory/po", { supplier_id: supplierId, location_id: locId, on_credit: onCredit, expected_at: expected || null, draft, lines }, saveKey.current);
       onCreated();
       if (r?.needs_approval) await alertDialog(`${r.po_number || "This order"} is saved as a draft. It is over your approval limit, so a manager has been asked to approve it before it is ordered.`, "Waiting for approval");
-    } catch (e: any) { setErr(e.message || "Couldn't create the purchase order. Try again."); setBusy(false); }
+    } catch (e: any) { setErr(saveError(e, saveKey, "Couldn't create the purchase order. Try again.")); setBusy(false); }
   }
 
   const supQ = (first: boolean) => (supplierId ? `${first ? "?" : "&"}supplier_id=${encodeURIComponent(supplierId)}` : "");
@@ -112,16 +116,17 @@ export default function NewPODrawer({ products, onClose, onCreated }:
     try {
       const r = await api.post<any>("/inventory/postings/preview", { rows: lines.map((x) => ({ code: x.code || null, mpn: x.mpn || null, name: x.name || null, qty: x.qty, purchase_price: postingCost(x.purchase_price) })) });
       const found: Row[] = []; const missing: string[] = [];
+      await pool.need((r.rows || []).map((m: any) => m.part_id)).catch(() => { /* silent: a cost it can't look up stays blank, to be typed */ });
       (r.rows || []).forEach((m: any, i: number) => {
         if (m.match_status === "matched" && m.part_id) {
-          const p = pool.find((x) => x.id === m.part_id) as any;
+          const p = pool.get(m.part_id);
           // the typed sheet cost wins (a deliberate 0 stays 0); a blank sheet cell falls back to the
           // product's known cost, else stays blank — never a silent 0.
           const typed = postingCost(lines[i].purchase_price);
-          found.push({ part_id: m.part_id, qty: lines[i].qty, cost: typed !== null ? typed : knownCost(p) });
+          found.push({ part_id: m.part_id, qty: String(lines[i].qty), cost: typed !== null ? typed : knownCost(p) });
         } else missing.push(lines[i].name || lines[i].code || lines[i].mpn);
       });
-      setRows((rs) => [...rs.filter((x) => x.part_id), ...found].length ? [...rs.filter((x) => x.part_id), ...found] : [{ part_id: "", qty: 1, cost: "" }]);
+      setRows((rs) => [...rs.filter((x) => x.part_id), ...found].length ? [...rs.filter((x) => x.part_id), ...found] : [blankRow()]);
       setUnmatched(missing); setSheet(null);
     } catch (e: any) { setErr(e.message || "Couldn't match the lines"); }
     finally { setBusy(false); }
@@ -149,9 +154,9 @@ export default function NewPODrawer({ products, onClose, onCreated }:
     try {
       const p = await api.post<any>("/inventory/parts", { name, ...(pc === "" ? {} : { cost_price: pc }) });
       const created: any = { id: p.id || p.part?.id, name: p.name || name, cost_price: pc === "" ? null : pc };
-      setPool((xs) => [...xs, created]);
+      pool.add([created]);
       // drop it into the first empty line
-      setRows((rs) => { const i = rs.findIndex((r) => !r.part_id); const j = i >= 0 ? i : rs.length; const base: Row[] = i >= 0 ? rs : [...rs, { part_id: "", qty: 1, cost: "" }]; return base.map((r, k) => k === j ? { ...r, part_id: created.id, cost: pc } : r); });
+      setRows((rs) => { const i = rs.findIndex((r) => !r.part_id); const j = i >= 0 ? i : rs.length; const base: Row[] = i >= 0 ? rs : [...rs, blankRow()]; return base.map((r, k) => k === j ? { ...r, part_id: created.id, cost: pc } : r); });
       setNewProd(false); setProdName(""); setProdCost("");
     } catch (e: any) { setErr(e.message || "Couldn't add product"); } finally { setProdBusy(false); }
   }
@@ -160,7 +165,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
     <SheetDrawer title="Purchase order" label="New purchase order" onClose={onClose}
       footer={<>
         {/* A refusal sits above the buttons, so it is never scrolled out of view at the foot of a long form. */}
-        {err && <div className="-mb-2 w-full"><Said err={err} /></div>}
+        {err && <div className="-mb-2 w-full"><Said err={err} list={{ tab: "purchase-orders", word: "purchase orders" }} /></div>}
         <ControlButton variant="main" onClick={() => save(false)} busy={busy}>{busy ? "Creating…" : "Create and order"}</ControlButton>
         <ControlButton onClick={() => save(true)} disabled={busy}>Save as draft</ControlButton>
         <ControlButton onClick={onClose}>Cancel</ControlButton>
@@ -204,14 +209,11 @@ export default function NewPODrawer({ products, onClose, onCreated }:
             {rows.map((r, i) => (
               <tr key={i}>
                 <td>
-                  <TeklySelect aria-label={`Product, line ${i + 1}`} value={r.part_id} onChange={(e) => pickPart(i, e.target.value)} className={INPUT}>
-                    <option value="">Select product…</option>
-                    {pool.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</option>)}
-                  </TeklySelect>
+                  <ProductSelect pool={pool} label={`Product, line ${i + 1}`} value={r.part_id} onPick={(id) => pickPart(i, id)} className={INPUT} />
                 </td>
-                <td data-label="Qty"><input type="number" aria-label={`Quantity, line ${i + 1}`} min={1} value={r.qty} onChange={(e) => setRow(i, { qty: Math.max(1, Number(e.target.value) || 1) })} className={`${INPUT} text-right tabular-nums`} /></td>
+                <td data-label="Qty"><input inputMode="decimal" aria-label={`Quantity, line ${i + 1}`} value={r.qty} onChange={(e) => setRow(i, { qty: e.target.value.replace(/[^\d.]/g, "") })} className={`${INPUT} text-right tabular-nums`} /></td>
                 <td data-label="Unit cost"><input type="number" aria-label={`Unit cost, line ${i + 1}`} min={0} value={r.cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; setRow(i, { cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className={`${INPUT} text-right tabular-nums`} /></td>
-                <td data-label="Total" className="text-right tabular-nums text-ink-primary">{money((r.qty > 0 ? r.qty : 0) * (r.cost || 0))}</td>
+                <td data-label="Total" className="text-right tabular-nums text-ink-primary">{money(many(r) * (r.cost || 0))}</td>
                 <td>{rows.length > 1 && <button type="button" aria-label="Remove line" onClick={() => delRow(i)} className="hit44 grid h-8 w-8 place-items-center rounded-md text-ink-tertiary hover:bg-rose-50 hover:text-rose-600"><M n="close" c="text-base" /></button>}</td>
               </tr>
             ))}

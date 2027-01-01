@@ -11,16 +11,17 @@ import { useMe } from "../../context/Me";
 import { loadFailed } from "../../lib/notice";
 import { INPUT, LABEL } from "../orders/jobSheet";
 import LeftOut from "./LeftOut";
-import { Said, SheetDrawer, homePlace, warehouseName, type WarehouseOpt } from "./ui";
+import { ProductSelect, useProducts } from "./products";
+import { Said, SheetDrawer, homePlace, saveError, warehouseName, type WarehouseOpt } from "./ui";
 import type { Product } from "./types";
 
 // Return to supplier (POST /stock-docs/returns): stock leaves a warehouse and goes back to the
 // supplier, who either credits our balance with them or refunds cash into one of our accounts.
 // Customer returns are not this: they are made on the sale (Sales) and put stock back.
 type Opt = { id: string; name: string };
-type Line = { key: number; part_id: string; qty: number; serials: string[]; bins?: PickedLine };
+type Line = { key: number; part_id: string; qty: string; serials: string[]; bins?: PickedLine };
 let lineKey = 0;      // a line keeps its key when one above it goes, so its bins stay with it
-const blankLine = (part_id = ""): Line => ({ key: ++lineKey, part_id, qty: 1, serials: [] });
+const blankLine = (part_id = ""): Line => ({ key: ++lineKey, part_id, qty: "1", serials: [] });
 export type Settlement = "balance" | "cash";
 
 /** The request body: reason and note become the document's note; a serialized product's line is
@@ -67,8 +68,9 @@ export default function SupplierReturnModal({ products, preselected, leftOut = 0
     }).catch(loadFailed("accounts"));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const isSerialized = (pid: string) => !!products.find((p) => p.id === pid)?.serialized;
-  const nameOf = (pid: string) => products.find((p) => p.id === pid)?.name || "this product";
+  const pool = useProducts(products, { stocked: true });
+  const isSerialized = (pid: string) => !!pool.get(pid)?.serialized || lines.some((l) => l.part_id === pid && l.serials.length > 0);
+  const nameOf = (pid: string) => pool.get(pid)?.name || "this product";
   const fromLocation = warehouses.find((w) => w.id === f.warehouse_id)?.location_id;
   const binsOn = useBinsEnabled() && !!fromLocation;
   const setLine = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
@@ -77,7 +79,10 @@ export default function SupplierReturnModal({ products, preselected, leftOut = 0
 
   async function save() {
     if (why) { setErr(why); return; }
-    const used = lines.filter((l) => l.part_id && l.qty > 0);
+    const chosen = lines.filter((l) => l.part_id);
+    const odd = chosen.find((l) => !(Number(l.qty) >= 0) || !l.qty.trim());
+    if (odd) { setErr(`Type a quantity for ${nameOf(odd.part_id)}.`); return; }
+    const used = chosen.map((l) => ({ ...l, qty: Number(l.qty) })).filter((l) => l.qty > 0);
     if (!used.length) { setErr("Add at least one product line."); return; }
     const wrong = binsOn && binsProblem(used.filter((l) => !isSerialized(l.part_id)).map((l) => ({ name: nameOf(l.part_id), bins: l.bins })));
     if (wrong) { setErr(wrong); return; }
@@ -97,7 +102,7 @@ export default function SupplierReturnModal({ products, preselected, leftOut = 0
       }
       await api.postOnce("/stock-docs/returns", supplierReturnBody(f, out), saveKey.current);   // a retry returns once
       onDone();
-    } catch (e: any) { setErr(e.message || "Couldn't save the return"); setBusy(false); if (binsChanged(e)) setReload((n) => n + 1); }
+    } catch (e: any) { setErr(saveError(e, saveKey, "Couldn't save the return. Try again.")); setBusy(false); if (binsChanged(e)) setReload((n) => n + 1); }
   }
 
   const placeOf = (id?: string) => places.find((l) => l.id === id)?.name;
@@ -109,7 +114,7 @@ export default function SupplierReturnModal({ products, preselected, leftOut = 0
         <ControlButton onClick={onClose}>Cancel</ControlButton>
         {why && <span className="text-label text-ink-tertiary">{why}</span>}
       </>}>
-      <Said err={err} />
+      <Said err={err} list={{ tab: "returns", word: "returns" }} />
       <div className="grid grid-cols-2 gap-x-5 gap-y-4 max-sm:grid-cols-1">
         <div><label htmlFor="sr-supplier" className={LABEL}>Supplier</label>
           <TeklySelect id="sr-supplier" aria-label="Supplier" value={f.supplier_id} onChange={(e) => set({ supplier_id: e.target.value })} className={INPUT}>
@@ -151,20 +156,18 @@ export default function SupplierReturnModal({ products, preselected, leftOut = 0
           {lines.map((l, i) => (
             <div key={l.key}>
               <div className="flex items-center gap-2.5">
-                <TeklySelect aria-label={`Product ${i + 1}`} value={l.part_id} onChange={(e) => setLine(i, { part_id: e.target.value, serials: [], bins: undefined })} className="glass-input min-w-0 flex-1">
-                  <option value="">Select product…</option>
-                  {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ""}</option>)}
-                </TeklySelect>
-                <input type="number" min={1} aria-label={`Quantity ${i + 1}`} value={l.qty} onChange={(e) => setLine(i, { qty: Number(e.target.value) })} className="glass-input w-20 text-right tabular-nums" />
+                <ProductSelect pool={pool} label={`Product ${i + 1}`} value={l.part_id} className="glass-input min-w-0 flex-1"
+                  onPick={(id) => setLine(i, { part_id: id, serials: [], bins: undefined })} />
+                <input type="number" min={1} aria-label={`Quantity ${i + 1}`} value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} className="glass-input w-20 text-right tabular-nums" />
                 <button type="button" aria-label="Remove line" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="hit44 grid h-[34px] w-[34px] shrink-0 place-items-center rounded-md text-ink-tertiary hover:bg-slate-100 hover:text-rose-600"><M n="delete" c="text-base" /></button>
               </div>
               {l.part_id && isSerialized(l.part_id) && (
-                <UnitSerials partId={l.part_id} need={Math.max(0, Math.floor(l.qty))} value={l.serials} status="in_stock" showBins={binsOn}
+                <UnitSerials partId={l.part_id} need={Math.max(0, Math.floor(Number(l.qty) || 0))} value={l.serials} status="in_stock" showBins={binsOn}
                   label={nameOf(l.part_id)} onChange={(v) => setLine(i, { serials: v })} />
               )}
               {binsOn && l.part_id && !isSerialized(l.part_id) && (
-                <LineBins partId={l.part_id} locationId={fromLocation!} warehouseId={f.warehouse_id} reload={reload} qty={l.qty} value={l.bins} label={nameOf(l.part_id)}
-                  onPicked={(bins) => setLine(i, { bins })} onQty={(qty) => setLine(i, { qty })} />
+                <LineBins partId={l.part_id} locationId={fromLocation!} warehouseId={f.warehouse_id} reload={reload} qty={Number(l.qty) || 0} value={l.bins} label={nameOf(l.part_id)}
+                  onPicked={(bins) => setLine(i, { bins })} onQty={(n) => setLine(i, { qty: String(n) })} />
               )}
             </div>
           ))}

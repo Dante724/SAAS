@@ -15,15 +15,16 @@ import { loadFailed } from "../../lib/notice";
 import { INPUT, LABEL, SheetSection } from "../orders/jobSheet";
 import LeftOut from "./LeftOut";
 import type { TransferDetail } from "./TransferDrawer";
-import { Said, homePlace } from "./ui";
+import { ProductSelect, useProducts } from "./products";
+import { Said, homePlace, saveError } from "./ui";
 import type { Product } from "./types";
 
-type StockLine = { key: number; part_id: string; name?: string; qty: number; serials?: string[]; bins?: PickedLine };
+type StockLine = { key: number; part_id: string; name?: string; qty: string; serials?: string[]; bins?: PickedLine };
 let lineKey = 0;      // a line keeps its key when one above it goes, so its bins stay with it
-const blankLine = (part_id = ""): StockLine => ({ key: ++lineKey, part_id, qty: 1 });
+const blankLine = (part_id = ""): StockLine => ({ key: ++lineKey, part_id, qty: "1" });
 
 export default function StockDocForm({ kind, products, preselected = [], leftOut = 0, draft, onClose, onDone }: {
-  kind: "transfer" | "write-off"; products: Product[]; preselected?: string[]; leftOut?: number;
+  kind: "transfer" | "write-off"; /** ones the page has already, the ticked ones among them */ products: Product[]; preselected?: string[]; leftOut?: number;
   /** A draft transfer being corrected. */ draft?: TransferDetail; onClose: () => void; onDone: () => void;
 }) {
   const { me } = useMe();
@@ -31,7 +32,7 @@ export default function StockDocForm({ kind, products, preselected = [], leftOut
   const [locsFailed, setLocsFailed] = useState(false);
   const [fromLoc, setFromLoc] = useState(draft?.from_location_id || ""); const [toLoc, setToLoc] = useState(draft?.to_location_id || "");
   const [reason, setReason] = useState(""); const [note, setNote] = useState(draft?.note || "");
-  const [lines, setLines] = useState<StockLine[]>(() => draft ? draft.lines.map((l) => ({ ...blankLine(l.part_id), name: l.part_name, qty: l.qty, serials: l.serials || [] }))
+  const [lines, setLines] = useState<StockLine[]>(() => draft ? draft.lines.map((l) => ({ ...blankLine(l.part_id), name: l.part_name, qty: String(l.qty), serials: l.serials || [] }))
     : preselected.length ? preselected.map((id) => blankLine(id)) : [blankLine()]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const saveKey = useRef(idempotencyKey());
@@ -64,11 +65,16 @@ export default function StockDocForm({ kind, products, preselected = [], leftOut
   const setLine = (i: number, patch: Partial<StockLine>) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, ...patch } : l));
 
   // QA F2: a serialized product's line names the IMEI / serial of each unit that moves
-  const isSerialized = (pid: string) => !!products.find((p) => p.id === pid)?.serialized;
-  const nameOf = (pid: string) => products.find((p) => p.id === pid)?.name || lines.find((l) => l.part_id === pid)?.name || "this product";
+  // (a draft's line that already names units is serialized, whether or not its product is loaded)
+  const pool = useProducts(products, { stocked: true });
+  const isSerialized = (pid: string) => !!pool.get(pid)?.serialized || !!draft?.lines.some((l) => l.part_id === pid && l.serials?.length);
+  const nameOf = (pid: string) => pool.get(pid)?.name || lines.find((l) => l.part_id === pid)?.name || "this product";
   const oneLocation = transfer && !locsFailed && locations.length === 1;
   async function save() {
-    const used = lines.filter((l) => l.part_id && l.qty > 0);
+    const chosen = lines.filter((l) => l.part_id);
+    const odd = chosen.find((l) => !(Number(l.qty) >= 0) || !l.qty.trim());
+    if (odd) { setErr(`Type a quantity for ${nameOf(odd.part_id)}.`); return; }
+    const used = chosen.map((l) => ({ ...l, qty: Number(l.qty) })).filter((l) => l.qty > 0);
     const clean = used.map((l) => isSerialized(l.part_id) ? { part_id: l.part_id, qty: l.qty, serialized: true, serials: l.serials || [] }
       : { part_id: l.part_id, qty: l.qty, ...(binsOn && l.bins ? { bins: l.bins.picks } : {}) });
     if (!clean.length) { setErr("Add at least one product line."); return; }
@@ -98,7 +104,7 @@ export default function StockDocForm({ kind, products, preselected = [], leftOut
         await api.postOnce("/stock-docs/write-offs", { location_id: fromLoc, reason, note, lines: out }, saveKey.current);   // a retry writes off once
       }
       onDone();
-    } catch (e: any) { setErr(e.message || "Couldn't save. Try again."); setBusy(false); if (binsChanged(e)) setReload((n) => n + 1); }
+    } catch (e: any) { setErr(saveError(e, saveKey, "Couldn't save. Try again.")); setBusy(false); if (binsChanged(e)) setReload((n) => n + 1); }
   }
 
   const place = (id: string, label: string, value: string, set: (v: string) => void) => (
@@ -114,7 +120,7 @@ export default function StockDocForm({ kind, products, preselected = [], leftOut
         {oneLocation && <span className="text-label text-ink-tertiary">A transfer needs a second location. Add one in Settings.</span>}
       </>}>
       <div className="form-sheet">
-        <Said err={err} />
+        <Said err={err} list={transfer ? { tab: "transfers", word: "transfers" } : { tab: "write-offs", word: "write-offs" }} />
         {locsFailed && <LoadFailed what="your locations" onRetry={loadLocations} className="mb-4" />}
         <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
           {transfer ? <>
@@ -135,21 +141,18 @@ export default function StockDocForm({ kind, products, preselected = [], leftOut
             {lines.map((l, i) => (
               <div key={l.key}>
                 <div className="flex items-center gap-2.5">
-                  <TeklySelect aria-label={`Product ${i + 1}`} value={l.part_id} onChange={(e) => setLine(i, { part_id: e.target.value, name: undefined, serials: [], bins: undefined })} className="glass-input min-w-0 flex-1">
-                    <option value="">Select product…</option>
-                    {l.part_id && !products.some((p) => p.id === l.part_id) && <option value={l.part_id}>{l.name || "Product"}</option>}
-                    {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ""}</option>)}
-                  </TeklySelect>
-                  <input type="number" min={0} aria-label={`Quantity ${i + 1}`} value={l.qty} onChange={(e) => setLine(i, { qty: Number(e.target.value) })} className="glass-input w-20 text-right tabular-nums" />
+                  <ProductSelect pool={pool} label={`Product ${i + 1}`} value={l.part_id} name={l.name} className="glass-input min-w-0 flex-1"
+                    onPick={(id) => setLine(i, { part_id: id, name: undefined, serials: [], bins: undefined })} />
+                  <input type="number" min={0} aria-label={`Quantity ${i + 1}`} value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} className="glass-input w-20 text-right tabular-nums" />
                   <button type="button" aria-label="Remove line" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="hit44 grid h-[34px] w-[34px] shrink-0 place-items-center rounded-md text-ink-tertiary hover:bg-slate-100 hover:text-rose-600"><M n="delete" c="text-base" /></button>
                 </div>
                 {l.part_id && isSerialized(l.part_id) && (
-                  <UnitSerials partId={l.part_id} need={Math.max(0, Math.floor(l.qty))} value={l.serials || []}
+                  <UnitSerials partId={l.part_id} need={Math.max(0, Math.floor(Number(l.qty) || 0))} value={l.serials || []}
                     status="in_stock" showBins={binsOn} label={nameOf(l.part_id)} onChange={(v) => setLine(i, { serials: v })} />
                 )}
                 {binsOn && l.part_id && !isSerialized(l.part_id) && (
-                  <LineBins partId={l.part_id} locationId={fromLoc} warehouseId={fromWarehouse} reload={reload} qty={l.qty} value={l.bins} label={nameOf(l.part_id)}
-                    onPicked={(v) => setLine(i, { bins: v })} onQty={(n) => setLine(i, { qty: n })} />
+                  <LineBins partId={l.part_id} locationId={fromLoc} warehouseId={fromWarehouse} reload={reload} qty={Number(l.qty) || 0} value={l.bins} label={nameOf(l.part_id)}
+                    onPicked={(v) => setLine(i, { bins: v })} onQty={(n) => setLine(i, { qty: String(n) })} />
                 )}
               </div>
             ))}

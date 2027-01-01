@@ -1,13 +1,29 @@
 // The pieces every Inventory drawer shares: a message, a small table, and names for warehouses.
 import type { ReactNode } from "react";
 import Drawer from "../../components/Drawer";
-import { getLocationScope } from "../../api/client";
+import { getLocationScope, idempotencyKey } from "../../api/client";
 import { fmtDay } from "../../lib/serverTime";
 import { fmtAt, knownShopTz, toShopWall } from "../../lib/shopTime";
 
-/** What went wrong, or what just happened, at the top of a drawer. */
-export function Said({ err, done }: { err?: string | null; done?: string | null }) {
-  if (err) return <p role="alert" className="mb-4 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>;
+/** The reply to an earlier try was lost and the form has changed since: nobody can tell from here whether it was saved. */
+export const MAYBE_SAVED = "This may already be saved. Check the list, and save again only if it isn't there.";
+export const maybeSaved = (e: any): boolean => e?.status === 422 && /Idempotency-Key/i.test(e?.message || "");
+/** The words for a save that failed. `key` is the form's once-only key: after MAYBE_SAVED it is a new one, so the person who checked can save. */
+export function saveError(e: any, key: { current: string }, otherwise: string): string {
+  if (!maybeSaved(e)) return e?.message || otherwise;
+  key.current = idempotencyKey();
+  return MAYBE_SAVED;
+}
+
+/** Beside MAYBE_SAVED: the list it would be in, opened beside this page so nothing typed is lost. */
+export function OpenList({ tab, word }: { tab: string; word: string }) {
+  return <a href={`/inventory?tab=${tab}`} target="_blank" rel="noopener" className="hit44 whitespace-nowrap font-medium underline">Open {word}</a>;
+}
+
+/** What went wrong, or what just happened, at the top of a drawer. `list`: where a document that may already be saved would be. */
+export function Said({ err, done, list }: { err?: string | null; done?: string | null; list?: { tab: string; word: string } }) {
+  if (err) return <p role="alert" className="mb-4 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}
+    {list && err === MAYBE_SAVED && <> <OpenList {...list} /></>}</p>;
   if (done) return <p role="status" className="mb-4 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{done}</p>;
   return null;
 }

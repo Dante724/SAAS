@@ -7,7 +7,6 @@ import ScanButton from "../../components/ScanButton";
 import { api, openAuthedDoc } from "../../api/client";
 import { alertDialog, confirmDialog } from "../../lib/dialog";
 import { countRows } from "./countSheet";
-import type { Product } from "./types";
 import { useBinsEnabled } from "../../hooks/useBins";
 import ControlButton from "../../components/ControlButton";
 import { BODY, HEAD } from "../../components/Sheet";
@@ -26,7 +25,7 @@ type Opt = { id: string; name: string };
    there should be; scan, type, or fill in the exported sheet; save a draft and carry on later; post the
    differences, with what nobody counted kept or set to zero. */
 export default function StocktakeDrawer({ id, onClose, onDone }:
-  { id?: string; products?: Product[]; onClose: () => void; onDone: () => void }) {
+  { id?: string; onClose: () => void; onDone: () => void }) {
   const [stId, setStId] = useState<string | undefined>(id);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const binsOn = useBinsEnabled();
@@ -77,17 +76,29 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
     finally { setBusy(false); }
   }
 
+  // Scans are counted one after another, however fast they come. A code that failed stays named until it
+  // counts or is cleared, so a later scan never hides it.
+  const queue = useRef<{ code: string; qty: number }[]>([]), working = useRef(false), binNow = useRef<Opt | null>(null);
+  binNow.current = curBin;
+  const [missed, setMissed] = useState<{ code: string; why: string }[]>([]);
   async function doScan(scanned?: string) {
     const code = (scanned ?? scan).trim(); if (!code || !stId) return;
-    setErr(null);
+    setErr(null); setScan(""); scanRef.current?.focus();
+    queue.current.push({ code, qty: scanQty });
+    if (working.current) return;
+    working.current = true;
+    for (let s = queue.current.shift(); s; s = queue.current.shift()) await countOne(stId, s.code, s.qty);
+    working.current = false;
+    await load(stId).catch(() => { /* silent: the scans are counted; the next load shows them */ });
+  }
+  async function countOne(theId: string, code: string, qty: number) {
     try {
-      const r = await api.post<any>(`/stocktake/${stId}/scan`, { code, qty: scanQty, register_unknown: regUnknown, bin_id: curBin?.id || null });
-      setScan(""); scanRef.current?.focus();
-      if (r.bin) { setCurBin(r.bin); setFlash({ text: `Counting in bin ${r.bin.name}`, tone: "ok" }); await load(stId); return; }
+      const r = await api.post<any>(`/stocktake/${theId}/scan`, { code, qty, register_unknown: regUnknown, bin_id: binNow.current?.id || null });
+      setMissed((m) => m.filter((x) => x.code !== code));
+      if (r.bin) { setCurBin(binNow.current = r.bin); setFlash({ text: `Counting in bin ${r.bin.name}`, tone: "ok" }); return; }
       setFlash(r.duplicate ? { text: `${r.serial} was already counted, so it isn't added again`, tone: "warn" }
         : { text: `${r.part_name}: ${r.counted_qty} counted${r.is_unknown ? " (a product you didn't have: check it before posting)" : ""}`, tone: "ok" });
-      await load(stId);
-    } catch (e: any) { setErr(e.message || "Scan failed"); }
+    } catch (e: any) { setMissed((m) => [...m.filter((x) => x.code !== code), { code, why: e.message || "Scan it again." }]); }
   }
 
   // Saved when the box is left, so a half-typed number is never the count. An emptied box is "not counted", not 0.
@@ -95,11 +106,12 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
     const raw = typed[line.id];
     if (!stId || raw === undefined) return;
     const v = raw.trim() === "" ? null : Math.max(0, Number(raw) || 0);
-    setTyped(({ [line.id]: _gone, ...rest }) => rest);
-    if (v === line.counted_qty) return;
+    const settled = () => setTyped((t) => { if (t[line.id] !== raw) return t; const { [line.id]: _gone, ...rest } = t; return rest; });   // unless typed again meanwhile
+    if (v === line.counted_qty) { settled(); return; }
     setErr(null);
     setSheet((s) => s && ({ ...s, items: s.items.map((l) => l.id === line.id ? { ...l, counted_qty: v, variance: v == null || l.system_qty == null ? null : Math.round((v - l.system_qty) * 1000) / 1000 } : l) }));
-    try { await api.patch(`/stocktake/${stId}/lines/${line.id}`, { counted_qty: v }); } catch (e: any) { setErr(e.message || "Couldn't save that count. Try again."); }
+    try { await api.patch(`/stocktake/${stId}/lines/${line.id}`, { counted_qty: v }); settled(); }
+    catch (e: any) { setErr(`${line.part_name} isn't saved yet: ${e.message || "the count didn't go through"}. Your number is still in its box.`); }   // typed stays
     await load(stId).catch(() => { /* silent: the count is saved; the next load shows the rest */ });
   }
 
@@ -220,6 +232,12 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
               <ControlButton onClick={() => doScan()}>Count</ControlButton>
             </div>
             <label className="flex items-center gap-2 text-sm text-ink-secondary"><input type="checkbox" checked={regUnknown} onChange={(e) => setRegUnknown(e.target.checked)} />Register unknown codes as new products</label>
+            {missed.length > 0 && (
+              <div role="alert" className="flex items-start gap-3 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">
+                <ul className="min-w-0 flex-1 space-y-0.5">{missed.map((x) => <li key={x.code}><span className="font-medium">{x.code} wasn't counted.</span> {x.why}</li>)}</ul>
+                <button type="button" onClick={() => setMissed([])} className="hit44 shrink-0 font-medium underline">Clear</button>
+              </div>
+            )}
             {flash && <p role="status" className={`text-sm font-medium ${flash.tone === "ok" ? "text-emerald-700" : "text-amber-800"}`}>{flash.text}</p>}
           </div>
         )}

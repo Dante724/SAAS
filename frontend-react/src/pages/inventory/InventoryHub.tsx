@@ -32,7 +32,8 @@ import StockDocForm from "./StockDocForm";
 import StockLevel from "./StockLevel";
 import History, { HISTORY, type HistoryTab } from "./history";
 import { OrderStrip, StockStrip, useSummary, type PoView } from "./strip";
-import { Lines, NumberLink, Said, SheetDrawer, homePlace, warehouseName } from "./ui";
+import { productsById } from "./products";
+import { Lines, MAYBE_SAVED, NumberLink, OpenList, Said, SheetDrawer, homePlace, saveError, warehouseName } from "./ui";
 import { LABEL, Segments } from "../orders/jobSheet";
 import { TEXT_BTN } from "../timesheets/parts";
 import Tabs from "../../components/Tabs";
@@ -85,6 +86,8 @@ const TABS: { id: Tab; label: string }[] = [
 // Three daily tabs; the records are behind More.
 const PRIMARY: Tab[] = ["stock", "devices", "purchase-orders"];
 
+const PO_LIST = { tab: "purchase-orders", word: "purchase orders" };
+
 const menuItem = "flex min-h-[34px] w-full items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm font-medium text-ink-primary outline-none hover:bg-slate-50 focus:bg-slate-50 max-sm:min-h-[44px]";
 const toolBtn = controlClass("plain", false, "max-sm:h-11");
 // One width for every tab's main button, so the one beside it never shifts when the tab changes.
@@ -127,9 +130,6 @@ export default function InventoryHub() {
   const keepsAssets = useAssets();
   const { can, me } = useMe();
   const [tab, setTab] = useState<Tab>("stock");
-  const [products, setProducts] = useState<Product[] | null>(null);
-  const [productsFailed, setProductsFailed] = useState(false);
-  const [lowList, setLowList] = useState<Product[] | null>(null), [lowFailed, setLowFailed] = useState(false);
   // Devices tab pages on the server (the API serves at most 200 rows per request).
   const [aq, setAq] = useState("");
   const daq = useDebounced(aq.trim());
@@ -151,7 +151,6 @@ export default function InventoryHub() {
   const [psel, setPsel] = useState<Set<string>>(new Set());
   const [asel, setAsel] = useState<Set<string>>(new Set());   // asset selection
   const PAGE_SIZE = 50;                 // numbered pagination — 50 rows/page (Stock + Devices)
-  const [pPage, setPPage] = useState(1);   // Stock page
   const [poQ, setPoQ] = useState("");   // purchase orders search
   const dpo = useDebounced(poQ.trim());
   const [poView, setPoView] = useState<PoView | "">("");   // the strip's filter
@@ -187,11 +186,11 @@ export default function InventoryHub() {
   }
   const labelSelCount = labelMode === "asset" ? asel.size : psel.size;
   const [pBusy, setPBusy] = useState(false);
-  const [mergeOpen, setMergeOpen] = useState(false);              // P2-06: merge the selected products
+  const [merging, setMerging] = useState<Product[] | null>(null);   // P2-06: merge the selected products
   const [mergedMsg, setMergedMsg] = useState<string | null>(null);
   const [posel, setPosel] = useState<Set<string>>(new Set());    // P2-06: draft POs picked to merge
   const [poBusy, setPoBusy] = useState(false);
-  const [action, setAction] = useState<null | { kind: "transfer" | "stocktake" | "write-off" | "return" | "conversion" }>(null);
+  const [action, setAction] = useState<null | { kind: "transfer" | "write-off" | "return"; /** the ticked products */ items: Product[] }>(null);
   const [stk, setStk] = useState<null | { id?: string }>(null);
   const [transferOpen, setTransferOpen] = useState<string | null>(null);   // a transfer's detail: Send / Receive
   const [conv, setConv] = useState(false);
@@ -244,53 +243,25 @@ export default function InventoryHub() {
   const [cockpitOpen, setCockpitOpen] = useState(false);
   const [postingOpen, setPostingOpen] = useState(false);
   const [postingView, setPostingView] = useState<string | null>(null);
-  const [bulkAdj, setBulkAdj] = useState(false);
+  const [adjusting, setAdjusting] = useState<{ items: Product[]; leftOut: number } | null>(null);
   const [toOrderOpen, setToOrderOpen] = useState(false);
   // Inventory settings gate which tabs/columns show — the legacy enable_bins / enable_reservations reveal.
   const [cfg, setCfg] = useState<{ enable_bins?: boolean; enable_reservations?: boolean }>({});
   useEffect(() => { api.get<any>("/staff/inventory-settings").then(setCfg).catch(() => setCfg({})); }, []);
+  // The server shows purchase orders to whoever makes, receives or approves them.
+  const canPOs = hasFeature(me, "purchase_orders") && (can("can_manage_inventory") || can("can_create_purchase_orders") || can("can_approve_purchase_orders"));
   const visibleTabs = TABS.filter((t) =>
     (t.id !== "devices" || (can("can_view_asset_info") && keepsAssets)) &&
     (t.id !== "conversions" || keepsAssets) &&
     (t.id !== "reservations" || cfg.enable_reservations) &&
     (t.id !== "bins" || cfg.enable_bins) &&
     // Pro plan: purchase orders, and stock transfers between locations
-    (t.id !== "purchase-orders" || hasFeature(me, "purchase_orders")) &&
+    (t.id !== "purchase-orders" || canPOs) &&
     (t.id !== "transfers" || hasFeature(me, "multi_location")));
   const moreTabs = visibleTabs.filter((t) => !PRIMARY.includes(t.id));
   const inMore = moreTabs.find((t) => t.id === tab);
 
-  // `products` is always the shop's stock as filtered by category and location: transfers,
-  // stocktakes, write-offs, supplier returns and new purchase orders pick from it. The low-stock
-  // link keeps its own list beside it (the server's list of what Home counts as low, right beyond
-  // the first page), so it never narrows what those pick from. An answer that comes back after the
-  // filters changed, or after the link was cleared, is thrown away.
-  const productsSeq = useRef(0), lowSeq = useRef(0);
-  function loadProducts() {
-    const qs = new URLSearchParams();
-    if (cat) qs.set("category_id", cat);
-    if (wh) qs.set("warehouse_id", wh);
-    if (bin && cfg.enable_bins) qs.set("bin_id", bin);
-    const q = qs.toString(), mine = ++productsSeq.current;
-    api.get<{ items: Product[] }>(`/catalog/products${q ? "?" + q : ""}`)
-      .then((r) => { if (mine !== productsSeq.current) return; setProductsFailed(false); setProducts(r.items || []); })
-      .catch(() => { if (mine !== productsSeq.current) return; setProductsFailed(true); setProducts([]); });
-    loadLow();
-  }
-  function loadLow() {
-    const mine = ++lowSeq.current;
-    if (!sideView) { setLowList(null); setLowFailed(false); return; }
-    const qs = new URLSearchParams(sideView === "low" ? { low_stock: "true" } : { in_stock: "true" });
-    if (cat) qs.set("category_id", cat);
-    if (wh) qs.set("warehouse_id", wh);
-    if (bin && cfg.enable_bins) qs.set("bin_id", bin);
-    setLowList(null);
-    api.get<{ items: Product[] }>(`/catalog/products?${qs.toString()}`)
-      .then((r) => { if (mine !== lowSeq.current) return; setLowFailed(false); setLowList(r.items || []); })
-      .catch(() => { if (mine !== lowSeq.current) return; setLowFailed(true); setLowList([]); });
-  }
   function loadServices() { api.get<{ items: Service[] }>("/catalog/services").then((r) => setServices(r.items || [])).catch(() => setServices([])); }
-  useEffect(() => { loadProducts(); }, [cat, wh, bin, sideView]); // eslint-disable-line
   const [allBins, setAllBins] = useState<Bin[]>([]);
   useEffect(() => {
     if (cfg.enable_bins) api.get<{ items: Bin[] }>("/bins").then((r) => setAllBins(r.items || [])).catch(loadFailed("bins"));
@@ -303,25 +274,23 @@ export default function InventoryHub() {
   useEffect(() => { api.get<any>("/staff/locations").then((r) => setPlaces(r.items || [])).catch(loadFailed("locations")); }, []);
   const placeOf = (locId?: string) => places.find((l) => l.id === locId)?.name;
   const pickWh = (id: string) => { setWh(id); setBin((b) => (b === "none" ? b : "")); };
-  // The products list is filtered here, but the server search also matches what a plain substring
-  // can't ("scrip12" for SCR-IP12, "screen iphone", a barcode's UPC/EAN form) — union its hits in.
+  // One page of stock, and only while its tab is open. The server searches ("scrip12" finds SCR-IP12), filters
+  // and sorts the whole list. The low-stock link shows the server's own list of what Home counts as low.
   const dpq = useDebounced(pq.trim());
-  const [pHits, setPHits] = useState<Set<string> | null>(null);
-  useEffect(() => {
-    if (!dpq) { setPHits(null); return; }
-    let live = true;
-    api.get<{ items: Product[] }>(`/catalog/products?search=${encodeURIComponent(dpq)}`)
-      .then((r) => { if (live) setPHits(new Set((r.items || []).map((p) => p.id))); })
-      .catch(() => { if (live) setPHits(null); });
-    return () => { live = false; };
-  }, [dpq]);
+  const nameSort = useClientSort<Product>({ field: "name", dir: "asc" }), worthSort = useClientSort<Product>({ field: "stock_value", dir: "desc" });
+  const pSort = linkWorth ? worthSort : nameSort;   // "Stock worth" opens with the most money first
+  const pFilter = { search: dpq, category_id: cat, warehouse_id: wh, bin_id: cfg.enable_bins ? bin : "",
+    low_stock: linkLow ? "true" : "", in_stock: linkWorth ? "true" : "", avail: sideView || avail === "all" ? "" : avail };
+  const pl = useServerPage<Product, { matches?: number }>("/catalog/products",
+    { ...pFilter, sort: pSort.sort.field || "name", dir: pSort.sort.dir || "asc" }, { pageSize: PAGE_SIZE, enabled: tab === "stock" });
   // deep-open from a scan (?open=<part id>, or ?tab=bins&open=<bin id>), also when already on this page; then clear the params
   const [sp, setSp] = useSearchParams();
   const openParam = sp.get("open"), tabParam = sp.get("tab");
   const [scannedBin, setScannedBin] = useState<string | null>(null);
   useEffect(() => {
-    if (!openParam && tabParam !== "bins") return;
+    if (!openParam && !tabParam) return;
     if (tabParam === "bins") { setTab("bins"); setScannedBin(openParam); }
+    else if (tabParam && !openParam) { if (TABS.some((t) => t.id === tabParam)) setTab(tabParam as Tab); }   // e.g. a form's "Open transfers"
     else { setTab("stock"); setDrawer({ kind: "product", id: openParam! }); }
     setSp((p) => { p.delete("open"); p.delete("tab"); return p; }, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -339,19 +308,39 @@ export default function InventoryHub() {
     if (tab === "bundles" && !bundles) api.get<{ items: Bundle[] }>("/bundles").then((r) => setBundles(r.items || [])).catch(() => setBundles([]));
   }, [tab]);
 
-  const canPOs = hasFeature(me, "purchase_orders");
   const poList = useServerPage<PO>("/inventory/po", { show: poView || undefined, search: dpo || undefined }, { pageSize: PAGE_SIZE, enabled: tab === "purchase-orders" && canPOs });
   const { sum, failed: sumFailed } = useSummary(changed, tab === "stock" || tab === "purchase-orders");
   /** Stock moved or a document was saved: the products, the strip and the open list all load again. */
-  const moved = () => { loadProducts(); setChanged((n) => n + 1); poList.reload(); };
+  const moved = () => { pl.reload(); setChanged((n) => n + 1); poList.reload(); };
   const catName = Object.fromEntries(cats.map((c) => [c.id, c.name]));
 
   // ── Products bulk-select ──────────────────────────────────────────
-  // "Select all" means all rows matching the current filters (shownProducts), not just
-  // the visible page and not the unfiltered catalog. pAllSel is computed after
-  // shownProducts (below); these handlers read it at call-time so order is fine.
-  function pToggle(id: string) { const n = new Set(psel); n.has(id) ? n.delete(id) : n.add(id); setPsel(n); }
-  function pToggleAll() { const ids = shownProducts.map((p) => p.id); setPsel(ids.every((id) => psel.has(id)) ? new Set() : new Set(ids)); }
+  // "Select all" means every row matching the current filters, on other pages too: the server names them.
+  const pKey = JSON.stringify(pFilter);
+  const [allOf, setAllOf] = useState("");       // the filters "Select all" was pressed for
+  function pToggle(id: string) { const n = new Set(psel); n.has(id) ? n.delete(id) : n.add(id); setPsel(n); setAllOf(""); }
+  const pRows = pl.rows || [], onPage = pRows.every((p) => psel.has(p.id));
+  const pAllSel = pRows.length > 0 && onPage && (pl.total <= pRows.length || allOf === pKey);
+  async function pSelectAll() {
+    if (pl.total <= pRows.length) { setPsel(new Set(pRows.map((p) => p.id))); return; }
+    try {
+      const r = await api.get<{ ids: string[] }>(`/catalog/products?ids_only=true&${new URLSearchParams(Object.entries(pFilter).filter(([, v]) => v))}`);
+      setPsel(new Set(r.ids || [])); setAllOf(pKey);
+    } catch (e: any) { await alertDialog(e.message || "Couldn't select the whole list. Try again."); }
+  }
+  function pToggleAll() { if (pAllSel) pClear(); else pSelectAll(); }
+  /** The ticked products themselves: those seen on a page, the others from the server. */
+  async function withTicked(run: (items: Product[]) => void) {
+    try {
+      const missing = [...psel].filter((id) => !pl.seen.has(id));
+      if (missing.length) (await productsById(missing)).forEach((p) => pl.seen.set(p.id, p));
+      run([...psel].map((id) => pl.seen.get(id)).filter((p): p is Product => !!p));
+    } catch (e: any) { await alertDialog(e.message || "Couldn't load the selected products. Try again."); }
+  }
+  const tracked = (items: Product[]) => items.filter((p) => p.track_inventory !== false);     // stock moves only for these
+  const openAction = (kind: "transfer" | "write-off" | "return") => withTicked((items) => setAction({ kind, items }));
+  const openAdjust = () => withTicked((items) => setAdjusting({ items: tracked(items), leftOut: items.length - tracked(items).length }));
+  const openMerge = () => withTicked(setMerging);
   const poChosen = [...posel].map((id) => poList.seen.get(id)).filter((po): po is PO => !!po), poWhy = poMergeBlock(poChosen);
   const pMenu = useSelectionMenu(), aMenu = useSelectionMenu();
   function pClear() { setPsel(new Set()); }
@@ -402,7 +391,7 @@ export default function InventoryHub() {
       const r = await api.post<{ generated: number; more?: boolean }>("/catalog/products/barcodes/generate-missing",
         onlySelected ? { ids: [...psel] } : {});
       if (onlySelected) pClear();
-      loadProducts();
+      pl.reload();
       await alertDialog(missingBarcodesMessage(r, n), "Barcodes");
     } catch (e: any) { await alertDialog(e.message || "Couldn't add barcodes"); }
     finally { setPBusy(false); }
@@ -445,53 +434,24 @@ export default function InventoryHub() {
   };
   // The one main button of each record list. Undefined = this role can't add one, so there is no button.
   const HISTORY_ADD: Partial<Record<Tab, { word: string; name: string; run: () => void }>> = canManageInventory ? {
-    transfers: { word: "Transfer", name: "New transfer", run: () => setAction({ kind: "transfer" }) },
+    transfers: { word: "Transfer", name: "New transfer", run: () => openAction("transfer") },
     "stock-takes": { word: "Stock take", name: "New stock take", run: () => setStk({}) },
-    "write-offs": { word: "Write-off", name: "New write-off", run: () => setAction({ kind: "write-off" }) },
-    returns: { word: "Return to supplier", name: "New return to supplier", run: () => setAction({ kind: "return" }) },
+    "write-offs": { word: "Write-off", name: "New write-off", run: () => openAction("write-off") },
+    returns: { word: "Return to supplier", name: "New return to supplier", run: () => openAction("return") },
     postings: { word: "Stock posting", name: "New stock posting", run: () => setPostingOpen(true) },
   } : {};
   if (can("can_convert_asset_to_product")) HISTORY_ADD.conversions = { word: "Conversion", name: "New conversion", run: () => setConv(true) };
   const act = (icon: string, label: string, run: () => void) => <button type="button" onClick={() => { closeMenu(); run(); }} className={menuItem}><M n={icon} c="text-base text-ink-tertiary" />{label}</button>;
 
-  // Client-side stock filter (data already loaded) — search + availability wired; warehouse/category left static (no resolved names loaded).
   const AVAIL_LABEL = { all: "All", in: "In stock", low: "Low stock", out: "Out of stock" } as const;
-  const matchesSearch = (p: any) => {
-    if (!pq.trim()) return true;
-    if (pHits?.has(p.id)) return true;   // server: SKU without dashes, name words in any order, GTIN forms
-    const q = pq.toLowerCase();
-    return `${p.name} ${p.sku || ""} ${p.code || ""} ${p.barcode || ""} ${(p.extra_barcodes || []).join(" ")} ${p.mpn || ""}`.toLowerCase().includes(q);
-  };
-  // What the table lists: the low-stock list while that link is on, otherwise the stock.
-  const listed = sideView ? lowList : products, listedFailed = sideView ? lowFailed || productsFailed : productsFailed;
-  const searchMatches = (listed || []).filter(matchesSearch);
-  // Stock documents take only products with a quantity (Track inventory on).
-  const loose = new Set((products || []).filter((p) => p.track_inventory === false).map((p) => p.id));
-  const stocked = (products || []).filter((p) => !loose.has(p.id));
-  const pselStocked = [...psel].filter((id) => !loose.has(id));
-  const shownProducts = searchMatches.filter((p) => {
-    const qa = p.qty_available ?? 0;
-    if (loose.has(p.id)) return avail === "all" || avail === "in";      // no quantity: always there to use, never low or out
-    if (sideView) return true;                                          // the server already sent only what is low
-    if (avail === "in") return qa > 0;
-    if (avail === "low") return !!p.low_stock;
-    if (avail === "out") return qa <= 0;
-    return true;
-  });
+  const matches = pl.extra?.matches ?? pl.total;
   // A searched part that exists but is hidden by the availability filter (e.g. an MPN with no stock
   // yet) used to look like "no such part"; the empty state offers to show those matches instead.
-  const hiddenByAvail = pq.trim() && avail !== "all" ? searchMatches.length - shownProducts.length : 0;
-  const pAllSel = shownProducts.length > 0 && shownProducts.every((p) => psel.has(p.id));
-  // Numbered pagination (50/page). Reset to page 1 when the filtered set changes, and
-  // clamp if the current page falls off the end (e.g. after an archive/delete).
-  useEffect(() => { setPPage(1); }, [pq, avail, cat, wh, bin, sideView]);
-  const pPages = Math.max(1, Math.ceil(shownProducts.length / PAGE_SIZE));
-  const nameSort = useClientSort<Product>({ field: "name", dir: "asc" }), worthSort = useClientSort<Product>({ field: "stock_value", dir: "desc" });
-  const pSort = linkWorth ? worthSort : nameSort;   // "Stock worth" opens with the most money first
+  const hiddenByAvail = dpq && avail !== "all" && !sideView ? matches - pl.total : 0;
+  const narrowed = !!(dpq || cat || wh || bin);
+  // the last row of the last page went: show the page before it
+  useEffect(() => { if (pl.rows && !pl.rows.length && pl.total > 0 && pl.page > 1) pl.setPage(Math.ceil(pl.total / PAGE_SIZE)); }, [pl.rows, pl.total, pl.page]); // eslint-disable-line react-hooks/exhaustive-deps
   const phone = useMedia("(max-width: 639.98px)");
-  const sortedProducts = pSort.sorted(shownProducts, (p, field) =>
-    field === "category" ? catName[p.category_id || ""] : field === "margin" ? marginOf(p) : field === "cost_price" ? (p.avg_cost || p.cost_price) : p[field as keyof Product]);
-  const pageProducts = sortedProducts.slice((Math.min(pPage, pPages) - 1) * PAGE_SIZE, Math.min(pPage, pPages) * PAGE_SIZE);
   const pageAssets = assets || [];
   const stockColDefs: ColumnDef<Product>[] = [
     { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={pAllSel} onChange={pToggleAll} />, width: 48, resizable: false, draggable: false,
@@ -519,7 +479,7 @@ export default function InventoryHub() {
     ...(cfg.enable_reservations ? [{ key: "reserved", label: "Reserved", sortField: "qty_reserved", num: true, width: 96, render: (p: Product) => p.qty_reserved ? <span className="font-medium text-amber-800">{p.qty_reserved}</span> : <span className="text-ink-tertiary">—</span> }] : []),
     { key: "actions", label: <span className="sr-only">Actions</span>, width: 56, resizable: false, draggable: false, render: (p) => <span onClick={(e) => e.stopPropagation()}><RowMenu label={`More actions for ${p.name}`} items={[
       { label: "Open", icon: "edit", onClick: () => setDrawer({ kind: "product", id: p.id }) },
-      ...(canManageInventory && p.track_inventory !== false ? [{ label: "Adjust quantity", icon: "tune", onClick: () => { setPsel(new Set([p.id])); setBulkAdj(true); } }] : []),
+      ...(canManageInventory && p.track_inventory !== false ? [{ label: "Adjust quantity", icon: "tune", onClick: () => { setPsel(new Set([p.id])); setAdjusting({ items: [p], leftOut: 0 }); } }] : []),
       { label: "Print label", icon: "print", onClick: () => { setPsel(new Set([p.id])); openLabelDlg("product"); } },
     ]} /></span> },
   ];
@@ -589,9 +549,9 @@ export default function InventoryHub() {
               {act("sync_alt", "Reorder list", () => setReorderOpen(true))}
               {act("add", "Stock posting", () => setPostingOpen(true))}
               <div className="my-1 border-t border-hairline" />
-              {act("checklist", "Select all in this list", () => setPsel(new Set(shownProducts.map((p) => p.id))))}
+              {act("checklist", "Select all in this list", pSelectAll)}
               {act("barcode", "Add missing barcodes", () => pAddBarcodes(false))}
-              {act("delete_sweep", "Write off damaged stock", () => setAction({ kind: "write-off" }))}
+              {act("delete_sweep", "Write off damaged stock", () => openAction("write-off"))}
             </FloatingMenu>
           )}
           {menu === "filter" && (
@@ -643,48 +603,48 @@ export default function InventoryHub() {
           )}
           <SelectionMenu menu={pMenu} count={psel.size} onClear={pClear} items={[
             { label: "Print labels", icon: "print", onClick: () => openLabelDlg("product") },
-            ...(canManageInventory ? [{ label: "Adjust qty", icon: "tune", onClick: () => setBulkAdj(true) }] : []),
+            ...(canManageInventory ? [{ label: "Adjust qty", icon: "tune", onClick: () => openAdjust() }] : []),
             ...(canManageInventory && canPrice ? [{ label: "Adjust price", icon: "percent", onClick: pMarkup }] : []),
-            ...(canMergeProducts && psel.size > 1 && psel.size <= 10 ? [{ label: "Merge", icon: "merge", onClick: () => setMergeOpen(true) }] : []),
+            ...(canMergeProducts && psel.size > 1 && psel.size <= 10 ? [{ label: "Merge", icon: "merge", onClick: () => openMerge() }] : []),
             ...(canExportProducts ? [{ label: "Export", icon: "download", onClick: pExport }] : []),
-            ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true) }, { label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }) }] : []),
+            ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true) }, { label: "Write off", icon: "delete_sweep", onClick: () => openAction("write-off") }] : []),
             ...(canArchiveProducts && canManageInventory ? [{ label: "Archive", icon: "archive", onClick: pDelete, danger: true }] : []),
           ]} />
-          <TableSheet tight={density === "compact"} footer={listed && !listedFailed && shownProducts.length > 0 && <Pager sheet total={shownProducts.length} page={Math.min(pPage, pPages)} pageSize={PAGE_SIZE} onPage={setPPage} noun={sideView && sum?.own_places ? "products in your locations" : "products"} />}>
+          <TableSheet tight={density === "compact"} footer={pl.rows && !pl.err && pl.total > 0 && <Pager sheet total={pl.total} page={pl.page} pageSize={PAGE_SIZE} onPage={pl.setPage} noun={sideView && sum?.own_places ? "products in your locations" : "products"} />}>
             <DataTable<Product>
               columns={pColPrefs.columns}
               columnWidths={pColPrefs.columnWidths}
               onResize={pColPrefs.onResize}
               onReorder={pColPrefs.onReorder}
               {...(phone ? {} : { allColumns: pColPrefs.allColumns, hidden: pColPrefs.hidden, onToggleColumn: pColPrefs.toggleColumn })}
-              rows={pageProducts}
+              rows={pRows}
               rowKey={(p) => p.id}
               sort={pSort.sort}
               onSort={pSort.onSort}
-              loading={!listed}
-              error={listedFailed ? <div className="py-14 px-5"><StockLoadError onRetry={loadProducts} /></div> : undefined}
+              loading={!pl.rows}
+              error={pl.err ? <div className="py-14 px-5"><StockLoadError onRetry={pl.reload} /></div> : undefined}
               onRowClick={(p) => setDrawer({ kind: "product", id: p.id })}
               selection={{ count: psel.size, onClear: pClear, label: "Selected products", actions: <>
                 <button onClick={() => openLabelDlg("product")} disabled={pBusy} className={bulkBtn}><M n="print" c="text-sm" />Print labels</button>
-                {canManageInventory && <button onClick={() => setBulkAdj(true)} disabled={pBusy} className={bulkBtn}><M n="tune" c="text-sm" />Adjust qty</button>}
+                {canManageInventory && <button onClick={() => openAdjust()} disabled={pBusy} className={bulkBtn}><M n="tune" c="text-sm" />Adjust qty</button>}
                 {canManageInventory && canPrice && <button onClick={pMarkup} disabled={pBusy} className={bulkBtn}><M n="percent" c="text-sm" />Adjust price</button>}
-                {canMergeProducts && <button onClick={() => setMergeOpen(true)} disabled={pBusy || psel.size < 2 || psel.size > 10}
+                {canMergeProducts && <button onClick={() => openMerge()} disabled={pBusy || psel.size < 2 || psel.size > 10}
                   title={psel.size < 2 ? "Select two or more products to merge them" : psel.size > 10 ? "Merge up to 10 products at once" : "Merge duplicates into one product"}
                   className={bulkBtn}><M n="merge" c="text-sm" />Merge</button>}
                 {(canExportProducts || canManageInventory) && <MoreMenu align="start" label="More bulk actions" items={[
                   ...(canExportProducts ? [{ label: "Export", icon: "download", onClick: pExport, disabled: pBusy }] : []),
-                  ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy }, { label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }), disabled: pBusy }] : []),
+                  ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true), disabled: pBusy }, { label: "Write off", icon: "delete_sweep", onClick: () => openAction("write-off"), disabled: pBusy }] : []),
                 ]} />}
                 {canArchiveProducts && canManageInventory && <button onClick={pDelete} disabled={pBusy} className={bulkDanger}><M n="archive" c="text-sm" />Archive</button>}
               </> }}
               onRowContextMenu={(p, e) => { if (psel.has(p.id) && !pBusy) pMenu.openAt(e); }}
               rowClassName={(p) => psel.has(p.id) ? "bg-primary/5" : ""}
               tableAttrs={{ "data-density": density }}
-              emptyState={linkLow && products?.length !== 0 ? (
-                  <EmptyState icon={<M n="check_circle" c="text-lg" />} title={lowList?.length ? "No low-stock products match these filters" : "Nothing is low on stock"}
-                    body={lowList?.length ? "Change the search, category or location, or show all your stock." : "Every product with a reorder level has enough on hand."}
+              emptyState={linkLow ? (
+                  <EmptyState icon={<M n="check_circle" c="text-lg" />} title={narrowed ? "No low-stock products match these filters" : "Nothing is low on stock"}
+                    body={narrowed ? "Change the search, category or location, or show all your stock." : "Every product with a reorder level has enough on hand."}
                     action={<ControlButton onClick={clearLink}>Show all stock</ControlButton>} />
-                ) : products?.length === 0 && !cat && !wh && !bin ? (
+                ) : matches === 0 && !narrowed ? (
                   canManageInventory ? (
                     <EmptyState size="section" icon={<M n="inventory_2" c="text-lg" />} title="No stock yet"
                       body="Add your first product, or paste a stock sheet to bring your inventory in."
@@ -823,30 +783,30 @@ export default function InventoryHub() {
           </div>
         </Dialog>
       )}
-      {newPo && <NewPODrawer products={products || []} onClose={() => setNewPo(false)} onCreated={() => { setNewPo(false); moved(); }} />}
+      {newPo && <NewPODrawer onClose={() => setNewPo(false)} onCreated={() => { setNewPo(false); moved(); }} />}
       {poOpen && <PODrawer poId={poOpen} onClose={() => setPoOpen(null)} onChanged={moved} />}
       {drawer && <InventoryDrawer kind={drawer.kind} id={drawer.id} initial={drawer.initial} onClose={() => setDrawer(null)} onSaved={() => { if (drawer.kind === "product") moved(); if (drawer.kind === "service") loadServices(); }} />}
       {assetOpen && <AssetDrawer assetId={assetOpen} onClose={() => { setAssetOpen(null); ap.reload(); }} />}
       {assetCreate && <AssetDrawer onClose={() => setAssetCreate(false)} onSaved={() => ap.reload()} />}
-      {action?.kind === "return" && <SupplierReturnModal products={stocked} preselected={pselStocked} leftOut={psel.size - pselStocked.length} onClose={() => setAction(null)}
+      {action?.kind === "return" && <SupplierReturnModal products={tracked(action.items)} preselected={tracked(action.items).map((p) => p.id)} leftOut={action.items.length - tracked(action.items).length} onClose={() => setAction(null)}
         onDone={() => { setAction(null); pClear(); moved(); setTab("returns"); }} />}
-      {(action?.kind === "transfer" || action?.kind === "write-off") && <StockDocForm kind={action.kind} products={stocked} preselected={pselStocked} leftOut={psel.size - pselStocked.length}
+      {(action?.kind === "transfer" || action?.kind === "write-off") && <StockDocForm kind={action.kind} products={tracked(action.items)} preselected={tracked(action.items).map((p) => p.id)} leftOut={action.items.length - tracked(action.items).length}
         onClose={() => setAction(null)}
         onDone={() => { const next: Tab = action.kind === "transfer" ? "transfers" : "write-offs"; setAction(null); pClear(); moved(); setTab(next); }} />}
       {doc && <DocDrawer kind={doc.kind} id={doc.id} onClose={() => setDoc(null)} onChanged={moved} />}
       {postingView && <PostingDrawer id={postingView} onClose={() => setPostingView(null)} onChanged={moved} />}
-      {transferOpen && <TransferDrawer id={transferOpen} products={stocked} onClose={() => setTransferOpen(null)} onChanged={moved} />}
-      {stk && <StocktakeDrawer id={stk.id} products={products || []} onClose={() => setStk(null)}
+      {transferOpen && <TransferDrawer id={transferOpen} onClose={() => setTransferOpen(null)} onChanged={moved} />}
+      {stk && <StocktakeDrawer id={stk.id} onClose={() => setStk(null)}
         onDone={() => { setStk(null); moved(); setTab("stock-takes"); }} />}
       {conv && <ConversionModal onClose={() => setConv(false)} onDone={() => { setConv(false); moved(); setTab("conversions"); }} />}
-      {mergeOpen && <MergeProductsDialog
-        products={(products || []).filter((p) => psel.has(p.id)).map((p) => ({ id: p.id, name: p.name || "Product", sku: p.sku }))}
-        onClose={() => setMergeOpen(false)}
-        onMerged={(name, n) => { setMergeOpen(false); pClear(); moved(); setMergedMsg(`Merged ${n} product${n === 1 ? "" : "s"} into ${name}.`); }} />}
+      {merging && <MergeProductsDialog
+        products={merging.map((p) => ({ id: p.id, name: p.name || "Product", sku: p.sku }))}
+        onClose={() => setMerging(null)}
+        onMerged={(name, n) => { setMerging(null); pClear(); moved(); setMergedMsg(`Merged ${n} product${n === 1 ? "" : "s"} into ${name}.`); }} />}
       {reorderOpen && <ReorderModal onClose={() => setReorderOpen(false)} onCreated={() => { setReorderOpen(false); moved(); setTab("purchase-orders"); }} />}
       {cockpitOpen && <PurchasingCockpit onClose={() => setCockpitOpen(false)} onOpenPO={(id) => { setCockpitOpen(false); setPoOpen(id); }} onReorder={canManageInventory ? () => { setCockpitOpen(false); setReorderOpen(true); } : undefined} />}
-      {postingOpen && <PostingModal products={products || []} onClose={() => setPostingOpen(false)} onDone={() => { setPostingOpen(false); moved(); setTab("postings"); }} />}
-      {bulkAdj && <BulkAdjustModal items={stocked.filter((p) => psel.has(p.id))} leftOut={psel.size - pselStocked.length} onClose={() => setBulkAdj(false)} onDone={() => { setBulkAdj(false); pClear(); moved(); }} />}
+      {postingOpen && <PostingModal onClose={() => setPostingOpen(false)} onDone={() => { setPostingOpen(false); moved(); setTab("postings"); }} />}
+      {adjusting && <BulkAdjustModal items={adjusting.items} leftOut={adjusting.leftOut} onClose={() => setAdjusting(null)} onDone={() => { setAdjusting(null); pClear(); moved(); }} />}
       {toOrderOpen && <PartsToOrderModal onClose={() => setToOrderOpen(false)} onCreated={() => { setToOrderOpen(false); moved(); setTab("purchase-orders"); }} />}
       {scanStock && <ScanStockPanel onClose={() => setScanStock(false)} onPosted={moved} />}
     </Shell>
@@ -937,7 +897,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
       setListMsg(parts.join(" "));
       setPicked({});
       loadList();
-    } catch (e: any) { setListMsg(e.message || "Could not make the draft."); } finally { setBusy(false); }
+    } catch (e: any) { setListMsg(saveError(e, draftKey, "Couldn't make the draft. Try again.")); } finally { setBusy(false); }
   }
   async function createPOs() {
     setBusy(true); setMsg("");
@@ -950,7 +910,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
       const skipped = (r.skipped_no_supplier || []).length;
       setMsg(`Created ${r.po_count} draft PO${r.po_count === 1 ? "" : "s"}${skipped ? ` · ${skipped} skipped (no supplier)` : ""}.`);
       setTimeout(() => onCreated?.(), 900);
-    } catch (e: any) { setMsg(e.message || "Could not create POs"); } finally { setBusy(false); }
+    } catch (e: any) { setMsg(saveError(e, fcKey, "Couldn't create the drafts. Try again.")); } finally { setBusy(false); }
   }
   const branch = (label: string) => locs && locs.length > 1 && (
     <div className="mb-4 w-64 max-sm:w-full">
@@ -969,7 +929,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
             {mode !== "min" && canPO && !denied && <button onClick={createPOs} disabled={busy || chosen.length === 0} className={controlClass("main")}>{busy ? "Creating…" : poCount ? `Create draft POs (${poCount})` : "Create draft POs"}</button>}
             <button onClick={onClose} className={controlClass("plain")}>Close</button>
           </div>
-          <span data-testid="reorder-msg" className="ml-auto text-xs text-ink-tertiary text-right">{mode === "min" ? (listMsg || (canPO && !denied ? "Drafts are never sent. You send them from the purchase order." : "")) : msg || (noSupplier ? `${noSupplier} without a default supplier, so not ticked.` : "")}</span>
+          <span data-testid="reorder-msg" className="ml-auto text-xs text-ink-tertiary text-right">{mode === "min" ? (listMsg || (canPO && !denied ? "Drafts are never sent. You send them from the purchase order." : "")) : msg || (noSupplier ? `${noSupplier} without a default supplier, so not ticked.` : "")}{(mode === "min" ? listMsg : msg) === MAYBE_SAVED && <> <OpenList {...PO_LIST} /></>}</span>
       </>}>
         <div data-testid="reorder-body">
           {mode === "min" ? (
@@ -1073,7 +1033,7 @@ const rowExpiry = (r: ReviewRow) => !r.chosen || r.chosen === "__new__" ? r.ptyp
   : r.chosen === r.part_id ? !!r.expiry_tracking : !!r.candidates?.find((c) => c.id === r.chosen)?.expiry_tracking;
 const rowLoose = (r: ReviewRow) => r.chosen !== "" && (r.chosen === r.part_id ? r : r.candidates?.find((c) => c.id === r.chosen))?.track_inventory === false;
 const unitsOf = (r: ReviewRow) => Math.ceil(Number(r.qty) || 0);
-function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () => void; onDone: () => void }) {
+function PostingModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const { can, me } = useMe();
   const [locations, setLocations] = useState<{ id: string; name: string }[]>([]);
   const [suppliers, setSuppliers] = useState<{ id: string; name: string }[]>([]);
@@ -1217,7 +1177,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
       };
       await api.postOnce("/inventory/postings/commit", body, commitKey.current);   // a retry posts the stock once
       onDone();
-    } catch (e: any) { setErr(e.message || "Could not post"); setBusy(false); }
+    } catch (e: any) { setErr(saveError(e, commitKey, "Couldn't post this. Try again.")); setBusy(false); }
   }
   const newCount = review?.filter((r) => isNewChoice(r.chosen)).length || 0;
   // B4: why "Post stock" is greyed, shown on screen (not just a hover title) so a phone sees it too.
@@ -1237,7 +1197,7 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
           <button onClick={review ? backToEdit : onClose} className={controlClass("plain")}>{review ? "Back" : "Cancel"}</button>
           {postBlock && !busy && <span className="self-center text-sm text-amber-800">{postBlock}</span>}
       </>}>
-          <Said err={err} />
+          <Said err={err} list={{ tab: "postings", word: "stock postings" }} />
           {info && <p role="status" className="rounded-md bg-blue-50 px-3 py-2 text-sm text-primary">{info}</p>}
           <div className="grid grid-cols-2 gap-5 max-sm:grid-cols-1">
             <div><label className={LABEL}>Location</label><TeklySelect aria-label="Location" value={locId} onChange={(e) => { setLocId(e.target.value); setPutBin(null); setRows(rows.map((r) => ({ ...r, bin_id: undefined }))); setReview((rv) => rv && rv.map((r) => ({ ...r, bin_id: undefined }))); }} className={`${fld} w-full`}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>
@@ -1546,12 +1506,15 @@ function PartsToOrderModal({ onClose, onCreated }: { onClose: () => void; onCrea
           ...(typeof r.unit_cost === "number" && r.unit_cost > 0 ? { unit_cost: r.unit_cost } : {}) })) },
         keys.current[`${g.sid}:${locId}`] ||= idempotencyKey());
       onCreated();
-    } catch (e: any) { setErr(e.message || "Couldn't create the purchase order. Try again."); setBusy(""); }
+    } catch (e: any) {
+      const k = `${g.sid}:${locId}`, key = { current: keys.current[k] };
+      setErr(saveError(e, key, "Couldn't create the purchase order. Try again.")); keys.current[k] = key.current; setBusy("");
+    }
   }
   return (
     <SheetDrawer title="Products to order" sub="What open jobs need, minus what is in stock and already on order." label="Products to order" onClose={onClose}
       footer={<button onClick={onClose} className={controlClass("plain")}>Close</button>}>
-      <Said err={err} />
+      <Said err={err} list={PO_LIST} />
       {failed && <LoadFailed what="what your jobs need" onRetry={load} />}
       {summary && !!rows?.length && (
         <div className="flex flex-wrap items-end gap-x-6 gap-y-3">

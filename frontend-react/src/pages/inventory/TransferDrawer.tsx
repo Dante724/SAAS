@@ -27,7 +27,9 @@ type Line = { id: string; part_id: string; part_name?: string; sku?: string | nu
   to_bin_id?: string | null; to_bin?: string | null };                    // the bin it goes into, when one is set
 export type TransferDetail = { id: string; transfer_number?: string; status: string; from_location_id?: string; from_location?: string | null;
   to_location?: string | null; to_location_id?: string; note?: string | null; created_at?: string | null; lines: Line[];
-  events?: { body: string; author?: string | null; at?: string | null }[]; total_qty?: number; total_value?: number };
+  events?: { body: string; author?: string | null; at?: string | null }[]; total_qty?: number; total_value?: number;
+  /** What this person may do with it, by where they work: plan it from either end, send from one, receive at the other. */
+  may?: { edit: boolean; send: boolean; receive: boolean } };
 
 export const TRANSFER_STATUS: Record<string, string> = {
   draft: "Draft", ready: "Packed, not sent", in_transit: "In transit", received: "Arrived, being checked",
@@ -62,6 +64,8 @@ export default function TransferDrawer({ id, products = [], onClose, onChanged }
   const [repick, setRepick] = useState<Record<string, PickedLine | undefined> | null>(null);
   const [reload, setReload] = useState(0);
 
+  // After an error only the status is read again: what was counted and ticked stays.
+  const refresh = () => api.get<TransferDetail>(`/transfers/${id}`).then(setT).catch(() => { /* the message on screen says what went wrong */ });
   const load = () => { setLoadErr(""); return api.get<TransferDetail>(`/transfers/${id}`).then((r) => {
     setT(r);
     setArrived(Object.fromEntries(r.lines.map((l) => [l.id, String(l.qty_received ?? l.qty)])));
@@ -72,7 +76,10 @@ export default function TransferDrawer({ id, products = [], onClose, onChanged }
 
   // Send and Receive need "Manage inventory": without it the transfer is read-only and the step
   // isn't offered at all (owner rule, like Orderry: hide what the role can't do).
-  const step = t && mayManage ? nextTransferAction(t.status) : null;
+  const may = mayManage ? t?.may || { edit: true, send: true, receive: true } : { edit: false, send: false, receive: false };
+  const next = t ? nextTransferAction(t.status) : null, step = next && may[next] ? next : null;
+  // A draft can be dropped from either end; once packed or sent, the products go back to the sender.
+  const mayCancel = !!next && (t?.status === "draft" ? may.edit : may.send);
   const binsOn = useBinsEnabled();
   const bins = useLocationBins(t?.to_location_id, binsOn && step === "receive");
   const move = (status: string, more = {}) => api.patch<{ status: string }>(`/transfers/${id}/status`, { status, ...more });
@@ -89,15 +96,16 @@ export default function TransferDrawer({ id, products = [], onClose, onChanged }
         lines: unnamed.filter((l) => picking[l.id]?.picks.length).map((l) => ({ line_id: l.id, bins: picking[l.id]!.picks })) } : {});
       await move("in_transit");
       setDone("Sent. It's now in transit.");
-      onChanged();
+      onChanged(); load();
     } catch (e: any) {
       setErr(e?.message || "Couldn't send this transfer");
       if (binsChanged(e) && binsOn && t.status === "draft" && t.from_location_id) {
         setRepick((r) => r || Object.fromEntries(unnamed.map((l) => [l.id, chosenBefore(l.part_id, t.from_location_id!, l.bins || [])])));
         setReload((n) => n + 1);
       }
+      refresh();
     }
-    finally { setBusy(false); load(); }
+    finally { setBusy(false); }
   }
 
   const arrivedQty = (l: Line) => (l.serials?.length ? (gotSerials[l.id] || []).length : Number(arrived[l.id]));
@@ -117,9 +125,9 @@ export default function TransferDrawer({ id, products = [], onClose, onChanged }
         ...(bins.length ? { to_bin_id: into[l.id] || "" } : {}) })) });
       await move("completed");                             // the stock lands at the destination
       setDone(`Received at ${t.to_location || "the destination"}. The stock is on its shelf.`);
-      onChanged();
-    } catch (e: any) { setErr(e?.message || "Couldn't receive this transfer"); }
-    finally { setBusy(false); load(); }
+      onChanged(); load();
+    } catch (e: any) { setErr(e?.message || "Couldn't receive this transfer"); refresh(); }
+    finally { setBusy(false); }
   }
 
   // Draft: nothing has moved. Packed: what was set aside goes back on the shelf. In transit: the box comes back.
@@ -128,9 +136,9 @@ export default function TransferDrawer({ id, products = [], onClose, onChanged }
     const from = t.from_location || "the source", back = t.status === "draft" ? "Nothing has left the shelf yet." : t.status === "ready" ? `The products go back on ${from}'s shelf.` : `Everything in the box goes back on ${from}'s shelf.`;
     if (!(await confirmDialog(back, { title: `Cancel ${t.transfer_number || "this transfer"}?`, danger: true, confirmLabel: "Cancel transfer", cancelLabel: "Keep it" }))) return;
     setBusy(true); setErr(""); setDone("");
-    try { await move("canceled", t.status === "draft" || t.status === "ready" ? {} : { return_location_id: t.from_location_id }); setDone("Canceled."); onChanged(); }
-    catch (e: any) { setErr(e?.message || "Couldn't cancel this transfer"); }
-    finally { setBusy(false); load(); }
+    try { await move("canceled", t.status === "draft" || t.status === "ready" ? {} : { return_location_id: t.from_location_id }); setDone("Canceled."); onChanged(); load(); }
+    catch (e: any) { setErr(e?.message || "Couldn't cancel this transfer"); refresh(); }
+    finally { setBusy(false); }
   }
 
   const receiving = step === "receive";
@@ -139,8 +147,8 @@ export default function TransferDrawer({ id, products = [], onClose, onChanged }
   const footer = <>
     {step === "send" && <ControlButton variant="main" onClick={send} busy={busy}>Send</ControlButton>}
     {step === "receive" && <ControlButton variant="main" onClick={receive} busy={busy} disabled={badQty}>Receive</ControlButton>}
-    {step && t?.status === "draft" && <ControlButton onClick={() => { setDone(""); setErr(""); setEditing(true); }} disabled={busy}>Edit</ControlButton>}
-    {step && <ControlButton onClick={cancelIt} disabled={busy} className="!text-rose-600">Cancel transfer</ControlButton>}
+    {t?.status === "draft" && may.edit && <ControlButton onClick={() => { setDone(""); setErr(""); setEditing(true); }} disabled={busy}>Edit</ControlButton>}
+    {mayCancel && <ControlButton onClick={cancelIt} disabled={busy} className="!text-rose-600">Cancel transfer</ControlButton>}
     <ControlButton onClick={onClose}>Close</ControlButton>
   </>;
 
