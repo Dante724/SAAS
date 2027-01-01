@@ -1,5 +1,6 @@
 """What sales were made of: labour, parts, the counter and the rest add up to net sales to the cent, on
 the day each sale was earned, and the reports Home opens show the same amounts."""
+import random
 from datetime import timedelta
 
 import pytest
@@ -61,6 +62,33 @@ async def test_by_hand(shop):
     assert got["cost"]["parts"] == 20
     assert {n: (round(r["amount"], 2), len(r["jobs"])) for n, r in got["items"]["labour"].items()} == {
         "Screen repair": (67.5, 1), "Fix": (75, 2)}
+
+
+async def test_many_windows_at_once_equal_each_alone(shop):
+    """A year drawn by the week reads over a hundred windows in one pass, off running totals."""
+    rnd = random.Random(7)
+    b = await shop.branch("B")
+    for n in range(40):
+        at, when = rnd.choice([shop.main, b]), NOW - rnd.randint(-5, 24 * 40) * timedelta(hours=1)
+        o = await shop.finished(when, at=at, status=rnd.choice(["done", "done", "dropped"]), price=rnd.randint(500, 9999) / 100,
+                                created_at=NOW - 60 * DAY)
+        await shop.line(o, "P", rnd.randint(100, 999) / 100, part=True, tax=8.25, cost_price=rnd.randint(1, 99) / 100)
+        if n % 3 == 0:
+            await shop.pay(20, order_id=o, when=when)
+            await shop.pay(rnd.randint(1, 19), order_id=o, kind="refund", when=when + rnd.randint(0, 9) * DAY)
+    edge = NOW - 3 * DAY
+    await shop.finished(edge, price=11.11)                       # on the very edge of two windows
+    windows = [(None, None), (NOW - 20 * DAY, None), (None, NOW - 20 * DAY), (edge, NOW), (NOW - 9 * DAY, edge),
+               (edge, edge), (NOW, NOW - DAY), (NOW - 90 * DAY, NOW - 80 * DAY),
+               *[(NOW - a * DAY, NOW - (a - 7) * DAY) for a in range(7, 49, 7)]]
+    for places in (None, b, [shop.main, b]):
+        jobs, back = [{} for _ in windows], [{} for _ in windows[:3]]
+        many = await revenue.net_sales_windows(shop.db, shop.org_id, windows, places, jobs=jobs, refunds=back)
+        for w, got, mine in zip(windows, many, jobs):
+            alone: dict = {}
+            assert got == await revenue.net_sales(shop.db, shop.org_id, *w, places, jobs=alone), (places, w)
+            assert mine == alone and got["jobs_count"] == len(alone)
+        assert round(sum(back[0].values()), 2) == many[0]["refunds"] > 0
 
 
 async def test_the_reports_add_up_to_the_types(shop):

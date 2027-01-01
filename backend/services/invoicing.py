@@ -6,14 +6,14 @@ after every job, Tekly can auto-draft one the moment a work order closes
 display mode. Combined with the existing order payment-link + gateway webhook,
 a shop can go from "close job" to "client paid" with no document-building step.
 """
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import Invoice, Order, Organisation
 from backend.services.money import d2
-from backend.services.dates import now_utc
+from backend.services.dates import calendar_day, shop_tzname, today_in
 
 VOID_STATUSES = ("cancelled", "canceled", "void", "voided")
 DISPLAY_MODES = ("detailed", "simplified", "one_line")
@@ -300,7 +300,6 @@ async def build_invoice_pdf(db: AsyncSession, inv: "Invoice", *, org_name: str, 
     amounts before tax, one line per tax, and dates on the shop's clock."""
     from backend.models import Client
     from backend.services import printing
-    from backend.services.dates import shop_tzname, utc_to_wall
     org = (await db.execute(select(Organisation).where(Organisation.id == inv.org_id))).scalar_one_or_none()
     money = _pdf_money(org)
     tz = await shop_tzname(db, inv.org_id)
@@ -343,12 +342,7 @@ async def build_invoice_pdf(db: AsyncSession, inv: "Invoice", *, org_name: str, 
                   "one_line": "Single line"}.get(inv.display_mode or "detailed", "Detailed")
 
     def _day(dt):
-        # A date picked on a manual invoice is stored as plain midnight (finance._pdate): it is
-        # that calendar day, not a UTC instant (moved to the shop's clock it printed a day early
-        # west of UTC). Made-by-the-app dates are instants (utcnow, with microseconds).
-        if not dt:
-            return None
-        return (dt if dt.time() == dt.min.time() else utc_to_wall(dt, tz)).strftime("%Y-%m-%d")
+        return calendar_day(dt, tz).isoformat() if dt else None
     from backend.models import Employee
     tech_ids = {o.assigned_to_id for o in orders if o.assigned_to_id}
     techs = {e.id: e.name for e in (await db.execute(select(Employee).where(
@@ -396,9 +390,11 @@ async def auto_draft_on_close(db: AsyncSession, order: Order) -> Invoice | None:
 
     from backend.services.invoice_money import new_invoice
     due_days = getattr(org, "default_due_days", None) or 30
+    # the last day to pay, as one picked by hand is stored: a day of the job's branch, no time in it
+    due = today_in(await shop_tzname(db, org.id, order.location_id)) + timedelta(days=due_days)
     return await new_invoice(db, org_id=order.org_id, orders=[order],
                              display_mode=getattr(org, "default_invoice_display", "detailed"),
-                             auto_drafted=True, due_at=now_utc() + timedelta(days=due_days))
+                             auto_drafted=True, due_at=datetime.combine(due, time.min))
 
 
 async def _draft_remainder(db: AsyncSession, org, order: Order):

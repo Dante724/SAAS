@@ -38,8 +38,10 @@ is never an expense, even where a path posts it as one against an order, invoice
 
 **Low stock**: active items with a minimum set (min_stock > 0) and on hand at or below it.
 """
-from datetime import datetime, timezone
+from bisect import bisect_left, bisect_right
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from itertools import accumulate
 from typing import Optional
 
 from sqlalchemy import Select, case, func, literal_column, select, union_all
@@ -432,6 +434,15 @@ def _span(windows: list) -> tuple:
             None if any(x is None for x in ends) else max(ends))
 
 
+_WHOLE = 1 << 60
+
+
+def _running(values: list) -> list:
+    """Running totals, from 0, in whole 1/2**60ths: nothing is lost in adding or taking away, so a
+    window's total is the same to the cent whichever others are read with it."""
+    return [0, *accumulate(int(v * _WHOLE) for v in values)]
+
+
 async def net_sales_windows(db: AsyncSession, org_id: str, windows: list, location_id=None, *,
                             dropped: Optional[set] = None, jobs: Optional[list] = None,
                             earned: Optional[dict] = None, refunds: Optional[list] = None) -> list:
@@ -439,7 +450,11 @@ async def net_sales_windows(db: AsyncSession, org_id: str, windows: list, locati
     taken per window (Home's today and this month, or a period and the one before it, cost the
     statements of one). `jobs`: a list with one dict per window, filled as net_sales fills its own.
     `earned`: see net_sales (one window only). `refunds`: a list with one dict per window, given the
-    ex-tax refunds taken off each job in it ({order id: amount}, services/sales_mix)."""
+    ex-tax refunds taken off each job in it ({order id: amount}, services/sales_mix). Both lists may be
+    shorter than `windows`: the first ones alone are filled.
+
+    The jobs are put in date order once and each window is read off running totals, so a year drawn by
+    the week (over a hundred windows) costs about what one window does."""
     n = len(windows)
     lo, hi = _span(windows)
     if dropped is None:
@@ -448,9 +463,6 @@ async def net_sales_windows(db: AsyncSession, org_id: str, windows: list, locati
     def sums(row, i, k):
         """The k figures of window i, from a row holding every window of one figure, then the next."""
         return [float(row[j * n + i] or 0) for j in range(k)]
-
-    def falls_in(at, df, dt):
-        return at is not None and (df is None or at >= df) and (dt is None or at <= dt)
 
     # refunds paid in the period, on any job (closed or not): their revenue share, ex tax
     rq = (select(Payment.order_id, *_per_window(windows, Payment.paid_at, Payment.amount))
@@ -464,9 +476,9 @@ async def net_sales_windows(db: AsyncSession, org_id: str, windows: list, locati
     refunded = {r[0]: [abs(float(a or 0)) for a in r[1:]] for r in (await db.execute(rq)).all()}
     refunded_ids = rq.with_only_columns(Payment.order_id).group_by(None)
 
-    # the jobs earned in any window, and which windows each one's date falls in
+    # the jobs earned in any window, by date, and where in them each window starts and ends
     if earned is not None:
-        per_win = [earned]
+        mine, cuts = list(earned.items()), [(0, len(earned))]
         figs = await job_figures(db, refunded_ids.distinct(), dropped) if refunded else {}
     else:
         eq = await earned_jobs_query(db, org_id, lo, hi, location_id, cols=(Order.id,),
@@ -474,15 +486,21 @@ async def net_sales_windows(db: AsyncSession, org_id: str, windows: list, locati
         ids_q = eq.with_only_columns(Order.id)
         if n == 1 and not refunded:
             figs = await job_figures(db, ids_q, dropped)
-            per_win = [figs]
+            mine, cuts = list(figs.items()), [(0, len(figs))]
         else:
             dates = dict((r[0], r[1]) for r in (await db.execute(eq)).all())
             if refunded:      # the refunded jobs' figures come with the earned jobs', in the same pass
                 both = union_all(ids_q, refunded_ids).subquery()
                 ids_q = select(both.c[0]).distinct()
             figs = await job_figures(db, ids_q, dropped)
-            per_win = [{i: f for i, f in figs.items() if i in dates and falls_in(dates[i], df, dt)}
-                       for df, dt in windows]
+            by_date = sorted((at, i) for i, at in dates.items() if at is not None and i in figs)
+            mine, days = [(i, figs[i]) for _, i in by_date], [at for at, _ in by_date]
+            cuts = [(0 if df is None else bisect_left(days, df), len(days) if dt is None else bisect_right(days, dt))
+                    for df, dt in windows]
+    # a dropped job adds what it kept (net of its refunds and credit notes already)
+    so_far = [_running([f["revenue"] if f["dropped"] else f["net"] for _, f in mine]),
+              _running([f["tax"] if f["dropped"] else f["gross"] - f["net"] for _, f in mine]),
+              _running([f["parts_cost"] for _, f in mine])]
 
     # credit notes issued in the period (a branch sees only those on its own jobs' invoices)
     cq = select(*_per_window(windows, CreditNote.issued_at, CreditNote.subtotal),
@@ -555,21 +573,19 @@ async def net_sales_windows(db: AsyncSession, org_id: str, windows: list, locati
             .where(*mconds, InvoiceLine.kind == "product"))).one()
 
     out = []
-    for i, jf in enumerate(per_win):
-        if jobs is not None:
-            jobs[i].update(jf)
-        # a dropped job adds what it kept (net of its refunds and credit notes already)
-        job_net = sum(f["revenue"] if f["dropped"] else f["net"] for f in jf.values())
-        job_tax = sum(f["tax"] if f["dropped"] else f["gross"] - f["net"] for f in jf.values())
-        job_cost = sum(f["parts_cost"] for f in jf.values())
+    for i, (first, last) in enumerate(cuts):
+        last = max(first, last)
+        if jobs is not None and i < len(jobs):
+            jobs[i].update(mine[first:last])
+        job_net, job_tax, job_cost = ((run[last] - run[first]) / _WHOLE for run in so_far)
         refund_net = refund_tax = 0.0
         for oid, paid_back in refunded.items():
             f = figs.get(oid)
-            if not f or not f["refunded"]:
+            if not paid_back[i] or not f or not f["refunded"]:
                 continue
             share = paid_back[i] / f["refunded"]
             refund_net += f["refund_net"] * share
-            if refunds is not None and share:
+            if refunds is not None and i < len(refunds):
                 refunds[i][oid] = f["refund_net"] * share
             refund_tax += (f["refund_gross"] - f["refund_net"]) * share
         cn_net, cn_tax = sums(cn_row, i, 2)
@@ -590,7 +606,7 @@ async def net_sales_windows(db: AsyncSession, org_id: str, windows: list, locati
             "revenue": q2(revenue), "tax": q2(tax), "gross": q2(revenue + tax),
             "jobs": q2(job_net), "counter_sales": q2(sales), "manual_invoices": q2(man_net),
             "credit_notes": q2(cn_net), "refunds": q2(refund_net + sale_refunds + counter_returns),
-            "cogs": q2(job_cost + sales_cost + man_cost), "jobs_count": len(jf),
+            "cogs": q2(job_cost + sales_cost + man_cost), "jobs_count": last - first,
             # the till by itself, after what came back to it
             "counter_net": q2(sales - sale_refunds - counter_returns), "counter_cogs": q2(sales_cost),
         })
@@ -789,30 +805,70 @@ def invoice_owed():
     return (Invoice.total - func.coalesce(Invoice.amount_paid, 0) - func.coalesce(Invoice.credited, 0))
 
 
-def unpaid_invoice_conds(org_id: str, dropped=(), *, overdue_at: Optional[datetime] = None,
-                         every_job_live: bool = False) -> list:
+def _bills(job, where):
+    """SQL condition: the invoice bills a job (an alias of Order) that is `where`, as its first job or
+    a linked one."""
+    from sqlalchemy import exists, or_
+    return or_(exists(select(job.id).where(job.id == Invoice.order_id, where)),
+               exists(select(InvoiceOrder.invoice_id).join(job, job.id == InvoiceOrder.order_id)
+                      .where(InvoiceOrder.invoice_id == Invoice.id, where)))
+
+
+def invoice_at(places) -> list:
+    """The invoices of these branches (services/home.places_for's answer; None = the whole shop, every
+    invoice): those billing at least one job there. One that bills no job belongs to the shop, so no
+    branch counts it, as with its sales. To collect, the Invoices list, "needs you" and the brief ask this."""
+    from sqlalchemy.orm import aliased
+    if places is None:
+        return []
+    job = aliased(Order)
+    return [_bills(job, _at(job.location_id, places))]
+
+
+def invoice_overdue(at, days: int = 0):
+    """SQL condition: the invoice's last day to pay is over, and by more than `days` days. Days are its
+    branch's (the shop's for one without a job); `at` is dates.wall_now_for's answer. A date somebody
+    picked is stored as its midnight, one worked out by the app as a UTC moment (dates.calendar_day)."""
+    from sqlalchemy import and_, or_
+    from sqlalchemy.orm import aliased
+
+    from backend.services.dates import wall_to_utc
+
+    def on(zone, location_id):
+        day = at(location_id).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days)
+        # the shop day starts within 14 hours of `day` itself, the only picked date that can lie between
+        return and_(Invoice.due_at < wall_to_utc(day, zone), Invoice.due_at != day)
+
+    others: dict = {}
+    for lid in at.branches:
+        if at.zone(lid) != at.shop_tz:
+            others.setdefault(at.zone(lid), []).append(lid)
+    if not others:
+        return on(at.shop_tz, None)
+    job = aliased(Order)
+    branch = select(job.location_id).where(job.id == Invoice.order_id).scalar_subquery()
+    special = [lid for ids in others.values() for lid in ids]
+    return or_(and_(or_(branch.is_(None), branch.not_in(special)), on(at.shop_tz, None)),
+               *[and_(branch.in_(ids), on(zone, ids[0])) for zone, ids in others.items()])
+
+
+def unpaid_invoice_conds(org_id: str, dropped=(), *, overdue_at=None, every_job_live: bool = False) -> list:
     """An invoice a customer still has to pay: issued (never a draft or a cancelled one), with money
     left after payments and credit notes, and billing no job or at least one job that is neither
     dropped (its balance was written off) nor deleted. Home's count, the Invoices filter and the
-    morning brief share it. `overdue_at`: and past its due date at that moment. `every_job_live`:
+    morning brief share it. `overdue_at` (dates.wall_now_for's answer): and overdue (invoice_overdue). `every_job_live`:
     leave out an invoice with any dropped or deleted job (what a customer is asked to pay must not
     hold a part that was written off)."""
-    from sqlalchemy import and_, exists, or_
+    from sqlalchemy import and_, or_
     from sqlalchemy.orm import aliased
     job = aliased(Order)          # its own name: never mixed up with a job the caller's query reads
     gone = or_(job.archived == True, job.status.in_(sorted(dropped) or [""]))  # noqa: E712
 
-    def bills_one(cond):
-        """The invoice bills a job that is `cond`, as its first job or a linked one."""
-        return or_(exists(select(job.id).where(job.id == Invoice.order_id, cond)),
-                   exists(select(InvoiceOrder.invoice_id).join(job, job.id == InvoiceOrder.order_id)
-                          .where(InvoiceOrder.invoice_id == Invoice.id, cond)))
-
     conds = [Invoice.org_id == org_id, Invoice.status.notin_(_NOT_ISSUED + ("paid",)), invoice_owed() > 0]
-    conds.append(~bills_one(gone) if every_job_live else
-                 or_(_manual_invoice(), bills_one(and_(job.org_id == org_id, ~gone))))
+    conds.append(~_bills(job, gone) if every_job_live else
+                 or_(_manual_invoice(), _bills(job, and_(job.org_id == org_id, ~gone))))
     if overdue_at is not None:
-        conds.append(Invoice.due_at < overdue_at)
+        conds.append(invoice_overdue(overdue_at))
     return conds
 
 

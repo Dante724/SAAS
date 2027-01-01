@@ -7,7 +7,6 @@ the page still shows. What the person has no right to is left out, never 0."""
 import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import timedelta
 from typing import Any, Optional
 
 from sqlalchemy import case, func, select
@@ -20,7 +19,7 @@ from backend.models import (
 from backend.services import home_quality as quality
 from backend.services import quick_filters, revenue
 from backend.services import home_series as trend
-from backend.services.dates import now_utc, utc_iso, wall_now_for
+from backend.services.dates import calendar_day, now_utc, utc_iso, wall_now_for
 from backend.services.home import account_balances, at_places, open_work, places_for
 from backend.services.money import q2
 from backend.services.sales_mix import by_technician, sales_mix
@@ -43,12 +42,14 @@ class Reader:
     own: bool = False                # only their own work orders
     sales: bool = False              # net sales, the sentence in money
     profit: bool = False             # needs the cost right too: profit beside sales gives costs away
-    owed: bool = False
+    owed: bool = False               # what customers owe, as the jobs' "to collect" list shows it
+    prices: bool = False             # what a job or a quote comes to
     balances: bool = False
     hours: bool = False              # others' hours; everyone sees their own
     payroll_ids: Optional[set] = None
     team: bool = False
     drafts: bool = False
+    draft_conds: list = field(repr=False, default_factory=list)    # the drafts they may send
     owner: bool = False
     reports: Optional[set] = None    # the role's Reports list (None = all)
     at: Any = None                   # dates.wall_now_for
@@ -70,7 +71,7 @@ class Reader:
 
     def key(self) -> tuple:
         """What the cache must tell apart beside the branches and scope (reports._home_key)."""
-        return (self.covers, self.sales, self.profit, self.owed, self.balances, self.hours, self.team, self.drafts,
+        return (self.covers, self.sales, self.profit, self.owed, self.prices, self.balances, self.hours, self.team, self.drafts,
                 self.owner, None if self.payroll_ids is None else sorted(self.payroll_ids),
                 None if self.reports is None else sorted(self.reports))
 
@@ -82,12 +83,13 @@ async def reader_for(db, current, location_id: Optional[str]) -> tuple:
     """(Reader, the record scope)."""
     from backend.routers.reports import _home_scope, _perm_set, _scope_limited
     from backend.services.auth import is_shop_owner
+    from backend.services.scoping import draft_conds
     from backend.services.role_limits import allowed_report_keys
     places = await places_for(db, current, location_id)
     scope, job_conds = await _home_scope(db, current)
     may = await _perm_set(db, current, (
         "can_view_finance", "can_view_reports", "can_view_invoices", "can_view_balance", "can_see_profit",
-        "can_view_purchase_price", "can_view_payroll", "can_approve_agent_sends"))
+        "can_view_purchase_price", "can_view_payroll", "can_approve_agent_sends", "can_view_item_prices"))
     money = may["can_view_finance"] and not _scope_limited(scope)
     sales = money and may["can_view_reports"]
     hours = may["can_view_payroll"] and not scope.own_orders
@@ -102,10 +104,11 @@ async def reader_for(db, current, location_id: Optional[str]) -> tuple:
         covers="own" if scope.own_orders else "branches" if isinstance(places, list) else "branch" if places else "shop",
         job_conds=list(job_conds), own=bool(scope.own_orders), sales=sales,
         profit=sales and may["can_see_profit"] and may["can_view_purchase_price"],
-        owed=money and may["can_view_invoices"], balances=money and may["can_view_balance"],
+        owed=money and may["can_view_invoices"] and may["can_view_item_prices"],      # quick_filters.may_see_owed
+        prices=may["can_view_item_prices"], balances=money and may["can_view_balance"],
         hours=hours, payroll_ids=payroll_ids,
         team=may["can_view_reports"] and (allowed is None or "technicians" in allowed),
-        drafts=may["can_approve_agent_sends"], owner=await is_shop_owner(db, current), reports=allowed, at=at,
+        drafts=may["can_approve_agent_sends"], draft_conds=draft_conds(scope, current.org_id), owner=await is_shop_owner(db, current), reports=allowed, at=at,
         statuses=await quality.status_groups(db, current.org_id)), scope
 
 
@@ -150,7 +153,7 @@ async def owed_now(db, r: Reader) -> dict:
     on its unpaid invoices, the longest due first and never more than is left on them; the rest of it
     is on no invoice yet. So the ages and `not_invoiced` always add up to To collect."""
     from backend.services.order_money import balances_due
-    org, now = r.org_id, now_utc()
+    org = r.org_id
     dropped = r.dropped
     due = balances_due(org)
     jobs = {i: float(v) for i, v in (await db.execute(
@@ -159,14 +162,11 @@ async def owed_now(db, r: Reader) -> dict:
             Order.status.notin_(sorted(dropped) or [""]), due.c.owed > 0, *r.here))).all()}
     total = q2(sum(jobs.values()) + (0 if r.places else await revenue.owed_without_job(db, org)))
 
-    mine = select(Order.id).where(Order.org_id == org, *r.here)
-    only = [Invoice.order_id.in_(mine) | Invoice.id.in_(select(InvoiceOrder.invoice_id).where(
-        InvoiceOrder.order_id.in_(mine)))] if r.here else []
-    unpaid = revenue.unpaid_invoice_conds(org, dropped)
-    if r.here and not r.places:
-        only = [only[0] | revenue._manual_invoice()]
-    rows = (await db.execute(select(Invoice.id, Invoice.order_id, Invoice.due_at, revenue.invoice_owed()).where(
-        *unpaid, *only).order_by(Invoice.due_at, Invoice.id))).all()
+    unpaid = [*revenue.unpaid_invoice_conds(org, dropped), *revenue.invoice_at(r.places)]
+    branch = aliased(Order)
+    rows = (await db.execute(select(
+        Invoice.id, Invoice.order_id, branch.location_id, Invoice.due_at, revenue.invoice_owed())
+        .outerjoin(branch, branch.id == Invoice.order_id).where(*unpaid))).all()
     linked = defaultdict(set)
     if rows:
         link = aliased(InvoiceOrder)      # its own name: the conditions read InvoiceOrder themselves
@@ -175,9 +175,13 @@ async def owed_now(db, r: Reader) -> dict:
             linked[inv].add(oid)
     ages = {k: {"key": k, "amount": 0.0, "invoices": 0} for k in AGES}
     left = dict(jobs)
-    for inv, oid, due_at, owed in sorted(rows, key=lambda x: (x[2] is None, x[2] or now)):
-        late = (now - due_at) / timedelta(days=1) if due_at is not None and due_at < now else None
-        age = ages["not_due" if late is None else "1_7" if late <= 7 else "8_14" if late <= 14
+
+    def days_late(place, due_at) -> int:
+        """Whole days since the last day to pay, on the branch's calendar (revenue.invoice_overdue)."""
+        return 0 if due_at is None else (r.at(place).date() - calendar_day(due_at, r.at.zone(place))).days
+    for late, inv, oid, owed in sorted(((days_late(x[2], x[3]), x[0], x[1], x[4]) for x in rows),
+                                       key=lambda x: (-x[0], x[1])):
+        age = ages["not_due" if late <= 0 else "1_7" if late <= 7 else "8_14" if late <= 14
                    else "15_30" if late <= 30 else "30_plus"]
         age["invoices"] += 1
         bills = linked[inv] | ({oid} if oid else set())
@@ -279,7 +283,7 @@ async def next_step(db, r: Reader, jobs: dict, owed: Optional[dict], direction: 
         return None
     count, to = found[kind]
     out = {"kind": kind, "count": int(count), "to": to}
-    if r.sales and kind == "quotes":
+    if r.sales and r.prices and kind == "quotes":
         out["amount"] = q2(float(amount or 0))
     if kind == "overdue":
         out["amount"] = owed["overdue"]
@@ -392,7 +396,7 @@ async def overview(db, r: Reader, p: trend.Period) -> dict:
     async def drafts():
         return int((await db.execute(select(func.count(NotificationLog.id)).where(
             NotificationLog.org_id == r.org_id, NotificationLog.status == "draft",
-            NotificationLog.trigger_event.like("agent.%")))).scalar() or 0)
+            NotificationLog.trigger_event.like("agent.%"), *r.draft_conds))).scalar() or 0)
 
     await b.add("sentence", sentence)
     b.out["measures"] = [*(["sales"] if r.sales else []), *(["profit"] if r.profit else []), "jobs_finished"]
@@ -469,7 +473,7 @@ async def business(db, r: Reader, p: trend.Period, extras: set) -> dict:
         nets = [x["net"] for x in (await b.once("sales", sales))[1:]]
         s = await trend.series(db, r.org_id, "profit", p, r.places, r.job_conds, dropped=r.dropped, nets=nets)
         return {"value": s["total"], "previous": s["previous_to_date"], "unit": s["unit"], "points": s["points"],
-                "previous_points": s["previous_points"]}
+                "previous_points": s["previous_points"], "unconverted": s["unconverted"]}
 
     async def labour_cost(ids) -> float:
         """Clocked time on these jobs at each person's rate (services/profit)."""

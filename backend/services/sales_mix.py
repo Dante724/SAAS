@@ -56,8 +56,8 @@ async def sales_mix(db, org_id: str, windows: list, places=None, *, dropped: Opt
     if dropped is None:
         dropped = await revenue.dropped_keys(db, org_id)
     every = [*windows, *extra]
-    jobs: list = [{} for _ in every]
-    back: list = [{} for _ in every]
+    jobs: list = [{} for _ in windows]
+    back: list = [{} for _ in windows]
     nets = await revenue.net_sales_windows(db, org_id, every, places, dropped=dropped, jobs=jobs, refunds=back)
     credit = await _credits(db, org_id, windows, places, dropped) if any(n["credit_notes"] for n in nets) else {}
     values = []

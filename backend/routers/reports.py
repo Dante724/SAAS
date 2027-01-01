@@ -2520,7 +2520,7 @@ async def home_feed(
     # issued, not fully paid, and not only for dropped jobs (their balance was written off)
     unpaid_n = (await db.execute(select(func.count()).select_from(Invoice).where(
         *money_rules.unpaid_invoice_conds(oid, dropped), *scoping.invoice_conds(scope, oid),
-        *([Invoice.order_id.in_(select(Order.id).where(Order.org_id == oid, *here))] if here else [])))).scalar() or 0
+        *money_rules.invoice_at(scope.places(location_id))))).scalar() or 0
 
     # the same rule as the dashboard tile and the low-stock report (services/revenue)
     low = (await db.execute(select(func.count()).select_from(

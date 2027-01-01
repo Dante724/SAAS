@@ -18,6 +18,7 @@ from backend.models import (
     Order,
     OrderLine,
     Organisation,
+    Transaction,
     WorkOrderType,
 )
 from backend.services.home_series import buckets, forecast, make_period
@@ -26,6 +27,7 @@ from backend.tests.home_shop import NOW, TZ, Shop, freeze
 
 DAY, HOUR = timedelta(days=1), timedelta(hours=1)
 MONEY = {"can_view_finance": True, "can_view_reports": True}
+OWED = {"can_view_invoices": True, "can_view_item_prices": True}
 
 
 @pytest_asyncio.fixture
@@ -169,7 +171,7 @@ async def test_a_person_of_their_own_jobs_sees_only_those(shop):
 
 async def test_a_branch_persons_numbers_are_their_branchs(shop):
     b = await shop.branch("B", TZ)
-    two, _ = await shop.person(permissions={**MONEY, "can_view_invoices": True}, location_scope="selected",
+    two, _ = await shop.person(permissions={**MONEY, **OWED}, location_scope="selected",
                                location_ids=json.dumps([b]))
     await sold(shop, "A", 500, NOW - DAY)
     await sold(shop, "A", 40, NOW - DAY, at=b)
@@ -180,6 +182,35 @@ async def test_a_branch_persons_numbers_are_their_branchs(shop):
     got = await overview(shop, two)
     assert got["covers"] == "branch" and "target" not in got["performance"]
     await shop.get(f"/api/home/overview?location_id={shop.main}", two, 403)
+
+
+async def test_amounts_need_the_right_to_the_list_they_open(shop):
+    """What customers owe opens the jobs to collect on, which takes the price right as well; so does
+    what the waiting quotes come to."""
+    cy = await shop.customer()
+    await shop.finished(price=700, client_id=cy)
+    await shop.job(is_estimate=True, status="est_sent", price=333, client_id=cy, created_at=NOW - 5 * DAY)
+    for perms, owed, amount in (({**MONEY, **OWED}, True, 333), ({**MONEY, "can_view_invoices": True}, False, None),
+                                ({**MONEY, "can_view_item_prices": True}, False, 333), (MONEY, False, None)):
+        H, _ = await shop.person(permissions=perms)
+        got = await overview(shop, H)
+        step = got["sentence"]["next"]
+        assert (step["kind"], step["count"], step.get("amount")) == ("quotes", 1, amount), perms
+        assert ("to_collect" in got) is owed and ("owed" in await shop.get("/api/home/business", H)) is owed
+        assert (await shop.client.get("/api/orders?quick=owed", headers=H)).status_code == (200 if owed else 403)
+
+
+async def test_profit_names_the_spending_it_could_not_count(shop):
+    eur = await shop.cashbox(currency_code="EUR")
+    await shop.finished(price=1000)
+    await shop.add(Transaction(org_id=shop.org_id, account_id=eur, txn_type="expense", amount=-400,
+                               actual_date=NOW - 2 * HOUR, status="active"))
+    left_out = [{"code": "EUR", "symbol": "€", "amount": 400}]
+    for q, want in (("period=month", left_out), ("period=custom&from=2026-06-01&to=2026-06-09", [])):
+        page = (await shop.get(f"/api/home/business?{q}"))["profit"]
+        line = await shop.get(f"/api/home/series?measure=profit&{q}")
+        assert page["unconverted"] == line["unconverted"] == want
+    assert page["value"] == 0 and "unconverted" not in await shop.get("/api/home/series?measure=sales&period=month")
 
 
 async def test_another_shop_is_never_counted(shop):
@@ -342,6 +373,18 @@ async def test_a_running_day_is_compared_to_the_same_hour(shop):
     assert (await shop.get("/api/home/business?period=today"))["profit"]["previous"] == 7
 
 
+@pytest.mark.parametrize("today,last,whole", [
+    (28, 28, False), (29, 28, True), (30, 28, True), (31, 28, True)])
+def test_a_month_next_to_a_shorter_one(monkeypatch, today, last, whole):
+    """On 31 March all of February is over: its last day is compared whole, not up to this hour."""
+    freeze(monkeypatch, datetime(2026, 3, today, 17))           # 10:00 in the shop
+    p = make_period("month", TZ)
+    assert p.prev_end == date(2026, 2, last)
+    assert p.before[1] == (datetime(2026, 3, 1, 8) - timedelta(microseconds=1) if whole else datetime(2026, 2, 28, 18))
+    seven = make_period("7d", TZ)                               # any other period still stops at this hour
+    assert seven.before[1].date() == seven.prev_end and seven.before[1].hour in (17, 18)
+
+
 def test_the_hours_of_a_day_the_clocks_change(monkeypatch):
     for day, hours in (("2026-03-08", 23), ("2026-11-01", 25)):
         freeze(monkeypatch, datetime.fromisoformat(day) + timedelta(hours=40))
@@ -408,6 +451,17 @@ def test_one_huge_job_is_not_expected_again():
 ])
 def test_no_forecast_without_enough_to_go_by(days, today, why):
     assert forecast(days, today) == (None, why)
+
+
+@pytest.mark.parametrize("back,given", [
+    (-5000.0, False),          # the month would end below nothing
+    (-2950.0, False),          # above nothing, but below the 100 a day it had already made
+    (-50.0, True)])
+def test_no_forecast_when_refunds_took_the_month_back(back, given):
+    days = history(lambda d: 100)
+    days[date(2026, 6, 9)] = back
+    got, why = forecast(days, date(2026, 6, 10))
+    assert (got is not None) is given and why == (None if given else "refunds")
 
 
 async def test_the_forecast_through_the_page(shop):
