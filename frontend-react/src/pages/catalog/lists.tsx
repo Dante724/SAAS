@@ -50,8 +50,9 @@ function CategoryFilter({ cats, value, onChange }: { cats: FlatCategory[]; value
   );
 }
 
+// One width for every tab's add button, so the buttons beside it never shift.
 const Plus = ({ name, word, onClick }: { name: string; word: string; onClick: () => void }) => (
-  <ControlButton variant="main" aria-label={name} onClick={onClick} icon={<M n="add" c="text-base" />}>{word}</ControlButton>
+  <ControlButton variant="main" className="min-w-[7rem]" aria-label={name} onClick={onClick} icon={<M n="add" c="text-base" />}>{word}</ControlButton>
 );
 
 const th = (word: ReactNode, cls = "") => <th className={cls}>{word}</th>;
