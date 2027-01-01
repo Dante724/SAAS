@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { forgetHome } from "../pages/home/landing";
 import { clearCurrencySymbol } from "../pages/orders/types";
 import TeklySelect from "../components/TeklySelect";
 import { ArrowLeft, CheckCircle2, ChevronDown, Eye, EyeOff, Loader2, MailCheck, XCircle } from "lucide-react";
@@ -127,7 +128,7 @@ export function Signup() {
         employee_count: f.employees || null, company_phone: f.phone || null,
         accept_terms: true, terms_version: TERMS_VERSION,
       });
-      localStorage.setItem("ros_tok", d.access_token);
+      localStorage.setItem("ros_tok", d.access_token); forgetHome();
       clearCurrencySymbol();   // F12: never carry another shop's symbol
       window.location.replace("/");
     } catch (e: any) { setErr(e.message || "Could not create the account"); setBusy(false); }
@@ -314,7 +315,7 @@ export function AcceptInvite() {
     setBusy(true); setErr(null);
     try {
       const d = await postJson("/api/auth/invite/accept", { token, name, password: pass });
-      localStorage.setItem("ros_tok", d.access_token);
+      localStorage.setItem("ros_tok", d.access_token); forgetHome();
       clearCurrencySymbol();   // F12: never carry another shop's symbol
       window.location.replace("/");
     } catch (e: any) { setErr(e.message || "This invitation is invalid or has expired"); setBusy(false); }

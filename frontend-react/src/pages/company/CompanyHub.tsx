@@ -39,10 +39,10 @@ export default function CompanyHub() {
   const { me, loading } = useMe();
   const navigate = useNavigate();
   const { key } = useLocation();
-  const go = landingRedirect(me?.home_route, key, stayedOnHome());
+  const go = landingRedirect(me?.home_route, key, stayedOnHome(me?.id));
   useEffect(() => {
     if (go) { rememberHome(false); navigate(go, { replace: true }); }
-    else if (me) rememberHome(true);
+    else if (me) rememberHome(true, me.id);
   }, [go, me, navigate]);
 
   return (

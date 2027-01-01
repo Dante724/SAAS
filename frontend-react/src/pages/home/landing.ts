@@ -7,6 +7,10 @@ export function landingRedirect(dest: string | null | undefined, locationKey: st
   if (!dest || dest === "/" || !dest.startsWith("/") || dest.startsWith("//")) return null;
   return locationKey === "default" && !stayed ? dest : null;
 }
-export const stayedOnHome = () => { try { return sessionStorage.getItem(STAY) === "1"; } catch { return false; } };
+// The note is one person's, for one sign-in: it carries their id, and it is dropped when they
+// sign out, when the session ends (401) and when anyone signs in, so the next person in the same
+// browser tab lands on their own role's page.
+export const stayedOnHome = (who?: string | null) => { try { return !!who && sessionStorage.getItem(STAY) === who; } catch { return false; } };
 /** Home was opened on purpose: a reload of this tab keeps it. */
-export const rememberHome = (on: boolean) => { try { on ? sessionStorage.setItem(STAY, "1") : sessionStorage.removeItem(STAY); } catch { /* private mode */ } };
+export const rememberHome = (on: boolean, who?: string | null) => { try { on && who ? sessionStorage.setItem(STAY, who) : sessionStorage.removeItem(STAY); } catch { /* private mode */ } };
+export const forgetHome = () => rememberHome(false);
