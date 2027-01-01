@@ -49,10 +49,10 @@ async def _may_request(db, current) -> None:
     raise HTTPException(403, "Your role can't ask for a manager's approval.")
 
 
-async def _location(db, current) -> Optional[str]:
+async def _location(db, current, wanted: Optional[str] = None) -> Optional[str]:
     from backend.routers.sales import _sale_location
     try:
-        return await _sale_location(db, current)
+        return await _sale_location(db, current, wanted)
     except HTTPException:
         return None
 
@@ -121,7 +121,7 @@ async def _what(db, current, data: ApprovalIn) -> tuple[str, str, Optional[float
             sale = SaleIn.model_validate(data.body)
         except Exception:
             raise HTTPException(422, "That sale can't be read. Check the cart and try again.")
-        chk = await till_rights.check_sale(db, current, sale, await _location(db, current))
+        chk = await till_rights.check_sale(db, current, sale, await _location(db, current, sale.location_id))
         if not chk.needs:
             raise HTTPException(409, "This sale is within your limit. No approval is needed.")
         return chk.action, chk.fingerprint, chk.requested_pct, None, None
@@ -147,7 +147,7 @@ async def create_approval(
     if approver.id == current.id and not await is_shop_owner(db, approver):
         raise HTTPException(403, "You can't approve your own request. Ask another manager.")
     action, fp, pct, amount, acc = await _what(db, current, data)
-    loc = await _location(db, current)
+    loc = await _location(db, current, str(data.body.get("location_id") or "") or None)
     if not await covers(db, approver, current.id, action, pct, acc) or not await _in_scope(db, approver, loc):
         raise HTTPException(403, f"{approver.name} can't approve this. Ask another manager.")
     if not approver.pin_hash:

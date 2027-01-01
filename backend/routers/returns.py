@@ -417,6 +417,10 @@ async def _create_refund(data: RefundIn, db: AsyncSession, current: Employee, *,
         ret = (await db.execute(select(ClientReturn).where(
             ClientReturn.id == data.return_id, ClientReturn.org_id == current.org_id))).scalar_one_or_none()
         order_id = ret.order_id if ret else None
+        if ret is not None and ret.sale_id and not order_id:      # items brought back at the counter
+            from backend.routers.sales import refund_sale_return
+            return await refund_sale_return(db, current, ret, acct, data.amount, reason=(data.reason or "").strip(),
+                                            approval_id=data.approval_id)
     if not order_id:
         raise HTTPException(400, "A refund must reference the order (or a return for an order) it repays")
     locked = (await db.execute(select(Order).where(     # NO KEY UPDATE: see invoice_money.lock_order
