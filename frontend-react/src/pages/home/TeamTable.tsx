@@ -11,6 +11,13 @@ import { first, periodWords, plural, repairTime } from "./words";
 import { failed, type Person, type RepairTime, type Team } from "./types";
 
 export const FIRST_FEW = 5;
+/** While the usual range is unknown: how much history is still missing, in plain words. */
+export function historyWords(h: RepairTime["history"]): string {
+  if (!h) return "The usual range appears once there is more history to compare with.";
+  const days = Math.max(0, h.needed_days - h.days), jobs = Math.max(0, h.needed_jobs - h.jobs);
+  const missing = [days ? plural(days, "more day") : "", jobs ? plural(jobs, "more finished job") : ""].filter(Boolean).join(" and ");
+  return missing ? `The usual range shows after ${missing} of history.` : "The usual range shows from tomorrow.";
+}
 const hoursPct = (p: Person) => (p.billed_hours != null && p.clocked_hours ? p.billed_hours / p.clocked_hours * 100 : null);
 const num = (n: number, bad = false) => (n === 0 ? <span className="text-ink-disabled">0</span> : <span className={bad ? "font-medium text-rose-700" : ""}>{n}</span>);
 
@@ -34,7 +41,8 @@ export default function TeamTable({ team, loading, error, onRetry }: { team: Tea
   const people = team.people as Person[] | undefined;
   if (!people) return null;
   const hours = people.some((p) => p.clocked_hours != null), rows = all ? people : people.slice(0, FIRST_FEW), un = team.unassigned;
-  if (!people.length && !un?.open) return <Card label="Technicians" className="px-[22px] py-6 text-sm text-ink-secondary">Nobody has jobs in this period yet.</Card>;
+  const unShown = !!un && (un.open > 0 || (un.finished ?? 0) > 0);
+  if (!people.length && !unShown) return <Card label="Technicians" className="px-[22px] py-6 text-sm text-ink-secondary">Nobody has jobs in this period yet.</Card>;
   const toggle = (id: string) => setOpen(open === id ? null : id);
   return (
     <Card label="Technicians" className="overflow-hidden">
@@ -60,8 +68,8 @@ export default function TeamTable({ team, loading, error, onRetry }: { team: Tea
               {open === p.id && <tr className="border-b border-hairline"><td colSpan={hours ? 5 : 4} className="bg-slate-50 px-[22px] py-2.5"><Detail p={p} /></td></tr>}
             </Fragment>
           ))}
-          {un && un.open > 0 && <tr><td className="h-14 px-[22px] text-ink-secondary"><span className="flex items-center gap-2.5"><span aria-hidden className="h-[26px] w-[26px] rounded-full border border-dashed border-slate-300" />Nobody yet</span></td>
-            <td className="px-4 text-right tabular-nums"><NumLink to={links.assignee(null)} label={`${un.open} open jobs with nobody on them. Open the list`}>{num(un.open)}</NumLink></td><td className="px-4 text-right tabular-nums">{num(un.late, true)}</td><td /><td className={hours ? "" : "hidden"} /></tr>}
+          {un && unShown && <tr><td className="h-14 px-[22px] text-ink-secondary"><span className="flex items-center gap-2.5"><span aria-hidden className="h-[26px] w-[26px] rounded-full border border-dashed border-slate-300" />Nobody yet</span></td>
+            <td className="px-4 text-right tabular-nums"><NumLink to={links.assignee(null)} label={`${un.open} open jobs with nobody on them. Open the list`}>{num(un.open)}</NumLink></td><td className="px-4 text-right tabular-nums">{num(un.late, true)}</td><td className="px-4 text-right tabular-nums">{un.finished != null && num(un.finished)}</td><td className={hours ? "" : "hidden"} /></tr>}
         </tbody>
       </table>
       <ul className="divide-y divide-hairline sm:hidden">
@@ -76,9 +84,12 @@ export default function TeamTable({ team, loading, error, onRetry }: { team: Tea
             {open === p.id && <div className="mt-2 rounded-md bg-slate-50 px-3 py-2"><Detail p={p} /></div>}
           </li>
         ))}
-        {un && un.open > 0 && <li className="px-3.5 py-3 text-sm text-ink-secondary">Nobody yet: <NumLink to={links.assignee(null)}>{plural(un.open, "open job")}</NumLink></li>}
+        {un && unShown && <li className="px-3.5 py-3 text-sm text-ink-secondary">Nobody yet: {un.finished ? `${un.finished} finished, ` : ""}<NumLink to={links.assignee(null)}>{plural(un.open, "open job")}</NumLink></li>}
       </ul>
-      {people.length > FIRST_FEW && <div className="border-t border-hairline px-[22px] py-2.5"><button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="hit44 text-label font-medium text-primary hover:underline">{all ? "Show fewer" : `See all ${people.length}`}</button></div>}
+      {(people.length > FIRST_FEW || team.to) && <div className="flex flex-wrap items-center gap-x-5 border-t border-hairline px-[22px] py-2.5 max-sm:px-3.5">
+        {people.length > FIRST_FEW && <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="hit44 text-label font-medium text-primary hover:underline">{all ? "Show fewer" : `See all ${people.length}`}</button>}
+        {team.to && <OpenLink to={team.to}>Open Technician performance</OpenLink>}
+      </div>}
     </Card>
   );
 }
@@ -88,7 +99,7 @@ const days = (n: number) => `${Math.round(n * 10) / 10} ${Math.round(n * 10) / 1
 export function repairVerdict(r: RepairTime | null, before: string): { title: string; sub: string; band: boolean } {
   if (!r || r.average_days == null || r.points.length < 3) return { title: "Not enough finished jobs yet to show repair time", sub: "It appears once a few more jobs are finished.", band: false };
   const avg = days(r.average_days);
-  if (!r.usual) return { title: `Repair time is ${avg}`, sub: "The usual range appears once there is more history to compare with.", band: false };
+  if (!r.usual) return { title: `Repair time is ${avg}`, sub: historyWords(r.history), band: false };
   const slow = r.unusual.filter((u) => u.days > r.usual!.to).length, quick = r.unusual.length - slow;
   const sub = r.unusual.length === 0 ? "Every day was inside the usual range."
     : [slow ? `${slow === 1 ? "One day was" : `${slow} days were`} slower than usual` : "", quick ? `${quick === 1 ? "one day was" : `${quick} days were`} quicker` : ""].filter(Boolean).join(", ").replace(/^o/, "O") + ".";
@@ -120,7 +131,7 @@ export function HeldUpCard({ team, onRetry }: { team: Team; onRetry: () => void 
   const w = periodWords(team.period), rows = [...(h?.reasons || [])].filter((r) => r.jobs > 0).sort((a, b) => b.jobs - a.jobs), max = Math.max(1, ...rows.map((r) => r.jobs));
   if (!h || !rows.length) return <QCard label="What holds jobs up" title={`No jobs ran late ${w.now}`} sub="When a job takes longer than promised, the reason shows here." />;
   return (
-    <QCard label="What holds jobs up" title={`${rows[0].label} holds up the most jobs`} sub={`Why ${plural(h.late_jobs, "job")} took longer than promised ${w.now}.`} link={<OpenLink to={links.quick("late")}>Open late jobs</OpenLink>}>
+    <QCard label="What holds jobs up" title={`${rows[0].label} holds up the most jobs`} sub={`Why ${plural(h.late_jobs, "job")} took longer than promised ${w.now}. Each job counts once, under what took most of its time.`}>
       <ul className="grid gap-y-3 pt-1 text-sm">
         {rows.slice(0, 5).map((r) => (
           <li key={r.key} className="grid grid-cols-[minmax(0,11rem)_1fr_4.5rem] items-center gap-3 max-sm:grid-cols-[minmax(0,8rem)_1fr_4rem]">

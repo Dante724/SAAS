@@ -6,7 +6,7 @@ import { BlockFailed, Card, NumLink, Sk } from "./parts";
 import { links } from "./links";
 import { aheadWords, periodWords, shortMoney, shortNumber } from "./words";
 import type { Load } from "./useLoad";
-import type { Measure, Period, Series } from "./types";
+import type { Measure, Period, Series, Unit } from "./types";
 
 export const MEASURE_LABEL: Record<Measure, string> = { sales: "Sales", profit: "Profit", jobs_finished: "Jobs finished" };
 export type ChartMode = "running" | "daily";
@@ -20,14 +20,16 @@ export function dayLabel(iso: string, offset: number, hourly = false): string {
 export const dayCount = (from: string, to: string) => Math.max(1, Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1);
 
 /** What the chart draws, worked out from the server's daily values. */
-export function chartModel(s: Pick<Series, "period" | "from" | "to" | "points" | "previous_points" | "forecast" | "target">, mode: ChartMode) {
-  const hourly = s.period === "today";
+export function chartModel(s: Pick<Series, "period" | "from" | "to" | "points" | "previous_points" | "forecast" | "target"> & { unit?: Unit }, mode: ChartMode) {
+  const hourly = s.unit ? s.unit === "hour" : s.period === "today", weekly = s.unit === "week";
   const now = s.points.map((p) => p.value), before = s.previous_points.map((p) => p.value);
-  const length = Math.max(hourly ? 24 : dayCount(s.from, s.to), now.length, before.length, 2);
+  const length = Math.max(hourly ? 24 : weekly ? Math.ceil(dayCount(s.from, s.to) / 7) : dayCount(s.from, s.to), now.length, before.length, 2);
   const last = Math.max(0, now.length - 1);
   const ticks = [...new Set([0, Math.round((length - 1) / 3), Math.round((length - 1) * 2 / 3), length - 1, last])].filter((i) => i === last || Math.abs(i - last) > Math.max(2, length / 8)).sort((a, b) => a - b);
   return {
-    hourly, length, last, ticks,
+    hourly, weekly, length, last, ticks,
+    /** Step `i` in words: an hour, a day, or the week that starts on that day. */
+    label: (i: number) => (weekly ? `Week of ${dayLabel(s.points[i]?.date || s.from, s.points[i]?.date ? 0 : i * 7)}` : dayLabel(s.from, i, hourly)),
     now: mode === "running" ? running(now) : now,
     before: mode === "running" ? running(before) : before,
     forecast: mode === "running" && s.forecast ? { index: length - 1, value: s.forecast.total } : null,
@@ -52,7 +54,8 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
   const hasBefore = !!s && s.previous_points.length > 0;
   const quiet = s && period === "month" && !s.forecast
     ? s.forecast_reason === "not_enough_history" ? (hasBefore ? "A forecast appears once there is a full month to learn from." : "The forecast and last month's line appear after your first full month.")
-      : s.forecast_reason === "too_early" ? "It is too early in the month to say where it is heading." : null
+      : s.forecast_reason === "too_early" ? "It is too early in the month to say where it is heading."
+      : s.forecast_reason === "not_for_profit" ? "Profit has no forecast: rent and wages land on a few days." : null
     : null;
   const empty = !!s && s.total === 0 && s.points.every((p) => !p.value) && !hasBefore;
   const askTarget = !!s && maySetTarget && measure === "sales" && period === "month" && s.target == null;
@@ -68,7 +71,7 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
         <div role="group" aria-label="Running total or each day" className="ml-auto inline-flex h-7 items-center gap-0.5 rounded-md p-0.5 shadow-control max-sm:hidden">
           {(["running", "daily"] as const).map((k) => (
             <button key={k} type="button" aria-pressed={mode === k} onClick={() => onMode(k)}
-              className={`hit44 h-full whitespace-nowrap rounded px-2 text-xs font-medium ${mode === k ? "bg-blue-50 text-primary" : "text-ink-secondary hover:text-ink-primary"}`}>{k === "running" ? "Running total" : period === "today" ? "Each hour" : "Each day"}</button>
+              className={`hit44 h-full whitespace-nowrap rounded px-2 text-xs font-medium ${mode === k ? "bg-blue-50 text-primary" : "text-ink-secondary hover:text-ink-primary"}`}>{k === "running" ? "Running total" : m?.hourly || period === "today" ? "Each hour" : m?.weekly ? "Each week" : "Each day"}</button>
           ))}
         </div>
       </div>
@@ -93,8 +96,8 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
                   <p className="text-label text-ink-tertiary">{count ? "The line starts with the first job you finish." : "The line starts with your first paid job."}</p>
                 </div>
               ) : (
-                <LineChart height={height} length={m.length} xTicks={m.ticks} todayLabel={period === "today" ? "Now" : `Today, ${dayLabel(s.from, m.last)}`}
-                  xLabel={(i) => dayLabel(s.from, i, m.hourly)} format={fmt} short={short} name={`${MEASURE_LABEL[measure]}, ${mode === "running" ? "running total" : "each day"}`}
+                <LineChart height={height} length={m.length} xTicks={m.ticks} todayLabel={m.hourly ? "Now" : m.weekly ? "This week" : `Today, ${dayLabel(s.from, m.last)}`}
+                  xLabel={m.label} format={fmt} short={short} name={`${MEASURE_LABEL[measure]}, ${mode === "running" ? "running total" : m.hourly ? "each hour" : m.weekly ? "each week" : "each day"}`}
                   lines={[{ id: "now", label: w.now, values: m.now, tone: "now" }, ...(m.before.length ? [{ id: "before", label: w.before, values: m.before, tone: "past" as const }] : [])]}
                   pastLabel={pastLabel}
                   forecast={m.forecast ? { ...m.forecast, label: `On track for ${short(m.forecast.value)}` } : null}

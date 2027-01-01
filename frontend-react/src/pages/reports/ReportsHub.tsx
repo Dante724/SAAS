@@ -41,7 +41,7 @@ const exportAoa = downloadSheet;
 // `pages`: the other pages on Reports the role has (rp01: each has its own key on the role's Reports
 // list). Left out by an older server = all of them.
 type Catalog = { tabs: { name: string; reports: { key: string; title: string }[] }[]; pages?: string[] };
-type RunResult = { key: string; title: string; columns: { key: string; label: string; align?: string }[] | string[]; rows: any[]; row_count: number };
+type RunResult = { basis?: string; basis_note?: string; key: string; title: string; columns: { key: string; label: string; align?: string }[] | string[]; rows: any[]; row_count: number };
 
 // Dependency-free horizontal bar chart (CSS widths, no canvas/lib). Values may be negative.
 // Richer rendering: gradient fills, rounded tracks, animated width on mount, rose tint for
@@ -454,7 +454,8 @@ function ReportsPage() {
       const aoa: (string | number)[][] = [cols.map((c) => colLabel(c))];
       for (const row of viewRows) aoa.push(cols.map((c, ci) => { const v = cellVal(row, c, ci); return v == null ? "" : v; }));
       if (hasTotals && viewRows.length) aoa.push(cols.map((_c, ci) => ci === totalsLabelIdx ? "Total" : (totals[ci] ?? "")));
-      await exportAoa(aoa, fmt, `${active}_${from}_${to}`);
+      if (result.basis_note) aoa.push([], [result.basis_note]);   // what the dates mean travels with the file
+      await exportAoa(aoa, fmt, `${active}_${from}_${to}${result.basis ? `_${result.basis}` : ""}`);
     } catch (e: any) { await alertDialog(e.message || "Export failed"); } finally { setExporting(false); }
   }
   useEffect(() => {
@@ -470,7 +471,9 @@ function ReportsPage() {
     try {
       const qs = new URLSearchParams({ date_from: f, date_to: t, ...filterParams(key, flt) });
       if (loc) qs.set("location_id", loc);
-      if (!keep && link?.basis && key === link.report) qs.set("basis", link.basis);   // a link says which day counts, so the report adds up to the number clicked
+      // A link says which day puts a job in the period, so the report adds up to the number clicked.
+      // It stays with that report (new dates, another branch, the export) until another report is opened.
+      if (link?.basis && key === link.report) qs.set("basis", link.basis);
       const r = await api.get<RunResult>(`/reports/run/${key}?${qs.toString()}`); setResult(r);
       loadPrevPeriod(key, f, t, r, flt, loc);   // fire-and-forget; never blocks the table
     } catch (e: any) { setResult(null); setDenied(e?.status === 403); } finally { setLoading(false); }
@@ -490,6 +493,7 @@ function ReportsPage() {
       const prevTo = new Date(fD.getTime() - dayMs), prevFrom = new Date(fD.getTime() - lenDays * dayMs);
       const qs = new URLSearchParams({ date_from: iso(prevFrom), date_to: iso(prevTo), ...filterParams(key, flt) });
       if (loc) qs.set("location_id", loc);
+      if (link?.basis && key === link.report) qs.set("basis", link.basis);
       const pr = await api.get<RunResult>(`/reports/run/${key}?${qs.toString()}`);
       const sums = cols0.map((c, ci) => isNum[ci] ? (pr.rows ?? []).reduce((s, r) => s + (Number(Array.isArray(r) ? r[ci] : r[colKey(c, ci)]) || 0), 0) : null);
       setPrevTotals(sums);
@@ -706,7 +710,7 @@ function ReportsPage() {
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 space-y-2.5">
               <div className="flex items-center gap-3 flex-wrap">
                 <h3 className="text-sm font-semibold text-ink-primary">{result?.title ? laborText(result.title) : "Select a report"}</h3>
-                {linked && (result as any)?.basis_note && <span className="text-xs text-ink-tertiary">{(result as any).basis_note}</span>}
+                {result?.basis_note && <span className="basis-note w-full text-xs text-ink-tertiary">{result.basis_note}</span>}
                 {linked && <LinkFilter label={`${result?.title ? laborText(result.title) : "this report"}, ${fmtShop(from, "UTC")} to ${fmtShop(to, "UTC")}`} onClear={clearLink} />}
                 <div className="ml-auto flex items-center gap-2 flex-wrap text-xs">
                   {locs.length > 1 && (

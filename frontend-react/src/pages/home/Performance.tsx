@@ -5,7 +5,13 @@ import { links, type Dates } from "./links";
 import { periodWords } from "./words";
 import { failed, type Block, type P, type Performance as Perf, type Period } from "./types";
 
-export type RingSpec = { id: string; title: string; pct: number | null; note: string; good?: boolean; to?: string | null };
+export type RingSpec = { id: string; title: string; pct: number | null; note: string; good?: boolean; to?: string | null; /** Said on hover and to screen readers. */ hint?: string };
+/** Fixed first time can still fall: a job counts as coming back for 30 days after it is finished. */
+export function firstTimeHint(f: { came_back: number; finished: number; watching?: number }): string {
+  const back = f.came_back === 0 ? "None came back" : `${f.came_back} came back`;
+  const watch = f.watching ? ` ${f.watching === 1 ? "1 job is" : `${f.watching} jobs are`} still inside 30 days and can still come back, so this can fall.` : "";
+  return `${back} of ${f.finished} finished.${watch}`;
+}
 
 const change = (p: P, period: Period): { note: string; good?: boolean } => {
   if (p.value == null || p.previous == null) return { note: periodWords(period).now };
@@ -20,7 +26,7 @@ export function ringSpecs(p: Perf, period: Period, d: Dates, hideMoney = false):
   if (ok(p.target) && p.target) out.push({ id: "target", title: "Monthly target", pct: p.target.pct, note: p.target.reached ? "Reached" : hideMoney ? "" : `${money(Math.round(p.target.to_go))} to go`, good: p.target.reached, to: links.report("total_profit", d) });
   if (ok(p.on_time) && p.on_time.value != null) out.push({ id: "on_time", title: "Done on time", pct: p.on_time.value, ...change(p.on_time, period), to: links.finished(d) });
   if (ok(p.hours_billed) && p.hours_billed.value != null) out.push({ id: "hours_billed", title: "Hours billed", pct: p.hours_billed.value, ...change(p.hours_billed, period), to: links.report("labor_utilization", d) });
-  if (ok(p.first_time) && p.first_time.value != null) out.push({ id: "first_time", title: "Fixed first time", pct: p.first_time.value, ...change(p.first_time, period), to: links.finished(d) });
+  if (ok(p.first_time) && p.first_time.value != null) out.push({ id: "first_time", title: "Fixed first time", pct: p.first_time.value, ...change(p.first_time, period), to: links.finished(d), hint: firstTimeHint(p.first_time) });
   return out;
 }
 
@@ -28,7 +34,7 @@ const COLS: Record<number, string> = { 1: "grid-cols-1", 2: "grid-cols-2", 3: "g
 
 export function RingItem({ r, size = 72, stack = false }: { r: RingSpec; size?: number; /** Words under the circle: three fit side by side in a narrow column. */ stack?: boolean }) {
   return (
-    <NumLink to={r.to} className={stack ? "flex min-w-0 flex-col items-center gap-1.5 text-center" : "flex min-w-0 items-center gap-3 max-sm:flex-col max-sm:items-start max-sm:gap-1.5"} label={`${r.title}: ${r.pct == null ? "nothing yet" : `${Math.round(r.pct)}%`}${r.note ? `, ${r.note}` : ""}. Open the list`}>
+    <NumLink to={r.to} title={r.hint} className={stack ? "flex min-w-0 flex-col items-center gap-1.5 text-center" : "flex min-w-0 items-center gap-3 max-sm:flex-col max-sm:items-start max-sm:gap-1.5"} label={`${r.title}: ${r.pct == null ? "nothing yet" : `${Math.round(r.pct)}%`}${r.note ? `, ${r.note}` : ""}. ${r.hint ? `${r.hint} ` : ""}Open the list`}>
       <Ring pct={r.pct} size={size} label={`${r.title}: ${r.pct == null ? "nothing to measure yet" : `${Math.round(r.pct)}%`}${r.note ? `, ${r.note}` : ""}`} />
       <span className="min-w-0"><span className="block text-sm font-medium leading-5 text-ink-primary">{r.title}</span>{r.note && <span className={`block text-xs ${r.good ? "text-emerald-700" : "text-ink-tertiary"}`}>{r.note}</span>}</span>
     </NumLink>

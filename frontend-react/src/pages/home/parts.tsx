@@ -20,10 +20,10 @@ export function BlockFailed({ what, onRetry, className = "" }: { what: string; o
 }
 
 /** A number that opens the list or report behind it. Without the right to open it, it is plain text. */
-export function NumLink({ to, children, className = "", label }: { to?: string | null; children: ReactNode; className?: string; label?: string }) {
+export function NumLink({ to, children, className = "", label, title }: { to?: string | null; children: ReactNode; className?: string; label?: string; title?: string }) {
   const { me, can } = useMe();
-  if (!to || !mayOpen(me, can, to)) return <span className={className}>{children}</span>;
-  return <Link to={to} aria-label={label} className={`rounded-sm outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/40 ${className}`}>{children}</Link>;
+  if (!to || !mayOpen(me, can, to)) return <span className={className} title={title}>{children}</span>;
+  return <Link to={to} aria-label={label} title={title} className={`rounded-sm outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/40 ${className}`}>{children}</Link>;
 }
 /** A quiet text link under a card ("Open overdue invoices"), left out when the target can't be opened. */
 export function OpenLink({ to, children }: { to?: string | null; children: ReactNode }) {

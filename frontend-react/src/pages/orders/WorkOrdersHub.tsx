@@ -256,10 +256,7 @@ export default function WorkOrdersHub() {
   // Back to page 1 when the filtered set or view changes; a selection never outlives the rows it was made on.
   useEffect(() => { setWoPage(1); setSel(new Set()); }, [q, filter, quick, view, fAssignee, fPriority, fScheduled, fCustomer, linkKey]);
   // A link filters the list; the calendar reads only dates, so the list is what opens.
-  // The board takes the quick filters only, so a link with a stage or dates shows as the list.
-  const linkListOnly = !!link && Object.keys(link.params).some((k) => k !== "quick");
-  useEffect(() => { if (linkKey) setView((v) => (v === "scheduler" || (v === "board" && linkListOnly) ? "table" : v)); }, [linkKey, linkListOnly]);
-  const pickView = (v: "table" | "board" | "scheduler") => { if (v !== "table" && linkListOnly) clearLink(); setView(v); };
+  useEffect(() => { if (linkKey) setView((v) => (v === "scheduler" ? "table" : v)); }, [linkKey]);
   useEffect(() => { setSel(new Set()); }, [woPage]);
 
   function toggle(id: string) { setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; }); }
@@ -367,7 +364,7 @@ export default function WorkOrdersHub() {
             <Gate perm="can_create_estimates"><button onClick={() => setCreate("estimate")} className={toolBtn}><M n="add" c="text-base text-ink-tertiary" />Estimate</button></Gate>
             <button data-wo-menu="views" aria-expanded={menu === "views"} aria-label="Saved views" title="Saved views" onClick={() => toggleMenu("views")} className={toolBtn}><M n="bookmark" c="text-base text-ink-tertiary" /><span className="hidden min-[1440px]:inline">Saved views</span></button>
             <button onClick={openArchived} aria-label="Archived" title="Archived" className={toolBtn}><M n="inventory" c="text-base text-ink-tertiary" /><span className="hidden min-[1440px]:inline">Archived</span></button>
-            <ViewSwitch tight label="View" value={view} onChange={pickView} views={[{ id: "table", label: "Table", icon: "table_rows" }, { id: "board", label: "Board", icon: "view_kanban" }, { id: "scheduler", label: "Scheduler", icon: "calendar_month" }]} />
+            <ViewSwitch tight label="View" value={view} onChange={setView} views={[{ id: "table", label: "Table", icon: "table_rows" }, { id: "board", label: "Board", icon: "view_kanban" }, { id: "scheduler", label: "Scheduler", icon: "calendar_month" }]} />
             <div className="form-sheet ml-auto flex shrink-0 items-center gap-2.5 max-sm:w-full">
               <div className="relative w-56 max-sm:w-auto max-sm:flex-1"><M n="search" c="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base text-ink-tertiary" /><input value={q} onChange={(e) => setQ(e.target.value)} className="glass-input w-full !pl-9" aria-label="Search work orders" placeholder="Search work orders…" /></div>
               <button data-wo-menu="filter" aria-expanded={menu === "filter"} aria-label="Filter" title="Filter" onClick={() => toggleMenu("filter")} className={`${toolBtn} ${activeFacets ? "!bg-blue-50 !text-primary" : ""}`}>{/* The count takes the icon's place, so Search never shifts when a filter is applied. */}<span className="grid h-[18px] w-[18px] place-items-center">{activeFacets ? <span className="grid h-full w-full place-items-center rounded bg-primary text-xs leading-none text-white tabular-nums">{activeFacets}</span> : <M n="filter_list" c="text-base text-ink-tertiary" />}</span><span className="max-[1023px]:hidden">Filter</span></button>

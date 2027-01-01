@@ -25,7 +25,7 @@ import { nextLine, overviewSentence, periodWords, teamSentence } from "./words";
 import { failed, type Business, type Feed, type Measure, type Mine, type Overview, type Range, type Series, type TabId, type Team } from "./types";
 
 const CreateOrderDrawer = lazy(() => import("../orders/CreateOrderDrawer"));
-type Tab = TabId | "my_work";
+type Tab = TabId | "mine" | "my_work";
 
 /** The query every Home request carries: the period (and the dates of a custom one). The branch is added by the picker. */
 export function rangeQuery(r: Range): string | null {
@@ -53,23 +53,29 @@ export default function HomePage() {
   const [tab, setTab] = useState<Tab>(() => { const t = cachedLayout().tab; return t === "business" || t === "team" ? t : "overview"; });
   const [, setTouched] = useState(false);
   // The saved layout from the server wins over the local copy, unless the person already changed something here.
-  useEffect(() => { loadLayout().then((l) => { setLayout(l); setTouched((t) => { if (!t) { if (l.period) setRange({ period: l.period }); if (l.tab === "business" || l.tab === "team") setTab(l.tab); } return t; }); }).catch(() => { /* the local copy stays */ }); }, []);
+  useEffect(() => { loadLayout().then((l) => { setLayout(l); setTouched((t) => { if (!t) { if (l.period) setRange({ period: l.period }); if (l.tab === "business" || l.tab === "team" || l.tab === "mine") setTab(l.tab); } return t; }); }).catch(() => { /* the local copy stays */ }); }, []);
   const persist = useCallback(async (l: Layout) => { await saveLayout(l); setLayout(l); }, []);
 
   // Tabs a role has nothing in are not there at all.
-  const mayBusiness = !!me && can("can_view_finance"), mayTeam = !!me && can("can_view_reports");
   const q = rangeQuery(range);
   const forTab = (t: Tab, ok = true) => (tab === t && ok && q ? q : null);
 
   const overview = useLoad<Overview>(forTab("overview") && `overview|${q}`, () => api.get(`/home/overview?${q}`));
   const o = overview.data, own = o?.covers === "own";
+  // The server says which tabs this person may open. Until its first answer the rights decide, so a
+  // tab remembered from last time opens straight away.
+  const mayBusiness = !!me && (o?.tabs ? o.tabs.includes("business") : can("can_view_finance"));
+  const mayTeam = !!me && (o?.tabs ? o.tabs.includes("team") : can("can_view_reports"));
+  // Someone who sees only their own jobs has their numbers on Overview already.
+  const mayMine = !!me && !own && (o?.tabs ? o.tabs.includes("mine") : tab === "mine");
   const tabs = useMemo(() => {
     const t: { id: Tab; label: string }[] = [{ id: "overview", label: "Overview" }];
     if (own) { if (hasFeature(me, "time_clock")) t.push({ id: "my_work", label: "My work" }); return t; }
     if (mayBusiness) t.push({ id: "business", label: "Business" });
     if (mayTeam) t.push({ id: "team", label: "Team" });
+    if (mayMine) t.push({ id: "mine", label: "My numbers" });
     return t;
-  }, [own, mayBusiness, mayTeam, me]);
+  }, [own, mayBusiness, mayTeam, mayMine, me]);
   useEffect(() => { if (me && !tabs.some((t) => t.id === tab)) setTab("overview"); }, [tabs, tab, me]);
 
   const measures = useMemo(() => o?.measures || [], [o]);
@@ -87,7 +93,7 @@ export default function HomePage() {
   const teamOnOverview = tab === "overview" && !own && mayTeam && show("technicians") && !!q;
   const weeksOn = tab === "team" && show("hours_weeks");
   const team = useLoad<Team>(((tab === "team" && mayTeam && q) || teamOnOverview) ? `team|${q}|${weeksOn}` : null, () => api.get(`/home/team?${q}${weeksOn ? "&extras=hours_weeks" : ""}`));
-  const mine = useLoad<Mine>(forTab("overview", own) && `mine|${q}`, () => api.get(`/home/mine?${q}`));
+  const mine = useLoad<Mine>((forTab("overview", own) || forTab("mine", mayMine)) && `mine|${q}`, () => api.get(`/home/mine?${q}`));
 
   const [customize, setCustomize] = useState(false), [review, setReview] = useState<ReviewTab | null>(null), [creating, setCreating] = useState(false);
   const chartH = useChartHeight();
@@ -110,20 +116,41 @@ export default function HomePage() {
   // Which blocks this person's rights allow at all (for Customize): money blocks need the money right.
   const allowed = (id: string) => {
     if (own) return ["sentence", "needs", "my_jobs", "my_rings", "my_chart"].includes(id);
-    if (["my_jobs", "my_rings", "my_chart"].includes(id)) return false;
+    if (id === "my_jobs") return false;
+    if (id === "my_rings" || id === "my_chart") return mayMine;
     if (id === "accounts") return can("can_view_finance") && can("can_view_balance");
     if (id === "technicians") return mayTeam;
     if (id === "hours_weeks") return can("can_view_payroll");
     return true;
   };
 
+  /** What the top of Overview says. With too few jobs to compare (direction null) only the next thing
+   *  to do is said; with nothing at all to say the line is calm, never an empty space. */
+  function said(mine: boolean): { text: string | null; sub?: string; subTo?: string | null; textTo?: string | null } {
+    if (!o || failed(o.sentence)) return { text: null };
+    const next = sentence?.next ? nextLine(sentence.next) : undefined;
+    if (sentence && sentence.direction != null) return { text: overviewSentence(sentence, range.period, mine), sub: next, subTo: sentence.next?.to };
+    if (next) return { text: next, textTo: sentence?.next?.to };
+    return { text: mine ? `Nothing needs you ${periodWords(range.period).now === "today" ? "right now" : "yet"}. Your numbers show here as you finish jobs.` : `Nothing to report yet ${periodWords(range.period).now}. Your numbers show here as jobs come in.` };
+  }
+
+  function mineBody() {
+    const m = mine.data, none = !!m && !mine.error && !m.finished?.value && !m.finished?.previous;
+    if (none) return <Card label="My numbers" className="px-5 py-6 text-sm text-ink-secondary">No jobs with your name on them were finished {periodWords(range.period).now}. Your own numbers show here once one is.</Card>;
+    return (
+      <div className="grid items-start gap-3.5 lg:grid-cols-3">
+        {show("my_chart") && <div className="min-w-0 lg:col-span-2"><MyChart load={mine} /></div>}
+        {show("my_rings") && <div className={`min-w-0 ${show("my_chart") ? "" : "lg:col-span-3"}`}><MyRings load={mine} /></div>}
+      </div>
+    );
+  }
+
   function overviewBody() {
     const loading = overview.loading && !o;
     if (own) {
       return (
         <>
-          {show("sentence") && <Sentence loading={loading} error={overview.error} onRetry={overview.reload} text={sentence ? overviewSentence(sentence, range.period, true) : null}
-            sub={sentence?.next ? nextLine(sentence.next) : undefined} subTo={sentence?.next?.to} onBrief={briefOn ? () => setBriefOpen(true) : undefined} />}
+          {show("sentence") && <Sentence loading={loading} error={overview.error} onRetry={overview.reload} {...said(true)} onBrief={briefOn ? () => setBriefOpen(true) : undefined} />}
           <div className="grid items-start gap-3.5 lg:grid-cols-3">
             {(show("my_jobs") || show("my_chart")) && <div className="grid gap-3.5 lg:col-span-2">
               {show("my_jobs") && (overview.error ? <Card label="My jobs today"><BlockFailed what="Your jobs" onRetry={overview.reload} /></Card> : <MyJobs jobs={o?.my_jobs} loading={loading} />)}
@@ -161,8 +188,7 @@ export default function HomePage() {
     };
     return (
       <>
-        {show("sentence") && <Sentence loading={loading} error={overview.error || failed(o?.sentence)} onRetry={overview.reload} text={sentence ? overviewSentence(sentence, range.period) : o && !failed(o.sentence) ? `Nothing to report yet ${periodWords(range.period).now}. Your numbers show here as jobs come in.` : null}
-          sub={sentence?.next ? nextLine(sentence.next) : undefined} subTo={sentence?.next?.to} onBrief={briefOn ? () => setBriefOpen(true) : undefined} />}
+        {show("sentence") && <Sentence loading={loading} error={overview.error || failed(o?.sentence)} onRetry={overview.reload} {...said(false)} onBrief={briefOn ? () => setBriefOpen(true) : undefined} />}
         {rows.map((row) => (
           <div key={row.map((r) => r.id).join()} className="grid items-stretch gap-3.5 lg:grid-cols-3">
             {row.map((r) => <div key={r.id} className={`min-w-0 ${SPAN[r.span]}`}>{block(r.id, r.span)}</div>)}
@@ -207,8 +233,8 @@ export default function HomePage() {
       <HomeHeader tabs={tabs} tab={tab} onTab={pickTab} range={range} onRange={pickRange} onCustomize={() => setCustomize(true)} reportsLink={!own && can("can_view_reports") && hasFeature(me, "reports")}
         onOrder={!own && me && can("can_create_tickets") ? () => setCreating(true) : undefined} />
       {!q ? <Card label="Dates" className="px-5 py-6 text-sm text-ink-secondary">Choose a start and an end date to see this period.</Card>
-        : tab === "business" ? businessBody() : tab === "team" ? teamBody() : overviewBody()}
-      {customize && <CustomizeDrawer layout={layout} owner={owner && !own} target={o?.performance && !failed(o.performance) && o.performance.target && !failed(o.performance.target) ? o.performance.target.target : null} allowed={allowed} tabs={own ? ["mine"] : (["overview", ...(mayBusiness ? ["business"] : []), ...(mayTeam ? ["team"] : [])] as (TabId | "mine")[])}
+        : tab === "business" ? businessBody() : tab === "team" ? teamBody() : tab === "mine" ? mineBody() : overviewBody()}
+      {customize && <CustomizeDrawer layout={layout} owner={owner && !own} target={o?.performance && !failed(o.performance) && o.performance.target && !failed(o.performance.target) ? o.performance.target.target : null} allowed={allowed} tabs={own ? ["mine"] : (["overview", ...(mayBusiness ? ["business"] : []), ...(mayTeam ? ["team"] : []), ...(mayMine ? ["mine"] : [])] as (TabId | "mine")[])}
         onSave={persist} onClose={() => setCustomize(false)} onTargetSaved={() => { overview.reload(); series.reload(); }} />}
       {review && reviewTabs.length > 0 && <ReviewPanel tabs={reviewTabs} start={review} onClose={() => setReview(null)} onChanged={overview.reload} />}
       {briefOpen && <BriefPanel load={brief} onClose={() => setBriefOpen(false)} />}

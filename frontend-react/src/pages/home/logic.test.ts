@@ -199,3 +199,13 @@ describe("landing, period, send all", () => {
     expect(peopleIn([{ id: "1", recipient: "a" }, { id: "2", recipient: "a" }, { id: "3", recipient: "b" }, { id: "4" }])).toBe(3);
   });
 });
+
+describe("a long range comes by the week", () => {
+  it("steps are weeks, named by their first day", async () => {
+    const { chartModel } = await import("./SalesChart");
+    const m = chartModel({ period: "custom", from: "2026-10-01", to: "2026-12-31", unit: "week", points: [{ date: "2026-09-28", value: 5 }, { date: "2026-10-05", value: 7 }], previous_points: [], forecast: null, target: null }, "each");
+    expect(m.weekly).toBe(true); expect(m.hourly).toBe(false);
+    expect(m.length).toBe(14);
+    expect(m.label(1)).toMatch(/^Week of /);
+  });
+});

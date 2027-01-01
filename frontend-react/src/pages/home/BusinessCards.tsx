@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { money } from "../orders/types";
 import Donut, { SLICE_DOT, type Slice } from "./charts/Donut";
 import LineChart from "./charts/LineChart";
-import { BlockFailed, Card, OpenLink, Sk } from "./parts";
+import { BlockFailed, Card, NumLink, OpenLink, Sk } from "./parts";
 import { links } from "./links";
 import { chartModel, dayLabel } from "./SalesChart";
 import { periodWords, plural, salesTypeLabel, shortMoney } from "./words";
@@ -45,22 +45,26 @@ export function ProfitCard({ b, onRetry }: { b: B; onRetry: () => void }) {
   );
 }
 
-const TYPE_TONE: Slice["tone"][] = ["main", "mid", "light"];
+const TYPE_TONE: Slice["tone"][] = ["main", "mid", "light", "past"];
+type TypeRow = { key: string; label?: string };
+const typeLabel = (r: TypeRow) => (r.key === "other" ? r.label || "Other" : salesTypeLabel(r.key));
+const share = (n: number | null | undefined) => (n == null ? "–" : `${Math.round(n)}%`);
 export function TypesCard({ b, onRetry }: { b: B; onRetry: () => void }) {
   const t = b.sales_types!;
   if (failed(t)) return <Failed label="Sales by type" onRetry={onRetry} />;
   const short = useShort();
-  const rows = [...t.rows].sort((x, y) => y.amount - x.amount), top = rows[0];
+  // "Other" (what the three types don't cover) stays last whatever its size, so the rows add up to the total.
+  const rows = [...t.rows].sort((x, y) => Number(x.key === "other") - Number(y.key === "other") || y.amount - x.amount), top = rows[0]?.key === "other" ? undefined : rows[0];
   return (
-    <Shell label="Sales by type" title={top && t.total > 0 ? `Most money comes from ${salesTypeLabel(top.key).toLowerCase()}` : "No sales yet in this period"}
+    <Shell label="Sales by type" title={top && t.total > 0 ? `Most money comes from ${typeLabel(top).toLowerCase()}` : "No sales yet in this period"}
       sub={`Share of sales ${periodWords(b.period).now}${rows.some((r) => r.margin_pct != null) ? ", and how much of it is profit" : ""}.`} link={<OpenLink to={links.report("total_profit", b)}>Open Total profit</OpenLink>}>
       <div className="flex items-center gap-6 max-sm:flex-col max-sm:items-stretch">
-        <Donut size={short ? 140 : 168} slices={rows.map((r, i) => ({ id: r.key, value: r.amount, tone: TYPE_TONE[i] || "past" }))} big={top && t.total > 0 ? `${Math.round(top.share_pct)}%` : "–"} small={top && t.total > 0 ? salesTypeLabel(top.key).toLowerCase() : "no sales"} />
+        <Donut size={short ? 140 : 168} slices={rows.map((r, i) => ({ id: r.key, value: Math.max(0, r.amount), tone: r.key === "other" ? "past" : TYPE_TONE[i] || "past" }))} big={top && t.total > 0 ? share(top.share_pct) : "–"} small={top && t.total > 0 ? typeLabel(top).toLowerCase() : "no sales"} />
         <ul className={legend}>
           {rows.map((r, i) => (
             <li key={r.key} className="flex items-baseline gap-2.5">
-              <span aria-hidden className={`h-2.5 w-2.5 shrink-0 self-center rounded-sm ${SLICE_DOT[TYPE_TONE[i] || "past"]}`} /><span className="min-w-0 flex-1 truncate text-ink-primary">{salesTypeLabel(r.key)}</span>
-              <span className="font-medium tabular-nums text-ink-primary" title={money(r.amount)}>{Math.round(r.share_pct)}%</span>
+              <span aria-hidden className={`h-2.5 w-2.5 shrink-0 self-center rounded-sm ${SLICE_DOT[r.key === "other" ? "past" : TYPE_TONE[i] || "past"]}`} /><NumLink to={r.to} className="min-w-0 flex-1 truncate text-ink-primary">{typeLabel(r)}</NumLink>
+              <span className="font-medium tabular-nums text-ink-primary" title={money(r.amount)}>{share(r.share_pct)}</span>
               {r.margin_pct != null && <span className="w-24 text-right text-label tabular-nums text-ink-tertiary">{Math.round(r.margin_pct)}% is profit</span>}
             </li>
           ))}
@@ -72,21 +76,23 @@ export function TypesCard({ b, onRetry }: { b: B; onRetry: () => void }) {
 
 const BUCKET: Record<string, { label: string; tone: string }> = {
   not_due: { label: "Not due yet", tone: "bg-slate-300" }, "1_7": { label: "1 to 7 days", tone: "bg-amber-500" }, "8_14": { label: "8 to 14 days", tone: "bg-amber-500" },
-  "15_30": { label: "15 to 30 days", tone: "bg-rose-600" }, "30_plus": { label: "Over 30 days", tone: "bg-rose-600" },
+  "15_30": { label: "15 to 30 days", tone: "bg-rose-600" }, "30_plus": { label: "Over 30 days", tone: "bg-rose-600" }, not_invoiced: { label: "Not invoiced", tone: "bg-blue-200" },
 };
 export function OwedCard({ b, onRetry }: { b: B; onRetry: () => void }) {
   const o = b.owed!;
   if (failed(o)) return <Failed label="Money owed" onRetry={onRetry} />;
-  const shown = o.buckets.filter((k) => k.key !== "30_plus" || k.amount > 0), max = Math.max(1, ...shown.map((k) => k.amount));
+  // Finished work with no invoice yet is owed too: it stands first, so the bars add up to the total (and to "To collect").
+  const ni = o.not_invoiced && o.not_invoiced.amount > 0 ? o.not_invoiced : null;
+  const shown: { key: string; amount: number; invoices: number; jobs?: number }[] = [...(ni ? [{ key: "not_invoiced", amount: ni.amount, invoices: 0, jobs: ni.jobs }] : []), ...o.buckets.filter((k) => k.key !== "30_plus" || k.amount > 0)], max = Math.max(1, ...shown.map((k) => k.amount));
   const young = o.buckets.filter((k) => k.key === "1_7" || k.key === "8_14").reduce((s, k) => s + k.amount, 0);
   return (
     <Shell label="Money owed" title={o.overdue > 0 ? `${money(o.overdue)} is overdue` : o.total > 0 ? "Nothing is overdue" : "Nobody owes you money"}
-      sub={o.overdue > 0 ? `${young * 2 >= o.overdue ? "Most of it is less than two weeks late." : "Most of it is more than two weeks late."} Bars show days past the due date.` : o.total > 0 ? `${money(o.total)} is still to come in, none of it late.` : undefined}
+      sub={o.overdue > 0 ? `${young * 2 >= o.overdue ? "Most of it is less than two weeks late." : "Most of it is more than two weeks late."} Bars show days past the due date.` : o.total > 0 ? `${money(o.total)} is still to come in, none of it late${ni ? `. ${money(ni.amount)} of it has no invoice yet` : ""}.` : undefined}
       link={<OpenLink to={links.invoices(o.overdue > 0 ? "overdue" : "unpaid")}>{o.overdue > 0 ? "Open overdue invoices" : "Open unpaid invoices"}</OpenLink>}>
       {o.total > 0 && (
         <ul className="flex h-[190px] items-end gap-4 border-b [@media(max-height:800px)]:h-[140px] border-slate-300 px-4 sm:gap-7 sm:px-10" aria-label="Money owed by how late it is">
           {shown.map((k) => (
-            <li key={k.key} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end" aria-label={`${BUCKET[k.key]?.label}: ${money(k.amount)}, ${plural(k.invoices, "invoice")}`}>
+            <li key={k.key} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end" aria-label={`${BUCKET[k.key]?.label}: ${money(k.amount)}, ${k.jobs != null ? plural(k.jobs, "job") : plural(k.invoices, "invoice")}`} title={k.jobs != null ? `Finished work on ${plural(k.jobs, "job")} that has no invoice yet` : undefined}>
               <span className="whitespace-nowrap text-sm font-medium tabular-nums text-ink-primary">{k.amount > 0 && shown.length > 4 ? shortMoney(k.amount) : money(k.amount)}</span>
               <span aria-hidden className={`w-full max-w-[72px] rounded-t ${BUCKET[k.key]?.tone || "bg-slate-300"}`} style={{ height: `${k.amount > 0 ? Math.max(3, k.amount / max * 78) : 0}%` }} />
             </li>

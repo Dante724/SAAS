@@ -13,6 +13,8 @@ import { BLOCKS, isShown, moveBlock, ordered, setShown, type BlockDef, type Layo
 import { PERIOD_LABEL } from "./words";
 import type { Period, TabId } from "./types";
 
+/** Someone who sees only their own jobs has one tab, Overview; for everyone else "mine" is its own tab. */
+const nameOf = (t: string, alone: boolean) => (t === "mine" && !alone ? "My numbers" : TAB_LABEL[t]);
 export const TAB_LABEL: Record<string, string> = { overview: "Overview", business: "Business", team: "Team", mine: "Overview" };
 
 // Customize Home: switch blocks on and off and put them in your order (drag, or the arrows for a
@@ -22,6 +24,7 @@ export default function CustomizeDrawer({ layout, tabs, allowed, owner, target, 
   layout: Layout; tabs: (TabId | "mine")[]; /** Blocks this person's rights allow. */ allowed: (id: string) => boolean; owner: boolean; target: number | null | undefined;
   onSave: (l: Layout) => Promise<void>; onClose: () => void; onTargetSaved: () => void;
 }) {
+  const tabLabel = (t: string) => nameOf(t, tabs.length === 1);
   const [l, setL] = useState<Layout>(layout);
   const [amount, setAmount] = useState(target != null ? String(target) : "");
   const [editing, setEditing] = useState(false);
@@ -62,8 +65,8 @@ export default function CustomizeDrawer({ layout, tabs, allowed, owner, target, 
         if (!main.length && !extra.length) return null;
         return (
           <div key={t} className="mb-4">
-            <h4 className="pb-1 text-label font-medium text-ink-tertiary">{TAB_LABEL[t]}</h4>
-            <ul aria-label={`${TAB_LABEL[t]} blocks`} className="border-t border-hairline">{main.map((b, i) => row(b, i, main))}</ul>
+            <h4 className="pb-1 text-label font-medium text-ink-tertiary">{tabLabel(t)}</h4>
+            <ul aria-label={`${tabLabel(t)} blocks`} className="border-t border-hairline">{main.map((b, i) => row(b, i, main))}</ul>
             {t === "overview" && owner && allowed("chart") && (
               <label className="flex min-h-[44px] items-center gap-3 border-b border-hairline text-sm">
                 <span className="min-w-0 flex-1 pl-[22px] text-ink-primary">Monthly target<span className="ml-2 text-xs text-ink-tertiary">for the whole shop</span></span>
@@ -71,13 +74,13 @@ export default function CustomizeDrawer({ layout, tabs, allowed, owner, target, 
                 <input inputMode="decimal" value={shownAmount} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} onChange={(e) => setAmount(e.target.value)} placeholder="None" aria-label="Monthly target" className="glass-input h-[34px] w-32 rounded-md px-2.5 text-right text-sm tabular-nums max-sm:h-11" />
               </label>
             )}
-            {extra.length > 0 && <><h5 className="pb-1 pt-3 text-xs text-ink-tertiary">More, off until you switch them on</h5><ul aria-label={`More ${TAB_LABEL[t]} blocks`} className="border-t border-hairline">{extra.map((b, i) => row(b, i, extra))}</ul></>}
+            {extra.length > 0 && <><h5 className="pb-1 pt-3 text-xs text-ink-tertiary">More, off until you switch them on</h5><ul aria-label={`More ${tabLabel(t)} blocks`} className="border-t border-hairline">{extra.map((b, i) => row(b, i, extra))}</ul></>}
           </div>
         );
       })}
       <h4 className="pb-2 text-label font-medium text-ink-tertiary">Home opens on</h4>
       <div className="grid grid-cols-2 gap-3">
-        <label className="text-xs text-ink-tertiary">Tab<TeklySelect value={l.tab && tabs.includes(l.tab) ? l.tab : tabs[0]} onChange={(e) => setL({ ...l, tab: e.target.value as Layout["tab"] })} className={`${sel} mt-1`}>{tabs.map((t) => <option key={t} value={t}>{TAB_LABEL[t]}</option>)}</TeklySelect></label>
+        <label className="text-xs text-ink-tertiary">Tab<TeklySelect value={l.tab && tabs.includes(l.tab) ? l.tab : tabs[0]} onChange={(e) => setL({ ...l, tab: e.target.value as Layout["tab"] })} className={`${sel} mt-1`}>{tabs.map((t) => <option key={t} value={t}>{tabLabel(t)}</option>)}</TeklySelect></label>
         <label className="text-xs text-ink-tertiary">Period<TeklySelect value={l.period || "month"} onChange={(e) => setL({ ...l, period: e.target.value as Period })} className={`${sel} mt-1`}>{(["today", "7d", "30d", "month"] as Period[]).map((p) => <option key={p} value={p}>{PERIOD_LABEL[p]}</option>)}</TeklySelect></label>
       </div>
     </Drawer>

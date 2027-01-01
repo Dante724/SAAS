@@ -11,8 +11,9 @@ export const failed = (b: unknown): b is Failed => !!b && typeof b === "object" 
 export type Common = { period: Period; from: string; to: string; previous: { from: string; to: string }; covers: "shop" | "branch" | "branches" | "own"; checked_at?: string };
 
 export type SentenceData = {
-  measure: "sales" | "jobs"; direction: "up" | "down" | "same"; change_pct: number | null; change: number; previous_exists: boolean;
-  driver: { kind: "service" | "type"; name: string } | null;
+  // direction null: too few jobs to compare, so only `next` is said.
+  measure: "sales" | "jobs"; direction: "up" | "down" | "same" | null; change_pct: number | null; change: number; previous_exists: boolean;
+  driver: { kind: "service" | "type"; name: string; key?: string } | null;
   next: { kind: "quotes" | "late" | "ready" | "overdue" | "part_waiting"; count: number; amount?: number; order_id?: string; label?: string; to: string } | null;
 };
 export type Measure = "sales" | "profit" | "jobs_finished";
@@ -22,14 +23,16 @@ export type Performance = {
   on_time?: Block<P & { done: number; counted: number }>;
   hours_billed?: Block<P & { billed: number; clocked: number }>;
   estimates?: Block<P & { approved: number; counted: number }>;
-  first_time?: Block<P & { came_back: number; finished: number }>;
+  // watching: jobs still inside their 30 days, so the figure can still fall.
+  first_time?: Block<P & { came_back: number; finished: number; previous_came_back?: number; watching?: number }>;
 };
 export type MyJob = { id: string; number: string; item: string; work?: string; customer?: string; stage: string; stage_label: string; due_at: string | null; late: boolean; urgent: boolean };
 export type Overview = Common & {
   sentence?: Block<SentenceData | null>;
   measures?: Measure[];
-  jobs?: Block<{ waiting_to_start: number; in_progress: number; ready: number; urgent: number; stages: Stage[] }>;
-  to_collect?: Block<{ amount: number; invoices: number; overdue_amount: number }>;
+  tabs?: (TabId | "mine")[];   // the tabs this person may open
+  jobs?: Block<{ waiting_to_start: number; in_progress: number; ready: number; urgent: number; stages: Stage[]; open?: number; late?: number; waiting_label?: string }>;
+  to_collect?: Block<{ amount: number; invoices: number; overdue_amount: number; overdue_invoices?: number }>;
   accounts?: Block<{ total: number; cash: number; bank: number; unconverted?: { code: string; amount: number }[] }>;
   performance?: Block<Performance>;
   watchdog_count?: number; drafts_count?: number;
@@ -39,30 +42,38 @@ export type Point = { date?: string; hour?: number; value: number };
 export type Series = Common & {
   points: Point[]; previous_points: Point[]; total: number; previous_to_date: number | null; previous_total: number | null;
   forecast: { total: number; points: { date: string; total: number }[] } | null;
-  forecast_reason: "not_this_month" | "too_early" | "not_enough_history" | null;
+  forecast_reason: "not_this_month" | "too_early" | "not_enough_history" | "not_for_profit" | null;
   target: number | null;
+  measure?: Measure; unit?: Unit;
 };
+/** What one point of a chart covers. A long custom range comes by the week. */
+export type Unit = "hour" | "day" | "week";
 export type Business = Common & {
-  profit?: Block<{ value: number | null; previous: number | null; points: Point[]; previous_points: Point[] }>;
-  sales_types?: Block<{ total: number; rows: { key: "labour" | "parts" | "counter"; amount: number; share_pct: number; margin_pct?: number }[] }>;
-  owed?: Block<{ total: number; overdue: number; invoices: number; buckets: { key: "not_due" | "1_7" | "8_14" | "15_30" | "30_plus"; amount: number; invoices: number }[] }>;
-  estimates?: Block<{ approved: number; waiting: number; declined: number; approved_pct: number | null; previous_pct: number | null }>;
+  profit?: Block<{ value: number | null; previous: number | null; points: Point[]; previous_points: Point[]; unit?: Unit }>;
+  // A fourth row "other" (with its own label) appears when the three don't add up to the total.
+  sales_types?: Block<{ total: number; rows: { key: "labour" | "parts" | "counter" | "other"; label?: string; amount: number; share_pct: number | null; margin_pct?: number | null; to?: string }[] }>;
+  // buckets + not_invoiced = total = To collect on Overview
+  owed?: Block<{ total: number; overdue: number; invoices: number; overdue_invoices?: number; not_invoiced?: { amount: number; jobs: number }; buckets: { key: "not_due" | "1_7" | "8_14" | "15_30" | "30_plus"; amount: number; invoices: number }[] }>;
+  estimates?: Block<{ approved: number; waiting: number; declined: number; approved_pct: number | null; previous_pct: number | null; counted?: number }>;
   top_services?: Block<{ name: string; amount: number; jobs: number }[]>;
   jobs?: Block<{ weeks: { from: string; created: number; finished: number }[] }>;
 };
 export type Person = { id: string; name: string; open: number; late: number; finished: number; billed_hours?: number; clocked_hours?: number; sales?: number; turnaround_hours: number | null; came_back: number; to: string };
 export type Team = Common & {
   sentence?: Block<{ most_finished: { id: string; name: string; count: number } | null; came_back: { id: string; name: string; count: number } | null }>;
-  people?: Block<Person[]>; unassigned?: { open: number; late: number };
+  people?: Block<Person[]>; unassigned?: { open: number; late: number; finished?: number; sales?: number; to?: string };
+  to?: string;   // the Technician performance report for the same dates
   // Quality, in plain words: how long repairs take against the shop's usual range, and what holds late jobs up.
   repair_time?: Block<RepairTime | null>;
   held_up?: Block<{ late_jobs: number; reasons: { key: string; label: string; jobs: number; to?: string }[] } | null>;
   // Off until switched on: the last 8 weeks of billed against clocked hours (payroll right).
   hours_weeks?: Block<{ from: string; billed: number; clocked: number }[]>;
 };
-export type RepairTime = { average_days: number | null; previous_days: number | null; usual: { from: number; to: number } | null; points: { date: string; days: number; jobs: number }[]; unusual: { date: string; days: number }[] };
+export type RepairTime = { average_days: number | null; previous_days: number | null; usual: { from: number; to: number } | null; points: { date: string; days: number; jobs: number }[]; unusual: { date: string; days: number; jobs?: number }[];
+  // While `usual` is null: how much history there is against what the range needs.
+  history?: { days: number; jobs: number; needed_days: number; needed_jobs: number } };
 export type Mine = Common & {
-  finished?: P; points?: Point[]; previous_points?: Point[];
+  finished?: P; points?: Point[]; previous_points?: Point[]; unit?: Unit;
   on_time?: P & { done: number; counted: number }; hours_billed?: P & { billed: number; clocked: number };
   turnaround_hours?: P; came_back?: P; first_time?: P & { came_back: number; finished: number };
 };

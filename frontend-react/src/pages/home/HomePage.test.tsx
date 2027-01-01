@@ -357,3 +357,60 @@ describe("Team and Business", () => {
     expect(screen.getByRole("link", { name: "Open overdue invoices" }).getAttribute("href")).toBe("/invoices?status=overdue");
   });
 });
+
+describe("what the server changed", () => {
+  it("too few jobs to compare: only the next thing is said, and it opens its list", async () => {
+    answers["/home/overview"] = { ...overview(), sentence: { measure: "sales", direction: null, change_pct: null, change: 0, previous_exists: true, driver: null, next: { kind: "late", count: 2, to: "/orders?quick=late" } } };
+    show();
+    expect((await screen.findByRole("link", { name: "2 jobs are late." })).getAttribute("href")).toBe("/orders?quick=late");
+    expect(screen.queryByText(/Sales are/)).toBeNull();
+  });
+  it("nothing to say is a calm line, and a shop with no target has no target ring", async () => {
+    const o = overview();
+    answers["/home/overview"] = { ...o, sentence: null, performance: { on_time: o.performance.on_time, first_time: P(96, 94, { came_back: 2, finished: 50, watching: 12 }) } };
+    show();
+    expect(await screen.findByText(/^Nothing to report yet this month/)).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /^Monthly target/ })).toBeNull();
+    // recent jobs can still come back: the hover says so
+    expect(screen.getByRole("link", { name: /^Fixed first time: 96%/ }).getAttribute("title")).toBe("2 came back of 50 finished. 12 jobs are still inside 30 days and can still come back, so this can fall.");
+  });
+  it("the tabs are the ones the server lists, and My numbers shows the person's own figures", async () => {
+    const u = userEvent.setup();
+    answers["/home/overview"] = { ...overview(), tabs: ["overview", "mine"] };
+    answers["/home/mine"] = { ...common, covers: "own", unit: "day", finished: P(4, 2), points: series().points, previous_points: series().previous_points, on_time: P(90, 80), first_time: P(100, 100, { came_back: 0, finished: 4, watching: 4 }) };
+    show();
+    await screen.findByRole("tab", { name: "My numbers" });
+    expect(screen.queryByRole("tab", { name: "Business" })).toBeNull(); expect(screen.queryByRole("tab", { name: "Team" })).toBeNull();
+    expect(gets("/home/mine")).toHaveLength(0);
+    await u.click(screen.getByRole("tab", { name: "My numbers" }));
+    expect(await screen.findByRole("heading", { name: "Jobs you finished" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: /^Done on time: 90%/ })).toBeTruthy();
+  });
+  it("Business: the rest row keeps the types adding up, and work not invoiced stands with the money owed", async () => {
+    const u = userEvent.setup();
+    const b = business();
+    answers["/home/business"] = { ...b,
+      sales_types: { total: 110, rows: [...b.sales_types.rows.map((r) => ({ ...r, share_pct: null })), { key: "other", label: "Fees and rounding", amount: 10, share_pct: null }] },
+      owed: { ...b.owed, total: 130500, not_invoiced: { amount: 6000, jobs: 3 } } };
+    show();
+    await u.click(await screen.findByRole("tab", { name: "Business" }));
+    expect(await screen.findByText("Fees and rounding")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^Most money comes from lab/ })).toBeTruthy();   // never "from other"
+    expect(document.body.textContent).not.toMatch(/NaN|null%/);
+    expect(screen.getByRole("listitem", { name: "Not invoiced: ₹6,000, 3 jobs" })).toBeTruthy();
+  });
+  it("Team: nobody's finished jobs show, a held-up reason is not a link, and missing history is said in numbers", async () => {
+    const u = userEvent.setup();
+    const t = team();
+    answers["/home/team"] = { ...t, to: "/reports?report=technicians&basis=earned", unassigned: { open: 0, late: 0, finished: 6 },
+      repair_time: { average_days: 2.5, previous_days: 2, usual: null, points: [1, 2, 3].map((d) => ({ date: `2027-01-0${d}`, days: d, jobs: 2 })), unusual: [], history: { days: 12, jobs: 30, needed_days: 20, needed_jobs: 30 } } };
+    show();
+    await u.click(await screen.findByRole("tab", { name: "Team" }));
+    const table = await screen.findByRole("table");
+    expect(within(within(table).getByText("Nobody yet").closest("tr")!).getByText("6")).toBeTruthy();
+    expect(screen.getByText("The usual range shows after 8 more days of history.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Open late jobs" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Waiting for a part" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open Technician performance" }).getAttribute("href")).toBe("/reports?report=technicians&basis=earned");
+  });
+});
