@@ -280,7 +280,7 @@ async def test_the_list_searches_filters_pages_and_adds_up(client, db):
     assert s["count"] == 3 and s["amount"] == 120 and s["refunded"] == 30 and s["unpaid"] == 1 and s["due"] == 30
     assert s["paid"] == 2 and s["refunds"] == 1 and s["deleted"] == 1
     row = next(x for x in d["items"] if x["id"] == one["id"])
-    assert row["client_name"] == "Maria Lopez" and row["seller_name"] == "Owner" and row["methods"] == ["Till"]
+    assert row["client_name"] == "Maria Lopez" and row["seller_name"] == "Owner" and row["kinds"] == ["cash"]
     assert row["items"] == "Cable × 2" and row["created_at"].endswith("Z")
     t = (await client.get("/api/sales/till", headers=H)).json()["today"]
     day = (await client.get(f"/api/sales?date_from={t['date']}&date_to={t['date']}", headers=H)).json()

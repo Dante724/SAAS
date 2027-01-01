@@ -330,13 +330,12 @@ async def sale_rows(db, current, sales: list[Sale]) -> list[dict]:
         Employee.org_id == current.org_id, Employee.id.in_({s.seller_id for s in sales})))).all())
     places: dict = dict((await db.execute(select(Location.id, Location.name).where(
         Location.org_id == current.org_id, Location.id.in_({s.location_id for s in sales})))).all())
-    ways: dict = {}
-    for sid, name in (await db.execute(
-            select(Transaction.ref_id, Account.name).join(Account, Account.id == Transaction.account_id)
+    kinds: dict = {}      # how it was paid: cash, card, cashless. The cashboxes are in the sale itself.
+    for sid, kind in (await db.execute(
+            select(Transaction.ref_id, Account.payment_option).join(Account, Account.id == Transaction.account_id)
             .where(Transaction.org_id == current.org_id, Transaction.ref_type == "sale", Transaction.ref_id.in_(ids),
                    Transaction.txn_type == "income").order_by(Transaction.created_at, Transaction.id))).all():
-        if name not in ways.setdefault(sid, []):
-            ways[sid].append(name)
+        kinds.setdefault(sid, set()).add(kind if kind in ("card", "cashless") else "cash")
     what: dict = {}
     for sid, desc, kind, qty in (await db.execute(select(
             SaleLine.sale_id, SaleLine.description, SaleLine.kind, SaleLine.qty).where(SaleLine.sale_id.in_(ids)))).all():
@@ -345,12 +344,12 @@ async def sale_rows(db, current, sales: list[Sale]) -> list[dict]:
     out = []
     for s in sales:
         lines = sorted(what.get(s.id, []))
-        paid_by = [*ways.get(s.id, []), *(["Gift card"] if float(gift.get(s.id) or 0) < 0 else [])]
+        by = kinds.get(s.id, set()) | ({"gift_card"} if float(gift.get(s.id) or 0) < 0 else set())
         row = {
             "id": s.id, "sale_number": s.sale_number, "client_id": s.client_id, "client_name": clients.get(s.client_id),
             "seller_id": s.seller_id, "seller_name": people.get(s.seller_id), "location_name": places.get(s.location_id),
             "items": (lines[0] if lines else "") + (f" and {len(lines) - 1} more" if len(lines) > 1 else ""),
-            "methods": paid_by, "total": s.total,
+            "kinds": [k for k in ("cash", "card", "cashless", "gift_card") if k in by], "total": s.total,
             "due": q2(max(float(s.total or 0) + float(gift.get(s.id) or 0), 0)) if s.id in unpaid else 0.0,
             "paid": s.paid, "created_at": utc_iso(s.created_at),
             "voided_at": utc_iso(s.voided_at), "void_reason": s.void_reason, "refunded": back.get(s.id, 0.0),

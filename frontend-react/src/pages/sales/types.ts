@@ -40,7 +40,7 @@ export type Quote = {
 export type SaleRow = {
   id: string; sale_number: string; total: number; due?: number; paid: boolean; refunded?: number; created_at?: string | null;
   voided_at?: string | null; void_reason?: string | null; client_id?: string | null; client_name?: string | null;
-  seller_name?: string | null; location_name?: string | null; items?: string; methods?: string[]; profit?: number; total_cost?: number;
+  seller_name?: string | null; location_name?: string | null; items?: string; kinds?: string[]; profit?: number; total_cost?: number;
 };
 export type SaleDetail = SaleRow & {
   account_id?: string | null; gift_card: number; location_id?: string | null; subtotal?: number; discount?: number; tax?: number;
@@ -55,6 +55,14 @@ export type SaleDetail = SaleRow & {
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 export const cash = (n?: number | null) => money(n ?? 0);
 export const qtyText = (n: number) => String(Math.round(n * 10000) / 10000);
+
+const KIND: Record<string, string> = { cash: "cash", card: "card", cashless: "bank transfer", gift_card: "gift card" };
+/** How a sale was paid, in words: "Cash and card". The cashboxes themselves are in the sale. */
+export function paidBy(kinds?: string[]): string {
+  const w = (kinds || []).map((k) => KIND[k] || k);
+  const s = w.length > 1 ? `${w.slice(0, -1).join(", ")} and ${w[w.length - 1]}` : w[0] || "";
+  return s && s[0].toUpperCase() + s.slice(1);
+}
 
 /** A sale's state in a word or two, and its color. */
 export function saleState(s: Pick<SaleRow, "paid" | "voided_at" | "refunded" | "total">): { label: string; tone: BadgeTone } {

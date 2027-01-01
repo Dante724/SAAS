@@ -6,7 +6,7 @@ import { LoadFailed } from "../../components/Sheet";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { escapeHtml, printHtmlInFrame } from "../../lib/safeHtml";
-import { fmtServerTime } from "../../lib/serverTime";
+import { fmtAt, loadShopTz } from "../../lib/shopTime";
 import { money } from "../orders/types";
 import { cash, saleState, taxLabel } from "./types";
 
@@ -34,7 +34,7 @@ export async function printReceipt(saleId: string, known?: Receipt | null) {
   const state = rc.paid ? `${saleState(rc).label}${rc.refunded ? ` ${cash(rc.refunded)}` : ""}` : "Not paid yet";
   printHtmlInFrame(`<html><head><title>${escapeHtml(rc.sale_number)}</title><style>${css}</style></head><body><h1>${escapeHtml(rc.shop_name)}</h1>`
     + (rc.shop_tax_id ? `<p style="margin:2px 0">${escapeHtml(rc.shop_tax_id.label)} ${escapeHtml(rc.shop_tax_id.value)}</p>` : "")
-    + `<p>Receipt ${escapeHtml(rc.sale_number)}${rc.created_at ? " · " + escapeHtml(fmtServerTime(rc.created_at, {})) : ""}</p>`
+    + `<p>Receipt ${escapeHtml(rc.sale_number)}${rc.created_at ? " · " + escapeHtml(fmtAt(rc.created_at, await loadShopTz())) : ""}</p>`
     + `<table>${rows}${rc.discount ? `<tr><td>Discount</td><td class="r">−${escapeHtml(money(rc.discount))}</td></tr>` : ""}${rc.tax ? `<tr><td>Tax</td><td class="r">${escapeHtml(money(rc.tax))}</td></tr>` : ""}<tr class="t"><td>Total</td><td class="r">${escapeHtml(money(rc.total))}</td></tr>${included}${rc.gift_card ? `<tr><td>Gift card</td><td class="r">−${escapeHtml(money(rc.gift_card))}</td></tr>` : ""}</table>`
     + `<p style="margin-top:12px">${escapeHtml(state)} · Thank you!</p></body></html>`);
 }
