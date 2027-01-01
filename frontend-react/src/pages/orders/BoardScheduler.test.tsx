@@ -1,6 +1,6 @@
 // The board, the scheduler and receipt printing, split out of the Work orders page by PR 360.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import BoardView from "./BoardView";
@@ -34,6 +34,28 @@ describe("board", () => {
     await u.click(screen.getByRole("button", { name: "Ready" }));
     expect(onStatusChange).toHaveBeenCalledWith("o1", "ready");
     expect(onOpen).not.toHaveBeenCalled();
+  });
+  it("moves a job by dragging it, and does nothing on its own column", () => {
+    const onStatusChange = vi.fn();
+    board({ onStatusChange });
+    const card = screen.getByText("Ann").closest('[draggable="true"]')!;
+    fireEvent.dragStart(card); fireEvent.drop(screen.getByRole("region", { name: "Just in" }));
+    expect(onStatusChange).not.toHaveBeenCalled();
+    fireEvent.dragStart(card); fireEvent.dragOver(screen.getByRole("region", { name: "Ready" })); fireEvent.drop(screen.getByRole("region", { name: "Ready" }));
+    expect(onStatusChange).toHaveBeenCalledWith("o1", "ready");
+  });
+  it("says where finished jobs are instead of calling their column empty", () => {
+    board({ countFor: (k) => (k === "new" ? 2 : 3) });
+    expect(screen.getByText("The table shows these 3 jobs.")).toBeTruthy();
+    expect(screen.queryByText("Nothing here")).toBeNull();
+  });
+  it("only opens jobs for a role that can't change a status", async () => {
+    const onOpen = vi.fn(), u = userEvent.setup();
+    board({ canMove: false, onOpen });
+    expect(document.querySelector('[draggable="true"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Change status/ })).toBeNull();
+    await u.click(screen.getByText("Ann"));
+    expect(onOpen).toHaveBeenCalled();
   });
   it("groups by technician, with unassigned jobs last", async () => {
     const u = userEvent.setup();

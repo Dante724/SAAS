@@ -16,6 +16,7 @@ import { alertDialog, promptDialog } from "../../lib/dialog";
 import { Order, deviceName, money } from "./types";
 import WODrawer from "./WODrawer";
 import { Avatar, dueText, statusPill as pill } from "./look";
+import { useMoves } from "../../lib/moves";
 import BoardView from "./BoardView";
 import SchedulerView from "./SchedulerView";
 import { printReceipts } from "./printReceipts";
@@ -113,14 +114,21 @@ export default function WorkOrdersHub() {
     e.stopPropagation();
     try { await api.del(`/orders/filters/saved/${id}`); loadViews(); } catch { /* ignore */ }
   }
+  const moves = useMoves<Order>();
   async function moveTo(id: string, key: string) {
     const o = (orders || []).find((x) => x.id === id); if (!o || norm(o.status) === key) return;
     let reason: string | null = null;
     { const ds = droppedStatus(statuses, key); if (ds) { reason = await askCancelReason(ds.name); if (reason === null) return; } }
     setOrders((cur) => (cur || []).map((x) => x.id === id ? { ...x, status: key } : x)); // optimistic
     // A refused move (a comment or payment still needed…) says why instead of snapping back silently.
-    try { const r = await api.patch<any>(`/orders/${id}/status`, { status: key, reason: reason || undefined }); void autoPrintIfClosed(id, r); }
-    catch (e: any) { refetch(); alertDialog(`${e?.message || "The status didn't change."} Open the job to finish it there.`, `${o.order_number || "This job"} can't move yet`); }
+    moves.run(o, async () => {
+      const r = await api.patch<any>(`/orders/${id}/status`, { status: key, reason: reason || undefined });
+      void autoPrintIfClosed(id, r);
+      return { ...o, status: key };
+    }, (_saved, e) => {
+      refetch();       // the numbers on the columns and above them change with the job
+      if (e) alertDialog(`${e.message || "The status didn't change."} Open the job to finish it there.`, `${o.order_number || "This job"} can't move yet`);
+    });
   }
 
   // Filters go to the server: the table fetches one page plus facet counts; the board fetches
@@ -139,9 +147,14 @@ export default function WorkOrdersHub() {
     let live = true;
     const p = filterParams();
     if (view === "board") {
+      // The open-jobs number and the technician filter come with the list's facets, not with the board.
+      const f = new URLSearchParams(p); f.set("limit", "1"); f.set("facets", "true");
+      api.get<Partial<Facets>>(`/orders?${f}`)
+        .then((r) => live && setFacets({ status_counts: r.status_counts || {}, assignees: r.assignees || [], open_jobs: r.open_jobs ?? 0 }))
+        .catch(() => { /* the board itself says what is wrong */ });
       p.set("per_column", "50");
       api.get<{ columns: { cards: BoardCard[] }[]; status_counts?: Record<string, number> }>(`/orders/board?${p}`)
-        .then((r) => { if (!live) return; setOrders(r.columns.flatMap((c) => c.cards || []).map(cardToOrder)); setBoardCounts(r.status_counts || {}); setErr(null); })
+        .then((r) => { if (!live || moves.busy()) return; setOrders(r.columns.flatMap((c) => c.cards || []).map(cardToOrder)); setBoardCounts(r.status_counts || {}); setErr(null); })
         .catch((e) => live && setErr(String(e.message || e)));
     } else {
       if (filter) p.set("status", filter);
@@ -507,7 +520,7 @@ export default function WorkOrdersHub() {
         )}
 
         {view === "board" && (
-          <BoardView statuses={statuses} rows={rows} countFor={countFor} norm={norm} onOpen={setOpen} onStatusChange={moveTo}
+          <BoardView statuses={statuses} rows={rows} countFor={countFor} norm={norm} onOpen={setOpen} onStatusChange={moveTo} canMove={can("can_edit_tickets")}
             tags={(o) => (flags[o.id]?.stalled || arrived[o.id]) ? <>{stalledTag(o.id)}<PartArrivedTag parts={arrived[o.id]} /></> : null} />
         )}
 
