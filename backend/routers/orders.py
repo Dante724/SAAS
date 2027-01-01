@@ -5765,10 +5765,12 @@ async def scheduler_day(
 async def scheduler_range(
     from_str: str,
     to_str: str,
+    location_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    """Return scheduled orders between two dates (inclusive). Used by week/month views."""
+    """Scheduled orders between two dates (inclusive), of one branch when it is chosen. An archived
+    job is in no list, so not here either."""
     try:
         d_from = datetime.fromisoformat(from_str).date()
         d_to = datetime.fromisoformat(to_str).date()
@@ -5785,6 +5787,8 @@ async def scheduler_range(
             Order.scheduled_for != None,  # noqa: E711
             Order.scheduled_for >= start,
             Order.scheduled_for <= end,
+            Order.archived == False,  # noqa: E712
+            *([Order.location_id == location_id] if location_id else []),
         ),
         _role, current,
     )
@@ -5872,6 +5876,7 @@ async def scheduler_workload(
             Order.org_id == current.org_id,
             Order.scheduled_for >= start, Order.scheduled_for <= end,
             Order.assigned_to_id != None,  # noqa: E711
+            Order.archived == False,  # noqa: E712
         ),
         _role, current,
     ).group_by(Order.assigned_to_id)

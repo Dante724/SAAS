@@ -389,15 +389,15 @@ export default function WorkOrdersHub() {
               </div>
             </FloatingMenu>
           )}
-          {/* Status chips. The scheduler shows every scheduled job in its date range, so there they stay
-              in place but greyed out: the list below never jumps up or down when the view changes. */}
-          <div role="group" aria-label="Status" className={`-mx-4 flex items-center gap-1 overflow-x-auto px-4 py-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 ${view === "scheduler" ? "opacity-40 select-none" : ""}`}>
+          {/* Status chips. In the scheduler they narrow the dates on screen; their counts are for the
+              whole list, so they aren't shown there. */}
+          <div role="group" aria-label="Status" className="-mx-4 flex items-center gap-1 overflow-x-auto px-4 py-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
             {[{ id: "__all", k: null as string | null, name: "All", n: countAll }, ...statuses.map((s) => { const k = s.key || norm(s.name); return { id: s.id, k, name: s.name || k, n: countFor(k) }; })].map((c) => {
               const on = filter === c.k;
               return (
-                <button key={c.id} onClick={() => setFilter(c.k)} aria-pressed={on} disabled={view === "scheduler"}
+                <button key={c.id} onClick={() => setFilter(c.k)} aria-pressed={on}
                   className={`hit44 inline-flex h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors max-sm:h-11 ${on ? "bg-white text-primary shadow-control" : "text-ink-secondary hover:bg-slate-100 hover:text-ink-primary"}`}>
-                  {c.name}{" "}<span className={`font-normal tabular-nums ${on ? "text-primary" : "text-ink-tertiary"}`}>{orders || facets ? c.n : "\u00a0"}</span>
+                  {c.name}{view !== "scheduler" && <>{" "}<span className={`font-normal tabular-nums ${on ? "text-primary" : "text-ink-tertiary"}`}>{orders || facets ? c.n : "\u00a0"}</span></>}
                 </button>
               );
             })}
@@ -519,7 +519,7 @@ export default function WorkOrdersHub() {
         )}
 
         {view === "scheduler" && (
-          <SchedulerView allOrders={all} filters={{ q: dq, assignee: fAssignee, priority: fPriority }} stOf={stOf} onOpen={setOpen} onRefetch={refetch} refreshKey={tick}
+          <SchedulerView allOrders={all} filters={{ q: dq, assignee: fAssignee, priority: fPriority, status: filter }} canMove={can("can_edit_tickets")} canAssign={canAssign} stOf={stOf} onOpen={setOpen} onRefetch={refetch} refreshKey={tick}
             onCreate={can("can_create_tickets") ? (pf) => { setCreatePrefill(pf); setCreate("order"); } : undefined} />
         )}
       </div>

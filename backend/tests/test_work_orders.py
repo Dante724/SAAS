@@ -140,6 +140,22 @@ async def test_scheduling_and_calendar(client, tenant):
     assert o["id"] in blob or o["order_number"] in blob   # the order shows on the calendar range
 
 
+@pytest.mark.asyncio
+async def test_scheduler_leaves_out_archived_jobs_and_other_branches(client, tenant, db):
+    from datetime import datetime
+
+    from sqlalchemy import update
+
+    from backend.models import Order
+    kept, gone = await _order(client, tenant), await _order(client, tenant)
+    await db.execute(update(Order).where(Order.id.in_([kept["id"], gone["id"]])).values(scheduled_for=datetime(2026, 7, 1, 10), duration_min=60))
+    await db.execute(update(Order).where(Order.id == gone["id"]).values(archived=True))
+    await db.commit()
+    url = "/api/orders/scheduler/range?from_str=2026-07-01&to_str=2026-07-01"
+    assert [o["id"] for o in (await client.get(url, headers=tenant)).json()["items"]] == [kept["id"]]
+    assert (await client.get(url + "&location_id=elsewhere", headers=tenant)).json()["items"] == []
+
+
 # ── warranty ───────────────────────────────────────────────
 @pytest.mark.asyncio
 async def test_warranty_activates_on_close(client, tenant):

@@ -1,6 +1,6 @@
 // The board, the scheduler and receipt printing, split out of the Work orders page by PR 360.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import BoardView from "./BoardView";
@@ -86,7 +86,7 @@ describe("scheduler", () => {
     show();
     await u.click(await screen.findByRole("button", { name: "Day" }));
     expect(await screen.findByText("WO-1")).toBeTruthy();
-    expect(screen.getByText("06:00 AM")).toBeTruthy();
+    expect(screen.getByText("6:00 AM")).toBeTruthy();
   });
   it("offers no way to add a job to a role that can't create one", async () => {
     const { unmount } = show();
@@ -95,6 +95,39 @@ describe("scheduler", () => {
     show({ onCreate: undefined });
     await screen.findByText("WO-1");
     expect(screen.queryByRole("button", { name: /Add a job/ })).toBeNull();
+  });
+  it("narrows by the page's status too", async () => {
+    show({ filters: { q: "", assignee: "", priority: "", status: "done" } });
+    expect(await screen.findByText("0 scheduled")).toBeTruthy();
+  });
+  // Drag a job onto a technician's day and see what is sent.
+  const dragOnto = async (p: Partial<Parameters<typeof SchedulerView>[0]>, job: RegExp, name: string) => {
+    const u = userEvent.setup(), sent: any[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") { sent.push(JSON.parse(String(init.body))); return reply({ ok: true }); }
+      return url.includes("/scheduler/range") ? reply({ items: jobs }) : url.includes("/staff/employees") ? reply({ items: [{ id: "e1", name: "Tess" }, { id: "e2", name: "Uma" }] }) : reply({ items: [], technicians: [] });
+    }));
+    show(p);
+    await u.click(screen.getByRole("button", { name: "Technicians" }));
+    const card = await screen.findByRole("button", { name: job });
+    const row = (await screen.findByText(name)).closest(".grid") as HTMLElement;
+    const cell = row.children[1 + ((new Date().getDay() + 6) % 7)];
+    fireEvent.dragStart(card); fireEvent.dragOver(cell); fireEvent.drop(cell);
+    return sent;
+  };
+  it("hands a job to the technician it is dropped on", async () => {
+    const sent = await dragOnto({}, /Bo, WO-2/, "Uma");
+    await waitFor(() => expect(sent).toEqual([{ assigned_to_id: "e2" }]));
+  });
+  it("takes a job off a technician when it is dropped on Unassigned", async () => {
+    const sent = await dragOnto({}, /Ann, WO-1/, "Unassigned");
+    await waitFor(() => expect(sent).toEqual([{ assigned_to_id: "" }]));
+  });
+  it("doesn't hand a job over without the assign right, nor move one without the edit right", async () => {
+    expect(await dragOnto({ canAssign: false }, /Bo, WO-2/, "Uma")).toEqual([]);
+    cleanup();
+    show({ canMove: false });
+    expect((await screen.findByRole("button", { name: /Bo, WO-2/ })).getAttribute("draggable")).toBe("false");
   });
   it("opens the job", async () => {
     const onOpen = vi.fn(), u = userEvent.setup();

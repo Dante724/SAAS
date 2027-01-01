@@ -1,12 +1,17 @@
 // Appointments on a time grid: a column per person (Day) or per day (Week). A booked visit moves by
 // dragging it to another time or column; clicking one opens it, where it can be moved without a mouse.
-import { useRef, useState } from "react";
+// The work orders scheduler draws its Day with it too: jobs in their status colours, free times to click
+// and a handle to make a job longer.
+import { Fragment, useRef, useState } from "react";
 import { M } from "../../components/Shell";
 import { clickable } from "../../lib/clickable";
 import { wallDate } from "../../lib/serverTime";
 
 export type Visit = { id: string; client_name?: string; service_name?: string; employee_id?: string | null; employee_name?: string; scheduled_for?: string; duration_min?: number; status?: string };
-export type CalColumn = { id: string; title: string; sub?: string; today?: boolean; /** nothing can be dropped here */ shut?: boolean; visits: Visit[] };
+export type CalColumn = { id: string; title: string; sub?: string; today?: boolean; /** nothing can be dropped here */ shut?: boolean; /** before the title */ icon?: React.ReactNode; /** under the title */ extra?: React.ReactNode; visits: Visit[] };
+
+/** How a visit looks when it isn't an appointment: its colours and its lines after the time. */
+export type VisitLook = { cls?: string; style?: React.CSSProperties; title: string; lines: React.ReactNode[]; aria: string };
 
 const HOUR_PX = 64, SNAP = 15;
 const startOf = (v: Visit) => { const d = wallDate(v.scheduled_for); return d ? d.getHours() * 60 + d.getMinutes() : 0; };
@@ -42,25 +47,38 @@ export function dropMinute(y: number, firstHour: number, lastHour: number, from?
   return Math.max(firstHour * 60, Math.min(Math.round(at / SNAP) * SNAP, (lastHour + 1) * 60 - SNAP));
 }
 
-export default function CalendarGrid({ columns, hours, movable, onOpen, onMove, label }: {
+export default function CalendarGrid({ columns, hours, movable, onOpen, onMove, label, look, accepts, onAdd, closedAt, onResize, maxHeight }: {
   columns: CalColumn[]; hours: number[]; movable: (v: Visit) => boolean; label: string;
   onOpen: (v: Visit) => void; onMove: (v: Visit, columnId: string, minute: number) => void;
+  look?: (v: Visit) => VisitLook;
+  /** Whether this visit may be dropped in that column (every open one when left out). */
+  accepts?: (v: Visit, columnId: string) => boolean;
+  /** A click on a free half hour. Left out when nothing can be added. */
+  onAdd?: (columnId: string, minute: number) => void;
+  closedAt?: (minute: number) => boolean;
+  onResize?: (v: Visit, minutes: number) => void;
+  /** Lets the grid scroll inside itself, with its heading row in view. */
+  maxHeight?: string;
 }) {
   const [drag, setDrag] = useState<Visit | null>(null);
   const [spot, setSpot] = useState<{ col: string; min: number } | null>(null);
+  const [size, setSize] = useState<{ id: string; min: number } | null>(null);
+  const pull = useRef<{ y: number; from: number } | null>(null);   // a job's lower edge being dragged
   const grab = useRef(0);       // how far down the card it was picked up
   const first = hours[0], last = hours[hours.length - 1];
+  const takes = (v: Visit, c: CalColumn) => !c.shut && (!accepts || accepts(v, c.id));
   const minuteAt = (e: React.DragEvent<HTMLElement>) => dropMinute(e.clientY - e.currentTarget.getBoundingClientRect().top - grab.current, first, last, drag ? startOf(drag) : undefined);
   const cols = { gridTemplateColumns: `76px repeat(${columns.length}, minmax(${columns.length > 4 ? 132 : 180}px, 1fr))` };
   return (
-    <div role="region" aria-label={label} className="overflow-auto rounded-lg bg-white shadow-control">
+    <div role="region" aria-label={label} className="overflow-auto rounded-lg bg-white shadow-control" style={{ maxHeight }}>
       <div className="min-w-max sm:min-w-0">
         <div className="sticky top-0 z-20 grid border-b border-hairline bg-white" style={cols}>
           <span />
           {columns.map((c) => (
             <div key={c.id} className="min-w-0 border-l border-hairline px-3 py-2.5">
-              <div className={`truncate text-sm font-medium ${c.today ? "text-primary" : "text-ink-primary"}`}>{c.title}</div>
+              <div className="flex min-w-0 items-center gap-2">{c.icon}<span className={`truncate text-sm font-medium ${c.today ? "text-primary" : "text-ink-primary"}`}>{c.title}</span></div>
               {c.sub && <div className="truncate text-xs text-ink-tertiary">{c.sub}</div>}
+              {c.extra}
             </div>
           ))}
         </div>
@@ -76,23 +94,43 @@ export default function CalendarGrid({ columns, hours, movable, onOpen, onMove, 
             const at = lanes(c.visits);
             return (
               <div key={c.id} data-column={c.id} className={`relative border-l border-hairline ${spot?.col === c.id ? "bg-blue-50" : ""}`} style={{ height: hours.length * HOUR_PX }}
-                onDragOver={(e) => { if (!drag || c.shut) return; e.preventDefault(); const min = minuteAt(e); if (spot?.col !== c.id || spot.min !== min) setSpot({ col: c.id, min }); }}
-                onDrop={(e) => { e.preventDefault(); const v = drag, min = minuteAt(e); setDrag(null); setSpot(null); if (v && !c.shut) onMove(v, c.id, min); }}>
-                {hours.slice(1).map((h, i) => <span key={h} aria-hidden className="absolute inset-x-0 border-t border-hairline" style={{ top: (i + 1) * HOUR_PX }} />)}
+                onDragOver={(e) => { if (!drag || !takes(drag, c)) return; e.preventDefault(); const min = minuteAt(e); if (spot?.col !== c.id || spot.min !== min) setSpot({ col: c.id, min }); }}
+                onDrop={(e) => { e.preventDefault(); const v = drag, min = minuteAt(e); setDrag(null); setSpot(null); if (v && takes(v, c)) onMove(v, c.id, min); }}>
+                {closedAt && hours.flatMap((h) => [h * 60, h * 60 + 30]).filter(closedAt).map((min) => <span key={`c${min}`} aria-hidden className="absolute inset-x-0 bg-slate-50" style={{ top: ((min - first * 60) / 60) * HOUR_PX, height: HOUR_PX / 2 }} />)}
+                {onAdd && hours.flatMap((h) => [h * 60, h * 60 + 30]).map((min) => (
+                  <button key={`a${min}`} type="button" aria-label={`Add a job at ${clock(min)}, ${c.title}`} onClick={() => onAdd(c.id, min)}
+                    className={`group absolute inset-x-0 flex items-center px-3 text-xs font-medium text-primary hover:bg-blue-50 ${drag ? "pointer-events-none" : ""}`} style={{ top: ((min - first * 60) / 60) * HOUR_PX, height: HOUR_PX / 2 }}>
+                    <span className="opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">+ {clock(min)}</span>
+                  </button>
+                ))}
+                {hours.slice(1).map((h, i) => <span key={h} aria-hidden className="pointer-events-none absolute inset-x-0 border-t border-hairline" style={{ top: (i + 1) * HOUR_PX }} />)}
                 {c.visits.map((v) => {
                   const s = startOf(v), { lane, of } = at.get(v.id)!, can = movable(v);
-                  const tall = lengthOf(v) >= 45;
-                  return (
-                    <div key={v.id} {...clickable(() => onOpen(v))} draggable={can}
-                      aria-label={`${clock(s)}, ${v.service_name || "Appointment"}, ${v.client_name || "Walk-in"}${v.employee_name ? `, ${v.employee_name}` : ""}`}
-                      onDragStart={(e) => { grab.current = e.clientY - e.currentTarget.getBoundingClientRect().top; if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", v.id); } setDrag(v); }}
+                  const length = size?.id === v.id ? size.min : lengthOf(v), tall = length >= 45, own = look?.(v);
+                  const place = { top: ((s - first * 60) / 60) * HOUR_PX + 1, height: Math.max(20, (Math.min(length, (last + 1) * 60 - s) / 60) * HOUR_PX - 2), left: `calc(${(lane / of) * 100}% + 3px)`, width: `calc(${100 / of}% - 6px)` };
+                  return (<Fragment key={v.id}>
+                    {/* White under a see-through colour, so the hour lines don't run through the block. */}
+                    {own && <span aria-hidden className={`absolute rounded-md bg-white ${drag?.id === v.id ? "opacity-0" : ""}`} style={place} />}
+                    <div {...clickable(() => onOpen(v))} draggable={can}
+                      aria-label={own ? `${clock(s)}, ${own.aria}` : `${clock(s)}, ${v.service_name || "Appointment"}, ${v.client_name || "Walk-in"}${v.employee_name ? `, ${v.employee_name}` : ""}`}
+                      onDragStart={(e) => { if (pull.current) { e.preventDefault(); return; } grab.current = e.clientY - e.currentTarget.getBoundingClientRect().top; if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", v.id); } setDrag(v); }}
                       onDragEnd={() => { setDrag(null); setSpot(null); }}
-                      className={`absolute z-[1] overflow-hidden rounded-md px-2 py-1 text-left text-xs leading-4 ring-1 ring-white ${TONE[v.status || "booked"] || TONE.booked} ${can ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${drag && drag.id !== v.id ? "pointer-events-none" : ""} ${drag?.id === v.id ? "opacity-40" : ""}`}
-                      style={{ top: ((s - first * 60) / 60) * HOUR_PX + 1, height: Math.max(20, (Math.min(lengthOf(v), (last + 1) * 60 - s) / 60) * HOUR_PX - 2), left: `calc(${(lane / of) * 100}% + 3px)`, width: `calc(${100 / of}% - 6px)` }}>
-                      <div className="truncate font-medium">{clock(s)} {v.client_name || "Walk-in"}</div>
-                      {tall && <div className="truncate">{v.service_name || "Appointment"}</div>}
+                      className={`absolute z-[1] overflow-hidden rounded-md px-2 py-1 text-left text-xs leading-4 ring-1 ring-white ${own ? own.cls || "" : TONE[v.status || "booked"] || TONE.booked} ${can ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${drag && drag.id !== v.id ? "pointer-events-none" : ""} ${drag?.id === v.id ? "opacity-40" : ""}`}
+                      style={{ ...own?.style, ...place}}>
+                      <div className="truncate font-medium">{clock(s)} {own ? own.title : v.client_name || "Walk-in"}</div>
+                      {own ? own.lines.slice(0, Math.floor(((length / 60) * HOUR_PX - 26) / 16)).map((l, i) => <div key={i} className="truncate">{l}</div>) : tall && <div className="truncate">{v.service_name || "Appointment"}</div>}
+                      {onResize && can && (
+                        <span aria-hidden title="Drag to change how long it takes" className="absolute inset-x-0 bottom-0 grid h-2 cursor-ns-resize place-items-center opacity-0 hover:opacity-100 max-sm:hidden"
+                          onClick={(e) => e.stopPropagation()}
+                          onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); e.currentTarget.setPointerCapture?.(e.pointerId); pull.current = { y: e.clientY, from: lengthOf(v) }; }}
+                          onPointerMove={(e) => { if (!pull.current) return; const min = Math.round((pull.current.from + ((e.clientY - pull.current.y) / HOUR_PX) * 60) / SNAP) * SNAP; setSize({ id: v.id, min: Math.max(SNAP, Math.min(480, min)) }); }}
+                          onPointerUp={() => { const was = pull.current; pull.current = null; if (was && size?.id === v.id && size.min !== was.from) onResize(v, size.min); setSize(null); }}
+                          onPointerCancel={() => { pull.current = null; setSize(null); }}>
+                          <span className="h-0.5 w-8 rounded-full bg-slate-500" />
+                        </span>
+                      )}
                     </div>
-                  );
+                  </Fragment>);
                 })}
                 {drag && spot?.col === c.id && (
                   <div aria-hidden className="pointer-events-none absolute inset-x-[3px] z-[2] rounded-md border border-dashed border-primary px-2 py-1 text-xs font-medium leading-4 text-primary"
