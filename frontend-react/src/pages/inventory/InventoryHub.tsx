@@ -89,7 +89,7 @@ const PRIMARY: Tab[] = ["stock", "devices", "purchase-orders"];
 const menuItem = "flex min-h-[34px] w-full items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm font-medium text-ink-primary outline-none hover:bg-slate-50 focus:bg-slate-50 max-sm:min-h-[44px]";
 const toolBtn = controlClass("plain", false, "max-sm:h-11");
 // One width for every tab's main button, so the one beside it never shifts when the tab changes.
-const MAIN = "min-w-[10rem]";
+const MAIN = "min-w-[10.5rem] max-sm:h-11";
 const PO_TONE: Record<string, BadgeTone> = { received: "success", partial: "warning", ordered: "info" };
 const PO_WORD: Record<string, string> = { draft: "Draft", ordered: "Ordered", partial: "Part received", received: "Received", cancelled: "Canceled", canceled: "Canceled", grouped: "Merged" };
 const PO_VIEW: Record<PoView, string> = { open: "On its way", late: "Late", draft: "Drafts" };
@@ -532,7 +532,7 @@ export default function InventoryHub() {
     { key: "device", label: "Device / Model", sortField: "model", width: 240, render: (a) => <><div className="font-medium text-ink-primary">{[a.brand, a.model].filter(Boolean).join(" ") || a.asset_type || assetNoun(a, term)}</div><span className="text-xs text-ink-tertiary font-normal block">{a.asset_type && a.asset_type !== "Device" ? a.asset_type : assetNoun(a, term)}</span></> },
     { key: "serial", label: "Serial / VIN / IMEI", sortField: "imei", width: 180, render: (a) => <span className="font-mono text-xs text-ink-secondary">{a.imei || a.serial || a.vin || a.hin || ""}</span> },
     { key: "owner", label: "Ownership", width: 120, render: (a) => a.owner_type === "company" ? "Company" : "Customer" },
-    { key: "status", label: "Status", width: 130, render: (a) => { const tone = assetStatusTone(a.asset_status); return <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${tone.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} />{tone.label}</span>; } },
+    { key: "status", label: "Status", width: 130, render: (a) => { const tone = assetStatusTone(a.asset_status); return <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${tone.cls}`}><span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} />{sentence(tone.label)}</span>; } },
   ];
   const aSort = useClientSort<Asset>({ field: "model", dir: "asc" });
   const aColPrefs = useColumnPrefs("inventory-assets", phone ? assetColDefs.filter((c) => c.key === "device" || c.key === "status") : assetColDefs);
@@ -578,22 +578,18 @@ export default function InventoryHub() {
             <button type="button" data-inv-menu="views" aria-expanded={menu === "views"} aria-label="Saved views" title="Saved views" onClick={() => setMenu((m) => (m === "views" ? "" : "views"))} className={toolBtn}><M n="bookmark" c="text-base text-ink-tertiary" /></button>
           </>}>
             {can("can_create_products") && <Plus name="New product" word="Product" run={() => setDrawer({ kind: "product" })} />}
-            <button type="button" data-inv-menu="stock" aria-expanded={menu === "stock"} onClick={() => setMenu((m) => (m === "stock" ? "" : "stock"))} className={toolBtn}>Actions<M n="expand_more" c="text-base text-ink-tertiary" /></button>
+            {canManageInventory && <button type="button" data-inv-menu="stock" aria-expanded={menu === "stock"} onClick={() => setMenu((m) => (m === "stock" ? "" : "stock"))} className={toolBtn}>Actions<M n="expand_more" c="text-base text-ink-tertiary" /></button>}
           </Toolbar>
           {menu === "stock" && (
             <FloatingMenu anchorSel='[data-inv-menu="stock"]' onClose={closeMenu} width={240}>
-              {canManageInventory && <>
-                {act("qr_code_scanner", "Scan to stock", () => setScanStock(true))}
-                {act("add", "Stock posting", () => setPostingOpen(true))}
-                {act("sync_alt", "Reorder list", () => setReorderOpen(true))}
-              </>}
+              {act("qr_code_scanner", "Scan to stock", () => setScanStock(true))}
+              {act("add", "Stock posting", () => setPostingOpen(true))}
+              {act("sync_alt", "Reorder list", () => setReorderOpen(true))}
               {act("assignment_late", "Products to order for jobs", () => setToOrderOpen(true))}
               <div className="my-1 border-t border-hairline" />
               {act("checklist", "Select all in this list", () => setPsel(new Set(shownProducts.map((p) => p.id))))}
-              {canManageInventory && <>
-                {act("barcode", "Add missing barcodes", () => pAddBarcodes(false))}
-                {act("delete_sweep", "Write off damaged stock", () => setAction({ kind: "write-off" }))}
-              </>}
+              {act("barcode", "Add missing barcodes", () => pAddBarcodes(false))}
+              {act("delete_sweep", "Write off damaged stock", () => setAction({ kind: "write-off" }))}
             </FloatingMenu>
           )}
           {menu === "filter" && (
@@ -747,13 +743,13 @@ export default function InventoryHub() {
         {tab === "purchase-orders" && (<>
           <Toolbar right={<SearchBox value={poQ} onChange={setPoQ} label="Search number, supplier or product" placeholder="Search number, supplier, product…" />}>
             {canCreatePOs && <Plus name="New purchase order" word="Purchase order" run={() => setNewPo(true)} />}
-            <button type="button" data-inv-menu="po" aria-expanded={menu === "po"} onClick={() => setMenu((m) => (m === "po" ? "" : "po"))} className={toolBtn}>Actions<M n="expand_more" c="text-base text-ink-tertiary" /></button>
+            {canManageInventory && <button type="button" data-inv-menu="po" aria-expanded={menu === "po"} onClick={() => setMenu((m) => (m === "po" ? "" : "po"))} className={toolBtn}>Actions<M n="expand_more" c="text-base text-ink-tertiary" /></button>}
           </Toolbar>
           {menu === "po" && (
             <FloatingMenu anchorSel='[data-inv-menu="po"]' onClose={closeMenu} width={240}>
-              {canManageInventory && act("sync_alt", "Reorder suggestions", () => setReorderOpen(true))}
+              {act("sync_alt", "Reorder suggestions", () => setReorderOpen(true))}
               {act("assignment_late", "Products to order for jobs", () => setToOrderOpen(true))}
-              {canManageInventory && act("target", "What needs attention", () => setCockpitOpen(true))}
+              {act("target", "What needs attention", () => setCockpitOpen(true))}
             </FloatingMenu>
           )}
           <OrderStrip sum={sum} failed={sumFailed} view={poView} onPick={(v) => { setPoQ(""); setPoView((x) => (x === v ? "" : v)); }} />

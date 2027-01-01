@@ -40,7 +40,7 @@ afterEach(() => vi.unstubAllGlobals());
 const hub = () => render(<MemoryRouter initialEntries={["/inventory"]}><InventoryHub /></MemoryRouter>);
 
 describe("Inventory → Stock without Manage inventory", () => {
-  it("shows no New product or Scan to stock, keeps Actions, and the empty state offers nothing to add", async () => {
+  it("shows no New product and no Actions (the server refuses every one of them), and the empty state offers nothing to add", async () => {
     state.me = PAYROLL_ONLY;
     hub();
     expect(await screen.findByText("No stock yet")).toBeInTheDocument();
@@ -48,9 +48,7 @@ describe("Inventory → Stock without Manage inventory", () => {
     expect(screen.queryByRole("button", { name: /Scan to stock/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Stock posting$/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/Add your first product/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Actions" }));
-    expect(screen.getByRole("button", { name: /Products to order for jobs/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Write off damaged stock/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Actions" })).not.toBeInTheDocument();
   });
   it("shows no New purchase order on the Purchase orders tab", async () => {
     state.me = PAYROLL_ONLY;

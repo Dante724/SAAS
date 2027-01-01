@@ -892,7 +892,7 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
 
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "sale", sale.id,
-                           f"Sale {sale.sale_number}: {len(data.lines)} line(s), total {group_amount(sale.total)}")
+                           f"Sale {sale.sale_number}: {len(data.lines)} line{'' if len(data.lines) == 1 else 's'}, total {group_amount(sale.total)}")
     await db.commit()
     # H-22 — pay the seller commission on this counter sale (product_sold rules), like a work order.
     from backend.services.payroll import CommissionEngine
@@ -1960,7 +1960,7 @@ async def post_stocktake(
     st.posted_at = now_utc()
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "stocktake", st.id,
-                           f"Stocktake posted: {adjusted} adjustment(s)"
+                           f"Stock take posted: {adjusted} adjustment{'' if adjusted == 1 else 's'}"
                            + (f". {' '.join(warnings)}" if warnings else ""))
     await db.commit()
     out = {"ok": True, "adjustments": adjusted}

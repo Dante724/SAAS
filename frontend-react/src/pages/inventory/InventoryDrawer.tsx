@@ -748,7 +748,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                           <span className="text-right tabular-nums text-ink-secondary max-sm:hidden">{seeCost && money(b.unit_cost ?? 0)}</span>
                           <span className="text-right tabular-nums font-medium text-ink-primary">{b.qty_remaining ?? 0}<span className="text-ink-tertiary font-normal">/{b.qty_received ?? 0}</span></span>
                           <span className="text-right tabular-nums text-ink-secondary max-sm:hidden">{seeCost && money(b.amount ?? 0)}</span>
-                          <span className="text-right text-ink-tertiary whitespace-nowrap">{b.expiry_date ? fmtDate(b.expiry_date) : "—"}</span>
+                          <span className="text-right text-ink-tertiary whitespace-nowrap">{b.expiry_date ? fmtDay(b.expiry_date) : "—"}</span>
                         </div>
                       ))}
                     </div>
@@ -780,7 +780,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                     {pos.map((o) => (
                       <div key={o.id} className="px-4 py-3 flex items-center justify-between">
                         <div><span className="font-medium text-ink-primary">{o.po_number || "Purchase order"}</span><Badge size="sm" className="ml-2">{sentence(o.status)}</Badge></div>
-                        <div className="text-right text-ink-secondary"><span className="tabular-nums font-medium">{o.qty_received ?? 0} of {o.qty_ordered ?? 0} received</span>{o.expected_at && <span className="text-ink-tertiary"> · expected {fmtDate(o.expected_at)}</span>}</div>
+                        <div className="text-right text-ink-secondary"><span className="tabular-nums font-medium">{o.qty_received ?? 0} of {o.qty_ordered ?? 0} received</span>{o.expected_at && <span className="text-ink-tertiary"> · expected {fmtDay(o.expected_at)}</span>}</div>
                       </div>
                     ))}
                   </div>}

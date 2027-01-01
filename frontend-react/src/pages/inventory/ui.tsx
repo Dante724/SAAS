@@ -12,7 +12,7 @@ export function Said({ err, done }: { err?: string | null; done?: string | null 
 
 /** A table inside a drawer: thin lines on the drawer's own white, no box around it. */
 export function Lines({ children, min = "", stack }: { children: ReactNode; /** e.g. "sm:min-w-[620px]" */ min?: string; /** Each row becomes a small form on a phone. */ stack?: boolean }) {
-  return <div className="sheet-table sheet-tight -mx-4 overflow-x-auto max-sm:mx-0"><table className={`w-full border-collapse text-left ${stack ? "stack-lines" : ""} ${min}`}>{children}</table></div>;
+  return <div className="sheet-table sheet-tight -mx-4 overflow-x-auto max-sm:mx-0"><table className={`w-full border-collapse text-left ${stack ? "stack-lines max-sm:[&_td]:!p-0 max-sm:[&_tr]:!px-0" : ""} ${min}`}>{children}</table></div>;
 }
 
 /** A line of facts under the title. */

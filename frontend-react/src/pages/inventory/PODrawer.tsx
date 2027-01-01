@@ -96,7 +96,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     if (!po) return;
     setEd({
       supplier_invoice_no: po.supplier_invoice_no || "", supplier_invoice_date: po.supplier_invoice_date || "",
-      expected_at: po.expected_at || "", notes: po.notes || "", on_credit: !!po.on_credit,
+      expected_at: (po.expected_at || "").slice(0, 10), notes: po.notes || "", on_credit: !!po.on_credit,
       charges_to_cost: !!po.charges_to_cost, alloc_basis: po.alloc_basis || "value",
       charges: (po.charges || []).map((c) => ({ ...c })),
       lines: po.lines.map((l) => ({ id: l.id, part_id: l.part_id, qty_ordered: l.qty_ordered, unit_cost: l.unit_cost, qty_received: l.qty_received })),
@@ -430,7 +430,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
           </p>
         )}
         <Facts>
-          <Fact label="Expected" first>{po.expected_at ? d(po.expected_at) : "No date"}</Fact>
+          <Fact label="Expected" first>{po.expected_at ? fmtDay(po.expected_at) : "No date"}</Fact>
           <Fact label="Ordered">{po.ordered_at ? d(po.ordered_at) : "Not yet"}</Fact>
           <Fact label={received ? "Received" : "Still to come"}>{received ? d(po.received_at) : `${outstanding} unit${outstanding === 1 ? "" : "s"}${canCost && coming > 0 ? `, ${money(coming)}` : ""}`}</Fact>
           <Fact label="Terms" first>{po.on_credit ? "On credit" : "Paid now"}</Fact>

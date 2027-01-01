@@ -232,7 +232,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
           <span className="ml-auto text-label text-ink-tertiary tabular-nums">{counted.length} of {lines?.length ?? 0} counted</span>
         </div>
         <Lines>
-          <thead><tr className={HEAD}><th>Product</th>{showBin && <th>Bin</th>}<th className="text-right">In stock</th><th className="w-24 text-right">Counted</th><th className="text-right">Difference</th></tr></thead>
+          <thead><tr className={HEAD}><th>Product</th>{showBin && <th>Bin</th>}<th className="text-right max-sm:hidden">In stock</th><th className="w-24 text-right">Counted</th><th className="text-right max-sm:hidden">Difference</th></tr></thead>
           <tbody className={BODY}>
             {lines == null && !err && <SkeletonRows cols={cols} />}
             {lines?.length === 0 && <tr><td colSpan={cols} className="text-ink-tertiary">Nothing counted yet. Scan something to start.</td></tr>}
@@ -240,14 +240,15 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
               <tr key={l.id}>
                 <td><span className="font-medium text-ink-primary">{l.part_name}</span>{l.is_unknown && <Badge tone="warning" className="ml-2">Just added</Badge>}
                   {l.sku && <span className="block text-xs text-ink-tertiary">{l.sku}</span>}
+                  {!hideBook && <span className="block text-xs text-ink-tertiary sm:hidden">{l.system_qty} in stock{l.counted_qty != null && l.variance ? <span className={l.variance < 0 ? "text-rose-600" : "text-emerald-700"}>{`, ${l.variance > 0 ? "+" : ""}${l.variance}`}</span> : null}</span>}
                   {l.serial_mismatch && <span className="block text-xs text-amber-800">{l.note || "This serial is somewhere else in your records"}</span>}</td>
                 {showBin && <td>{l.bin || "No bin"}</td>}
-                <td className="text-right tabular-nums">{hideBook ? "•" : l.system_qty}</td>
+                <td className="text-right tabular-nums max-sm:hidden">{hideBook ? "•" : l.system_qty}</td>
                 <td className="text-right">
                   {!draft ? <span className="tabular-nums">{l.counted_qty ?? "—"}</span> :
                     <input type="number" min={0} value={typed[l.id] ?? l.counted_qty ?? ""} onChange={(e) => { const v = e.target.value; setTyped((t) => ({ ...t, [l.id]: v })); }} onBlur={() => saveCount(l)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} aria-label={`Counted ${l.part_name}`} className="glass-input w-20 text-right tabular-nums" />}
                 </td>
-                <td className={`text-right font-medium tabular-nums ${hideBook || (l.variance || 0) === 0 ? "text-ink-tertiary" : (l.variance || 0) < 0 ? "text-rose-600" : "text-emerald-700"}`}>{hideBook || l.counted_qty == null ? "—" : `${(l.variance || 0) > 0 ? "+" : ""}${l.variance || 0}`}</td>
+                <td className={`text-right font-medium tabular-nums max-sm:hidden ${hideBook || (l.variance || 0) === 0 ? "text-ink-tertiary" : (l.variance || 0) < 0 ? "text-rose-600" : "text-emerald-700"}`}>{hideBook || l.counted_qty == null ? "—" : `${(l.variance || 0) > 0 ? "+" : ""}${l.variance || 0}`}</td>
               </tr>
             ))}
           </tbody>

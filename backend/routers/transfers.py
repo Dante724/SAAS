@@ -45,6 +45,11 @@ from backend.services.wording import humanize
 from backend.services.owned import require_location, require_owned_ids
 from backend.services.money import Qty  # NUMERIC input bounds (N3)
 
+
+def _count_lines(n: int) -> str:
+    return f"{n} line{'' if n == 1 else 's'}"
+
+
 router = APIRouter(prefix="/api/transfers", tags=["transfers"])
 
 ORDERED = ["draft", "ready", "in_transit", "received", "completed"]
@@ -384,7 +389,7 @@ async def _create_transfer(data: TransferIn, db: AsyncSession, current: Employee
     await _write_lines(db, current, t, data)
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "transfer", t.id,
-                           f"Transfer {t.transfer_number} drafted ({len(data.lines)} line(s))", by=current)
+                           f"Transfer {t.transfer_number} drafted ({_count_lines(len(data.lines))})", by=current)
     await db.commit()
     return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
 
@@ -414,7 +419,7 @@ async def edit_draft(
     await _write_lines(db, current, t, data)
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "transfer", t.id,
-                           f"Transfer {t.transfer_number} changed ({len(data.lines)} line(s))", by=current)
+                           f"Transfer {t.transfer_number} changed ({_count_lines(len(data.lines))})", by=current)
     await db.commit()
     return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
 
@@ -761,7 +766,7 @@ async def receive_lines(
         t.status = "received"
         t.received_at = now_utc()
         from backend.routers.feed import log_system_event
-        short = f" ({discrepancies} line(s) not as sent)" if discrepancies else ""
+        short = f" ({_count_lines(discrepancies)} not as sent)" if discrepancies else ""
         await log_system_event(db, current.org_id, "transfer", t.id,
                                f"Transfer {t.transfer_number}: received{short}", by=current)
     await db.commit()

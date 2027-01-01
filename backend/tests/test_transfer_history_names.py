@@ -37,4 +37,4 @@ async def test_receiving_a_transfer_is_in_its_history(client, tenant):
         "lines": [{"line_id": line["id"], "qty_received": 1}]})
     assert r.status_code == 200, r.text
     bodies = [e["body"] for e in (await client.get(f"/api/transfers/{t['id']}", headers=tenant)).json()["events"]]
-    assert any("received (1 line(s) not as sent)" in x for x in bodies), bodies
+    assert any("received (1 line not as sent)" in x for x in bodies), bodies
