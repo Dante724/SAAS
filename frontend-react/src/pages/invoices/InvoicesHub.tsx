@@ -59,7 +59,7 @@ export default function InvoicesHub() {
     if (issuingRef.current) return;
     issuingRef.current = true; setIssuingId(id);
     try { await api.post(`/finance/invoices/${id}/einvoice`, {}); await reloadInvoices(); }
-    catch { await alertDialog("Could not issue e-invoice"); }
+    catch (e: any) { await alertDialog(e.message || "Could not issue the e-invoice"); }
     finally { issuingRef.current = false; setIssuingId(null); }
   }
   async function markEinvoiceCleared(id: string) {

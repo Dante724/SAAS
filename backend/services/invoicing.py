@@ -141,7 +141,8 @@ async def display_lines(db: AsyncSession, inv: "Invoice", *, itemised: bool = Fa
     Detailed rows go through kit_print.customer_lines: a kit set to print as one line is folded
     (only over the lines this invoice bills), unless the invoice's own bundle_display is "ungrouped".
     itemised=True is the "Print itemised copy" path. with_tax adds each job line's "imposed_tax"
-    (for the PDF, which shows amounts before tax)."""
+    (for the PDF, which shows amounts before tax) and the "job_lines" behind it (for the e-invoice).
+    Never sent to a browser."""
     from backend.models import InvoiceLine, OrderLine
     mode = "detailed" if itemised else (getattr(inv, "display_mode", "detailed") or "detailed")
     orders = await invoice_orders(db, inv)
@@ -202,6 +203,7 @@ async def display_lines(db: AsyncSession, inv: "Invoice", *, itemised: bool = Fa
             row["order_id"] = getattr(l, "order_id", None)   # the PDF nets tax per source order
             if with_tax:
                 row["imposed_tax"] = _imposed_tax(l)
+                row["job_lines"] = l.members if getattr(l, "is_kit", False) else [l]
             if names:
                 n = names.get(getattr(l, "order_item_id", None))
                 row["item_id"] = l.order_item_id if n else None
