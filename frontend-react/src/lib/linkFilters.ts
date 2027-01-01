@@ -36,9 +36,11 @@ export function orderLink(sp: URLSearchParams): OrderLink | null {
 export const INVOICE_STATUS: Record<string, string> = { unpaid: "Unpaid invoices", overdue: "Overdue invoices" };
 
 /** A report link: /reports?report=KEY&from=&to=&location=. Dates are used only as a valid pair. */
-export function reportLink(sp: URLSearchParams): { report: string; from?: string; to?: string; location?: string } | null {
+export function reportLink(sp: URLSearchParams): { report: string; from?: string; to?: string; location?: string; basis?: "created" | "earned" } | null {
   const report = sp.get("report") || "";
   if (!/^[a-z0-9_]+$/.test(report)) return null;
   const a = sp.get("from") || "", b = sp.get("to") || "", ok = DAY.test(a) && DAY.test(b) && a <= b;
-  return { report, ...(ok ? { from: a, to: b } : {}), ...(sp.get("location") ? { location: sp.get("location")! } : {}) };
+  // basis: which day puts a job in the period (the day it came in, or the day it was earned, as Home counts).
+  const basis = sp.get("basis");
+  return { report, ...(ok ? { from: a, to: b } : {}), ...(sp.get("location") ? { location: sp.get("location")! } : {}), ...(basis === "created" || basis === "earned" ? { basis } : {}) };
 }

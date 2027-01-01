@@ -382,7 +382,7 @@ function ReportsPage() {
   const [link] = useState(() => reportLink(sp));
   // Set while a linked report is showing: what the person had before, to go back to.
   const [linked, setLinked] = useState<{ own: string | null; from: string; to: string } | null>(null);
-  const endLink = () => { setLinked(null); setSp((p) => { ["report", "from", "to", "location"].forEach((k) => p.delete(k)); return p; }, { replace: true }); };
+  const endLink = () => { setLinked(null); setSp((p) => { ["report", "from", "to", "location", "basis"].forEach((k) => p.delete(k)); return p; }, { replace: true }); };
   function clearLink() {
     if (!linked) return;
     const pref = readReportsPref(cachedPref(REPORTS_PREF, {}));
@@ -470,6 +470,7 @@ function ReportsPage() {
     try {
       const qs = new URLSearchParams({ date_from: f, date_to: t, ...filterParams(key, flt) });
       if (loc) qs.set("location_id", loc);
+      if (!keep && link?.basis && key === link.report) qs.set("basis", link.basis);   // a link says which day counts, so the report adds up to the number clicked
       const r = await api.get<RunResult>(`/reports/run/${key}?${qs.toString()}`); setResult(r);
       loadPrevPeriod(key, f, t, r, flt, loc);   // fire-and-forget; never blocks the table
     } catch (e: any) { setResult(null); setDenied(e?.status === 403); } finally { setLoading(false); }
@@ -705,6 +706,7 @@ function ReportsPage() {
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 space-y-2.5">
               <div className="flex items-center gap-3 flex-wrap">
                 <h3 className="text-sm font-semibold text-ink-primary">{result?.title ? laborText(result.title) : "Select a report"}</h3>
+                {linked && (result as any)?.basis_note && <span className="text-xs text-ink-tertiary">{(result as any).basis_note}</span>}
                 {linked && <LinkFilter label={`${result?.title ? laborText(result.title) : "this report"}, ${fmtShop(from, "UTC")} to ${fmtShop(to, "UTC")}`} onClear={clearLink} />}
                 <div className="ml-auto flex items-center gap-2 flex-wrap text-xs">
                   {locs.length > 1 && (

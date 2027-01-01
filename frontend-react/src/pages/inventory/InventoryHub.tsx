@@ -273,13 +273,14 @@ export default function InventoryHub() {
     if (cat) qs.set("category_id", cat);
     if (wh) qs.set("warehouse_id", wh);
     if (bin && cfg.enable_bins) qs.set("bin_id", bin);
+    if (linkLow) qs.set("low_stock", "true");   // the server's own list of what Home counts as low, right beyond the first page
     const q = qs.toString();
     api.get<{ items: Product[] }>(`/catalog/products${q ? "?" + q : ""}`)
       .then((r) => { setProductsFailed(false); setProducts(r.items || []); })
       .catch(() => { setProductsFailed(true); setProducts([]); });
   }
   function loadServices() { api.get<{ items: Service[] }>("/catalog/services").then((r) => setServices(r.items || [])).catch(() => setServices([])); }
-  useEffect(() => { loadProducts(); }, [cat, wh, bin]); // eslint-disable-line
+  useEffect(() => { loadProducts(); }, [cat, wh, bin, linkLow]); // eslint-disable-line
   const [allBins, setAllBins] = useState<Bin[]>([]);
   useEffect(() => {
     if (cfg.enable_bins) api.get<{ items: Bin[] }>("/bins").then((r) => setAllBins(r.items || [])).catch(loadFailed("bins"));
@@ -493,6 +494,7 @@ export default function InventoryHub() {
   const shownProducts = searchMatches.filter((p) => {
     const qa = p.qty_available ?? 0;
     if (loose.has(p.id)) return avail === "all" || avail === "in";      // no quantity: always there to use, never low or out
+    if (linkLow) return true;                                           // the server already sent only what is low
     if (avail === "in") return qa > 0;
     if (avail === "low") return !!p.low_stock;
     if (avail === "out") return qa <= 0;
