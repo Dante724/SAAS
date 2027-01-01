@@ -39,7 +39,8 @@ export default function Dialog({ title, sub, label, onClose, children, footer, s
   return (
     <div ref={root} className={`fixed inset-0 flex justify-center ${form ? "items-center p-4 max-sm:items-end max-sm:p-0" : "items-center p-4"}`} style={{ zIndex: z }}
       role={role} aria-modal="true" aria-label={label ?? (typeof title === "string" ? title : undefined)}>
-      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={() => { if (!closeDisabled) onClose(); }} />
+      {/* The second click of a double click on the button that opened this lands here: it is not an answer. */}
+      <div className="absolute inset-0 bg-ink-primary/40" aria-hidden="true" onClick={(e) => { if (e.detail > 1) return; if (!closeDisabled) onClose(); }} />
       <div className={`relative w-full max-h-[90vh] bg-white shadow-menu flex flex-col ${form ? "form-sheet rounded-lg max-sm:rounded-b-none max-sm:!max-w-none" : "rounded-2xl border border-slate-200"}`} style={{ maxWidth: WIDTH[size] }}>
         <div className={`flex items-start justify-between gap-3 ${wide ? "px-7 pt-5 max-sm:px-4" : form ? "px-6 pt-5 max-sm:px-4" : "px-5 pt-4 pb-3"}`}>
           <div className="min-w-0">

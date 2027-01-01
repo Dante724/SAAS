@@ -73,3 +73,9 @@ async def test_changes_that_arrive_together_are_all_kept(shop):
     await asyncio.gather(*[change(shop, snooze={k: {"never": True}}) for k in keys], change(shop, tab="team"))
     got = (await shop.get(URL))["value"]
     assert set(got["snooze"]) == set(keys) and got["tab"] == "team"
+
+
+@pytest.mark.parametrize("field", ["hidden", "shown", "order"])
+async def test_null_puts_a_list_back_to_the_default(shop, field):
+    await change(shop, tab="team", **{field: ["chart"]})
+    assert await change(shop, **{field: None}) == {"v": 1, "tab": "team", "snooze": {}}
