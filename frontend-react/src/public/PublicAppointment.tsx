@@ -485,7 +485,7 @@ export default function PublicAppointment() {
           <textarea id="ap-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={area + " resize-y"} />
           {flash && <div className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-600">{flash}</div>}
           <button onClick={book} disabled={busy} className={cta} style={fill}>
-            {busy && <Loader2 size={16} className="animate-spin" />}{busy ? "Appointment…" : "Confirm appointment"}
+            {busy && <Loader2 size={16} className="animate-spin" />}{busy ? "Booking…" : "Confirm appointment"}
           </button>
         </>
       )}

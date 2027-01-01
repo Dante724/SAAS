@@ -12,6 +12,11 @@ describe("dropMinute", () => {
     expect(dropMinute(-50, 9, 16)).toBe(540);
     expect(dropMinute(9999, 9, 16)).toBe(17 * 60 - 15);
   });
+  it("keeps an odd time when the card is only moved sideways", () => {
+    const y = (70 / 60) * 64;       // a 10:10 visit on a day that starts at 9
+    expect(dropMinute(y, 9, 16, 610)).toBe(610);
+    expect(dropMinute(y + 16, 9, 16, 610)).toBe(630);
+  });
 });
 describe("lanes", () => {
   it("puts overlapping visits side by side and leaves the others full width", () => {
@@ -32,6 +37,14 @@ describe("CalendarGrid", () => {
     const to = container.querySelector('[data-column="e1"]')!;
     at("dragStart", screen.getByRole("button", { name: /Ann/ }), 0); at("dragOver", to, 128); at("drop", to, 128);
     expect(onMove).toHaveBeenCalledWith(a, "e1", 11 * 60);
+  });
+  it("takes no drops for someone who left", () => {
+    const onMove = vi.fn();
+    const { container } = render(<CalendarGrid label="Day" hours={[9, 10, 11]} movable={() => true} onOpen={() => {}} onMove={onMove}
+      columns={[{ id: "", title: "Unassigned", visits: [v("Ann", "10:00")] }, { id: "old", title: "Left", shut: true, visits: [] }]} />);
+    const to = container.querySelector('[data-column="old"]')!;
+    at("dragStart", screen.getByRole("button", { name: /Ann/ }), 0); at("dragOver", to, 128); at("drop", to, 128);
+    expect(onMove).not.toHaveBeenCalled();
   });
   it("can't drag a visit that isn't movable, but opens it", () => {
     const onOpen = vi.fn();

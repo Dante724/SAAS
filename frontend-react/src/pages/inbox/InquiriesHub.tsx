@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useMoves } from "../../lib/moves";
+import { loadFailed } from "../../lib/notice";
+import { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
 import EmptyState from "../../components/EmptyState";
@@ -72,9 +74,17 @@ export default function InquiriesHub() {
   const [saving, setSaving] = useState(false);
   const [createErr, setCreateErr] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2600); };
+  const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), m.startsWith("Couldn't") ? 5000 : 2600); };
 
-  function load() { api.get<{ columns: Column[] }>("/leads/board").then((r) => setCols(r.columns || [])).catch(() => setCols([])); }
+  const moves = useMoves<Lead>();
+  const asked = useRef(0);
+  function load() {
+    const n = ++asked.current;
+    api.get<{ columns: Column[] }>("/leads/board")
+      // a late reply, or one from before a move that is still being saved, would undo what is on screen
+      .then((r) => { if (n === asked.current && !moves.busy()) setCols(r.columns || []); })
+      .catch((e) => { setCols((cur) => cur || []); if (n === asked.current) loadFailed("the inquiries")(e); });
+  }
   const loadTypes = () => api.get<{ items: LeadType[] }>("/leads/types").then((r) => setTypes(r.items || [])).catch(() => setTypes([]));
   useEffect(() => { load(); loadTypes(); }, []);
   // A missed-call alert links here with ?lead=<id>
@@ -92,7 +102,7 @@ export default function InquiriesHub() {
     if (c.key !== l.status) return { ...c, cards: rest };
     return { ...c, cards: [...rest, l].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "")) };
   }));
-  async function moveTo(l: Lead, key: string) {
+  function moveTo(l: Lead, key: string) {
     if (key === (l.status || "new")) return;
     if (!nextStages(l, rights).includes(key)) {
       flash(l.converted_order_id ? "This inquiry already has its work order" : key === "won" && l.status === "lost" ? "Reopen it first: move it to New or In progress" : "You can't move this inquiry there");
@@ -100,8 +110,11 @@ export default function InquiriesHub() {
     }
     if (key === "won") { setWinErr(null); setWinning(l); return; }
     place({ ...l, status: key });
-    try { place(await api.patch<Lead>(`/leads/${l.id}`, { status: key })); flash(`Moved to ${STATUS_LABEL[key]}`); }
-    catch (e: any) { place(l); flash(`Couldn't move it: ${e.message}`); load(); }
+    moves.run(l, () => api.patch<Lead>(`/leads/${l.id}`, { status: key }), (saved, err) => {
+      place(saved);
+      flash(err ? `Couldn't move it: ${err.message}` : `Moved to ${STATUS_LABEL[key]}`);
+      load();
+    });
   }
   async function win(estimate: boolean) {
     if (!winning) return;

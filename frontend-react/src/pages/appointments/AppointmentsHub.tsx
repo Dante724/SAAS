@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useMoves } from "../../lib/moves";
+import { useEffect, useState, useRef } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import ControlButton from "../../components/ControlButton";
@@ -45,7 +46,7 @@ const fmtHm = (hm: string) => { const t = hourOf(hm); if (!t) return hm; const d
 /** The scheduler's hour rows for a day: the location's opening hours for that weekday, or 09:00–17:00
  *  (the server's default booking window) when the day is closed or no hours are saved — always
  *  widened so no appointment falls outside. */
-function dayWindow(loc: Loc | null | undefined, day: string, appts: { scheduled_for?: string }[]) {
+function dayWindow(loc: Loc | null | undefined, day: string, appts: { scheduled_for?: string; duration_min?: number }[]) {
   const wd = wallDate(`${day}T00:00`);
   const dh = wd && loc?.working_hours ? loc.working_hours[WEEKDAY_KEYS[wd.getDay()]] : undefined;
   const closed = !!dh?.closed;
@@ -54,7 +55,11 @@ function dayWindow(loc: Loc | null | undefined, day: string, appts: { scheduled_
   if (o && c && (c.h * 60 + c.m) > (o.h * 60 + o.m)) {
     first = o.h; last = c.m > 0 ? c.h : c.h - 1; open = { open: dh!.open!, close: dh!.close! };
   }
-  for (const a of appts) { const d = wallDate(a.scheduled_for); if (d) { first = Math.min(first, d.getHours()); last = Math.max(last, d.getHours()); } }
+  for (const a of appts) {
+    const d = wallDate(a.scheduled_for); if (!d) continue;
+    const end = d.getHours() * 60 + d.getMinutes() + (a.duration_min || 60);      // to its end, or to midnight
+    first = Math.min(first, d.getHours()); last = Math.max(last, Math.min(23, Math.ceil(end / 60) - 1));
+  }
   return { hours: Array.from({ length: last - first + 1 }, (_, i) => first + i), closed, open };
 }
 
@@ -99,21 +104,19 @@ export default function AppointmentsHub() {
     }).catch(() => { setSlots([]); setSlotMsg("Couldn't load slots"); });
   }, [drawer, bkDate, f.employee_id, f.service_id, f.duration_min]);
   /** Move a visit to a time ("YYYY-MM-DDTHH:MM:SS", the shop's clock) and, on the day view, to a person ("" = nobody). */
-  async function moveVisit(v: Visit, at: string, person?: string) {
+  const moves = useMoves<Visit>();
+  function moveVisit(v: Visit, at: string, person?: string) {
     const samePerson = person === undefined || person === (v.employee_id || "");
     // Dropped where it was: nothing changes, and nobody is messaged.
     if (!v.scheduled_for || (v.scheduled_for.slice(0, 16) === at.slice(0, 16) && samePerson)) return;
-    const put = (to: Partial<Appointment>) => (cur: Appointment[] | null) => cur && cur.map((x) => x.id === v.id ? { ...x, ...to } : x);
-    const next = { scheduled_for: at, ...(samePerson ? {} : { employee_id: person || null, employee_name: emps.find((e) => e.id === person)?.name }) };
+    const put = (to: Visit) => (cur: Appointment[] | null) => cur && cur.map((x) => x.id === v.id ? { ...x, ...to } : x);
+    const next: Visit = { ...v, scheduled_for: at, ...(samePerson ? {} : { employee_id: person || null, employee_name: emps.find((e) => e.id === person)?.name }) };
     setRows(put(next)); setDayRows(put(next));     // shown at once, put back if the server refuses
-    try {
-      await api.patch(`/appointments/${v.id}`, { scheduled_for: at, ...(samePerson ? {} : { employee_id: person }) });
-      flash(`Moved to ${dayLabel(at.slice(0, 10)).split(",").slice(0, 2).join(",")}, ${time(at)}`);
-    } catch (e: any) {
-      const back = { scheduled_for: v.scheduled_for, employee_id: v.employee_id, employee_name: v.employee_name };
-      setRows(put(back)); setDayRows(put(back)); flash(`Couldn't move it: ${e.message}`);
-    }
-    load();
+    moves.run(v, async () => { await api.patch(`/appointments/${v.id}`, { scheduled_for: at, ...(samePerson ? {} : { employee_id: person }) }); return next; }, (saved, err) => {
+      setRows(put(saved)); setDayRows(put(saved));
+      flash(err ? `Couldn't move it: ${err.message}` : `Moved to ${dayLabel(at.slice(0, 10)).split(",").slice(0, 2).join(",")}, ${time(at)}`);
+      load();
+    });
   }
 
   // Appointment detail drawer (open an appointment → see details, change status, reschedule, convert).
@@ -130,18 +133,19 @@ export default function AppointmentsHub() {
     try { await api.patch(`/appointments/${sel.id}`, { status: s }); setSel({ ...sel, status: s }); flash(`Marked ${STATUS_LABEL[s] || s}`); load(); }
     catch (e: any) { flash(e.message || "Failed"); } finally { setSelBusy(false); }
   }
+  const again = sel?.status === "canceled" || sel?.status === "no_show";      // moving one of these books it again
   async function reschedule() {
-    if (!sel || !changed) return;
+    if (!sel || (!changed && !again)) return;
     if (!reDate || !reTime) { flash("Pick a new date and time"); return; }
     setSelBusy(true);
     try {
       const at = `${reDate}T${reTime.slice(0, 5)}:00`;      // the shop's own clock, as picked
-      const r = await api.patch<{ scheduled_for: string; ends_at?: string }>(`/appointments/${sel.id}`, { scheduled_for: at, ...(reEmp === (sel.employee_id || "") ? {} : { employee_id: reEmp }) });
+      const r = await api.patch<{ scheduled_for: string; ends_at?: string }>(`/appointments/${sel.id}`, { scheduled_for: at, ...(reEmp === (sel.employee_id || "") ? {} : { employee_id: reEmp }), ...(again ? { status: "booked" } : {}) });
       const end = wallDate(at); end?.setMinutes(end.getMinutes() + (sel.duration_min || 60));
-      setSel({ ...sel, scheduled_for: r?.scheduled_for || at, ends_at: end ? `${ymd(end)}T${pad(end.getHours())}:${pad(end.getMinutes())}:00` : undefined,
+      setSel({ ...sel, status: again ? "booked" : sel.status, scheduled_for: r?.scheduled_for || at, ends_at: end ? `${ymd(end)}T${pad(end.getHours())}:${pad(end.getMinutes())}:00` : undefined,
         employee_id: reEmp || null, employee_name: reEmp ? emps.find((e) => e.id === reEmp)?.name || sel.employee_name : undefined });
-      flash("Moved"); load();
-    } catch (e: any) { flash(`Couldn't move it: ${e.message}`); } finally { setSelBusy(false); }
+      flash(again ? "Booked again" : "Moved"); load();
+    } catch (e: any) { flash(`Couldn't ${again ? "book" : "move"} it: ${e.message}`); } finally { setSelBusy(false); }
   }
   async function convert(record: "work_order" | "estimate") {
     if (!sel) return; setSelBusy(true);
@@ -153,12 +157,23 @@ export default function AppointmentsHub() {
   }
 
   // The agenda lists every appointment; the scheduler asks the server for one day (?date_str=YYYY-MM-DD).
-  function loadDay(d = day) {
+  // A reply that arrives late (another day is open by now, or a move is still being saved) is ignored,
+  // and a failed one keeps what is on screen instead of showing an empty calendar.
+  const now = useRef({ day, view }); now.current = { day, view };
+  const asked = useRef(0), askedDay = useRef(0);
+  function loadDay(d = now.current.day) {
+    const n = ++askedDay.current;
     api.get<{ items: Appointment[] }>(`/appointments?date_str=${d}`)
-      .then((r) => setDayRows((r.items || []).filter((b) => b.scheduled_for?.slice(0, 10) === d)))
-      .catch(() => setDayRows([]));
+      .then((r) => { if (n === askedDay.current && d === now.current.day && !moves.busy()) setDayRows((r.items || []).filter((b) => b.scheduled_for?.slice(0, 10) === d)); })
+      .catch((e) => { if (n !== askedDay.current) return; setDayRows((cur) => cur || []); loadFailed("this day's appointments")(e); });
   }
-  function load() { api.get<{ items: Appointment[] }>("/appointments").then((r) => setRows(r.items || [])).catch(() => setRows([])); if (view === "scheduler") loadDay(); }
+  function load() {
+    const n = ++asked.current;
+    api.get<{ items: Appointment[] }>("/appointments")
+      .then((r) => { if (n === asked.current && !moves.busy()) setRows(r.items || []); })
+      .catch((e) => { setRows((cur) => cur || []); if (n === asked.current) loadFailed("the appointments")(e); });
+    if (now.current.view === "scheduler") loadDay();
+  }
   useEffect(() => {
     load(); api.get<any>("/staff/employees").then((r) => setEmps(r.items || r || [])).catch(loadFailed("the staff list")); api.get<{ items: Service[] }>("/catalog/services").then((r) => setServices(r.items || [])).catch(loadFailed("services"));
     api.get<any>("/staff/locations").then((r) => setLocs(r.items || r || [])).catch(() => setLocs([]));
@@ -215,7 +230,7 @@ export default function AppointmentsHub() {
               return { id: d, title: at.toLocaleDateString([], { weekday: "short", day: "numeric" }), today: d === todayYmd(), sub: wins[i].closed ? "Closed" : undefined, visits: list.filter((b) => b.scheduled_for!.slice(0, 10) === d) };
             })
             : [{ id: "", title: "Unassigned", visits: list.filter((b) => !b.employee_id) },
-              ...[...people].map(([id, name]) => ({ id, title: name, visits: list.filter((b) => b.employee_id === id) }))];
+              ...[...people].map(([id, name]) => ({ id, title: name, shut: !emps.some((e) => e.id === id), visits: list.filter((b) => b.employee_id === id) }))];
           const at = (d: string, min: number) => `${d}T${pad(Math.floor(min / 60))}:${pad(min % 60)}:00`;
           return (
             <div>
@@ -367,8 +382,8 @@ export default function AppointmentsHub() {
                 ))}
               </div>
             </section>}
-            {movable(sel) && <section aria-label="Move" className="border-t border-hairline py-5">
-              <h3 className="mb-3 text-base font-semibold text-ink-primary">Move it</h3>
+            {edit && <section aria-label={again ? "Book again" : "Move"} className="border-t border-hairline py-5">
+              <h3 className="mb-3 text-base font-semibold text-ink-primary">{again ? "Book it again" : "Move it"}</h3>
               <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 sm:grid-cols-3">
                 <div><span className={LABEL}>Date</span><DateField mode="date" value={reDate} onChange={setReDate} label="New date" /></div>
                 <div><span className={LABEL}>Time</span><DateField mode="time" value={reTime} onChange={setReTime} label="New time" /></div>
@@ -379,7 +394,7 @@ export default function AppointmentsHub() {
                     {emps.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
                   </TeklySelect></div>
               </div>
-              <ControlButton className="mt-3.5 max-sm:h-11" disabled={selBusy || !changed} onClick={reschedule}>Move</ControlButton>
+              <ControlButton className="mt-3.5 max-sm:h-11" disabled={selBusy || (!changed && !again)} onClick={reschedule}>{again ? "Book again" : "Move"}</ControlButton>
             </section>}
           </div>
         </Drawer>

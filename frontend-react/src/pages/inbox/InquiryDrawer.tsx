@@ -78,7 +78,7 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
     finally { setBusy(false); }
   }
   const save = () => run(() => api.patch<Lead>(`/leads/${lead.id}`, diff), "Saved");
-  const move = (status: string, msg: string) => run(() => api.patch<Lead>(`/leads/${lead.id}`, { status }), msg);
+  const move = (status: string, msg: string) => run(() => api.patch<Lead>(`/leads/${lead.id}`, { ...diff, status }), msg)   /* with anything typed and not saved yet */;
   const convert = (estimate: boolean) => run(async () => {
     if (dirty) await api.patch(`/leads/${lead.id}`, diff);
     return convertInquiry(lead.id, estimate);

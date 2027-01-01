@@ -6,7 +6,7 @@ import { clickable } from "../../lib/clickable";
 import { wallDate } from "../../lib/serverTime";
 
 export type Visit = { id: string; client_name?: string; service_name?: string; employee_id?: string | null; employee_name?: string; scheduled_for?: string; duration_min?: number; status?: string };
-export type CalColumn = { id: string; title: string; sub?: string; today?: boolean; visits: Visit[] };
+export type CalColumn = { id: string; title: string; sub?: string; today?: boolean; /** nothing can be dropped here */ shut?: boolean; visits: Visit[] };
 
 const HOUR_PX = 64, SNAP = 15;
 const startOf = (v: Visit) => { const d = wallDate(v.scheduled_for); return d ? d.getHours() * 60 + d.getMinutes() : 0; };
@@ -34,10 +34,12 @@ export function lanes(visits: Visit[]): Map<string, { lane: number; of: number }
   return out;
 }
 
-/** The time a drop lands on: where the card's top is, on the quarter hour, inside the day. */
-export function dropMinute(y: number, firstHour: number, lastHour: number): number {
-  const min = firstHour * 60 + Math.round((y / HOUR_PX) * 60 / SNAP) * SNAP;
-  return Math.max(firstHour * 60, Math.min(min, (lastHour + 1) * 60 - SNAP));
+/** The time a drop lands on: where the card's top is, on the quarter hour, inside the day. A card dragged
+ *  straight sideways keeps its own time, also when that isn't on a quarter hour. */
+export function dropMinute(y: number, firstHour: number, lastHour: number, from?: number): number {
+  const at = firstHour * 60 + (y / HOUR_PX) * 60;
+  if (from !== undefined && Math.abs(at - from) < SNAP / 2) return from;
+  return Math.max(firstHour * 60, Math.min(Math.round(at / SNAP) * SNAP, (lastHour + 1) * 60 - SNAP));
 }
 
 export default function CalendarGrid({ columns, hours, movable, onOpen, onMove, label }: {
@@ -48,7 +50,7 @@ export default function CalendarGrid({ columns, hours, movable, onOpen, onMove, 
   const [spot, setSpot] = useState<{ col: string; min: number } | null>(null);
   const grab = useRef(0);       // how far down the card it was picked up
   const first = hours[0], last = hours[hours.length - 1];
-  const minuteAt = (e: React.DragEvent<HTMLElement>) => dropMinute(e.clientY - e.currentTarget.getBoundingClientRect().top - grab.current, first, last);
+  const minuteAt = (e: React.DragEvent<HTMLElement>) => dropMinute(e.clientY - e.currentTarget.getBoundingClientRect().top - grab.current, first, last, drag ? startOf(drag) : undefined);
   const cols = { gridTemplateColumns: `76px repeat(${columns.length}, minmax(${columns.length > 4 ? 132 : 180}px, 1fr))` };
   return (
     <div role="region" aria-label={label} className="overflow-auto rounded-lg bg-white shadow-control">
@@ -74,8 +76,8 @@ export default function CalendarGrid({ columns, hours, movable, onOpen, onMove, 
             const at = lanes(c.visits);
             return (
               <div key={c.id} data-column={c.id} className={`relative border-l border-hairline ${spot?.col === c.id ? "bg-blue-50" : ""}`} style={{ height: hours.length * HOUR_PX }}
-                onDragOver={(e) => { if (!drag) return; e.preventDefault(); const min = minuteAt(e); if (spot?.col !== c.id || spot.min !== min) setSpot({ col: c.id, min }); }}
-                onDrop={(e) => { e.preventDefault(); const v = drag, min = minuteAt(e); setDrag(null); setSpot(null); if (v) onMove(v, c.id, min); }}>
+                onDragOver={(e) => { if (!drag || c.shut) return; e.preventDefault(); const min = minuteAt(e); if (spot?.col !== c.id || spot.min !== min) setSpot({ col: c.id, min }); }}
+                onDrop={(e) => { e.preventDefault(); const v = drag, min = minuteAt(e); setDrag(null); setSpot(null); if (v && !c.shut) onMove(v, c.id, min); }}>
                 {hours.slice(1).map((h, i) => <span key={h} aria-hidden className="absolute inset-x-0 border-t border-hairline" style={{ top: (i + 1) * HOUR_PX }} />)}
                 {c.visits.map((v) => {
                   const s = startOf(v), { lane, of } = at.get(v.id)!, can = movable(v);
@@ -86,7 +88,7 @@ export default function CalendarGrid({ columns, hours, movable, onOpen, onMove, 
                       onDragStart={(e) => { grab.current = e.clientY - e.currentTarget.getBoundingClientRect().top; if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", v.id); } setDrag(v); }}
                       onDragEnd={() => { setDrag(null); setSpot(null); }}
                       className={`absolute z-[1] overflow-hidden rounded-md px-2 py-1 text-left text-xs leading-4 ring-1 ring-white ${TONE[v.status || "booked"] || TONE.booked} ${can ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${drag && drag.id !== v.id ? "pointer-events-none" : ""} ${drag?.id === v.id ? "opacity-40" : ""}`}
-                      style={{ top: ((s - first * 60) / 60) * HOUR_PX + 1, height: Math.max(20, (lengthOf(v) / 60) * HOUR_PX - 2), left: `calc(${(lane / of) * 100}% + 3px)`, width: `calc(${100 / of}% - 6px)` }}>
+                      style={{ top: ((s - first * 60) / 60) * HOUR_PX + 1, height: Math.max(20, (Math.min(lengthOf(v), (last + 1) * 60 - s) / 60) * HOUR_PX - 2), left: `calc(${(lane / of) * 100}% + 3px)`, width: `calc(${100 / of}% - 6px)` }}>
                       <div className="truncate font-medium">{clock(s)} {v.client_name || "Walk-in"}</div>
                       {tall && <div className="truncate">{v.service_name || "Appointment"}</div>}
                     </div>
@@ -94,7 +96,7 @@ export default function CalendarGrid({ columns, hours, movable, onOpen, onMove, 
                 })}
                 {drag && spot?.col === c.id && (
                   <div aria-hidden className="pointer-events-none absolute inset-x-[3px] z-[2] rounded-md border border-dashed border-primary px-2 py-1 text-xs font-medium leading-4 text-primary"
-                    style={{ top: ((spot.min - first * 60) / 60) * HOUR_PX + 1, height: Math.max(20, (lengthOf(drag) / 60) * HOUR_PX - 2) }}>{clock(spot.min)}</div>
+                    style={{ top: ((spot.min - first * 60) / 60) * HOUR_PX + 1, height: Math.max(20, (Math.min(lengthOf(drag), (last + 1) * 60 - spot.min) / 60) * HOUR_PX - 2) }}>{clock(spot.min)}</div>
                 )}
               </div>
             );
