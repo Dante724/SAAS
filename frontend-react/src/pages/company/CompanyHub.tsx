@@ -1,15 +1,12 @@
 import SkeletonRows from "../../components/SkeletonRows";
-import PageSummary, { type SummaryStat } from "../../components/PageSummary";
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import HomePage from "../home/HomePage";
+import { landingRedirect, rememberHome, stayedOnHome } from "../home/landing";
 import { useMe } from "../../context/Me";
 import Shell, { M } from "../../components/Shell";
 import { TableEmpty } from "../../components/EmptyState";
 import { api } from "../../api/client";
-import { AgentDraftsCard, MorningBriefCard, WatchdogPanel } from "../../components/sense/Sense";
-import { money } from "../inventory/types";
-import { accountSymbol } from "../orders/types";
-import { shopTodayDate, useShopTz } from "../../lib/shopTime";
 import Pager from "../../components/Pager";
 import { useServerPage } from "../../hooks/useServerPage";
 import { useVisibleInterval } from "../../hooks/useVisibleInterval";
@@ -22,21 +19,6 @@ import { Panel, onClock, type OnClock } from "../timesheets/parts";
 
 const CO_PAGE = 50;
 
-
-type Dash = {
-  today?: { work_orders?: number; revenue?: number; paid?: number; refunds?: number };
-  kpis?: {
-    new?: number; urgent?: number; overdue?: number; receivables?: number;
-    ar?: number; ap?: number; total_money?: number; cash?: number; cashless?: number;
-    // foreign tills with no exchange rate, in their own currency: left out of the figures above
-    unconverted?: { code: string; amount: number }[];
-  };
-  status_mix?: { group: string; count: number }[];
-  monthly?: {
-    work_orders_created?: number; work_orders_won?: number; revenue?: number; paid?: number;
-    conversion?: number; avg_work_order?: number;
-  };
-};
 
 type Entry = {
   id: string; employee_id?: string; employee_name?: string; order_id?: string | null; order_number?: string | null; category?: string; state?: string;
@@ -52,198 +34,24 @@ const hm = (min?: number) => {
 };
 
 export default function CompanyHub() {
-  // Role-redirect: if this person's role has a landing page other than Home, send
-  // them there. Owners (no role / no home_route) stay on Home. Loop-safe: only
-  // redirects to a non-"/" route, and only once per mount.
-  const { me } = useMe();
+  // A role can open somewhere other than Home. That is where it lands on sign-in or when the app
+  // is opened; clicking Home afterwards shows Home (it used to bounce straight back).
+  const { me, loading } = useMe();
   const navigate = useNavigate();
-  const [redirected, setRedirected] = useState(false);
+  const { key } = useLocation();
+  const go = landingRedirect(me?.home_route, key, stayedOnHome());
   useEffect(() => {
-    const dest = me?.home_route;
-    if (!redirected && dest && dest !== "/") { setRedirected(true); navigate(dest, { replace: true }); }
-  }, [me, redirected, navigate]);
+    if (go) { rememberHome(false); navigate(go, { replace: true }); }
+    else if (me) rememberHome(true);
+  }, [go, me, navigate]);
 
   return (
     <Shell title="Home">
       <div className="flex-1 overflow-y-auto">
-        <div className="p-6">
-          <Dashboard />
-        </div>
+        {!go && !loading && <HomePage />}
       </div>
     </Shell>
   );
-}
-
-/* ── Dashboard tab ─────────────────────────────────────────────── */
-type FeedItem = { key: string; kind: string; icon: string; count: number; title: string; to: string };
-// The action verb per signal — taps straight to where you complete it.
-const FEED_ACTIONS: Record<string, { label: string; icon: string }> = {
-  overdue: { label: "Reassign", icon: "group_add" },
-  messages: { label: "Reply", icon: "open_in_new" },
-  ready: { label: "Notify", icon: "notifications" },
-  urgent: { label: "Review", icon: "chevron_right" },
-  unpaid: { label: "Remind", icon: "open_in_new" },
-  lowstock: { label: "Reorder", icon: "point_of_sale" },
-  tasks: { label: "Open", icon: "open_in_new" },
-  inquiries: { label: "Triage", icon: "open_in_new" },
-};
-function Dashboard() {
-  const navigate = useNavigate();
-  useShopTz();   // "Today" is the shop's day: re-render once its timezone has loaded
-  const [d, setD] = useState<Dash | null>(null);
-  const [err, setErr] = useState(false);
-  const [feed, setFeed] = useState<{ items: FeedItem[]; ok: boolean } | null>(null);
-  useEffect(() => {
-    api.get<Dash>("/reports/company-dashboard").then(setD).catch(() => setErr(true));
-    api.get<{ items: FeedItem[]; ok: boolean }>("/reports/home-feed").then(setFeed).catch(() => setFeed({ items: [], ok: true }));
-  }, []);
-  const [feedOpen, setFeedOpen] = useState<boolean | null>(() => {
-    try { const v = localStorage.getItem("ros_feed_open"); return v === null ? null : v === "1"; } catch { return null; }
-  });
-  const [feedShowAll, setFeedShowAll] = useState(false);
-  const toggleFeed = () => setFeedOpen((o) => { const n = !(o ?? true); try { localStorage.setItem("ros_feed_open", n ? "1" : "0"); } catch { /* ignore */ } return n; });
-  const FEED_CAP = 5;
-  const feedTone: Record<string, string> = {
-    danger: "bg-rose-50 text-rose-600 border-rose-100",
-    warning: "bg-amber-50 text-amber-600 border-amber-100",
-    success: "bg-emerald-50 text-emerald-600 border-emerald-100",
-    info: "bg-blue-50 text-primary border-blue-100",
-  };
-  const k = d?.kpis ?? {}, t = d?.today ?? {}, m = d?.monthly ?? {};
-  // A foreign till with no exchange rate isn't in "In your accounts": named apart, as on Finance.
-  const unconverted = k.unconverted ?? [];
-  const isZero = (n?: number) => !n;
-  // A role that can't see money gets null for it from the server; those tiles are left out.
-  const has = (v: unknown) => v !== null && v !== undefined;
-  // While the dashboard loads, every tile (and the money tiles' hint line) is laid out with a
-  // skeleton value so nothing moves when the numbers arrive (layout shift was 0.15–0.47).
-  const loading = !d && !err;
-  const sk = (w = "w-14") => <span className={`sk inline-block h-7 ${w} align-middle`} aria-hidden />;
-  const val = (v: string) => (loading ? sk() : v);
-  // Owner 2026-12-18: every tile stays, but each shows only to someone with the right its page
-  // needs (the same code the menu, the route guard and the API use) and is left out otherwise,
-  // never greyed. Money also needs the figure itself: the server sends null when it's hidden.
-  // Job counts open the work-order list, which no right gates.
-  const { can } = useMe();
-  const show = (v: unknown, ...perms: string[]) => perms.every((p) => can(p)) && (loading || has(v));
-  const stats: SummaryStat[] = [
-    { label: "New jobs today", value: val(String(t.work_orders ?? 0)), onClick: () => navigate("/orders") },
-    ...(show(t.revenue, "can_view_finance", "can_view_reports") ? [{ label: "Sales today", value: val(money(t.revenue)), hint: "After returns and refunds", onClick: () => navigate("/reports") }] : []),
-    ...(show(t.paid, "can_view_finance") ? [{ label: "Paid today", value: val(money(t.paid)), hint: t.refunds ? `${money(t.refunds)} refunded` : "Money in", onClick: () => navigate("/finance") }] : []),
-    { label: "Waiting to start", value: val(String(k.new ?? 0)), onClick: () => navigate("/orders?status=new") },
-    { label: "Urgent", value: val(String(k.urgent ?? 0)), onClick: () => navigate("/orders?priority=urgent") },
-    { label: "Late", value: val(String(k.overdue ?? 0)), tone: "bad", zero: isZero(k.overdue), onClick: () => navigate("/orders?quick=late") },
-    ...(show(k.receivables, "can_view_finance", "can_view_invoices") ? [{ label: "To collect", value: val(money(k.receivables)), onClick: () => navigate("/invoices") }] : []),
-    ...(show(k.total_money, "can_view_finance", "can_view_balance") ? [{ label: "In your accounts", value: val(money(k.total_money)),
-      hint: loading ? <span className="sk inline-block h-3 w-24 align-middle" aria-hidden /> : `${money(k.cash)} cash · ${money(k.cashless)} bank${unconverted.length ? `. Not included, no exchange rate: ${unconverted.map((u) => money(u.amount, accountSymbol(u.code))).join(", ")}. Add a rate in Settings › Currencies.` : ""}`, onClick: () => navigate("/finance") }] : []),
-  ];
-  return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-semibold text-ink-primary">Today</h2>
-        <p className="text-sm text-ink-tertiary">{shopTodayDate().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p>
-      </div>
-
-      <MorningBriefCard onOpen={(to) => navigate(to)} />
-      <WatchdogPanel />
-      <AgentDraftsCard />
-
-      {/* Needs you — the action-first feed. Collapsible, but the count always shows
-          so nothing waiting is ever hidden. Defaults open when there are items. */}
-      {!feed && (
-        <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-4" aria-busy="true">
-          <div className="flex items-center gap-2 py-0.5">
-            <M n={feedOpen === false ? "chevron_right" : "expand_more"} c="text-ink-tertiary text-base" />
-            <h3 className="text-sm font-semibold text-ink-primary">Needs you</h3>
-          </div>
-          {feedOpen !== false && (
-            <div className="space-y-1.5 mt-2.5" aria-hidden>
-              {[0, 1, 2].map((i) => <div key={i} className="h-[46px] rounded-xl border border-slate-200/70 px-3 flex items-center gap-3"><span className="sk w-7 h-7" /><span className="sk h-3.5 w-48 max-w-[50%]" /></div>)}
-            </div>
-          )}
-        </div>
-      )}
-      {feed && (() => {
-        const n = feed.items.length;
-        const expanded = (feedOpen ?? n > 0);   // null = auto: open iff there are items
-        const shown = feedShowAll ? feed.items : feed.items.slice(0, FEED_CAP);
-        return (
-          <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-4">
-            <button onClick={toggleFeed} aria-expanded={expanded}
-              className="w-full flex items-center gap-2 py-0.5 text-left focus:outline-none">
-              <M n={expanded ? "expand_more" : "chevron_right"} c="text-ink-tertiary text-base" />
-              <h3 className="text-sm font-semibold text-ink-primary">Needs you</h3>
-              {n > 0 && <span className="text-xs font-semibold bg-rose-100 text-rose-600 rounded-full px-1.5 py-0.5 leading-none">{n}</span>}
-              {feed.ok && <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1"><M n="check_circle" c="text-xs" />All caught up</span>}
-            </button>
-            {expanded && (
-              feed.ok ? (
-                <div className="flex items-center gap-2 text-sm text-ink-tertiary py-2 mt-1"><M n="check_circle" c="text-base text-emerald-500" />Nothing needs attention right now.</div>
-              ) : (
-                <div className="space-y-1.5 mt-2.5">
-                  {shown.map((it) => {
-                    const a = FEED_ACTIONS[it.key] || { label: "Review", icon: "chevron_right" };
-                    return (
-                      <div key={it.key}
-                        className="w-full flex items-center gap-3 rounded-xl border border-slate-200/70 hover:border-primary/50 hover:bg-blue-50/30 px-3 py-2 transition-all">
-                        <span className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${feedTone[it.kind] || feedTone.info}`}><M n={it.icon} c="text-sm" /></span>
-                        <button onClick={() => navigate(it.to)} className="flex-1 py-1 text-sm font-medium text-ink-primary text-left focus:outline-none">{it.title}</button>
-                        <button onClick={() => navigate(it.to)}
-                          className={`hit44 shrink-0 inline-flex items-center gap-1 text-xs font-semibold rounded-full border px-2.5 py-1 ${feedTone[it.kind] || feedTone.info} hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}>
-                          <M n={a.icon} c="text-sm" />{a.label}
-                        </button>
-                      </div>
-                    );
-                  })}
-                  {n > FEED_CAP && (
-                    <button onClick={() => setFeedShowAll((v) => !v)} className="text-xs font-semibold text-primary hover:underline px-1 pt-1">
-                      {feedShowAll ? "Show less" : `Show ${n - FEED_CAP} more`}
-                    </button>
-                  )}
-                </div>
-              )
-            )}
-          </div>
-        );
-      })()}
-
-      {err && <div className="rounded-xl border border-amber-200 bg-amber-50 text-amber-700 text-sm px-4 py-3">Couldn't load dashboard metrics right now.</div>}
-      <PageSummary stats={stats} fill />
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-5">
-          <h3 className="text-sm font-semibold text-ink-primary mb-3">This month</h3>
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <Metric l="Jobs in" v={String(m.work_orders_created ?? 0)} loading={loading} />
-            <Metric l="Jobs finished" v={String(m.work_orders_won ?? 0)} loading={loading} />
-            {show(m.revenue, "can_view_finance") && <Metric l="Sales" v={money(m.revenue)} loading={loading} />}
-            {show(m.paid, "can_view_finance") && <Metric l="Paid" v={money(m.paid)} loading={loading} />}
-            <Metric l="Finished share" v={`${m.conversion ?? 0}%`} loading={loading} />
-            {show(m.avg_work_order, "can_view_finance") && <Metric l="Average job" v={money(m.avg_work_order)} loading={loading} />}
-          </div>
-        </div>
-        <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-5">
-          <h3 className="text-sm font-semibold text-ink-primary mb-3">Open jobs by stage</h3>
-          {loading ? (
-            <div className="space-y-2" aria-hidden>{[0, 1, 2].map((i) => <div key={i} className="h-5 flex items-center"><span className="sk h-3.5 w-40" /></div>)}</div>
-          ) : (d?.status_mix ?? []).length === 0 ? (
-            <p className="text-sm text-ink-tertiary">No open orders.</p>
-          ) : (
-            <div className="space-y-2">
-              {(d?.status_mix ?? []).map((s) => (
-                <div key={s.group} className="flex items-center justify-between text-sm">
-                  <span className="text-ink-secondary">{({ new: "Waiting to start", in_progress: "Being worked on", pending: "Waiting (parts or customer)", ready: "Ready for pickup", closed: "Done", dropped: "Closed without repair" } as Record<string, string>)[s.group] || s.group.replace(/_/g, " ")}</span>
-                  <span className="font-semibold tabular-nums text-ink-primary">{s.count}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-function Metric({ l, v, mono, loading }: { l: string; v: string; mono?: boolean; loading?: boolean }) {
-  return <div><p className="text-xs text-ink-tertiary">{l}</p><p className={`text-lg font-semibold text-ink-primary tabular-nums ${mono ? "" : ""}`}>{loading ? <span className="sk inline-block h-5 w-12 align-middle" aria-hidden /> : v}</p></div>;
 }
 
 /* ── Employee hours tab ────────────────────────────────────────── */

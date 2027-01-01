@@ -1,0 +1,117 @@
+// Each person's own Home: which blocks show, in what order, which tab and period it opens on,
+// and what they snoozed in Needs you. Kept on the server (prefs "listview:home") so it follows
+// them to another computer, with a local copy for an instant first paint.
+import { api } from "../../api/client";
+import type { FeedItem, Period, TabId } from "./types";
+
+export const PREF_KEY = "listview:home";
+export type Snooze = { until: string; count: number } | { never: true };
+export type Layout = { v: 1; hidden?: string[]; shown?: string[]; order?: string[]; tab?: TabId | "mine"; period?: Period; snooze?: Record<string, Snooze> };
+
+export type BlockDef = { id: string; label: string; tab: TabId | "mine"; extra?: boolean; always?: boolean; ownerOnly?: boolean };
+// `extra` blocks are off until switched on; `always` can't be switched off.
+export const BLOCKS: BlockDef[] = [
+  { id: "sentence", label: "The sentence", tab: "overview" },
+  { id: "chart", label: "Chart", tab: "overview" },
+  { id: "needs", label: "Needs you", tab: "overview", always: true },
+  { id: "performance", label: "Performance rings", tab: "overview" },
+  { id: "figures", label: "Figures", tab: "overview" },
+  { id: "urgent", label: "Urgent", tab: "overview", extra: true },
+  { id: "accounts", label: "In your accounts", tab: "overview", extra: true },
+  { id: "stages", label: "Open jobs by stage", tab: "overview", extra: true },
+  { id: "technicians", label: "Technicians", tab: "overview", extra: true },
+  { id: "profit", label: "Profit", tab: "business" },
+  { id: "types", label: "Sales by type", tab: "business" },
+  { id: "owed", label: "Money owed", tab: "business" },
+  { id: "estimates", label: "Estimates", tab: "business" },
+  { id: "top_services", label: "Top services", tab: "business", extra: true },
+  { id: "jobs", label: "Jobs in and finished", tab: "business", extra: true },
+  { id: "team_table", label: "Technicians table", tab: "team" },
+  { id: "repair_time", label: "Repair time", tab: "team" },
+  { id: "held_up", label: "What holds jobs up", tab: "team" },
+  { id: "my_jobs", label: "My jobs today", tab: "mine" },
+  { id: "my_rings", label: "My rings", tab: "mine" },
+  { id: "my_chart", label: "Jobs I finished", tab: "mine" },
+];
+const PERIODS: Period[] = ["today", "7d", "30d", "month", "custom"];
+
+/** Anything odd in a saved layout is dropped, so a bad value can never break Home. */
+export function cleanLayout(raw: unknown): Layout {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const ids = (v: unknown) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && BLOCKS.some((b) => b.id === x)))] : undefined);
+  const snooze: Record<string, Snooze> = {};
+  if (r.snooze && typeof r.snooze === "object") for (const [k, v] of Object.entries(r.snooze as Record<string, any>)) {
+    if (v?.never === true) snooze[k] = { never: true };
+    else if (typeof v?.until === "string" && !Number.isNaN(Date.parse(v.until))) snooze[k] = { until: v.until, count: Number(v.count) || 0 };
+  }
+  return {
+    v: 1, hidden: ids(r.hidden), shown: ids(r.shown), order: ids(r.order),
+    tab: (["overview", "business", "team", "mine"] as const).find((t) => t === r.tab),
+    period: PERIODS.find((p) => p === r.period && p !== "custom"),
+    snooze: Object.keys(snooze).length ? snooze : undefined,
+  };
+}
+export function cachedLayout(): Layout {
+  try { const s = localStorage.getItem(PREF_KEY); if (s) return cleanLayout(JSON.parse(s)); } catch { /* no saved copy */ }
+  return { v: 1 };
+}
+export async function loadLayout(): Promise<Layout> {
+  const r = await api.get<{ value?: unknown }>(`/prefs/${encodeURIComponent(PREF_KEY)}`);
+  const l = cleanLayout(r?.value);
+  try { localStorage.setItem(PREF_KEY, JSON.stringify(l)); } catch { /* private mode */ }
+  return l;
+}
+/** Saves and says so when it fails: a layout that didn't save must not look saved. */
+export async function saveLayout(l: Layout): Promise<void> {
+  const value = JSON.parse(JSON.stringify(cleanLayoutKeepCustom(l)));
+  await api.put(`/prefs/${encodeURIComponent(PREF_KEY)}`, { value });
+  try { localStorage.setItem(PREF_KEY, JSON.stringify(value)); } catch { /* private mode */ }
+}
+const cleanLayoutKeepCustom = (l: Layout): Layout => cleanLayout(l);
+
+export function isShown(l: Layout, id: string): boolean {
+  const b = BLOCKS.find((x) => x.id === id);
+  if (!b) return false;
+  if (b.always) return true;
+  return b.extra ? !!l.shown?.includes(id) : !l.hidden?.includes(id);
+}
+/** The blocks of one tab in this person's order (unknown to the saved order: at the end, as built). */
+export function ordered(l: Layout, tab: BlockDef["tab"]): BlockDef[] {
+  const mine = BLOCKS.filter((b) => b.tab === tab);
+  const at = (id: string) => { const i = l.order?.indexOf(id) ?? -1; return i < 0 ? 1000 + mine.findIndex((b) => b.id === id) : i; };
+  return [...mine].sort((a, b) => at(a.id) - at(b.id));
+}
+export function setShown(l: Layout, id: string, on: boolean): Layout {
+  const b = BLOCKS.find((x) => x.id === id);
+  if (!b || b.always) return l;
+  const without = (a: string[] | undefined) => (a || []).filter((x) => x !== id);
+  return b.extra ? { ...l, shown: on ? [...without(l.shown), id] : without(l.shown) } : { ...l, hidden: on ? without(l.hidden) : [...without(l.hidden), id] };
+}
+/** Move a block one place up or down within its tab, or onto another block's place (drag). */
+export function moveBlock(l: Layout, id: string, to: number | string): Layout {
+  const b = BLOCKS.find((x) => x.id === id);
+  if (!b) return l;
+  const ids = ordered(l, b.tab).map((x) => x.id), from = ids.indexOf(id);
+  const target = typeof to === "number" ? from + to : ids.indexOf(to);
+  if (from < 0 || target < 0 || target >= ids.length || target === from) return l;
+  ids.splice(target, 0, ...ids.splice(from, 1));
+  const others = BLOCKS.filter((x) => x.tab !== b.tab).flatMap((x) => (l.order?.includes(x.id) ? [x.id] : []));
+  return { ...l, order: [...others, ...ids] };
+}
+
+/* Needs you: snooze. A snoozed row comes back by itself when its count grows. */
+export function isSnoozed(l: Layout, it: Pick<FeedItem, "key" | "count">, now = Date.now()): boolean {
+  const s = l.snooze?.[it.key];
+  if (!s) return false;
+  if ("never" in s) return true;
+  return Date.parse(s.until) > now && it.count <= s.count;
+}
+export function snoozeItem(l: Layout, it: Pick<FeedItem, "key" | "count">, how: "tomorrow" | "week" | "never", now = new Date()): Layout {
+  const until = new Date(now);
+  if (how === "tomorrow") { until.setDate(until.getDate() + 1); until.setHours(6, 0, 0, 0); } else until.setDate(until.getDate() + 7);
+  return { ...l, snooze: { ...l.snooze, [it.key]: how === "never" ? { never: true } : { until: until.toISOString(), count: it.count } } };
+}
+export function unsnooze(l: Layout, key: string): Layout {
+  const { [key]: _gone, ...rest } = l.snooze || {};
+  return { ...l, snooze: Object.keys(rest).length ? rest : undefined };
+}
