@@ -18,11 +18,12 @@ import { NumberLink, shopDay as day } from "./ui";
 export type HistoryTab = "postings" | "reservations" | "conversions" | "transfers" | "stock-takes" | "write-offs" | "returns";
 type Row = Record<string, any>;
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
-type Col = { h: string; cell: (r: Row) => ReactNode; /** what the search looks at */ text?: (r: Row) => string; num?: boolean; /** left out on a phone */ wide?: boolean; /** a document's number: a link to the document */ link?: boolean };
+type Col = { h: string; cell: (r: Row) => ReactNode; /** what the search looks at */ text?: (r: Row) => string; num?: boolean; /** left out on a phone */ wide?: boolean; /** a document's number: a link to the document */ link?: boolean;
+  /** on a phone it is a small line under the first column instead of a column */ under?: boolean };
 
 // A raw API value ("partially_received") as sentence-case words ("Partially received").
 const sentence = (s?: string | null) => { const h = humanize(s).toLowerCase(); return h ? h[0].toUpperCase() + h.slice(1) : ""; };
-const date = (key: string): Col => ({ h: "Date", cell: (r) => day(r[key]) });
+const date = (key: string): Col => ({ h: "Date", cell: (r) => day(r[key]), under: true });
 const words = (h: string, get: (r: Row) => any, more: Partial<Col> = {}): Col => ({ h, cell: (r) => get(r) ?? "", text: (r) => String(get(r) ?? ""), ...more });
 const num = (h: string, get: (r: Row) => any, more: Partial<Col> = {}): Col => ({ h, cell: get, num: true, ...more });
 const status = (get: (r: Row) => [string, Tone]): Col => ({ h: "Status", cell: (r) => { const [w, tone] = get(r); return <Badge tone={tone}>{w}</Badge>; }, text: (r) => get(r)[0] });
@@ -35,7 +36,7 @@ export const HISTORY: Record<HistoryTab, Spec> = {
   transfers: {
     title: "Transfers", sub: "Stock moved between locations.", url: "/transfers", noun: "transfers",
     why: "Move stock between locations to keep each branch supplied. Every move is listed here.",
-    cols: () => [words("Number", (r) => r.transfer_number, { link: true }), date("created_at"), words("From", (r) => r.from_location), words("To", (r) => r.to_location),
+    cols: () => [words("Number", (r) => r.transfer_number, { link: true }), date("created_at"), words("From", (r) => r.from_location, { under: true }), words("To", (r) => r.to_location, { under: true }),
       words("Products", (r) => { const l: Row[] = r.lines || []; return l.length ? `${l[0].part_name || "Product"}${l.length > 1 ? ` +${l.length - 1} more` : ""}` : ""; }, { wide: true }),
       status((r) => [TRANSFER_STATUS[r.status] || sentence(r.status), MOVED[r.status] || "neutral"])],
   },
@@ -57,7 +58,7 @@ export const HISTORY: Record<HistoryTab, Spec> = {
   returns: {
     title: "Return to supplier", sub: "Stock sent back to suppliers, and how each was settled.", url: "/stock-docs/returns", noun: "returns",
     why: "Send faulty or unwanted stock back to a supplier: it leaves the shelf and the supplier credits you or refunds you. Customer returns are made on the sale.",
-    cols: ({ costs }) => [words("Number", (r) => r.number, { link: true }), date("created_at"), words("Supplier", (r) => r.supplier_name), words("Product", (r) => r.part_name, { wide: true }),
+    cols: ({ costs }) => [words("Number", (r) => r.number, { link: true }), date("created_at"), words("Supplier", (r) => r.supplier_name, { under: true }), words("Product", (r) => r.part_name, { wide: true }),
       num("Qty", (r) => r.qty), words("Settled", (r) => (r.settlement === "cash" ? "Refunded" : "Credited to balance"), { wide: true }),
       ...(costs ? [num("Amount", (r) => money(r.total))] : [])],
   },
@@ -103,11 +104,12 @@ export default function History({ tab, add, refresh, bins, costs, onOpen }: {
   useEffect(() => { setQ(""); setPage(1); }, [tab]);
   const all = got?.tab === tab ? got.rows : null;
   const cols = spec.cols({ bins, costs });
+  const under = cols.filter((c) => c.under);
   const needle = q.trim().toLowerCase();
   const rows = (all || []).filter((r) => !needle || cols.some((c) => c.text?.(r).toLowerCase().includes(needle)));
   const pages = Math.max(1, Math.ceil(rows.length / PAGE)), at = Math.min(page, pages);
   const start = add && <ControlButton variant="main" className="min-w-[10.5rem] max-sm:h-11 max-sm:min-w-0" aria-label={add.name} onClick={add.run} icon={<M n="add" c="text-base" />}>{add.word}</ControlButton>;
-  const cls = (c: Col) => `${c.num ? "text-right tabular-nums" : ""} ${c.wide ? "max-sm:hidden" : ""}`;
+  const cls = (c: Col) => `${c.num ? "text-right tabular-nums" : ""} ${c.wide || c.under ? "max-sm:hidden" : ""}`;
   return (
     <>
       <Toolbar>{start}<div className="ml-auto max-sm:min-w-0 max-sm:flex-1"><SearchBox value={q} onChange={(v) => { setQ(v); setPage(1); }} label={`Search ${spec.noun}`} placeholder={`Search ${spec.noun}…`} /></div></Toolbar>
@@ -123,7 +125,8 @@ export default function History({ tab, add, refresh, bins, costs, onOpen }: {
               const open = onOpen?.(r);
               return (
                 <tr key={r.id || i} {...clickableRow(open)} className={open ? "cursor-pointer hover:bg-slate-50" : ""}>
-                  {cols.map((c, j) => <td key={c.h} className={`${cls(c)} ${j === 0 ? "font-medium text-ink-primary" : ""}`}>{c.link && open && c.cell(r) ? <NumberLink onClick={open}>{c.cell(r)}</NumberLink> : c.cell(r)}</td>)}
+                  {cols.map((c, j) => <td key={c.h} className={`${cls(c)} ${j === 0 ? "font-medium text-ink-primary" : ""}`}>{c.link && open && c.cell(r) ? <NumberLink onClick={open}>{c.cell(r)}</NumberLink> : c.cell(r)}
+                    {j === 0 && under.length > 0 && <span className="block text-xs font-normal text-ink-tertiary sm:hidden">{under.map((u) => u.cell(r)).filter(Boolean).join(" · ")}</span>}</td>)}
                 </tr>
               );
             })}

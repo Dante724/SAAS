@@ -496,7 +496,7 @@ export default function InventoryHub() {
   const stockColDefs: ColumnDef<Product>[] = [
     { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={pAllSel} onChange={pToggleAll} />, width: 48, resizable: false, draggable: false,
       render: (p) => <span onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label="Select row" checked={psel.has(p.id)} onChange={() => pToggle(p.id)} /></span> },
-    { key: "name", label: "Product", sortField: "name", width: phone ? 190 : 240, render: (p) => {
+    { key: "name", label: "Product", sortField: "name", width: phone ? 190 : 220, render: (p) => {
       const codes = [p.sku || p.code, p.mpn ? `MPN ${p.mpn}` : "", p.barcode].filter(Boolean).join(" · ");
       return (
         <div className="flex items-center gap-3">
@@ -505,7 +505,7 @@ export default function InventoryHub() {
         </div>
       );
     } },
-    { key: "category", label: "Category", sortField: "category", width: 130, render: (p) => p.category_id ? <span className="block truncate">{catName[p.category_id] || ""}</span> : <span className="text-ink-tertiary">Uncategorized</span> },
+    { key: "category", label: "Category", sortField: "category", width: 116, render: (p) => p.category_id ? <span className="block truncate">{catName[p.category_id] || ""}</span> : <span className="text-ink-tertiary">Uncategorized</span> },
     { key: "unit", label: "Unit", width: 64, render: (p) => <span className="text-ink-tertiary">{p.uom || "pcs"}</span> },
     ...(canCost ? [{ key: "cost", label: "Cost", sortField: "cost_price", num: true, width: 100, render: (p) => money(p.unit_cost ?? (p.avg_cost || p.cost_price)) } as ColumnDef<Product>] : []),
     ...(canPrice ? [{ key: "sell", label: "Sell price", sortField: "sell_price", num: true, width: 104, render: (p) => <span className="font-medium text-ink-primary">{money(p.sell_price)}</span> } as ColumnDef<Product>] : []),
@@ -714,7 +714,7 @@ export default function InventoryHub() {
               <div className="w-40 max-sm:order-1 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"><TeklySelect value={aOwner} onChange={(e) => setAOwner(e.target.value as "" | "company" | "client")} aria-label="Ownership" className="glass-input w-full">
                 <option value="">Any owner</option><option value="company">Company-owned</option><option value="client">Customer-owned</option>
               </TeklySelect></div>
-              <div className="max-sm:min-w-0 max-sm:flex-1"><SearchBox value={aq} onChange={setAq} label="Search serial, VIN, IMEI, plate, customer" placeholder="Search serial, IMEI, customer…" /></div>
+              <div className="max-sm:min-w-0 max-sm:flex-1 max-sm:basis-40"><SearchBox value={aq} onChange={setAq} label="Search serial, VIN, IMEI, plate, customer" placeholder="Search serial, IMEI, customer…" /></div>
             </div>
           </Toolbar>
           <SelectionMenu menu={aMenu} count={asel.size} onClear={() => setAsel(new Set())} items={[{ label: "Print labels", icon: "print", onClick: () => openLabelDlg("asset") }]} />
@@ -1031,7 +1031,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
                   {(fc == null || (!mode && !fc.length && !denied && !fcErr)) && <SkeletonRows cols={6} />}
                   {fcErr && <RowsFailed cols={6} what="the forecast" onRetry={() => setFcAgain((n) => n + 1)} />}
                   {mode && fc?.length === 0 && !denied && !fcErr && <tr><td colSpan={6} className="py-6 text-center text-ink-tertiary">Nothing is forecast to run out.
-                    {under > 0 && <span className="mt-1 block">{under === 1 ? "1 product is" : `${under} products are`} at or under {under === 1 ? "its" : "their"} minimum. <button type="button" onClick={() => setMode("min")} className={TEXT_BTN}>Show {under === 1 ? "it" : "them"}</button></span>}</td></tr>}
+                    {under > 0 && <span className="mt-1 block">{under === 1 ? "1 product is" : `${under} products are`} at or under {under === 1 ? "its" : "their"} minimum{locs && locs.length > 1 ? ` at ${locs.find((l) => l.id === loc)?.name}` : ""}. <button type="button" onClick={() => setMode("min")} className={TEXT_BTN}>Show {under === 1 ? "it" : "them"}</button></span>}</td></tr>}
                   {fc?.map((p) => (
                     <tr key={p.part_id} className={p.supplier_id ? "" : "text-ink-tertiary"} data-testid={p.supplier_id ? undefined : "reorder-no-supplier"}>
                       {canPO && <td><input type="checkbox" aria-label="Select row" checked={!!sel[p.part_id] && !!p.supplier_id} disabled={!p.supplier_id} title={p.supplier_id ? undefined : NO_SUPPLIER_REASON} onChange={(e) => setSel((s) => ({ ...s, [p.part_id]: e.target.checked }))} className="disabled:cursor-not-allowed disabled:opacity-40" /></td>}

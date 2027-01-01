@@ -36,7 +36,7 @@ const GRID = ["", "grid-cols-1", "grid-cols-2", "grid-cols-3"];
 function Figure({ label, value, note, bad, on, onClick }: { label: string; value: string; note?: string; bad?: boolean; /** this number is the list's filter; undefined = it opens another tab */ on?: boolean; onClick: () => void }) {
   return (
     <button type="button" aria-pressed={on} onClick={onClick} title={on ? "Click again to show all" : undefined}
-      className={`min-w-0 px-4 pb-3.5 pt-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 max-sm:px-3 ${on ? "bg-blue-50 shadow-[inset_0_2px_0_rgb(var(--c-primary-text))]" : "bg-white hover:bg-slate-50"}`}>
+      className={`flex min-w-0 flex-col items-stretch justify-start px-4 pb-3.5 pt-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 max-sm:px-3 ${on ? "bg-blue-50 shadow-[inset_0_2px_0_rgb(var(--c-primary-text))]" : "bg-white hover:bg-slate-50"}`}>
       <span className={`block truncate text-label ${on ? "font-medium text-primary" : "text-ink-tertiary"}`}>{label}</span>
       <span className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-3">
         <span className={`whitespace-nowrap text-lg font-semibold tabular-nums ${bad ? "text-rose-600" : "text-ink-primary"}`}>{value}</span>

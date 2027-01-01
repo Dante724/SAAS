@@ -33,7 +33,7 @@ describe("days west of UTC", () => {
   });
   it("a write-off is listed on the shop's day, and its number opens it", async () => {
     render(<MemoryRouter><History tab="write-offs" refresh={0} bins={false} costs={false} onOpen={() => () => {}} /></MemoryRouter>);
-    expect(await screen.findByText("Jan 11, 2027")).toBeInTheDocument();
+    expect((await screen.findAllByText("Jan 11, 2027")).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "WOF-1" })).toHaveClass("text-primary");
   });
 });
