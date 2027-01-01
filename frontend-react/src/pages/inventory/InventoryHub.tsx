@@ -452,6 +452,7 @@ export default function InventoryHub() {
   // order (/inventory/po), transfers, returns to supplier and stock takes; New conversion needs
   // "Convert an asset into a product" (/conversions/asset-to-product); New product needs "Create products".
   const canManageInventory = can("can_manage_inventory");
+  const canPrice = can("can_view_item_prices") || can("can_create_sales");   // the server sends others no selling price
   const stockItem = (icon: string, label: string, open: () => void) => canManageInventory && (
     <button onClick={() => { setStockMenu(false); open(); }}
       className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-slate-50 text-ink-secondary">
@@ -529,8 +530,8 @@ export default function InventoryHub() {
     { key: "category", label: "Category", sortField: "category", width: 140, render: (p) => p.category_id ? <span className="text-ink-secondary font-medium">{catName[p.category_id] || ""}</span> : <span className="text-ink-tertiary">Uncategorized</span> },
     { key: "unit", label: "Unit", width: 80, render: (p) => <span className="text-ink-tertiary">{p.uom || "pcs"}</span> },
     { key: "cost", label: "Cost", sortField: "cost_price", num: true, width: 110, render: (p) => <span className="text-ink-secondary">{money(p.avg_cost || p.cost_price)}</span> },
-    { key: "sell", label: "Sell price", sortField: "sell_price", num: true, width: 120, render: (p) => <span className="font-semibold text-ink-primary">{money(p.sell_price)}</span> },
-    { key: "margin", label: "Margin", sortField: "margin", num: true, width: 90, render: (p) => { const m = marginOf(p); return <span data-testid="margin" className={m == null ? "text-ink-tertiary" : m < 0 ? "text-rose-600 font-semibold" : "text-ink-secondary"}>{m != null ? `${m < 0 ? "−" : ""}${Math.abs(m)}%` : ""}</span>; } },
+    ...(canPrice ? [{ key: "sell", label: "Sell price", sortField: "sell_price", num: true, width: 120, render: (p) => <span className="font-semibold text-ink-primary">{money(p.sell_price)}</span> } as ColumnDef<Product>] : []),
+    ...(canPrice ? [{ key: "margin", label: "Margin", sortField: "margin", num: true, width: 90, render: (p) => { const m = marginOf(p); return <span data-testid="margin" className={m == null ? "text-ink-tertiary" : m < 0 ? "text-rose-600 font-semibold" : "text-ink-secondary"}>{m != null ? `${m < 0 ? "−" : ""}${Math.abs(m)}%` : ""}</span>; } } as ColumnDef<Product>] : []),
     { key: "stock", label: "In stock", sortField: "qty_available", num: true, width: 120, render: (p) => {
       if (p.track_inventory === false) return <span className="text-ink-tertiary">Not tracked</span>;
       const pill = stockPill(p);
@@ -685,7 +686,8 @@ export default function InventoryHub() {
           )}
           <SelectionMenu menu={pMenu} count={psel.size} onClear={pClear} items={[
             { label: "Print labels", icon: "print", onClick: () => openLabelDlg("product") },
-            ...(canManageInventory ? [{ label: "Adjust qty", icon: "tune", onClick: () => setBulkAdj(true) }, { label: "Adjust price", icon: "percent", onClick: pMarkup }] : []),
+            ...(canManageInventory ? [{ label: "Adjust qty", icon: "tune", onClick: () => setBulkAdj(true) }] : []),
+            ...(canManageInventory && canPrice ? [{ label: "Adjust price", icon: "percent", onClick: pMarkup }] : []),
             ...(canMergeProducts && psel.size > 1 && psel.size <= 10 ? [{ label: "Merge", icon: "merge", onClick: () => setMergeOpen(true) }] : []),
             ...(canExportProducts ? [{ label: "Export", icon: "download", onClick: pExport }] : []),
             ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true) }, { label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }) }] : []),
@@ -710,7 +712,7 @@ export default function InventoryHub() {
               selection={{ count: psel.size, onClear: pClear, label: "Selected products", actions: <>
                 <button onClick={() => openLabelDlg("product")} disabled={pBusy} className={bulkBtn}><M n="print" c="text-sm" />Print labels</button>
                 {canManageInventory && <button onClick={() => setBulkAdj(true)} disabled={pBusy} className={bulkBtn}><M n="tune" c="text-sm" />Adjust qty</button>}
-                {canManageInventory && <button onClick={pMarkup} disabled={pBusy} className={bulkBtn}><M n="percent" c="text-sm" />Adjust price</button>}
+                {canManageInventory && canPrice && <button onClick={pMarkup} disabled={pBusy} className={bulkBtn}><M n="percent" c="text-sm" />Adjust price</button>}
                 {canMergeProducts && <button onClick={() => setMergeOpen(true)} disabled={pBusy || psel.size < 2 || psel.size > 10}
                   title={psel.size < 2 ? "Select two or more products to merge them" : psel.size > 10 ? "Merge up to 10 products at once" : "Merge duplicates into one product"}
                   className={bulkBtn}><M n="merge" c="text-sm" />Merge</button>}

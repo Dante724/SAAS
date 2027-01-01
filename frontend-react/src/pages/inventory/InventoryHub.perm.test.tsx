@@ -164,3 +164,13 @@ describe("Opening a product or job kit the role can't save", () => {
     expect(screen.getByDisplayValue("Screen")).not.toBeDisabled();
   });
 });
+
+describe("Inventory → Stock without View prices", () => {
+  it("has no price or margin column, and no Adjust price among the bulk buttons", async () => {
+    state.me = { is_owner: false, permissions: { can_manage_inventory: true, can_view_item_prices: false, can_create_sales: false } };
+    hub();
+    expect(await screen.findByRole("columnheader", { name: /In stock/ })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: /Sell price|Margin/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Adjust price" })).toBeNull();
+  });
+});

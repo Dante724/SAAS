@@ -261,21 +261,23 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
       api.get<{ items: LocLite[] }>(`/staff/locations`).then((r) => { const it = r.items || []; setLocs(it); if (it[0]) setAdjLoc((c) => c || it[0].id); }).catch(loadFailed("locations"));
   }, [kind, id]);
 
+  const [tabFailed, setTabFailed] = useState<ProdTab | null>(null);
   useEffect(() => {
-    if (kind !== "product" || !id) return;
+    if (kind !== "product" || !id || tabFailed === ptab) return;
+    const missed = () => setTabFailed(ptab);      // said so, never shown as "no stock"
     if (ptab === "stock" && stock === null)
-      api.get<StockResp>(`/inventory/parts/${id}/stock`).then(setStock).catch(() => setStock({ total_available: 0, total_reserved: 0, total_value: 0, unit_cost: 0, items: [] }));
+      api.get<StockResp>(`/inventory/parts/${id}/stock`).then(setStock).catch(missed);
     if (ptab === "movements" && moves === null)
-      api.get<Movement[]>(`/inventory/parts/${id}/movements`).then((r) => setMoves(Array.isArray(r) ? r : [])).catch(() => setMoves([]));
+      api.get<Movement[]>(`/inventory/parts/${id}/movements`).then((r) => setMoves(Array.isArray(r) ? r : [])).catch(missed);
     if (ptab === "units" && units === null)
-      api.get<{ items: Unit[] }>(`/serials?part_id=${id}&limit=500`).then((r) => setUnits(r.items || [])).catch(() => setUnits([]));
+      api.get<{ items: Unit[] }>(`/serials?part_id=${id}&limit=500`).then((r) => setUnits(r.items || [])).catch(missed);
     if (ptab === "batches" && batches === null)
-      api.get<{ items: Batch[] }>(`/inventory/parts/${id}/batches`).then((r) => setBatches(r.items || [])).catch(() => setBatches([]));
+      api.get<{ items: Batch[] }>(`/inventory/parts/${id}/batches`).then((r) => setBatches(r.items || [])).catch(missed);
     if (ptab === "purchasing" && pos === null) {
-      api.get<{ items: POItem[] }>(`/inventory/parts/${id}/purchase-orders`).then((r) => setPos(r.items || [])).catch(() => setPos([]));
-      api.get<{ items: Reservation[] }>(`/inventory/reservations`).then((r) => setResv((r.items || []).filter((x) => x.part_id === id))).catch(() => setResv([]));
+      api.get<{ items: POItem[] }>(`/inventory/parts/${id}/purchase-orders`).then((r) => setPos(r.items || [])).catch(missed);
+      api.get<{ items: Reservation[] }>(`/inventory/reservations`).then((r) => setResv((r.items || []).filter((x) => x.part_id === id))).catch(missed);
     }
-  }, [ptab, kind, id, moves, pos, stock, batches, units]);
+  }, [ptab, kind, id, moves, pos, stock, batches, units, tabFailed]);
 
   // Serialized stock moves unit by unit: new units get a serial, a write-off names the units that leave.
   const adjNeedsSerials = !!p.serialized && Number(adjQty) > 0;
@@ -416,6 +418,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   // the same widths on the heading, the rows and the total, so the figures line up
   const stockCols = binsOn ? "grid-cols-[minmax(0,1fr)_60px_60px_84px_40px]" : "grid-cols-[minmax(0,1fr)_64px_64px_96px]";
   const batchCols = "grid-cols-[minmax(0,1fr)_80px_76px_88px_92px] max-sm:grid-cols-[minmax(0,1fr)_76px_92px]";
+  const shown = tabFailed === ptab ? null : ptab;
   const mark = () => { touched.current = true; };
 
   return (
@@ -593,7 +596,8 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
           </>)}
           </ReadOnly>
 
-          {kind === "product" && ptab === "stock" && (<>
+          {kind === "product" && tabFailed === ptab && <LoadFailed what={ptab === "stock" ? "the stock" : ptab === "purchasing" ? "the purchase orders" : `the ${ptab}`} onRetry={() => setTabFailed(null)} />}
+          {kind === "product" && shown === "stock" && (<>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-base font-semibold text-ink-primary">{binsOn ? "Stock by location and bin" : "Stock by location"}</h3>
               {canStock && <button type="button" onClick={() => { setAdjErr(null); setAdjOpen((o) => !o); }} className={controlClass()}><M n={adjOpen ? "close" : "tune"} c="text-sm" />{adjOpen ? "Cancel" : "Adjust stock"}</button>}
@@ -643,7 +647,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                     <div className="divide-y divide-[rgb(var(--c-hairline))]">
                       {(binsOn ? stock.items : byLocation(stock.items)).map((s: StockRow, i) => (
                         <div key={i} className={`grid ${stockCols} gap-3 px-4 py-3 items-center`}>
-                          <span className="font-medium text-ink-primary truncate">{s.bin ? <>{s.location} · <span className="text-primary">{s.bin}</span></> : <>{s.location}{binsOn && <span className="ml-1.5 text-label font-normal text-ink-tertiary">no bin</span>}</>}</span>
+                          <span className="min-w-0 break-words font-medium text-ink-primary">{s.bin ? <>{s.location} · <span className="text-primary">{s.bin}</span></> : <>{s.location}{binsOn && <span className="ml-1.5 text-label font-normal text-ink-tertiary">no bin</span>}</>}</span>
                           <span className="text-right tabular-nums text-ink-secondary">{s.reserved}</span>
                           <span className="text-right tabular-nums font-medium text-ink-primary">{s.available}</span>
                           <span className="text-right tabular-nums text-ink-secondary">{s.value == null ? "—" : money(s.value)}</span>
@@ -661,7 +665,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                   </div>}
           </>)}
 
-          {kind === "product" && ptab === "units" && (<>
+          {kind === "product" && shown === "units" && (<>
             <div className="flex items-center gap-2 mb-3">
               <button type="button" onClick={() => setUnitLabels(true)} disabled={unitSel.size === 0} className={controlClass()}><M n="print" c="text-sm" />Print serial labels{unitSel.size ? ` (${unitSel.size})` : ""}</button>
               <span className="flex-1" />
@@ -688,7 +692,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                   </div>}
           </>)}
 
-          {kind === "product" && ptab === "batches" && (
+          {kind === "product" && shown === "batches" && (
             batches === null
               ? <p className="text-ink-tertiary">Loading batches…</p>
               : batches.length === 0
@@ -709,7 +713,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                   </div>
           )}
 
-          {kind === "product" && ptab === "movements" && (
+          {kind === "product" && shown === "movements" && (
             moves === null
               ? <p className="text-ink-tertiary">Loading movements…</p>
               : moves.length === 0
@@ -740,7 +744,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                   })()
           )}
 
-          {kind === "product" && ptab === "purchasing" && (<>
+          {kind === "product" && shown === "purchasing" && (<>
             <div className="overflow-hidden rounded-lg bg-white shadow-control">
               <div className="px-4 py-3 border-b border-hairline font-medium text-ink-primary">Purchase orders{pos ? ` (${pos.length})` : ""}</div>
               {pos === null ? <p className="text-ink-tertiary p-4">Loading…</p>
