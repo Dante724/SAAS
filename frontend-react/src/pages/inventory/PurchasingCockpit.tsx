@@ -32,8 +32,8 @@ export default function PurchasingCockpit({ onClose, onOpenPO, onReorder }: {
       { k: "recost_needed", title: "Shipping not in the product cost yet", go: "Open", rows: (b.recost_needed || []).map((r) => po(r, money(r.freight_gap))) },
       { k: "awaiting_invoice", title: "Waiting for the supplier's invoice", go: "Add invoice", rows: (b.awaiting_invoice || []).map((r) => po(r, money(r.total))) },
     ] : []),
-    { k: "below_min", title: "Below the minimum, not on order", go: "Reorder", rows: (b.below_min || []).map((r) => ({ name: r.name, note: `${r.available} of ${r.min_stock}`, run: onReorder })) },
-    ...(canCost ? [{ k: "supplier_balances", title: "Owed to suppliers", go: "", rows: (b.supplier_balances || []).map((r) => ({ name: r.name, note: money(r.balance) })) }] : []),
+    { k: "below_min", title: "At or below the minimum, not on order", go: "Reorder", rows: (b.below_min || []).map((r) => ({ name: r.name, note: `${r.available} of ${r.min_stock}`, run: onReorder })) },
+    ...(canCost ? [{ k: "supplier_balances", title: "Supplier balances", go: "", rows: (b.supplier_balances || []).map((r) => ({ name: r.name, note: r.balance < 0 ? `${money(-r.balance)} in your favor` : `You owe ${money(r.balance)}` })) }] : []),
   ].filter((g) => g.rows.length);
 
   return (

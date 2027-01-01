@@ -962,7 +962,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
   );
   return (
     <SheetDrawer title="Reorder" label="Reorder" onClose={onClose}
-      tabs={<Tabs label="Reorder lists" value={mode} onChange={setMode} tabs={[{ id: "forecast", label: "Velocity forecast" }, { id: "min", label: "Reorder list" }]} />}
+      tabs={<Tabs label="Reorder lists" value={mode} onChange={setMode} tabs={[{ id: "forecast", label: "Forecast" }, { id: "min", label: "Reorder list" }]} />}
       footer={<>
           <div className="flex gap-2">
             {mode === "min" && canPO && !denied && <button onClick={makeDrafts} disabled={busy || !loc || drafts === 0} className={controlClass("main")}>{busy ? "Making…" : makeDraftLabel(drafts)}</button>}
@@ -1023,7 +1023,7 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
           ) : (
             <>
               {canPO && !denied && branch("Order into")}
-              <p className="mb-3 text-sm text-ink-secondary">Based on 28-day sales velocity. Suggested qty covers each supplier's lead time plus a 14-day buffer, netting off what's already on order. Check the ones to buy, then create draft POs grouped by supplier.</p>
+              <p className="mb-3 text-sm text-ink-secondary">From what you sold in the last 28 days. Each amount covers the supplier's delivery time plus 14 days, less what is already on order. Tick what to buy: each supplier gets one draft order.</p>
               <Lines>
                 <thead><tr className={HEAD}>{canPO && <th className="w-10"></th>}<th>Product</th><th className="text-right">Free</th><th className="text-right">Days left</th><th className="text-right">Order</th><th>Supplier</th></tr></thead>
                 <tbody className={BODY}>
@@ -1284,9 +1284,9 @@ function PostingModal({ onClose, onDone }: { products: Product[]; onClose: () =>
                   <input value={r.code} onChange={(e) => setRow(i, "code", e.target.value)} placeholder="SKU" aria-label="Code or SKU" className={`${fld} w-full min-w-0`} />
                   <input value={r.mpn} onChange={(e) => setRow(i, "mpn", e.target.value)} placeholder="MPN" aria-label="MPN" className={`${fld} w-full min-w-0`} />
                   <input value={r.name} onChange={(e) => setRow(i, "name", e.target.value)} placeholder="Product name (if new)" aria-label="Product name" className={`${fld} w-full min-w-0 max-sm:col-span-2`} />
-                  <input type="number" min={0} aria-label="Quantity" value={r.qty} onChange={(e) => setRow(i, "qty", Number(e.target.value))} className={`${fld} w-full min-w-0 text-right`} />
-                  <input type="number" min={0} aria-label="Cost" value={r.purchase_price} placeholder="avg" title="Leave blank to use the product's average cost; type 0 for free stock" onChange={(e) => setRow(i, "purchase_price", e.target.value === "" ? "" : Number(e.target.value))} className={`${fld} w-full min-w-0 text-right`} />
-                  {canMarkup && <input type="number" min={0} aria-label="Markup %" title="Sets the selling price this much above the cost" value={r.markup_pct} onChange={(e) => setRow(i, "markup_pct", Number(e.target.value))} className={`${fld} w-full min-w-0 text-right`} />}
+                  <span className="min-w-0"><span aria-hidden className="mb-1 block text-label text-ink-tertiary sm:hidden">Qty</span><input type="number" min={0} aria-label="Quantity" value={r.qty} onChange={(e) => setRow(i, "qty", Number(e.target.value))} className={`${fld} w-full min-w-0 text-right`} /></span>
+                  <span className="min-w-0"><span aria-hidden className="mb-1 block text-label text-ink-tertiary sm:hidden">Cost</span><input type="number" min={0} aria-label="Cost" value={r.purchase_price} placeholder="avg" title="Leave blank to use the product's average cost; type 0 for free stock" onChange={(e) => setRow(i, "purchase_price", e.target.value === "" ? "" : Number(e.target.value))} className={`${fld} w-full min-w-0 text-right`} /></span>
+                  {canMarkup && <span className="min-w-0"><span aria-hidden className="mb-1 block text-label text-ink-tertiary sm:hidden">Markup %</span><input type="number" min={0} aria-label="Markup %" title="Sets the selling price this much above the cost" value={r.markup_pct} onChange={(e) => setRow(i, "markup_pct", Number(e.target.value))} className={`${fld} w-full min-w-0 text-right`} /></span>}
                   <button type="button" aria-label="Remove line" onClick={() => { setRows(rows.filter((_, j) => j !== i)); clearMap(); }} className="hit44 grid h-[34px] w-8 place-items-center rounded-md text-ink-tertiary hover:bg-rose-50 hover:text-rose-600"><M n="delete" c="text-base" /></button>
                   {r.serials !== undefined && <input value={r.serials} onChange={(e) => setRow(i, "serials", e.target.value)} placeholder="Serials, comma-separated" aria-label="Serial numbers" className={`${fld} col-span-full w-full font-mono`} />}
                 </div>
@@ -1562,7 +1562,7 @@ function PartsToOrderModal({ onClose, onCreated }: { onClose: () => void; onCrea
         </div>
       )}
       {!rows && !failed && <p role="status" className="text-sm text-ink-tertiary">Loading…</p>}
-      {rows?.length === 0 && <EmptyState icon={<M n="check_circle" c="text-lg" />} title="Nothing to order" body="Every open job has what it needs." />}
+      {rows?.length === 0 && <EmptyState icon={<M n="check_circle" c="text-lg" />} title="Nothing to order" body="What open jobs need is in stock or already on order." />}
       {Object.entries(groups).map(([k, g]) => (
         <section key={k} aria-label={g.name}>
           <div className="flex min-h-[34px] items-center gap-3">

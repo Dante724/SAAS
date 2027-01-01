@@ -105,7 +105,7 @@ export default function History({ tab, add, refresh, bins, costs, onOpen }: {
   const needle = q.trim().toLowerCase();
   const rows = (all || []).filter((r) => !needle || cols.some((c) => c.text?.(r).toLowerCase().includes(needle)));
   const pages = Math.max(1, Math.ceil(rows.length / PAGE)), at = Math.min(page, pages);
-  const start = add && <ControlButton variant="main" className="min-w-[10rem]" aria-label={add.name} onClick={add.run} icon={<M n="add" c="text-base" />}>{add.word}</ControlButton>;
+  const start = add && <ControlButton variant="main" className="min-w-[10.5rem] max-sm:h-11" aria-label={add.name} onClick={add.run} icon={<M n="add" c="text-base" />}>{add.word}</ControlButton>;
   const cls = (c: Col) => `${c.num ? "text-right tabular-nums" : ""} ${c.wide ? "max-sm:hidden" : ""}`;
   return (
     <>
