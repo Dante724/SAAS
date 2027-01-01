@@ -1,52 +1,127 @@
-"""Home's slower figures, asked for after its first paint. On every plan, like Home itself: the
-reports these open have their own plan and rights."""
+"""Home's tabs: one answer per tab, and the running figures of its chart. On every plan, like Home
+itself: the reports these open have their own plan and rights. services/home_tabs has the rules."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
 from backend.models import Employee
-from backend.routers.reports import _home_cached, _home_key, _home_scope, _perm_set, _scope_limited
-from backend.services import home
-from backend.services.auth import get_current_employee
-from backend.services.dates import day_start_utc, today_in
+from backend.routers.reports import _home_cached, _home_key
+from backend.services import audit
+from backend.services import home_series as trend
+from backend.services import home_tabs as tabs
+from backend.services.auth import get_current_employee, is_shop_owner, require_perm
+from backend.services.dates import wall_now_for
 
 router = APIRouter(prefix="/api/home", tags=["home"])
 
 
-@router.get("/period")
-async def period(
-    period: str = Query("today", pattern="^(today|7d|month)$"),
-    location_id: Optional[str] = None,
-    db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
-):
-    """Sales, money in, the average job, jobs in and finished and how long they took, for a period and
-    the same length of time before it, plus the customers' rating. A figure the caller has no right
-    to is null, never 0."""
-    from backend.services.role_limits import allowed_report_keys
-    places = await home.places_for(db, current, location_id)
-    scope, job_conds = await _home_scope(db, current)
-    may = await _perm_set(db, current, ("can_view_finance", "can_view_reports"))
-    money = may["can_view_finance"] and not _scope_limited(scope)
-    allowed = await allowed_report_keys(db, current) if may["can_view_reports"] else set()
-    rated = may["can_view_reports"] and (allowed is None or "feedback" in allowed)
-    oid = current.org_id
+class Asked:
+    """The days asked for: one of the named periods, or custom with `from` and `to` (shop days)."""
+    def __init__(self, period: str = Query("month", pattern=f"^({'|'.join(trend.PERIODS)})$"),
+                 date_from: Optional[str] = Query(None, alias="from", max_length=10),
+                 date_to: Optional[str] = Query(None, alias="to", max_length=10)):
+        self.key, self.date_from, self.date_to = period, date_from, date_to
+
+    def on(self, tz: str) -> trend.Period:
+        return trend.make_period(self.key, tz, self.date_from, self.date_to)
+
+
+async def _tab(db, name: str, r: tabs.Reader, scope, p: trend.Period, build, *extra) -> dict:
+    """A tab's answer: the same for everyone with the same reach and rights, kept for a few seconds."""
+    async def work(): return {**p.head(), "covers": r.covers, **await build()}
+    key = _home_key(db, f"home-{name}", r.org_id, r.places, scope, p.key, p.start, p.end, *r.key(), *extra)
+    return await _home_cached(db, r.org_id, key, work, keep=lambda out: not tabs.failed(out))
+
+
+def _extras(asked: str, known: set) -> set:
+    """The blocks that are off until switched on, worked out only when asked for."""
+    more = {x for x in asked.split(",") if x}
+    if more - known:
+        raise HTTPException(422, f"extras can be {', '.join(sorted(known))}")
+    return more
+
+
+@router.get("/overview")
+async def overview(asked: Asked = Depends(), location_id: Optional[str] = None,
+                   db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
+    """Home's first paint: the sentence, the jobs, what to collect, the accounts and the rings."""
+    r, scope = await tabs.reader_for(db, current, location_id)
+    p = asked.on(r.tz)
+    return await _tab(db, "overview", r, scope, p, lambda: tabs.overview(db, r, p))
+
+
+@router.get("/series")
+async def series(measure: str = Query("jobs_finished", pattern=f"^({'|'.join(trend.MEASURES)})$"),
+                 asked: Asked = Depends(), location_id: Optional[str] = None,
+                 db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
+    """One measure per hour, day or week, the period before, and where the month is heading."""
+    r, scope = await tabs.reader_for(db, current, location_id)
+    if (measure == "sales" and not r.sales) or (measure == "profit" and not r.profit):
+        raise HTTPException(403, tabs.MONEY_REFUSED)
+    p = asked.on(r.tz)
 
     async def build():
-        out = await home.period_figures(db, oid, period, places, job_conds, money=money)
-        out["rating"] = None
-        if rated:
-            tz = await home.clock(db, oid, places)
-            today = today_in(tz)
-            since = today - home.timedelta(days=home.RATING_DAYS - 1)
-            got = await home.rating(db, oid, home.feedback_conds(scope, oid, places),
-                                    day_start_utc(since, tz), home.last_moment(today, tz))
-            out["rating"] = got and {**got, "from": since.isoformat(), "to": today.isoformat()}
+        out = await trend.series(db, r.org_id, measure, p, r.places, r.job_conds, dropped=r.dropped)
+        if measure == "sales":
+            out["target"] = await trend.get_target(db, r.org_id) if r.whole_shop else None
         return out
+    return await _tab(db, "series", r, scope, p, build, measure)
 
-    out = dict(await _home_cached(db, oid, _home_key(db, "homeperiod", oid, places, scope, period, money, rated), build))
-    if not may["can_view_reports"]:
-        out["sales"] = out["turnaround_hours"] = None
-    return out
+
+@router.get("/business")
+async def business(asked: Asked = Depends(), extras: str = Query("", max_length=60), location_id: Optional[str] = None,
+                   db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
+    """Profit, what sales were made of, what is owed and by how late, and the estimates. `extras`:
+    top_services, jobs."""
+    r, scope = await tabs.reader_for(db, current, location_id)
+    if not r.sales:
+        raise HTTPException(403, tabs.MONEY_REFUSED)
+    more = _extras(extras, {"top_services", "jobs"})
+    p = asked.on(r.tz)
+    return await _tab(db, "business", r, scope, p, lambda: tabs.business(db, r, p, more), sorted(more))
+
+
+@router.get("/team")
+async def team(asked: Asked = Depends(), extras: str = Query("", max_length=60), location_id: Optional[str] = None,
+               db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
+    """Each person's jobs, how long repairs take and what held the late ones up. `extras`: hours_weeks."""
+    r, scope = await tabs.reader_for(db, current, location_id)
+    if not r.team:
+        raise HTTPException(403, tabs.TEAM_REFUSED)
+    more = _extras(extras, {"hours_weeks"})
+    p = asked.on(r.tz)
+    return await _tab(db, "team", r, scope, p, lambda: tabs.team(db, r, p, more), r.me, sorted(more))
+
+
+@router.get("/mine")
+async def mine(asked: Asked = Depends(), db: AsyncSession = Depends(get_db),
+               current: Employee = Depends(get_current_employee)):
+    """The caller's own work, in every branch; always theirs, so no right is asked for."""
+    org_id, me = current.org_id, current.id
+    at = await wall_now_for(db, org_id)
+    p = asked.on(at.shop_tz)
+    return {**p.head(), "covers": "own", **await tabs.mine(db, org_id, me, p, at), "checked_at": tabs.checked_at()}
+
+
+class TargetIn(BaseModel):
+    amount: Optional[float] = Field(None, gt=0, le=1_000_000_000, allow_inf_nan=False)
+
+
+@router.put("/target")
+async def put_target(data: TargetIn, db: AsyncSession = Depends(get_db),
+                     current: Employee = Depends(require_perm("can_manage_settings"))):
+    """What the whole shop wants to sell in a month (net sales), or null for none. The owner's alone."""
+    if not await is_shop_owner(db, current):
+        raise HTTPException(403, "Only the shop owner can set the monthly target")
+    org_id = current.org_id
+    amount = None if data.amount is None else round(data.amount, 2)
+    was = await trend.set_target(db, org_id, amount)
+    await audit.record(db, org_id=org_id, actor_id=current.id, action="home.target.update",
+                       entity_type="organisation", entity_id=org_id, diff={"monthly_sales": [was, amount]})
+    await db.commit()
+    from backend.routers.reports import bust_dash
+    await bust_dash(org_id)
+    return {"target": amount}

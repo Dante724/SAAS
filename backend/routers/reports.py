@@ -16,7 +16,9 @@ from backend.services.dates import (
 # The money figures and low stock are defined once, in services/revenue (read its docstring).
 from backend.services import revenue as money_rules, stock_rows
 from backend.services.currency import home_rates, to_home
-from backend.services.home import NO_LOCATIONS, at_places, last_moment, low_stock_for, places_for
+from backend.services.home import (
+    NO_LOCATIONS, account_balances, at_places, last_moment, low_stock_for, open_work, places_for,
+)
 from backend.services.revenue import low_stock_query, line_net
 from backend.services.sales_mix import item_rows
 from backend.services.task_visibility import assigned_sql, visibility_conds
@@ -2020,15 +2022,15 @@ async def _home_scope(db, current):
     return scope, scoping.order_conds(scope)
 
 
-async def _home_cached(db, oid: str, keys: tuple, build):
-    """A Home payload from the short cache, or `await build()` put in it."""
+async def _home_cached(db, oid: str, keys: tuple, build, keep=lambda out: True):
+    """A Home payload from the short cache, or `await build()` put in it when `keep` says so."""
     from backend.config import settings
     ttl = int(getattr(settings, "HOME_DASHBOARD_CACHE_S", 0) or 0)
     ckey, rkey = keys
     out = await _dash_get(oid, key=ckey, redis_key=rkey) if ttl > 0 else None
     if out is None:
         out = {**await build(), "checked_at": utc_iso(now_utc())}
-        if ttl > 0:
+        if ttl > 0 and keep(out):
             await _dash_put(oid, out, key=ckey, redis_key=rkey, ttl=ttl)
     return out
 
@@ -2120,9 +2122,9 @@ async def _company_figures(db, oid: str, places=None, job_conds: list = ()) -> d
     """Home's figures for the whole shop, one branch (`places` an id) or several (a list), before any
     role hides money. `job_conds` narrows the jobs to those the caller's role may see
     (scoping.order_conds)."""
-    from backend.models import Account, Appointment, OrderStatus
+    from backend.models import Appointment
     from backend.services.dates import wall_now_for
-    from backend.services.quick_filters import OPEN_GROUPS, booked_today, is_due_today, is_late
+    from backend.services.quick_filters import OPEN_GROUPS, booked_today
     at = await wall_now_for(db, oid)
     # today and this month start on the branch's clock when one is chosen, else the shop's: the same
     # days as that branch's (or the shop's) reports
@@ -2131,63 +2133,18 @@ async def _company_figures(db, oid: str, places=None, job_conds: list = ()) -> d
     today0, tonight = day_start_utc(today, tz), last_moment(today, tz)
     month0 = day_start_utc(today.replace(day=1), tz)
 
-    # Everything below is aggregated in the database, per person and status (a shop has a handful):
-    # Home used to load every work order the shop ever had, and ten opens on a 30k-order shop took
-    # both workers to 4.8 GB. The status groups are applied to those few rows in Python. An archived
-    # job is in no list, so no figure counts it.
-    scope = [Order.org_id == oid, Order.is_estimate == False, Order.archived == False,  # noqa: E712
-             *at_places(Order.location_id, places), *job_conds]
-    statuses = (await db.execute(select(OrderStatus.key, OrderStatus.status_group, OrderStatus.name).where(
-        OrderStatus.org_id == oid, OrderStatus.record_type == "work_order"))).all()
-    grp = {s.key: s.status_group for s in statuses}
-    # the shop's dropped keys (revenue.dropped_keys), read once here for every figure below
-    dropped = {k for k, g in grp.items() if g == "dropped"}
-
-    def n_if(cond): return func.coalesce(func.sum(case((cond, 1), else_=0)), 0)
-
-    # open = as on the work orders page (quick_filters): an open stage and no closing day
-    live = Order.closed_at.is_(None)
     in_month = (Order.closed_at >= month0) & (Order.closed_at <= tonight)
-    rows = (await db.execute(select(
-        Order.assigned_to_id, Employee.name.label("who"), Order.status,
-        n_if(live).label("open"),
-        n_if(live & (Order.priority >= 1)).label("urgent"),
-        n_if(live & is_late(at)).label("late"),      # late on each branch's own clock, as the Late filter
-        n_if(live & is_due_today(at)).label("due"),
-        n_if((Order.created_at >= today0) & (Order.created_at <= tonight)).label("made_today"),
-        n_if((Order.created_at >= month0) & (Order.created_at <= tonight)).label("made_month"),
-        n_if(in_month).label("closed_month"),
-    ).select_from(Order).outerjoin(Employee, Employee.id == Order.assigned_to_id)
-        .where(*scope).group_by(Order.assigned_to_id, Employee.name, Order.status))).all()
-
+    rows, grp, jobs, workload = await open_work(db, oid, places, job_conds, at, {
+        "made_today": (Order.created_at >= today0) & (Order.created_at <= tonight),
+        "made_month": (Order.created_at >= month0) & (Order.created_at <= tonight),
+        "closed_month": in_month})
+    # the shop's dropped keys (revenue.dropped_keys), read once there for every figure below
+    dropped = {k for k, g in grp.items() if g == "dropped"}
     wo_today = sum(r.made_today for r in rows)
     wo_month = sum(r.made_month for r in rows)
     # finished this month: by the day the job closed, whenever it came in; a dropped job isn't finished
     dropped_month = sum(r.closed_month for r in rows if r.status in dropped)
     won_month = sum(r.closed_month for r in rows) - dropped_month
-
-    blank = {"open": 0, **dict.fromkeys(OPEN_GROUPS, 0), "overdue": 0, "due_today": 0}
-    jobs = {**blank, "urgent": 0, "unassigned": 0}
-    load: dict = {}
-    for r in rows:
-        g = grp.get(r.status, "new")           # a status the shop no longer has shows in New
-        if g not in OPEN_GROUPS or not r.open:
-            continue
-        mine = load.setdefault(r.assigned_to_id, {
-            "employee_id": r.assigned_to_id, "name": r.who or "Unassigned", **blank})
-        for box in (jobs, mine):
-            box["open"] += r.open
-            box[g] += r.open
-            box["overdue"] += r.late
-            box["due_today"] += r.due
-        jobs["urgent"] += r.urgent
-        if r.assigned_to_id is None:
-            jobs["unassigned"] += r.open
-    workload = sorted(load.values(), key=lambda w: (-w["open"], w["employee_id"] is None, w["name"]))
-    for box in (jobs, *workload):
-        box["waiting"] = box.pop("pending")
-    waiting = [s.name for s in statuses if s.status_group == "pending"]
-    jobs["waiting_label"] = waiting[0] if len(waiting) == 1 else "Waiting"
 
     # Two different measures, both labelled (services/revenue): "revenue" is net sales (ex tax,
     # after returns — the same figure as the dashboard, finance summary and P&L); "paid" is the
@@ -2208,38 +2165,12 @@ async def _company_figures(db, oid: str, places=None, job_conds: list = ()) -> d
     # running balances (ar = what clients owe us, the positive contact balances; ap = what we owe
     # suppliers), summed in the database in one statement
     from backend.models import Client, Supplier
-    acct = [Account.org_id == oid, Account.active == True]  # noqa: E712
-    from backend.services.scoping import session_allowed_accounts
-    _allowed = session_allowed_accounts(db)   # SEC-02 (re-review N3): only this role's cashboxes
-    if _allowed is not None:
-        acct.append(Account.id.in_(sorted(_allowed)))
     ar_q = select(func.coalesce(func.sum(Client.balance), 0)).where(
         Client.org_id == oid, Client.balance > 0).scalar_subquery()
     ap_q = select(func.coalesce(func.sum(Supplier.balance), 0)).where(
         Supplier.org_id == oid, Supplier.balance > 0).scalar_subquery()
-    # QA 12-13 bug 22: tills summed per currency in the database (A/R and A/P ride along in the same
-    # statement), then each foreign currency converted with its stored rate; one with no rate is
-    # listed apart (`unconverted`), never added 1:1. The registry is read only if a till has a
-    # currency of its own.
-    groups = (await db.execute(
-        select(Account.payment_option, Account.currency_code,
-               func.coalesce(func.sum(Account.balance), 0), ar_q, ap_q).where(*acct)
-        .group_by(Account.payment_option, Account.currency_code))).all()
-    if groups:
-        ar, ap = float(groups[0][3] or 0), float(groups[0][4] or 0)
-    else:
-        ar, ap = (float(x or 0) for x in (await db.execute(select(ar_q, ap_q))).one())
-    base, rates = (await home_rates(db, oid)) if any(g[1] for g in groups) else ("", {})
-    cash_bal = cashless_bal = 0.0
-    unconverted: dict = {}
-    for option, code, total, _ar, _ap in groups:
-        home = to_home(total, code, base, rates)
-        if home is None:
-            unconverted[code.upper()] = unconverted.get(code.upper(), 0.0) + float(total or 0)
-        elif option == "cash":
-            cash_bal += float(home)
-        else:
-            cashless_bal += float(home)
+    cash_bal, cashless_bal, unconverted, beside = await account_balances(db, oid, (ar_q, ap_q))
+    ar, ap = (float(x or 0) for x in beside or (await db.execute(select(ar_q, ap_q))).one())
 
     # RPT-08: the average job finished THIS MONTH (it averaged every closed job ever): the jobs
     # earned this month, ex tax after refunds and credit notes, dropped jobs left out — the same
@@ -2267,7 +2198,7 @@ async def _company_figures(db, oid: str, places=None, job_conds: list = ()) -> d
             "total_money": q2(cash_bal + cashless_bal),
             "cash": q2(cash_bal), "cashless": q2(cashless_bal),
             # foreign tills with no exchange rate, in their own currency, left out of the figures above
-            "unconverted": [{"code": c, "amount": q2(v)} for c, v in sorted(unconverted.items())],
+            "unconverted": unconverted,
         },
         "jobs": jobs,
         "workload": workload,

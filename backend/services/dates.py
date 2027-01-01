@@ -248,6 +248,7 @@ async def wall_now_for(db, org_id: str, now: datetime | None = None):
             cache[tz] = utc_to_wall(now, tz)
         return cache[tz]
     at.shop_tz = org_tz
+    at.zone = lambda location_id=None: tzs.get(location_id) or org_tz
     at.branches = list(tzs)          # the branches that may keep another clock than the shop
     return at
 

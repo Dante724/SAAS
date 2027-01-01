@@ -5,7 +5,19 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from backend.models import Account, Client, Employee, Invoice, Location, Order, OrderLine, Organisation, Payment, Role
+from backend.models import (
+    Account,
+    Client,
+    Employee,
+    Invoice,
+    Location,
+    Order,
+    OrderLine,
+    OrderStatusLog,
+    Organisation,
+    Payment,
+    Role,
+)
 from backend.services.auth import hash_password
 
 # a Wednesday, noon in Los Angeles
@@ -103,7 +115,13 @@ class Shop:
     async def get(self, url: str, H=None, status: int = 200):
         r = await self.client.get(url, headers=H or self.owner)
         assert r.status_code == status, f"{url}: {r.status_code} {r.text[:300]}"
+        assert "/api/home/" not in url or '"error":true' not in r.text, r.text       # a figure that failed
         return r.json()
+
+    async def moves(self, order_id: str, *steps):
+        """The job's status history: (when, from, to) each."""
+        await self.add(*[OrderStatusLog(order_id=order_id, org_id=self.org_id, changed_at=at, from_status=a,
+                                        to_status=b) for at, a, b in steps])
 
     async def home(self, H=None, q: str = ""):
         return await self.get("/api/reports/company-dashboard" + q, H)
