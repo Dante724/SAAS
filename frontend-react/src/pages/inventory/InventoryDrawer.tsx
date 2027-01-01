@@ -413,6 +413,9 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
       // The server sends the one valuation basis the Stock tab and stock reports use
       // (services/valuation: moving average, else list cost) as unit_cost / stock_value.
       ...(seeCost ? [["Avg cost", money(p.unit_cost ?? 0)], ["Stock value", money(p.stock_value ?? 0)]] as [string, ReactNode][] : [])];
+  // the same widths on the heading, the rows and the total, so the figures line up
+  const stockCols = binsOn ? "grid-cols-[minmax(0,1fr)_60px_60px_84px_40px]" : "grid-cols-[minmax(0,1fr)_64px_64px_96px]";
+  const batchCols = "grid-cols-[minmax(0,1fr)_80px_76px_88px_92px] max-sm:grid-cols-[minmax(0,1fr)_76px_92px]";
   const mark = () => { touched.current = true; };
 
   return (
@@ -463,25 +466,27 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                 onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
                 onDragLeave={() => setDragOver(false)}
                 onDrop={(e) => { e.preventDefault(); setDragOver(false); takePhoto(e.dataTransfer.files?.[0]); }}
-                className={`block rounded-lg border border-dashed p-5 text-center cursor-pointer transition-colors ${dragOver ? "border-primary/60 bg-slate-50" : "border-slate-300 hover:border-primary/60"}`}>
+                className={`flex items-center gap-3 rounded-lg border border-dashed px-4 py-3 cursor-pointer transition-colors ${dragOver ? "border-primary/60 bg-slate-50" : "border-slate-300 hover:border-primary/60"}`}>
                 <input type="file" accept="image/*" capture="environment" className="sr-only" aria-label="Add a photo" onChange={(e) => { takePhoto(e.target.files?.[0]); e.target.value = ""; }} />
-                <M n="add_a_photo" c="text-xl text-ink-tertiary block mb-1" />
-                <span className="text-label font-medium text-ink-secondary block">{photoBusy ? "Preparing photo…" : "Drop a photo here, browse, or take one"}</span>
-                <span className="text-label text-ink-tertiary">JPG, PNG or WebP, shrunk to fit</span>
+                <M n="add_a_photo" c="text-xl text-ink-tertiary" />
+                <span><span className="block text-sm font-medium text-ink-primary">{photoBusy ? "Preparing photo…" : "Drop a photo here, browse, or take one"}</span>
+                  <span className="block text-label text-ink-tertiary">JPG, PNG or WebP, shrunk to fit</span></span>
               </label>
             )
           )}
 
           {kind === "product" && ptab === "details" && (<>
             <div className="space-y-3.5">
-              <div><label className={lbl}>Name <span className="text-rose-500">*</span></label><input value={p.name || ""} onChange={(e) => set("name", e.target.value)} className={field} /></div>
-              <div className="grid grid-cols-2 gap-3">
-                <div><label className={lbl}>Unit <span className="text-rose-500">*</span></label><input value={p.uom || "pcs"} onChange={(e) => set("uom", e.target.value)} className={field} /></div>
+              <div className="grid grid-cols-[minmax(0,1fr)_140px] gap-4 max-sm:grid-cols-[minmax(0,1fr)_88px]">
+                <div><label htmlFor="prod-name" className={lbl}>Name <span className="text-rose-500">*</span></label><input id="prod-name" value={p.name || ""} onChange={(e) => set("name", e.target.value)} className={field} /></div>
+                <div><label htmlFor="prod-unit" className={lbl}>Unit <span className="text-rose-500">*</span></label><input id="prod-unit" value={p.uom || "pcs"} onChange={(e) => set("uom", e.target.value)} className={field} /></div>
               </div>
+              <div className="!mt-6 border-t border-hairline pt-6"><h3 className="text-base font-semibold text-ink-primary">Barcodes</h3>
+                <p className="mt-0.5 text-label text-ink-tertiary">Scanning any of them finds this product.</p></div>
               {canStock && !readOnly && <div className="flex flex-wrap items-center gap-2.5">
                 <button type="button" onClick={() => setShowCode((v) => !v)} disabled={!p.barcode}
                   className={controlClass()}>
-                  <M n="barcode" c="text-xs" />{showCode ? "Hide code" : "Show code"}</button>
+                  <M n="barcode" c="text-base" />{showCode ? "Hide code" : "Show code"}</button>
                 <button type="button" onClick={() => genCode("ean13")} disabled={codeBusy || !editing || !!p.barcode} title={!editing ? "Save first" : p.barcode ? "This product already has a barcode" : ""}
                   className={controlClass()}>Generate barcode</button>
                 <button type="button" onClick={() => genCode("qr")} disabled={codeBusy || !editing}
@@ -496,7 +501,6 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               )}
               {editing && (
                 <div className="pt-1">
-                  <div className={lbl}>Barcodes <span className="font-normal text-ink-tertiary">(scanning any of them finds this product)</span></div>
                   {codes === null ? <div className="text-label text-ink-tertiary">Loading…</div> : (
                     <ul className="space-y-1">
                       {codes.map((c) => (
@@ -527,6 +531,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                 </div>
               )}
             </div>
+            <h3 className="!mt-6 border-t border-hairline pt-6 text-base font-semibold text-ink-primary">Product details</h3>
             {/* Built-in and custom fields in the order set in Settings → Forms → Customize. */}
             <LayoutFields layout={layout} gap="gap-x-3 gap-y-4" blocks={{
               category: { half: true, el: <div><label className={lbl}>Category{star("category")}</label><CategoryPicker entity="product" value={p.category_id} onChange={(id) => set("category_id", id)} /></div> },
@@ -634,24 +639,24 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               : stock.items.length === 0
                 ? <EmptyState size="inline" title="No stock at any location yet." />
                 : <div className="overflow-hidden rounded-lg bg-white shadow-control">
-                    <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-3 border-b border-hairline text-label font-medium text-ink-tertiary"><span>{binsOn ? "Location · bin" : "Location"}</span><span className="text-right">Reserved</span><span className="text-right">In stock</span><span className="text-right">Value</span><span className="w-12" /></div>
+                    <div className={`grid ${stockCols} gap-3 px-4 py-3 border-b border-hairline text-label font-medium text-ink-tertiary`}><span>{binsOn ? "Location · bin" : "Location"}</span><span className="text-right">Reserved</span><span className="text-right">In stock</span><span className="text-right">Value</span>{binsOn && <span />}</div>
                     <div className="divide-y divide-[rgb(var(--c-hairline))]">
                       {(binsOn ? stock.items : byLocation(stock.items)).map((s: StockRow, i) => (
-                        <div key={i} className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-3 items-center">
+                        <div key={i} className={`grid ${stockCols} gap-3 px-4 py-3 items-center`}>
                           <span className="font-medium text-ink-primary truncate">{s.bin ? <>{s.location} · <span className="text-primary">{s.bin}</span></> : <>{s.location}{binsOn && <span className="ml-1.5 text-label font-normal text-ink-tertiary">no bin</span>}</>}</span>
                           <span className="text-right tabular-nums text-ink-secondary">{s.reserved}</span>
                           <span className="text-right tabular-nums font-medium text-ink-primary">{s.available}</span>
                           <span className="text-right tabular-nums text-ink-secondary">{s.value == null ? "—" : money(s.value)}</span>
-                          <span className="w-12 text-right">{binsOn && s.available > 0 && s.location_id && canStock && <button type="button" onClick={() => setMoveRow(s)} className="text-label font-medium text-primary hover:underline">Move</button>}</span>
+                          {binsOn && <span className="text-right">{s.available > 0 && s.location_id && canStock && <button type="button" onClick={() => setMoveRow(s)} className="text-label font-medium text-primary hover:underline">Move</button>}</span>}
                         </div>
                       ))}
                     </div>
-                    <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-3 border-t border-hairline font-medium">
+                    <div className={`grid ${stockCols} gap-3 px-4 py-3 border-t border-hairline font-medium`}>
                       <span className="self-center text-ink-primary">Total</span>
                       <span className="text-right tabular-nums">{stock.total_reserved ?? 0}</span>
                       <span className="text-right tabular-nums">{stock.total_available}</span>
                       <span className="text-right tabular-nums">{stock.total_value == null ? "—" : money(stock.total_value)}</span>
-                      <span className="w-12" />
+                      {binsOn && <span />}
                     </div>
                   </div>}
           </>)}
@@ -689,14 +694,14 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
               : batches.length === 0
                 ? <p className="text-ink-tertiary">No cost/stock layers recorded yet. Batches appear as stock is received against purchase orders.</p>
                 : <div className="overflow-hidden rounded-lg bg-white shadow-control">
-                    <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-3 border-b border-hairline text-label font-medium text-ink-tertiary"><span>Document · Supplier</span><span className="text-right">{seeCost && "Unit cost"}</span><span className="text-right">Remaining</span><span className="text-right">{seeCost && "Amount"}</span><span className="text-right">Expiry</span></div>
+                    <div className={`grid ${batchCols} gap-3 px-4 py-3 border-b border-hairline text-label font-medium text-ink-tertiary`}><span>Document · Supplier</span><span className="text-right max-sm:hidden">{seeCost && "Unit cost"}</span><span className="text-right">Remaining</span><span className="text-right max-sm:hidden">{seeCost && "Amount"}</span><span className="text-right">Expiry</span></div>
                     <div className="divide-y divide-[rgb(var(--c-hairline))]">
                       {batches.map((b) => (
-                        <div key={b.id} className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-3 px-4 py-3 items-center">
+                        <div key={b.id} className={`grid ${batchCols} gap-3 px-4 py-3 items-center`}>
                           <div className="min-w-0"><span className="font-medium text-ink-primary tabular-nums">{b.document || "—"}</span>{b.supplier && <span className="ml-2 text-ink-tertiary">{b.supplier}</span>}<div className="text-label text-ink-tertiary">{[b.warehouse, b.location].filter(Boolean).join(" · ") || "—"} · {fmtDate(b.received_at || undefined)}</div></div>
-                          <span className="text-right tabular-nums text-ink-secondary">{seeCost && money(b.unit_cost ?? 0)}</span>
+                          <span className="text-right tabular-nums text-ink-secondary max-sm:hidden">{seeCost && money(b.unit_cost ?? 0)}</span>
                           <span className="text-right tabular-nums font-medium text-ink-primary">{b.qty_remaining ?? 0}<span className="text-ink-tertiary font-normal">/{b.qty_received ?? 0}</span></span>
-                          <span className="text-right tabular-nums text-ink-secondary">{seeCost && money(b.amount ?? 0)}</span>
+                          <span className="text-right tabular-nums text-ink-secondary max-sm:hidden">{seeCost && money(b.amount ?? 0)}</span>
                           <span className="text-right text-ink-tertiary whitespace-nowrap">{b.expiry_date ? fmtDate(b.expiry_date) : "—"}</span>
                         </div>
                       ))}
@@ -715,10 +720,10 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                       <Segments label="Movements" toggle value={mvFilter} onChange={(v) => setMvFilter(v as typeof mvFilter)}
                         options={[{ v: "all", t: "All" }, { v: "in", t: "Inbound" }, { v: "out", t: "Outbound" }]} />
                       <div className="overflow-hidden rounded-lg bg-white shadow-control mt-3">
-                    <div className="grid grid-cols-[1fr_auto_auto] gap-3 px-4 py-3 border-b border-hairline text-label font-medium text-ink-tertiary"><span>Type · reference</span><span className="text-right">Qty</span><span className="text-right">When</span></div>
+                    <div className="grid grid-cols-[minmax(0,1fr)_56px_104px] gap-3 px-4 py-3 border-b border-hairline text-label font-medium text-ink-tertiary"><span>Type · reference</span><span className="text-right">Qty</span><span className="text-right">When</span></div>
                     <div className="divide-y divide-[rgb(var(--c-hairline))]">
                       {shown.map((m, i) => (
-                        <div key={i} className="grid grid-cols-[1fr_auto_auto] gap-3 px-4 py-3 items-center">
+                        <div key={i} className="grid grid-cols-[minmax(0,1fr)_56px_104px] gap-3 px-4 py-3 items-center">
                           <div>
                             <span className="font-medium text-ink-primary">{sentence(m.type)}</span>
                             {m.location && <span className="text-ink-tertiary"> · {m.location}</span>}
@@ -803,13 +808,13 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                 <div className="divide-y divide-[rgb(var(--c-hairline))]">
                 {comps.map((c: any, idx: number) => (
                   <div key={c.ref_id + idx} className="py-2.5 first:pt-0">
-                    <div className="flex items-center gap-3">
-                      <span className="min-w-0 flex-1">
+                    <div className="flex items-center gap-3 max-sm:flex-wrap">
+                      <span className="min-w-0 flex-1 max-sm:basis-full">
                         <span className="flex items-center gap-2 text-ink-primary"><span className="truncate font-medium">{c.name || (c.missing ? "An item that no longer exists" : c.ref_id)}</span>{c.missing && <Badge tone="warning" size="sm">Missing</Badge>}</span>
                         <span className="block text-xs text-ink-tertiary">{c.ref_type === "service" ? "Service" : "Product"}</span>
                       </span>
                       <input type="number" min={1} value={c.qty} onChange={(e) => setQty(idx, Number(e.target.value))} className="glass-input w-20 text-center tabular-nums" aria-label="Quantity" />
-                      {seePrice && <span className="w-24 text-right tabular-nums text-ink-primary">{money((c.std_price || 0) * (c.qty || 1))}</span>}
+                      {seePrice && <span className="w-24 text-right tabular-nums text-ink-primary max-sm:flex-1">{money((c.std_price || 0) * (c.qty || 1))}</span>}
                       {!readOnly && <button type="button" onClick={() => removeComp(idx)} aria-label="Remove line" title="Remove" className={ICON_BTN}><M n="close" c="text-base" /></button>}
                     </div>
                     {c.ref_type === "product" && readOnly && c.device_variant && (

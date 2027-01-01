@@ -29,7 +29,7 @@ export default function CatalogHub() {
   return (
     <Shell title="Catalog">
       <div className="flex-1 overflow-y-auto">
-        <Tabs label="Catalog sections" className="px-6 pt-4" value={tab} onChange={setTab} tabs={tabs} />
+        <Tabs label="Catalog sections" className="px-6 pt-3 flex-shrink-0 !border-hairline max-sm:px-4" value={tab} onChange={setTab} tabs={tabs} />
 
         <div className="p-6">
           {tab === "services" && <Services refresh={refresh} onOpen={(s) => setDrawer({ kind: "service", id: s?.id, initial: s })} />}

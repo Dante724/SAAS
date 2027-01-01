@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { M } from "./Shell";
 import { api } from "../api/client";
+import Pager from "./Pager";
 import { useMe } from "../context/Me";
 import { promptDialog } from "../lib/dialog";
 import { LoadFailed } from "./Sheet";
@@ -12,12 +13,14 @@ import { serverDate } from "../lib/serverTime";
 // A short list of recent money documents (counter sales, refunds) with a Delete button for
 // roles allowed to void them. Deleting keeps the row (struck through) and the API puts back
 // everything the document moved: stock, rewards, cash, commissions.
+const PAGE = 50;
 const WHEN: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" };
 export type VoidRow = { id: string; title: string; sub?: string; amount: number; created_at?: string | null;
   voided_at?: string | null; void_reason?: string | null };
 
 export default function VoidableList({ load, deletePath, perm, noun, empty, onFlash, actions }: {
-  load: () => Promise<VoidRow[]>; deletePath: (id: string) => string; perm: string; noun: string;
+  /** The rows from `skip`, and how many there are in all when the list is longer than a page. */
+  load: (skip: number, limit: number) => Promise<VoidRow[] | { rows: VoidRow[]; total?: number }>; deletePath: (id: string) => string; perm: string; noun: string;
   empty: string; onFlash: (m: string) => void;
   actions?: (r: VoidRow) => ReactNode;   // extra buttons per row (the POS: take payment, return items)
 }) {
@@ -26,7 +29,11 @@ export default function VoidableList({ load, deletePath, perm, noun, empty, onFl
   const [busy, setBusy] = useState<string | null>(null);
   const { tz } = useShopClock();
   const [failed, setFailed] = useState(false);
-  const refresh = () => load().then((r) => { setRows(r); setFailed(false); }).catch(() => setFailed(true));
+  const [page, setPage] = useState(1), [total, setTotal] = useState(0);
+  const refresh = (at = page) => load((at - 1) * PAGE, PAGE).then((r) => {
+    const got = Array.isArray(r) ? { rows: r, total: undefined } : r;
+    setRows(got.rows); setTotal(got.total ?? got.rows.length); setFailed(false);
+  }).catch(() => setFailed(true));
   useEffect(() => { refresh(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
   async function del(r: VoidRow) {
@@ -41,10 +48,10 @@ export default function VoidableList({ load, deletePath, perm, noun, empty, onFl
     } catch (e: any) { onFlash(e.message || "Could not delete"); } finally { setBusy(null); }
   }
 
-  if (failed) return <LoadFailed what={`the ${noun}s`} onRetry={refresh} className="p-4" />;
+  if (failed) return <LoadFailed what={`the ${noun}s`} onRetry={() => refresh()} className="p-4" />;
   if (rows === null) return <p role="status" className="p-4 text-sm text-ink-tertiary">Loading…</p>;
   if (rows.length === 0) return <p className="p-4 text-sm text-ink-tertiary">{empty}</p>;
-  return (
+  return (<>
     <div className="divide-y divide-[rgb(var(--c-hairline))]">
       {rows.map((r) => (
         <div key={r.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
@@ -61,5 +68,6 @@ export default function VoidableList({ load, deletePath, perm, noun, empty, onFl
         </div>
       ))}
     </div>
-  );
+    {total > PAGE && <Pager sheet total={total} page={page} pageSize={PAGE} onPage={(p) => { setPage(p); refresh(p); }} noun={`${noun}s`} />}
+  </>);
 }

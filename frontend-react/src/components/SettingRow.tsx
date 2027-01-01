@@ -45,7 +45,7 @@ export function NumField({ id, value, onChange, unit, disabled, max, min = 0, wi
   useEffect(() => { if (value !== sent.current) { sent.current = value; setText(shown); } }, [value, shown]);
   const bad = !!text.trim() && parseMoneyInput(text) === null;
   return (
-    <div className={`glass-input h-9 ${width} rounded-xl flex items-center pr-3 focus-within:ring-2 focus-within:ring-primary/30 ${disabled ? "opacity-50" : ""}`}>
+    <div className={`glass-input h-9 ${width} rounded-xl flex items-center !pl-0 pr-3 focus-within:ring-2 focus-within:ring-primary/30 ${disabled ? "opacity-50" : ""}`}>
       <input id={id} aria-label={label} inputMode="decimal" disabled={disabled} value={text} aria-invalid={bad || undefined}
         onChange={(e) => {
           const raw = e.target.value.replace(/[^\d.,\s]/g, "");

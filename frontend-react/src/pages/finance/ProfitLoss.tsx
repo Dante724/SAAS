@@ -2,7 +2,7 @@
 import { type ReactNode } from "react";
 import { money } from "../orders/types";
 import { Bar, Panel, Stat, STRIP } from "../timesheets/parts";
-import { dayRange, revenueMarks, type PnlFootnote } from "./pnl";
+import { dayRange, notCounted, revenueMarks, type PnlFootnote } from "./pnl";
 
 const pct = (n: number, of: number) => of > 0 ? `${Math.round((n / of) * 1000) / 10}%` : "";
 
@@ -26,11 +26,11 @@ export default function ProfitLoss({ pnl, pack }: { pnl: any; pack: any }) {
     <>
       <div className={`${STRIP} grid-cols-2 lg:grid-cols-4`}>
         <Stat label="Net revenue" value={money(rev)} hint={`${pnl.invoice_count} ${pnl.invoice_count === 1 ? "invoice" : "invoices"}`} />
-        <Stat label="Gross profit" value={money(pnl.gross_profit)} bad={pnl.gross_profit < 0} hint={`${pnl.gross_margin_pct}% of revenue`} />
+        <Stat label="Gross profit" value={money(pnl.gross_profit)} bad={pnl.gross_profit < 0} hint={rev ? `${pnl.gross_margin_pct}% of revenue` : "Nothing sold in these dates"} />
         <Stat label="Expenses and fees" value={money((pnl.opex || 0) + (pnl.fees || 0))} hint="Running the shop" />
-        <Stat label="Net profit" value={money(net)} bad={net < 0} hint={`${word} · ${pnl.net_margin_pct}% margin`} />
+        <Stat label="Net profit" value={money(net)} bad={net < 0} hint={rev ? `${word} · ${pnl.net_margin_pct}% margin` : word} />
       </div>
-      <Panel title="Statement" note={dayRange(pnl.date_from, pnl.date_to)}>
+      <Panel title="Statement" note={[dayRange(pnl.date_from, pnl.date_to), pnl.location_name].filter(Boolean).join(" · ")}>
         <div className="divide-y divide-[rgb(var(--c-hairline))]">
           <Line label={<>Net revenue{revenueMarks(pnl).map((f) => <sup key={f.marker} className="ml-0.5 font-semibold text-primary" aria-label="See note below">{f.marker}</sup>)}</>} n={rev} of={rev} />
           <Line label="Cost of parts" n={pnl.cogs || 0} of={rev} less />
@@ -42,6 +42,7 @@ export default function ProfitLoss({ pnl, pack }: { pnl: any; pack: any }) {
         <div className="space-y-1.5 border-t border-hairline px-4 py-3 text-label text-ink-tertiary">
           <p className="flex justify-between gap-4"><span>Tax collected, not counted as revenue</span><span className="tabular-nums">{money(pnl.tax_collected)}</span></p>
           {(pnl.footnotes || []).map((f: PnlFootnote) => <p key={f.marker} className="text-ink-secondary" data-testid="pnl-footnote"><span className="mr-1 font-semibold text-primary">{f.marker}</span>{f.text}</p>)}
+          {pnl.unconverted?.length > 0 && <p className="text-amber-800">{notCounted(pnl.unconverted)}</p>}
           <p>Revenue is finished jobs, counter sales and invoices made by hand, without tax. Expenses count when they are paid.{pack?.currency_code ? ` Amounts in ${pack.currency_code}.` : ""}</p>
         </div>
       </Panel>

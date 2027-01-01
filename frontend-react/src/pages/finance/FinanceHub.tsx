@@ -27,15 +27,16 @@ import SupplierPanel from "../clients/SupplierPanel";
 import Drawer from "../../components/Drawer";
 import { clickableRow } from "../../lib/clickable";
 import ProfitLoss from "./ProfitLoss";
-import { dayRange } from "./pnl";
+import { dayRange, notCounted, type Unconverted } from "./pnl";
 import { loadFailed } from "../../lib/notice";
 import { Badge } from "../../components/Card";
 import { Panel, Stat, STRIP, TEXT_BTN } from "../timesheets/parts";
 export { dayRange, revenueMarks, type PnlFootnote } from "./pnl";
 
+const RUNS = 50;      // payroll runs on a page
+
 type Tab = "cashboxes" | "overview" | "pnl" | "expenses" | "reconcile" | "balances" | "refunds" | "payroll";
 type Account = { id: string; name?: string; balance?: number; payment_option?: string; is_virtual?: boolean; currency_code?: string | null; currency_symbol?: string | null };
-type Unconverted = { code: string; symbol: string; amount: number };
 type Balance = { id: string; name?: string; phone?: string; balance?: number };
 
 // A raw API value ("high", "draft") as a sentence-case label ("High", "Draft").
@@ -83,6 +84,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const [cash, setCash] = useState<any>(null);
   const [balances, setBalances] = useState<Balance[] | null>(null);
   const [runs, setRuns] = useState<any[] | null>(null);
+  const [runPage, setRunPage] = useState(1), [runTotal, setRunTotal] = useState(0);
   const [runBusy, setRunBusy] = useState(false);
   const [month, setMonth] = useState<string>(() => isoMonth());
   // "The month is over" goes by the shop's clock (the browser's until the shop's timezone loads).
@@ -124,7 +126,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
     try { const r = await api.get<any>(`/finance/pnl?${range}`); if (pnlLoaded.current === range) setPnl(r); }
     catch { if (pnlLoaded.current === range) { setPnl(null); pnlFailed = true; } } finally { if (pnlLoaded.current === range) { setPnlBusy(false); setFailed((f) => ({ ...f, pnl: pnlFailed })); } }
   }
-  const loadRuns = () => read<{ items: any[] }>("runs", "/payroll/runs", (r) => setRuns(r.items || []));
+  const loadRuns = (page = runPage) => read<{ items: any[]; total?: number }>("runs", `/payroll/runs?skip=${(page - 1) * RUNS}&limit=${RUNS}`, (r) => { setRuns(r.items || []); setRunTotal(r.total ?? (r.items || []).length); });
   // Refs block a second click that lands before React re-renders the disabled button.
   const runBusyRef = useRef(false);
   async function runPayroll() {
@@ -286,10 +288,10 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
               right gets no profit from the server, so that number is left out, never ₹0. */}
           <div className={`${STRIP} grid-cols-2 md:grid-cols-3 ${profit != null ? "xl:grid-cols-5" : "xl:grid-cols-4"}`}>
             <Stat label="Cash and bank now" value={fig(cash?.total_cash)} onClick={() => setTab(can("can_view_cashbox") ? "cashboxes" : "balances")}
-              hint={unconverted.length ? `Not included, no exchange rate: ${unconverted.map((u) => money(u.amount, u.symbol)).join(", ")}. Add a rate in Settings › Currencies.` : undefined} />
+              hint={unconverted.length ? notCounted(unconverted) : undefined} />
             <Stat label="Still owed to you" value={fig(fin?.total_outstanding)} hint="Unpaid jobs and invoices" onClick={() => navigate("/invoices")} />
             <Stat label="Sales" value={fig(fin?.total_revenue)} hint="All time, after returns and refunds" onClick={seesProfit ? () => setTab("pnl") : undefined} />
-            <Stat label="Expenses" value={fig(fin?.total_expenses)} hint="All time" onClick={seesProfit ? () => setTab("pnl") : () => setTab("expenses")} />
+            <Stat label="Expenses" value={fig(fin?.total_expenses)} hint={fin?.unconverted?.length ? `All time. ${notCounted(fin.unconverted)}` : "All time"} onClick={seesProfit ? () => setTab("pnl") : () => setTab("expenses")} />
             {profit != null && <Stat label="Profit this month" value={money(profit)} bad={profit < 0} onClick={() => setTab("pnl")}
               hint={fin?.profit_period ? `${dayRange(fin.profit_period.date_from, fin.profit_period.date_to)}, as on Profit & loss. Before tax.` : "Before tax"} />}
           </div>
@@ -367,11 +369,11 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
 
             <section aria-label="Payroll runs" className="space-y-2.5 pt-2">
               <h2 className="text-base font-semibold text-ink-primary">Payroll runs</h2>
-              <TableSheet>
+              <TableSheet footer={!!runs && runTotal > RUNS && <Pager sheet total={runTotal} page={runPage} pageSize={RUNS} onPage={(p) => { setRunPage(p); loadRuns(p); }} noun="payroll runs" />}>
               <table className={`${TABLE} min-w-[760px]`}>
                 <thead><tr className={HEAD}><th>Period</th><th>Employee</th><th>Status</th><th>Confirmed</th><th className="text-right">Gross</th><th className="text-right">Action</th></tr></thead>
                 <tbody className={BODY}>
-                  {failed.runs && <RowsFailed cols={6} what="the payroll runs" onRetry={loadRuns} />}
+                  {failed.runs && <RowsFailed cols={6} what="the payroll runs" onRetry={() => loadRuns()} />}
                   {!runs && !failed.runs && <SkeletonRows cols={6} rows={3} />}
                   {runs?.length === 0 && !failed.runs && <tr><td colSpan={6} className="text-ink-tertiary">No payroll runs yet. Pick the month above, then use Run payroll (draft).</td></tr>}
                   {runs?.map((r) => {
@@ -412,9 +414,9 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
           <div className="overflow-hidden rounded-lg bg-white shadow-control">
             <VoidableList perm="can_delete_refunds" noun="refund" empty="No refunds yet." onFlash={(m) => { alertDialog(m); }}
               deletePath={(id) => `/returns/refunds/${id}`}
-              load={() => api.get<{ items: any[] }>("/returns/refunds").then((r) => (r.items || []).map((x) => ({
+              load={(skip, limit) => api.get<{ items: any[]; total?: number }>(`/returns/refunds?skip=${skip}&limit=${limit}`).then((r) => ({ total: r.total, rows: (r.items || []).map((x) => ({
                 id: x.id, title: x.order_number ? `Order ${x.order_number}` : "Refund", sub: [x.account_name, x.reason].filter(Boolean).join(" · "),
-                amount: x.amount, created_at: x.created_at, voided_at: x.voided_at, void_reason: x.void_reason })))} />
+                amount: x.amount, created_at: x.created_at, voided_at: x.voided_at, void_reason: x.void_reason })) }))} />
           </div>
         )}
 

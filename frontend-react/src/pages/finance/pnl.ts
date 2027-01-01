@@ -1,4 +1,10 @@
 import { fmtDay } from "../../lib/serverTime";
+import { money } from "../orders/types";
+
+/** Money in a currency with no exchange rate is left out of the figures, and said so. */
+export type Unconverted = { code: string; symbol: string; amount: number };
+export const notCounted = (list: Unconverted[]) =>
+  `Not included, no exchange rate: ${list.map((u) => money(u.amount, u.symbol)).join(", ")}. Add a rate in Settings › Currencies.`;
 
 // P2-07: a note the P&L marks on one of its lines ("†" on Net revenue when sale income was
 // moved to another category by hand).
