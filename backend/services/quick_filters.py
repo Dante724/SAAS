@@ -1,5 +1,6 @@
-"""The four quick filters above the work orders: open, urgent, late and to collect. The number on a
-filter and the rows it selects come from the same conditions, so they can't disagree."""
+"""The quick filters above the work orders (open, urgent, late, to collect) and the ones Home opens
+(due today, unread messages, stuck, quotes waiting, a stage). The number on a filter and the rows it
+selects come from the same conditions, so they can't disagree."""
 from datetime import timedelta
 from typing import Optional
 
@@ -9,6 +10,14 @@ from backend.models import Employee, Order, OrderStatus
 
 A_CENT = 0.005   # a credit note shared between jobs can leave a remainder smaller than a cent
 OWED_DENIED = "Your role can't see what customers owe."
+MESSAGES_DENIED = "Your role can't see customer chats."
+QUICK = ("open", "urgent", "late", "owed", "due_today", "messages", "stuck", "quotes")
+QUICK_PATTERN = f"^({'|'.join(QUICK)})$"
+OPEN_GROUPS = ("new", "in_progress", "pending", "ready")     # the stages of an open job, in order
+GROUPS = OPEN_GROUPS + ("closed", "dropped")
+STUCK_DAYS = 5            # a job sitting in one status this long is worth a look
+QUOTE_WAIT_DAYS = 2       # a quote unanswered this long is worth a nudge
+QUOTE_MAX_DAYS = 60       # ...and older than this it has gone cold
 
 
 async def may_see_owed(db, current: Employee) -> bool:
@@ -33,12 +42,52 @@ def _job():
 
 
 def _open(org_id: str):
-    return and_(_job(), Order.status.not_in(_keys(org_id, "closed", "dropped")))
+    return and_(_job(), Order.closed_at.is_(None), Order.status.not_in(_keys(org_id, "closed", "dropped")))
 
 
-def _by_branch_clock(at, make):
-    """`make(now)` for every job on its own branch's clock (due times are shop wall-clock);
-    `at` is dates.wall_now_for's answer."""
+open_job = _open      # a work order still being worked on, as the list's "open"
+
+
+def in_groups(org_id: str, groups) -> list:
+    """Work orders (never estimates) whose status is in one of these groups. An open job whose status
+    the shop no longer has is in New, as on the board."""
+    mine = Order.status.in_(_keys(org_id, *groups))
+    if "new" in groups:
+        mine = or_(mine, Order.status.not_in(_keys(org_id, *GROUPS)))
+    if not set(groups) & {"closed", "dropped"}:
+        return [_open(org_id), mine]
+    return [_job(), mine]
+
+
+def parse_groups(value: Optional[str]) -> list:
+    """`group=` as sent: one stage or a comma list; an unknown one is a 422."""
+    groups = [g for g in (value or "").split(",") if g]
+    if any(g not in GROUPS for g in groups):
+        from fastapi import HTTPException
+        raise HTTPException(422, f"group must be one of {', '.join(GROUPS)}")
+    return groups
+
+
+def quote_open(org_id: str) -> list:
+    """A quote the customer hasn't answered: not approved, not made into a job, not closed or
+    cancelled, not deleted."""
+    done = select(OrderStatus.key).where(OrderStatus.org_id == org_id, OrderStatus.record_type == "estimate",
+                                         OrderStatus.status_group.in_(("closed", "dropped")))
+    return [Order.is_estimate == True, Order.archived == False,  # noqa: E712
+            Order.estimate_approved_at.is_(None), Order.converted_order_id.is_(None),
+            Order.closed_at.is_(None), Order.status.not_in(done)]
+
+
+def quote_waiting(org_id: str, now, wait_days: int = QUOTE_WAIT_DAYS, max_days: int = QUOTE_MAX_DAYS) -> list:
+    """An open quote made `wait_days` to `max_days` ago. The brief, the list and the follow-up
+    messages all ask this."""
+    return [*quote_open(org_id), Order.created_at <= now - timedelta(days=wait_days),
+            Order.created_at >= now - timedelta(days=max_days)]
+
+
+def _by_branch_clock(at, make, branch=Order.location_id):
+    """`make(now)` for every job (or whatever `branch` is the branch column of) on its own branch's
+    clock (due and booked times are shop wall-clock); `at` is dates.wall_now_for's answer."""
     main, others = at(None), {}
     for lid in at.branches:
         if at(lid) != main:
@@ -46,13 +95,33 @@ def _by_branch_clock(at, make):
     if not others:
         return make(main)
     special = [lid for ids in others.values() for lid in ids]
-    return or_(and_(or_(Order.location_id.is_(None), Order.location_id.not_in(special)), make(main)),
-               *[and_(Order.location_id.in_(ids), make(now)) for now, ids in others.items()])
+    return or_(and_(or_(branch.is_(None), branch.not_in(special)), make(main)),
+               *[and_(branch.in_(ids), make(now)) for now, ids in others.items()])
+
+
+def booked_today(at):
+    """Appointments of today, each on its branch's clock, cancelled ones left out."""
+    from backend.models import Appointment
+
+    def today(now):
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        return and_(Appointment.scheduled_for >= day, Appointment.scheduled_for < day + timedelta(days=1))
+    return and_(Appointment.status.notin_(("canceled", "cancelled")), _by_branch_clock(at, today, Appointment.location_id))
 
 
 def is_late(at):
     """Past its due time; `at` is dates.wall_now_for's answer. Home counts late jobs with this too."""
     return _by_branch_clock(at, lambda now: Order.due_at < now)
+
+
+def is_due_today(at):
+    """Due later today on its branch's clock. What is already past its time is late, not due."""
+    return _by_branch_clock(at, lambda now: and_(
+        Order.due_at >= now, Order.due_at < now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)))
+
+
+def is_stuck(now):
+    return Order.status_entered_at < now - timedelta(days=STUCK_DAYS)
 
 
 async def conditions(db, org_id: str, quick: Optional[str]) -> list:
@@ -65,6 +134,15 @@ async def conditions(db, org_id: str, quick: Optional[str]) -> list:
     if quick == "late":
         from backend.services.dates import wall_now_for
         return [_open(org_id), is_late(await wall_now_for(db, org_id))]
+    if quick == "due_today":
+        from backend.services.dates import wall_now_for
+        return [_open(org_id), is_due_today(await wall_now_for(db, org_id))]
+    if quick == "messages":
+        return [_open(org_id), Order.client_msg_unread > 0]
+    if quick in ("stuck", "quotes"):
+        from backend.services.dates import now_utc
+        now = now_utc()
+        return quote_waiting(org_id, now) if quick == "quotes" else [_open(org_id), is_stuck(now)]
     from backend.services.order_money import balances_due
     due = balances_due(org_id)
     return [_job(), Order.status.not_in(_keys(org_id, "dropped")),
@@ -97,8 +175,7 @@ async def counts(db, current: Employee, role, location_id: Optional[str]) -> dic
     at = await wall_now_for(db, org_id)
     late = is_late(at)
     late_week = _by_branch_clock(at, lambda now: Order.due_at < now - timedelta(days=7))
-    today = _by_branch_clock(at, lambda now: and_(
-        Order.due_at >= now, Order.due_at < now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)))
+    today = is_due_today(at)
     row = (await db.execute(scoped(select(
         func.count(Order.id), n_if(Order.assigned_to_id.is_(None)), n_if(Order.priority >= 1),
         n_if(Order.priority >= 2), n_if(late), n_if(late_week), n_if(today),

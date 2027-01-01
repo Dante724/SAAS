@@ -416,6 +416,8 @@ async def delete_status(
             o.status_entered_at = now
             if target.is_terminal and not o.closed_at:
                 o.closed_at = now
+            elif target.status_group not in ("closed", "dropped"):
+                o.closed_at = None          # open again, as on any other status change
             db.add(OrderStatusLog(order_id=o.id, from_status=s.key, to_status=target.key,
                                   changed_by_id=current.id, note=f"Status \"{s.name}\" was removed"))
     s.active = False

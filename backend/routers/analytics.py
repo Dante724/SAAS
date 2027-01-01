@@ -21,6 +21,7 @@ from backend.models import (
 )
 from backend.services.auth import record_scope, require_perm
 from backend.services.role_limits import refuse_scope_limited, report_allowed
+from backend.services.home import at_places, places_for
 from backend.services.money import q2
 from backend.services.revenue import line_net
 from backend.services.dates import day_start_utc, now_utc, shop_tzname, today_in, utc_to_wall
@@ -63,7 +64,9 @@ async def technician_productivity(
     (services/revenue, the rule every report uses; design audit BUG-05: this summed job totals with
     tax inside for any finished status). Attribution is by the order's assignee."""
     from backend.services import revenue as money_rules
-    start, end, _tz = await _shop_window(db, current.org_id, days, location_id)
+    location_id = await places_for(db, current, location_id)      # a limited role: its own branches
+    start, end, _tz = await _shop_window(db, current.org_id, days,
+                                         location_id if isinstance(location_id, str) else None)
     earned = await money_rules.earned_jobs_query(db, current.org_id, start, end, location_id)
     orders = (await db.execute(earned)).scalars().all()
     figs = await money_rules.job_figures(db, earned.with_only_columns(Order.id))
@@ -257,6 +260,7 @@ async def fleet_detail(
 @router.get("/business-insights")
 async def business_insights(
     days: int = Query(30, ge=7, le=365),
+    location_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_reports")),
 ):
@@ -267,15 +271,16 @@ async def business_insights(
     from collections import defaultdict
 
     from backend.services import revenue as money_rules
-    start, end, _tz = await _shop_window(db, current.org_id, days)
+    places = await places_for(db, current, location_id)
+    start, end, _tz = await _shop_window(db, current.org_id, days, places if isinstance(places, str) else None)
     created = (await db.execute(select(func.count()).select_from(Order).where(
         Order.org_id == current.org_id, Order.is_estimate == False, Order.archived == False,  # noqa: E712
-        Order.created_at >= start))).scalar() or 0
+        Order.created_at >= start, *at_places(Order.location_id, places)))).scalar() or 0
     # the three columns read below (whole Order rows cost ~10x as much to load)
-    earned = await money_rules.earned_jobs_query(db, current.org_id, start, end,
+    earned = await money_rules.earned_jobs_query(db, current.org_id, start, end, places,
                                                  cols=(Order.id, Order.closed_at, Order.created_at))
     closed = list((await db.execute(earned)).all())
-    revenue = (await money_rules.net_sales(db, current.org_id, start, end))["revenue"]
+    revenue = (await money_rules.net_sales(db, current.org_id, start, end, places))["revenue"]
     figs = await money_rules.job_figures(db, earned.with_only_columns(Order.id))
     jobs_revenue = sum(f["revenue"] for f in figs.values())
     # avg turnaround (hours) for closed orders that have both timestamps

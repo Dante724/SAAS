@@ -304,13 +304,17 @@ async def _stock_for(db, part_id, warehouse_id=None, wh_location_id=None, reach=
 async def list_products(search: Optional[str] = None, category_id: Optional[str] = None,
                         warehouse_id: Optional[str] = None, include_variants: bool = False,
                         bin_id: Optional[str] = None,      # only products with stock in this bin ("none" = in no bin)
+                        low_stock: bool = False,           # only what Home counts as low or out of stock, variants too
                         q_: Optional[str] = Query(None, alias="q"),     # QA E6: `q` is the usual name
                         # PERF-12: an optional page (no limit = the whole catalogue, as before)
                         limit: Optional[int] = Query(None, ge=1, le=1000), skip: int = Query(0, ge=0),
                         db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
     search = search or q_
     q = select(Part).where(Part.org_id == current.org_id, Part.active == True)  # noqa: E712
-    if not include_variants:
+    if low_stock:
+        from backend.services.home import low_stock_for
+        q = q.where(Part.id.in_((await low_stock_for(db, current)).with_only_columns(Part.id)))
+    elif not include_variants:
         q = q.where(Part.parent_id.is_(None))  # base products only
     if search and search.strip():
         q = q.where(product_codes.list_search(current.org_id, search))   # + extra barcodes (ii144a)

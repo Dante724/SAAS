@@ -88,10 +88,21 @@ async def save_settings(
 
 @router.get("/list", dependencies=[Depends(report_allowed("feedback"))])   # rp01: Reports › Feedback
 async def list_feedback(
+    date_from: Optional[str] = None,          # ratings sent on these shop days
+    date_to: Optional[str] = None,
+    location_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    rows = (await db.execute(select(Feedback).where(Feedback.org_id == current.org_id)
+    from backend.services import home, scoping
+    from backend.services.dates import report_edge
+    places = await home.places_for(db, current, location_id)
+    mine = home.feedback_conds(await scoping.scope_for(db, current), current.org_id, places)
+    tz = await home.clock(db, current.org_id, places)
+    df = report_edge(date_from, tz, end=False) if date_from else None
+    dt = report_edge(date_to, tz, end=True) if date_to else None
+    when = [*([Feedback.submitted_at >= df] if df else []), *([Feedback.submitted_at <= dt] if dt else [])]
+    rows = (await db.execute(select(Feedback).where(Feedback.org_id == current.org_id, *mine, *when)
         .order_by(Feedback.created_at.desc()).limit(200))).scalars().all()
     from backend.services.batching import names_by_id
     orders = await names_by_id(db, Order.id, Order.order_number, [f.order_id for f in rows],
@@ -107,6 +118,9 @@ async def list_feedback(
     # 5-point average
     five = [f for f in submitted if f.system == "five_point" and f.rating is not None]
     avg5 = q2(sum(f.rating for f in five) / len(five)) if five else None
+    if when:      # a chosen window: over every rating in it, not only the 200 listed
+        got = await home.rating(db, current.org_id, mine, df, dt) or {}
+        nps, avg5 = got.get("nps"), got.get("average")
     return {
         "items": [{"id": f.id, "order_number": orders.get(f.order_id, "—"), "system": f.system,
                    "rating": f.rating, "comment": f.comment,
