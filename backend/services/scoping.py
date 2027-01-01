@@ -244,6 +244,11 @@ class AccessScope:
     def full(self) -> bool:
         return self.locations is None and not (self.own_orders or self.own_contacts or self.hidden_statuses)
 
+    def places(self, location_id: Optional[str] = None):
+        """The branches a figure covers, as services/home.places_for gives them: the one picked, else
+        the role's own, or None for the whole shop."""
+        return location_id or (None if self.locations is None else sorted(self.locations))
+
 
 UNRESTRICTED = AccessScope(employee_id=None, locations=None)
 
@@ -343,6 +348,13 @@ def visible_orders_subq(scope: AccessScope, org_id: str):
 
 def _my_clients_subq(scope: AccessScope, org_id: str):
     return select(Client.id).where(Client.org_id == org_id, *client_conds(scope))
+
+
+def draft_conds(scope: AccessScope, org_id: str) -> list:
+    """Agent messages waiting for an OK follow the job they are about. One about no job (an invoice
+    without one, a customer not seen for a while) is for people who see the whole shop."""
+    from backend.models import NotificationLog
+    return [] if scope.full else [NotificationLog.order_id.in_(visible_orders_subq(scope, org_id))]
 
 
 def invoice_conds(scope: AccessScope, org_id: str) -> list:

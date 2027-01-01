@@ -405,12 +405,11 @@ async def build_brief(db: AsyncSession, org_id: str, *, show_money: bool, now: O
                           "title": f"{cold} quote{'s' if cold != 1 else ''} waiting {COLD_QUOTE_DAYS}+ days for an answer"})
     if show_invoices:
         checks += 1
-        here = home.at_places(Order.location_id, places)
         n_over, amt_over = (await db.execute(select(
             func.count(Invoice.id), func.coalesce(func.sum(money_rules.invoice_owed()), 0)).where(
-            *money_rules.unpaid_invoice_conds(org_id, dropped, overdue_at=now),
+            *money_rules.unpaid_invoice_conds(org_id, dropped, overdue_at=at),
             *scoping.invoice_conds(scope, org_id),
-            *([Invoice.order_id.in_(select(Order.id).where(Order.org_id == org_id, *here))] if here else [])))).one()
+            *money_rules.invoice_at(places)))).one()
         if n_over:
             item = {"key": "overdue_invoices", "count": n_over, "to": "/invoices?status=overdue",
                     "title": f"{n_over} overdue invoice{'s' if n_over != 1 else ''}"}

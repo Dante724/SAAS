@@ -15,7 +15,7 @@ from backend.services.currency import group_amount
 from backend.services.money import MAX_MONEY, check_money, d2, dec, msum, q2, q4  # noqa: F401 — money quantizers used module-wide
 from backend.core.spreadsheet import safe_row
 from backend.services.invoicing import DISPLAY_MODES, balance_due as _balance_due
-from backend.services.dates import day_end_utc, day_start_utc, now_utc, report_edge, shop_today, shop_tzname, today_in, utc_to_wall
+from backend.services.dates import day_end_utc, day_start_utc, now_utc, report_edge, shop_today, shop_tzname, today_in, utc_to_wall, wall_now_for
 from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/finance", tags=["finance"],
@@ -250,6 +250,7 @@ async def list_invoices(
     current: Employee = Depends(require_perm("can_view_invoices")),
 ):
     from backend.models import Order
+    from backend.services import revenue as money_rules
     limit = _paging.clamp(limit)
     q = (select(Invoice).where(Invoice.org_id == current.org_id)
          .options(selectinload(Invoice.payments))
@@ -257,23 +258,24 @@ async def list_invoices(
     cq = select(func.count()).select_from(Invoice).where(Invoice.org_id == current.org_id)
     # PR E (isolation M1): only invoices for jobs the caller may see (any one of them), and
     # job-less invoices by contact scope. The search below is ANDed with it.
-    scope_cond = scoping.invoice_conds(await scoping.scope_for(db, current), current.org_id)
+    scope = await scoping.scope_for(db, current)
+    scope_cond = scoping.invoice_conds(scope, current.org_id)
     q, cq = q.where(*scope_cond), cq.where(*scope_cond)
     if status in ("unpaid", "overdue"):
-        from backend.services import revenue as money_rules
         owing = money_rules.unpaid_invoice_conds(
             current.org_id, await money_rules.dropped_keys(db, current.org_id),
-            overdue_at=now_utc() if status == "overdue" else None)
+            overdue_at=await wall_now_for(db, current.org_id) if status == "overdue" else None)
+        if not location_id:         # a role's own branches, as Home's counts (revenue.invoice_at)
+            owing += money_rules.invoice_at(scope.places())
         q, cq = q.where(*owing), cq.where(*owing)
     elif status:
         q = q.where(Invoice.status == status)
         cq = cq.where(Invoice.status == status)
     if location_id:
         await scoping.assert_location(db, current, location_id)
-        # build 139: scope invoices by the location of the order they bill
-        _oids = select(Order.id).where(Order.org_id == current.org_id, Order.location_id == location_id)
-        q = q.where(Invoice.order_id.in_(_oids))
-        cq = cq.where(Invoice.order_id.in_(_oids))
+        # build 139: scope invoices by the location of the jobs they bill
+        here = money_rules.invoice_at(location_id)
+        q, cq = q.where(*here), cq.where(*here)
     if (search or "").strip():
         from sqlalchemy import or_
 

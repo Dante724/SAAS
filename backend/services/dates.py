@@ -200,6 +200,13 @@ def utc_to_wall(dt: datetime, tzname: str | None) -> datetime:
     return dt.astimezone(_zone(tzname)).replace(tzinfo=None)
 
 
+def calendar_day(dt: datetime, tzname: str | None) -> date:
+    """The shop day of a date field that is filled two ways: a day somebody picked is stored as plain
+    midnight and is that day wherever the shop is; anything else is a UTC moment, so the day it falls
+    on by the shop's clock."""
+    return (dt if dt.time() == time.min else utc_to_wall(dt, tzname)).date()
+
+
 def utc_iso(dt: datetime | None) -> str | None:
     """A stored instant (naive UTC: created_at, started_at, …) as ISO 8601 with a "Z", so a browser
     reads it as UTC instead of guessing it is local time. Never use this for scheduled times: those

@@ -7,6 +7,7 @@ from bisect import bisect_right
 from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from itertools import accumulate
 from statistics import median
 from typing import Optional
 
@@ -80,7 +81,8 @@ def make_period(key: str, tz: str, date_from: Optional[str] = None, date_to: Opt
         prev_start = prev_end - (end - start)
     began = day_start_utc(prev_start, tz)
     until = last_moment(prev_end, tz)
-    if end == today:
+    # a month cut short (the 30th next to the end of February) has no more days to come: all of its last one
+    if end == today and (key != "month" or prev_end.day == end.day):
         until = min(until, wall_to_utc(datetime.combine(prev_end, utc_to_wall(now_utc(), tz).time()), tz))
     return Period(key, start, end, prev_start, prev_end, prev_last,
                   (day_start_utc(start, tz), last_moment(end, tz)), (began, until),
@@ -123,9 +125,10 @@ def finished_conds(org_id: str, dropped: set) -> list:
 
 
 async def totals(db, org_id: str, measure: str, windows: list, places, job_conds: list, tz: str,
-                 dropped: Optional[set] = None, nets: Optional[list] = None) -> list:
+                 dropped: Optional[set] = None, nets: Optional[list] = None, apart: Optional[list] = None) -> list:
     """The measure's figure for each (from, to) window, by its report's own rule. `nets`:
-    net sales' figures for the same windows when the caller has them."""
+    net sales' figures for the same windows when the caller has them. `apart`: a list given, for
+    profit, each window's spending left out for want of an exchange rate."""
     if dropped is None:
         dropped = await revenue.dropped_keys(db, org_id)
     if measure == "jobs_finished":
@@ -140,6 +143,8 @@ async def totals(db, org_id: str, measure: str, windows: list, places, job_conds
         return [n["revenue"] for n in nets]
     where = None if places is None else [places] if isinstance(places, str) else list(places)
     spent = await revenue.spending_windows(db, org_id, windows, tz, where)
+    if apart is not None:
+        apart.extend(left_out for _, _, left_out in spent)
     return [q2(n["revenue"] - n["cogs"] - opex - fees) for n, (opex, fees, _) in zip(nets, spent)]
 
 
@@ -172,7 +177,8 @@ async def series(db, org_id: str, measure: str, p: Period, places, job_conds: li
         earlier = _days(first, p.prev_start - timedelta(days=1), p.tz)
     groups = [now, before, *([earlier] if earlier else [])]
     windows = [w for g in groups for w in _running(g)]
-    got = await totals(db, org_id, measure, [*windows, p.before], places, job_conds, p.tz, dropped, nets)
+    apart: list = []
+    got = await totals(db, org_id, measure, [*windows, p.before], places, job_conds, p.tz, dropped, nets, apart)
     runs, i = [], 0
     for g in groups:
         runs.append(got[i:i + len(g)])
@@ -181,6 +187,8 @@ async def series(db, org_id: str, measure: str, p: Period, places, job_conds: li
     out = {"measure": measure, "unit": unit, "points": points, "previous_points": previous,
            "total": runs[0][-1], "previous_to_date": got[-1], "previous_total": runs[1][-1],
            "forecast": None, "forecast_reason": reason}
+    if measure == "profit":
+        out["unconverted"] = apart[len(now) - 1]
     if earlier:
         daily = {date.fromisoformat(x["date"]): float(x["value"])
                  for x in [*_points(earlier, runs[2]), *previous, *points]}
@@ -206,7 +214,8 @@ def forecast(daily: dict, today: date) -> tuple:
     What is still to come is an ordinary day of each weekday left: the average of that weekday over the
     last eight weeks, closed days included as the nothing they were, and no day counted for more than
     HUGE times the shop's middle selling day, so one huge job isn't expected every week. Today still
-    brings what an ordinary one would, less what it has brought already."""
+    brings what an ordinary one would, less what it has brought already. When refunds took so much that
+    the month would end below nothing, or below what it had already made, no number is given."""
     if today.day <= FULL_DAYS:
         return None, "too_early"
     month = today.replace(day=1)
@@ -225,13 +234,16 @@ def forecast(daily: dict, today: date) -> tuple:
     for weekday in range(7):
         same = [max(-most, min(v, most)) for d, v in past.items() if d.weekday() == weekday]
         usual[weekday] = max(0.0, sum(same) / len(same))
-    total = sum(v for d, v in daily.items() if d >= month)
+    made = [0.0, *accumulate(v for d, v in sorted(daily.items()) if d >= month)]
+    total = made[-1]
     total += max(0.0, usual[today.weekday()] - daily.get(today, 0.0))
     points = [{"date": today.isoformat(), "total": q2(total)}]
     for n in range(today.day + 1, monthrange(today.year, today.month)[1] + 1):
         day = today.replace(day=n)
         total += usual[day.weekday()]
         points.append({"date": day.isoformat(), "total": q2(total)})
+    if total < max(made):
+        return None, "refunds"
     return {"total": points[-1]["total"], "points": points}, None
 
 

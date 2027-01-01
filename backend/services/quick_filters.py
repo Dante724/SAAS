@@ -101,6 +101,18 @@ def quote_waiting(org_id: str, now, wait_days: int = QUOTE_WAIT_DAYS, max_days: 
             Order.created_at >= now - timedelta(days=max_days)]
 
 
+def quote_rested(org_id: str, since):
+    """Nobody gave the customer this quote again after `since`: it didn't move to its status then, and no
+    message about it went out. Asking about a quote they got this morning would only annoy them."""
+    from backend.models import NotificationLog
+    return and_(or_(Order.status_entered_at.is_(None), Order.status_entered_at <= since),
+                ~select(NotificationLog.id).where(
+                    NotificationLog.org_id == org_id, NotificationLog.order_id == Order.id,
+                    NotificationLog.scope == "client", NotificationLog.status == "sent",
+                    func.coalesce(NotificationLog.trigger_event, "").notlike("agent.%"),
+                    or_(NotificationLog.created_at > since, NotificationLog.send_at > since)).exists())
+
+
 def _by_branch_clock(at, make, branch=Order.location_id):
     """`make(now)` for every job (or whatever `branch` is the branch column of) on its own branch's
     clock (due and booked times are shop wall-clock); `at` is dates.wall_now_for's answer."""

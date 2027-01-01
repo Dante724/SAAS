@@ -285,16 +285,25 @@ async def test_a_declined_estimate_is_answered_whatever_its_status(shop):
     assert len(await _drafts(shop, "quote_followup")) == 1
     await shop.add(DocumentSignature(org_id=shop.org_id, order_id=o, doc_type="estimate", decision="decline", revision=1))
     assert await _drafts(shop, "quote_followup") == []
-    assert (await sense_agents._still_due(shop.db, shop.org_id, "quote_followup", o))[0] is False
+    assert await _quote_check(shop, o) == sense_agents.NOT_NEEDED
+
+
+async def _quote_check(shop, order_id):
+    """Why a follow-up written before now would be stopped, or None."""
+    from backend.models import NotificationLog, Order
+    org = await shop.db.get(Organisation, shop.org_id)
+    o = await shop.db.get(Order, order_id)
+    msg = NotificationLog(org_id=shop.org_id, client_id=o.client_id, channel="sms", body="x")
+    return (await sense_agents._still_due(shop.db, org, "quote_followup", order_id, msg, 2, NOW))[0]
 
 
 async def test_a_waiting_follow_up_stops_when_the_estimate_has_a_new_version(shop):
     """Written while it was with the customer; by the time it goes, they haven't been given this version."""
     o = await shop.job(status="est_sent", is_estimate=True, client_id=await shop.customer(), created_at=NOW - timedelta(days=5))
-    assert (await sense_agents._still_due(shop.db, shop.org_id, "quote_followup", o))[0] is True
+    assert await _quote_check(shop, o) is None
     (await shop.db.get(Order, o)).estimate_revision = 2
     await shop.db.commit()
-    assert (await sense_agents._still_due(shop.db, shop.org_id, "quote_followup", o))[0] is False
+    assert await _quote_check(shop, o) == sense_agents.NOT_NEEDED
 
 
 @pytest.mark.parametrize("change,verdict", [
@@ -344,6 +353,20 @@ async def test_home_layout_is_checked_before_it_is_kept(shop):
                 {"v": 1, "snooze": {"overdue": {"count": 3}}}):
         assert await put(bad) == 422, bad
     assert (await shop.get("/api/prefs/listview:home"))["value"] == good
+
+
+@pytest.mark.parametrize("until,kept", [
+    ("2026-06-11T09:00:00+02:00", "2026-06-11T07:00:00Z"), ("2026-06-11T07:00:00", "2026-06-11T07:00:00Z"),
+    ("2027-06-10T00:00:00Z", "2027-06-10T00:00:00Z"), ("2027-06-13T00:00:00Z", None),
+    ("9999-12-31T23:59:59-01:00", None), ("0001-01-01T00:00:00+05:00", None)])
+async def test_a_line_is_put_away_for_a_year_at_most_in_utc(shop, until, kept):
+    await shop.job(priority=1)
+    r = await shop.client.put("/api/prefs/listview:home", headers=shop.owner, json={
+        "value": {"v": 1, "snooze": {"urgent": {"until": until, "count": 1}}}})
+    assert r.status_code == (200 if kept else 422), r.text
+    saved = (await shop.get("/api/prefs/listview:home"))["value"]
+    assert saved == ({"v": 1, "snooze": {"urgent": {"until": kept, "count": 1}}} if kept else {})
+    assert (await shop.feed())["urgent"]["snoozed"] is bool(kept)
 
 
 # ── lines put away ────────────────────────────────────────────────────────────

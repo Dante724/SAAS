@@ -1,7 +1,7 @@
 """Build 144ca — per-user UI preferences (list column layouts + saved views),
 so a user's choices follow them across devices instead of living in one browser.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -28,6 +28,7 @@ class PrefIn(BaseModel):
     value: dict
 
 
+MAX_SNOOZE_DAYS = 366
 _BlockId = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_.:-]+$")]
 
 
@@ -36,6 +37,18 @@ class Snoozed(BaseModel):
     model_config = ConfigDict(extra="forbid")
     until: datetime
     count: int = Field(0, ge=0)
+
+    @field_validator("until")
+    @classmethod
+    def _utc(cls, at):
+        """Kept in UTC (a time without a zone is UTC already), and a year ahead at most."""
+        try:
+            at = at.astimezone(timezone.utc) if at.tzinfo else at.replace(tzinfo=timezone.utc)
+        except OverflowError:
+            raise ValueError("not a real date") from None
+        if at.replace(tzinfo=None) > now_utc() + timedelta(days=MAX_SNOOZE_DAYS):
+            raise ValueError("pick a day within a year")
+        return at
 
 
 class Muted(BaseModel):
@@ -88,9 +101,8 @@ async def home_snoozes(db: AsyncSession, employee_id: str) -> dict:
         if s.get("never"):
             out[key] = {"never": True}
         elif s.get("until"):
-            until = datetime.fromisoformat(str(s["until"]).replace("Z", "+00:00"))
-            if until.tzinfo:
-                until = until.astimezone(timezone.utc).replace(tzinfo=None)
+            # written by Snoozed: always UTC
+            until = datetime.fromisoformat(str(s["until"]).replace("Z", "+00:00")).replace(tzinfo=None)
             if until > now:
                 out[key] = {"until": s["until"], "count": int(s.get("count") or 0)}
     return out
