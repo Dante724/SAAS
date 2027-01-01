@@ -47,7 +47,7 @@ describe("Add time entry", () => {
     render(<TimesheetsHub />);
     await userEvent.setup().click(await screen.findByRole("button", { name: /add entry/i }));
     const started = await waitFor(() => {
-      const el = document.querySelector('input[aria-label="date"][data-value*="T"]') as HTMLInputElement;
+      const el = document.querySelector('input[aria-label="Started at"][data-value*="T"]') as HTMLInputElement;
       expect(el).toBeTruthy();
       return el.value;
     });
