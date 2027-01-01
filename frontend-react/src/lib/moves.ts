@@ -7,15 +7,15 @@ export function useMoves<T extends { id: string }>() {
   return {
     /** True while a move is still being saved. */
     busy: () => live.current.size > 0,
-    /** `send` answers with the card as it is once saved. `settled` gets the card's last saved state,
+    /** `send` gets the card as last saved and answers with the card as it is once saved. `settled` gets the card's last saved state,
      *  with the error when this move was refused. */
-    run(before: T, send: () => Promise<T>, settled: (saved: T, err?: any) => void) {
+    run(before: T, send: (saved: T) => Promise<T>, settled: (saved: T, err?: any) => void) {
       const m = live.current.get(before.id) || { saved: before, turn: 0, tail: Promise.resolve() };
       live.current.set(before.id, m);
       const turn = ++m.turn;
       m.tail = m.tail.then(async () => {
         let err: any;
-        try { m.saved = await send(); } catch (e) { err = e || new Error("Try again"); }
+        try { m.saved = await send(m.saved); } catch (e) { err = e || new Error("Try again"); }
         if (m.turn !== turn) return;
         live.current.delete(before.id);
         settled(m.saved, err);

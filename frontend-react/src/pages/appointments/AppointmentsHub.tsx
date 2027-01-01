@@ -12,7 +12,7 @@ import Shell, { M } from "../../components/Shell";
 import EmptyState from "../../components/EmptyState";
 import DateField from "../../components/DateField";
 import { api, getLocationScope } from "../../api/client";
-import { loadFailed } from "../../lib/notice";
+import { loadFailed, saveFailed } from "../../lib/notice";
 import { clickable } from "../../lib/clickable";
 import { useClientSearch } from "../../hooks/useClientSearch";
 import { fmtDay, wallDate } from "../../lib/serverTime";
@@ -112,9 +112,14 @@ export default function AppointmentsHub() {
     const put = (to: Visit) => (cur: Appointment[] | null) => cur && cur.map((x) => x.id === v.id ? { ...x, ...to } : x);
     const next: Visit = { ...v, scheduled_for: at, ...(samePerson ? {} : { employee_id: person || null, employee_name: emps.find((e) => e.id === person)?.name }) };
     setRows(put(next)); setDayRows(put(next));     // shown at once, put back if the server refuses
-    moves.run(v, async () => { await api.patch(`/appointments/${v.id}`, { scheduled_for: at, ...(samePerson ? {} : { employee_id: person }) }); return next; }, (saved, err) => {
+    const change: Partial<Visit> = { scheduled_for: at, ...(samePerson ? {} : { employee_id: next.employee_id, employee_name: next.employee_name }) };
+    // A refusal is told at once: a later move that goes through doesn't carry this one's person.
+    moves.run(v, async (saved) => {
+      try { await api.patch(`/appointments/${v.id}`, { scheduled_for: at, ...(samePerson ? {} : { employee_id: person }) }); } catch (e) { saveFailed("move the appointment")(e); throw e; }
+      return { ...saved, ...change };
+    }, (saved, err) => {
       setRows(put(saved)); setDayRows(put(saved));
-      flash(err ? `Couldn't move it: ${err.message}` : `Moved to ${dayLabel(at.slice(0, 10)).split(",").slice(0, 2).join(",")}, ${time(at)}`);
+      if (!err) flash(`Moved to ${dayLabel(at.slice(0, 10)).split(",").slice(0, 2).join(",")}, ${time(at)}`);
       load();
     });
   }

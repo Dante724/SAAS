@@ -106,6 +106,25 @@ describe("WorkOrdersHub bulk shortcuts in the table", () => {
   });
 });
 
+it("doesn't say nothing matches while it steps back from a last page that emptied", async () => {
+  const u = userEvent.setup(), normal = (fetch as any).getMockImplementation();
+  let onTwo = false, first = (_: Response) => {};
+  (fetch as any).mockImplementation(async (url: string) => {
+    if (!url.includes("/orders?")) return normal(url);
+    const list = (items: unknown[], total: number) => reply({ items, total, status_counts: {}, assignees: [], open_jobs: total });
+    if (/[?&]offset=(?!0)|[?&]page=(?!1(&|$))|[?&]skip=(?!0)/.test(url)) { onTwo = true; return list([], 50); }
+    return onTwo ? new Promise<Response>((r) => { first = r; }) : list(rows, 51);
+  });
+  render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
+  await screen.findByRole("checkbox", { name: "Select WO-00001" });
+  await u.click(screen.getByRole("button", { name: "Next page" }));
+  await vi.waitFor(() => expect(onTwo).toBe(true));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(screen.queryByText(/No work orders/)).toBeNull();
+  first(reply({ items: rows, total: 50, status_counts: {}, assignees: [], open_jobs: 50 }));
+  expect(await screen.findByRole("checkbox", { name: "Select WO-00001" })).toBeTruthy();
+});
+
 describe("WorkOrdersHub customer filter", () => {
   it("No customer asks the server for jobs with no customer", async () => {
     const u = userEvent.setup();

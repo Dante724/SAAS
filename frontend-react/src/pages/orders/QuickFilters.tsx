@@ -52,7 +52,7 @@ export default function QuickFilters({ counts, statuses, value, onChange, mayOwe
         const bar = counts ? parts(k, counts, statuses).filter((p) => p.n > 0) : [];
         const say = (p: Part) => (k === "owed" ? `${money(p.n)} ${p.label}` : `${p.n} ${p.label}`);
         return (
-          <button key={k} type="button" disabled={k === "owed" && !counts} aria-pressed={on} onClick={() => onChange(on ? "" : k)}
+          <button key={k} type="button" disabled={k === "owed" && !counts && !on} aria-pressed={on} onClick={() => onChange(on ? "" : k)}
             title={[bar.map(say).join(", "), on ? "Click again to show all" : ""].filter(Boolean).join(". ") || undefined}
             className={`min-w-0 px-4 pb-3.5 pt-3 text-left transition-colors max-sm:px-3 ${on ? "bg-blue-50 shadow-[inset_0_2px_0_rgb(var(--c-primary-text))]" : "bg-white hover:bg-slate-50"}`}>
             <span className={`block truncate text-label ${on ? "font-medium text-primary" : "text-ink-tertiary"}`}>{QUICK_LABEL[k]}</span>

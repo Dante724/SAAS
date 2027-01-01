@@ -5765,10 +5765,12 @@ async def scheduler_day(
 async def scheduler_range(
     from_str: str,
     to_str: str,
+    location_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    """Return scheduled orders between two dates (inclusive). Used by week/month views."""
+    """Scheduled orders between two dates (inclusive), of one branch when it is chosen. An archived
+    job is in no list, so not here either."""
     try:
         d_from = datetime.fromisoformat(from_str).date()
         d_to = datetime.fromisoformat(to_str).date()
@@ -5785,6 +5787,8 @@ async def scheduler_range(
             Order.scheduled_for != None,  # noqa: E711
             Order.scheduled_for >= start,
             Order.scheduled_for <= end,
+            Order.archived == False,  # noqa: E712
+            *([Order.location_id == location_id] if location_id else []),
         ),
         _role, current,
     )
@@ -5872,6 +5876,7 @@ async def scheduler_workload(
             Order.org_id == current.org_id,
             Order.scheduled_for >= start, Order.scheduled_for <= end,
             Order.assigned_to_id != None,  # noqa: E711
+            Order.archived == False,  # noqa: E712
         ),
         _role, current,
     ).group_by(Order.assigned_to_id)
@@ -5886,6 +5891,7 @@ async def scheduler_workload(
         items.append({
             "employee_id": t.id,
             "name": t.name,
+            "location_id": t.location_id,
             "scheduled_count": s["count"],
             "scheduled_minutes": s["minutes"],
             "daily_capacity_minutes": round(daily_cap),
@@ -6133,6 +6139,7 @@ async def reschedule(
     # Build 144ai: distinguish "field omitted" from "field explicitly null" so the
     # reschedule dialog can clear a schedule by sending scheduled_for: null.
     sent = data.model_fields_set
+    was_from, was_to = order.scheduled_for, order.scheduled_to
     if "scheduled_for" in sent:
         order.scheduled_for = (await parse_wall_dt(db, current.org_id, order.location_id, data.scheduled_for, "scheduled_for")
                                if data.scheduled_for else None)
@@ -6145,6 +6152,17 @@ async def reschedule(
         order.scheduled_to = await parse_wall_dt(db, current.org_id, order.location_id, data.scheduled_to, "scheduled_to")
     if data.duration_min is not None:
         order.duration_min = data.duration_min
+    if was_to and "scheduled_to" not in sent:
+        # An end time follows the start and the length, or the job would still end where it was.
+        if not order.scheduled_for:
+            if "scheduled_for" in sent:
+                order.scheduled_to = None
+        elif data.duration_min is not None:
+            order.scheduled_to = order.scheduled_for + timedelta(minutes=data.duration_min)
+        elif order.scheduled_for != was_from:
+            # An end that was before its start (or had none) says nothing: start again from the length.
+            span = was_to - was_from if was_from and was_to > was_from else timedelta(minutes=order.duration_min or 60)
+            order.scheduled_to = order.scheduled_for + span
     prev_assignee = order.assigned_to_id
     if reassigned:
         order.assigned_to_id = new_assignee
