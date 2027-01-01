@@ -1,13 +1,13 @@
-/* Tekly Assistant — runs entirely in the browser. No AI service is called.
+/* Teckli Assistant — runs entirely in the browser. No AI service is called.
    It answers from a built-in knowledge base (fuzzy, typo-tolerant matching), remembers the
    visitor's trade, recommends a plan, and books a demo:
-     • with TEKLY_SITE.assistant.booking.slug set → real open times from Tekly's own booking API
+     • with TEKLY_SITE.assistant.booking.slug set → real open times from Teckli's own booking API
        (GET {apiBase}/appointment/{slug}/days|slots, POST {apiBase}/appointment/{slug})
      • without it → collects a preferred day and time and sends a demo request
        (demoEndpoint, or the visitor's email app). */
 (() => {
   const C = window.TEKLY_SITE || {};
-  const A = Object.assign({ enabled: true, name: "Tekly Assistant", nudgeAfterSec: 25 }, C.assistant || {});
+  const A = Object.assign({ enabled: true, name: "Teckli Assistant", nudgeAfterSec: 25 }, C.assistant || {});
   if (!A.enabled) return;
   const B = Object.assign({ slug: "", apiBase: "", timezoneLabel: "" }, A.booking || {});
   const apiBase = (B.apiBase || ((C.appUrl || "").replace(/\/$/, "") + "/api/public")).replace(/\/$/, "");
@@ -39,7 +39,9 @@
     tools: { name: "Tools & small engine", words: ["tool", "tools", "drill", "saw", "chainsaw", "mower", "lawnmower", "generator", "engine", "small", "outdoor", "power", "trimmer", "blower"], page: "/small-engine-repair-software/",
       blurb: "The Tools & small engine template covers power tools, mowers, saws and generators. It captures voltage for tools and engine hours for small engines, and keeps warranty and paid jobs separate." },
     marine: { name: "Marine", words: ["boat", "boats", "marine", "outboard", "inboard", "hull", "yacht", "jetski", "vessel", "boatyard", "marina", "hin"], page: "/marine-repair-software/",
-      blurb: "The Marine template covers outboards, inboards and hulls. It tracks the hull ID and each engine's serial separately, and handles seasonal work like winterising." },
+      blurb: "The Marine template covers outboards, inboards and hulls. It records the hull ID and engine serial, and handles seasonal work like winterizing." },
+    general: { name: "General", words: ["watch", "watches", "clock", "jewelry", "jeweler", "ring", "tailor", "tailoring", "alterations", "sewing", "bowling", "shoe", "shoes", "camera", "drone", "instrument", "guitar"], page: "/product/",
+      blurb: "Yes. Watches, jewelry, tailoring, bowling and other repairs use the General Repair template. It records the brand, model, serial number and condition, and the rest of Teckli works the same: estimates, approvals, parts and checkout." },
   };
 
   /* ── Knowledge base: intents → answers. Every fact here is on the website. ── */
@@ -51,23 +53,23 @@
 • ${pro.name} — ${cur}${pro.monthly}/month for the first location and ${cur}${pro.extraLocation} for each extra: 8 team members (${cur}${pro.extraSeat ?? 6} a month per extra person), unlimited jobs, plus purchase orders, payroll, AI estimates and QuickBooks Online export.
 Yearly billing gets ${12 - ymo} months free. Every trial includes all Pro features for ${trial} days.`, chips: ["Which plan fits me?", "Book a demo"] }) },
     { id: "recommend", w: ["which", "recommend", "fit", "right", "best", "choose", "suit", "should"], a: () => ({ action: "recommend" }) },
-    { id: "trial", w: ["trial", "free", "try", "test", "card", "credit"], a: () => ({ text: `Yes — every plan starts with a ${trial}-day free trial of all Pro features, no credit card needed. You can explore with sample jobs and clear them in one click.`, chips: ["Start free trial", "Book a demo"] }) },
-    { id: "templates", w: ["template", "templates", "industry", "industries", "trade", "trades", "type", "kind", "support", "work"], a: () => ({ text: "Tekly has four templates: Electronics (phones, tablets, computers), Vehicles (cars, trucks, RVs, bikes), Tools & small engine, and Marine. Shops that fix more than one kind of thing can use several in one account. What do you repair?", chips: ["Phones & computers", "Cars & trucks", "Small engines", "Boats"] }) },
-    { id: "ai", w: ["ai", "artificial", "intelligence", "automatic", "draft", "drafting", "smart", "gpt", "summary", "summaries"], a: () => ({ text: "Tekly AI is built into the screens you use: it drafts estimates from the customer's words, summarises jobs, suggests replies, turns supplier lists into parts, and tags call sentiment. It only drafts — a person on your team always presses send. Job summaries, reply suggestions and call insights are on every plan; estimate drafting and parts recognition come with Pro.", chips: ["Pricing", "Book a demo"] }) },
+    { id: "trial", w: ["trial", "free", "try", "test", "card", "credit"], a: () => ({ text: `Yes — every plan starts with a ${trial}-day free trial of all Pro features, no credit card needed. You can take your first real job the day you sign up.`, chips: ["Start free trial", "Book a demo"] }) },
+    { id: "templates", w: ["template", "templates", "industry", "industries", "trade", "trades", "type", "kind", "support", "work"], a: () => ({ text: "Teckli has check-in fields for phones and computers, cars, trucks, RVs and bikes, tools and small engines, and boats. A general template covers watches, jewelry, tailoring, bowling and other repairs. What do you repair?", chips: ["Phones & computers", "Cars & trucks", "Small engines", "Boats"] }) },
+    { id: "ai", w: ["ai", "artificial", "intelligence", "automatic", "draft", "drafting", "smart", "gpt", "summary", "summaries"], a: () => ({ text: "Teckli AI is built into the screens you use: it drafts estimates from the customer's words, summarizes jobs, suggests replies, and turns supplier lists into parts. It only drafts — a person on your team always presses send. Job summaries and reply suggestions are on every plan; estimate drafting and parts recognition come with Pro.", chips: ["Pricing", "Book a demo"] }) },
     { id: "approve", w: ["approve", "approval", "approvals", "sign", "signature", "estimate", "estimates", "quote", "quotes", "authorize", "consent"], a: () => ({ text: "Customers get a link by SMS, WhatsApp or email, approve each line of the estimate and sign on their phone. If you find more work mid-repair, they choose what to add — nothing is added unless they approve it.", chips: ["How do parts work?", "Book a demo"] }) },
-    { id: "parts", w: ["parts", "part", "inventory", "stock", "purchase", "order", "orders", "po", "supplier", "warehouse", "barcode", "serial", "reorder"], a: () => ({ text: "Order parts from the work order. When they arrive and you scan them, they're written off to the right job and costed into its margin, and the customer's ready time updates. Inventory comes with Shop; purchase orders and multi-location transfers with Pro.", chips: ["Payroll", "Book a demo"] }) },
+    { id: "parts", w: ["parts", "part", "inventory", "stock", "purchase", "order", "orders", "po", "supplier", "warehouse", "barcode", "serial", "reorder"], a: () => ({ text: "Order parts from the work order. When they arrive and you scan them, they're charged to the right job, their cost goes into its margin, and the technician gets an alert. Inventory comes with Shop; purchase orders and multi-location transfers with Pro.", chips: ["Payroll", "Book a demo"] }) },
     { id: "payroll", w: ["payroll", "commission", "commissions", "wages", "staff", "technician", "technicians", "employees", "timeclock", "clock", "hours"], a: () => ({ text: "On Pro, technician commission and hours post automatically when a job closes, so the pay run is ready when you sit down. Pay runs can't pay twice, and there's a full audit log.", chips: ["Pricing", "Book a demo"] }) },
-    { id: "pos", w: ["pos", "checkout", "sell", "sales", "retail", "payment", "payments", "stripe", "square", "invoice", "invoices", "receipt", "cash"], a: () => ({ text: "Tekly has a quick POS with cash drawers, invoices and payment links. Card payments go through Stripe or Square, and customers can pay online from their tracking page.", chips: ["QuickBooks", "Book a demo"] }) },
-    { id: "accounting", w: ["quickbooks", "xero", "accounting", "accountant", "books", "bookkeeping", "ledger", "tax"], a: () => ({ text: "On Pro, Tekly sends invoices and payments to QuickBooks Online (it doesn't sync changes back yet, and Xero isn't available yet). Revenue, margin and payroll post to one ledger, so profit per job, technician and location is always current.", chips: ["Pricing", "Book a demo"] }) },
+    { id: "pos", w: ["pos", "checkout", "sell", "sales", "retail", "payment", "payments", "stripe", "square", "invoice", "invoices", "receipt", "cash"], a: () => ({ text: "Teckli has a quick POS with cash drawers and invoices. Online card payments through Stripe and Square are coming; until then, take cards on your own terminal and record the payment in Teckli.", chips: ["QuickBooks", "Book a demo"] }) },
+    { id: "accounting", w: ["quickbooks", "xero", "accounting", "accountant", "books", "bookkeeping", "ledger", "tax"], a: () => ({ text: "On Pro, Teckli sends invoices and payments to QuickBooks Online (it doesn't sync changes back yet, and Xero isn't available yet). Revenue, margin and payroll post to one ledger, so profit per job, technician and location is always current.", chips: ["Pricing", "Book a demo"] }) },
     { id: "messages", w: ["sms", "text", "texts", "whatsapp", "email", "gmail", "outlook", "notify", "notifications", "message", "messages", "inbox", "remind", "reminders"], a: () => ({ text: "Customer updates go out by SMS, WhatsApp or email (Gmail or Outlook), and replies land in one shared inbox. Customers also get a tracking link with live status, photos and the ready time.", chips: ["Approvals", "Book a demo"] }) },
     { id: "switch", w: ["switch", "switching", "migrate", "migration", "import", "move", "moving", "transfer", "repairdesk", "shopmonkey", "orderry", "jobber", "spreadsheet", "excel", "current"], a: () => ({ text: "Switching is free on every plan. Send us an export from your current system or spreadsheets and we bring your customers, devices and stock across. You can take your first job the day you sign up.", chips: ["Book a demo", "Start free trial"] }) },
-    { id: "data", w: ["data", "export", "security", "secure", "safe", "privacy", "encrypt", "encryption", "gdpr", "leave", "cancel", "contract", "lock"], a: () => ({ text: "Your data is yours: export customers, jobs, stock and finances to CSV or Excel any time, even after you cancel. Passcodes and keys are encrypted, there's two-factor sign-in, role permissions and an audit log. Plans are month to month with no contract.", chips: ["Pricing", "Book a demo"] }) },
-    { id: "mobile", w: ["mobile", "phone app", "app", "technician", "tech", "offline", "android", "iphone", "home", "install", "field"], a: () => ({ text: "Technicians get the Tekly Technician app: install it to the home screen from the browser, no app store. It shows today's jobs, runs the labour timer and checklists, scans parts with the camera, has a time clock, and keeps working offline.", chips: ["Book a demo", "Pricing"], link: { href: "/#mobile", label: "See the app" } }) },
-    { id: "sense", w: ["sense", "learn", "learns", "suggest", "suggestion", "suggestions", "brief", "morning", "watchdog", "scorecard", "pattern", "upsell", "margin", "due"], a: () => ({ text: "Tekly Sense learns from your own closed jobs — no AI service, nothing shared between shops. It suggests lines from similar jobs, work usually added together, and services that are due, flags a job priced under your usual margin, and sends a Morning Brief. The owner also gets the Watchdog for unusual discounts, refunds and short drawers, plus a team scorecard.", chips: ["Pricing", "Book a demo"], link: { href: "/#sense", label: "See Tekly Sense" } }) },
-    { id: "hardware", w: ["hardware", "printer", "scanner", "ipad", "tablet", "device", "install", "download", "app", "offline", "browser", "windows"], a: () => ({ text: "No special hardware — Tekly runs in any modern browser on a computer, tablet or phone, and works with standard barcode scanners, label printers and receipt printers.", chips: ["Book a demo"] }) },
+    { id: "data", w: ["data", "export", "security", "secure", "safe", "privacy", "encrypt", "encryption", "gdpr", "leave", "cancel", "contract", "lock"], a: () => ({ text: "Your data is yours: export your lists and reports to CSV or Excel. If you cancel, your account becomes read-only so you can still export. Passcodes and keys are encrypted, there's two-factor sign-in, role permissions and an audit log. Plans are month to month with no contract.", chips: ["Pricing", "Book a demo"] }) },
+    { id: "mobile", w: ["mobile", "phone app", "app", "technician", "tech", "offline", "android", "iphone", "home", "install", "field"], a: () => ({ text: "Technicians get the Teckli Technician app: install it to the home screen from the browser, no app store. It shows today's jobs, runs the labor timer and checklists, and scans parts with the camera. Updates made offline are sent when the connection is back. On Shop and Pro, techs clock in there too, which needs a connection so the time is right.", chips: ["Book a demo", "Pricing"], link: { href: "/#mobile", label: "See the app" } }) },
+    { id: "sense", w: ["sense", "learn", "learns", "suggest", "suggestion", "suggestions", "brief", "morning", "watchdog", "scorecard", "pattern", "upsell", "margin", "due"], a: () => ({ text: "Teckli Sense learns from your own closed jobs — no AI service, nothing shared between shops. It suggests lines from similar jobs, work usually added together, and services that are due, flags a job priced under your usual margin, and sends a Morning Brief. The owner also gets the Watchdog for unusual discounts, refunds and short drawers, plus a team scorecard.", chips: ["Pricing", "Book a demo"], link: { href: "/#sense", label: "See Teckli Sense" } }) },
+    { id: "hardware", w: ["hardware", "printer", "scanner", "ipad", "tablet", "device", "install", "download", "app", "offline", "browser", "windows"], a: () => ({ text: "No special hardware — Teckli runs in any modern browser on a computer, tablet or phone, and works with standard barcode scanners, label printers and receipt printers.", chips: ["Book a demo"] }) },
     { id: "locations", w: ["locations", "location", "multi", "multiple", "branches", "stores", "franchise", "shops"], a: () => ({ text: `Solo covers one location. Shop adds locations at $49 a month each; Pro at $79 each, and adds stock transfers between them.`, chips: ["Which plan fits me?", "Book a demo"] }) },
-    { id: "setup", w: ["setup", "onboarding", "start", "started", "long", "quick", "training", "learn"], a: () => ({ text: "You can take your first job the day you sign up, and onboarding is free on every plan. Pick your trade and the intake fields and services are pre-filled.", chips: ["Start free trial", "Book a demo"] }) },
-    { id: "hello", w: ["hi", "hello", "hey", "hiya", "morning", "afternoon", "evening", "yo"], a: () => ({ text: "Hi! I can answer questions about Tekly, help you pick a plan, or book a 30-minute demo. What do you repair?", chips: ["Book a demo", "Which plan fits me?", "Pricing"] }) },
+    { id: "setup", w: ["setup", "onboarding", "start", "started", "long", "quick", "training", "learn"], a: () => ({ text: "You can take your first job the day you sign up, and onboarding is free on every plan. Pick your trade and the check-in fields are ready.", chips: ["Start free trial", "Book a demo"] }) },
+    { id: "hello", w: ["hi", "hello", "hey", "hiya", "morning", "afternoon", "evening", "yo"], a: () => ({ text: "Hi! I can answer questions about Teckli, help you pick a plan, or book a 30-minute demo. What do you repair?", chips: ["Book a demo", "Which plan fits me?", "Pricing"] }) },
     { id: "thanks", w: ["thanks", "thank", "cheers", "great", "perfect", "awesome", "ok", "okay", "cool"], a: () => ({ text: "You're welcome! Anything else I can help with?", chips: ["Book a demo", "Pricing"] }) },
   ];
 
@@ -103,8 +105,8 @@ Yearly billing gets ${12 - ymo} months free. Every trial includes all Pro featur
   const root = document.createElement("div");
   root.className = "ta";
   root.innerHTML = `
-    <div class="ta-nudge" hidden><button class="ta-nudge-x" aria-label="Dismiss">×</button><p>Want to see Tekly with your own jobs? I can book a 30-minute demo.</p><button class="ta-nudge-go">Book a time</button></div>
-    <button class="ta-launch" aria-label="Ask Tekly — questions and demo booking" aria-expanded="false" aria-controls="ta-panel"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#mark"/></svg><span>Ask Tekly</span></button>
+    <div class="ta-nudge" hidden><button class="ta-nudge-x" aria-label="Dismiss">×</button><p>Want to see Teckli with your own jobs? I can book a 30-minute demo.</p><button class="ta-nudge-go">Book a time</button></div>
+    <button class="ta-launch" aria-label="Ask Teckli — questions and demo booking" aria-expanded="false" aria-controls="ta-panel"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#mark"/></svg><span>Ask Teckli</span></button>
     <section class="ta-panel" id="ta-panel" role="dialog" aria-label="${esc(A.name)}" hidden>
       <header class="ta-head"><span class="ta-av"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="#mark"/></svg></span><div><b>${esc(A.name)}</b><span>Answers in seconds · books demos</span></div><button class="ta-x" aria-label="Close">×</button></header>
       <div class="ta-log" role="log" aria-live="polite"></div>
@@ -155,7 +157,7 @@ Yearly billing gets ${12 - ymo} months free. Every trial includes all Pro featur
     if (trade && (!intent || intent.id === "templates" || intent.id === "hello")) return tradeAnswer(trade);
     if (trade) mem.trade = trade;
     if (intent) return answer(intent.a());
-    await say("I'm not sure about that one — I'm an automated assistant and only know about Tekly's features, plans and demos. A person can answer it in a demo.");
+    await say("I'm not sure about that one — I'm an automated assistant and only know about Teckli's features, plans and demos. A person can answer it in a demo.");
     chips(["Book a demo", "Pricing", "Which plan fits me?"]);
   }
 
@@ -179,7 +181,7 @@ Yearly billing gets ${12 - ymo} months free. Every trial includes all Pro featur
     chips(["One", "Two or more"], async c => {
       me(c); mem.locations = c; save();
       flow.data.multi = c !== "One";
-      await say("How many people will use Tekly, including you?");
+      await say("How many people will use Teckli, including you?");
       chips(["1–2", "3–4", "5 or more"], async d => {
         me(d);
         flow.data.big = d === "5 or more";
@@ -304,7 +306,7 @@ Yearly billing gets ${12 - ymo} months free. Every trial includes all Pro featur
     push("assistant_open", {});
     if (!log.childElementCount) {
       if (mem.msgs.length) mem.msgs.forEach(render);
-      else { await say("Hi! I'm the Tekly assistant. I can answer questions, help you pick a plan, or book a 30-minute demo."); }
+      else { await say("Hi! I'm the Teckli assistant. I can answer questions, help you pick a plan, or book a 30-minute demo."); }
       if (!startFlow) chips(["Book a demo", "Which plan fits me?", "Pricing", "What do you support?"]);
     }
     if (startFlow) { me("Book a demo"); startBooking(); }
@@ -318,6 +320,16 @@ Yearly billing gets ${12 - ymo} months free. Every trial includes all Pro featur
   $(".ta-nudge-x").addEventListener("click", () => { nudge.hidden = true; mem.nudged = true; save(); });
   $(".ta-nudge-go").addEventListener("click", () => open(true));
   document.addEventListener("click", e => { const a = e.target.closest("[data-assistant]"); if (a) { e.preventDefault(); open(a.dataset.assistant === "book"); } });
-  if (mem.open) open();
-  if (!mem.nudged && !reduced) setTimeout(() => { if (panel.hidden && !mem.nudged) { nudge.hidden = false; mem.nudged = true; save(); } }, (A.nudgeAfterSec || 25) * 1000);
+  if (mem.open && innerWidth > 640) open();   // on a phone the chat fills the screen, so it stays closed on the next page
+  // The invitation shows once, on wide screens only, never on pricing, and waits until the hero, menus and forms are out of the way
+  if (!mem.nudged && !reduced && location.pathname !== "/pricing/") setTimeout(() => {
+    const heroSeen = () => { const h = document.getElementById("top"); return h && h.getBoundingClientRect().bottom > 80; };
+    const tryNudge = () => {
+      if (mem.nudged) return removeEventListener("scroll", tryNudge);
+      if (innerWidth <= 1024 || !panel.hidden || heroSeen() || document.querySelector('dialog[open], [role="dialog"]:not([hidden]):not(.ta-panel), .nav-link[aria-expanded="true"]')) return;
+      nudge.hidden = false; mem.nudged = true; save(); removeEventListener("scroll", tryNudge);
+      setTimeout(() => { nudge.hidden = true; }, 10000);
+    };
+    addEventListener("scroll", tryNudge, { passive: true }); tryNudge();
+  }, (A.nudgeAfterSec || 25) * 1000);
 })();

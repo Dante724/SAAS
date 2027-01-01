@@ -1,5 +1,5 @@
 /* ══════════════════════════════════════════════════════════════════════════
-   Tekly marketing site — shared script for every page (built by tools/build_site.py
+   Teckli marketing site — shared script for every page (built by tools/build_site.py
    and tools/build_pages.py). Each block runs only when its markup is on the page.
 
    Motion (Baseline): headings slide up word by word from behind a clip mask, blocks rise
@@ -164,12 +164,6 @@ const bindHovers = (scope = document) => $$('[data-spring="nudge"]', scope).forE
   el.addEventListener("pointerleave", () => s.set(0));
 });
 bindHovers();
-// Cards lift a little under the pointer (pointer devices wider than 768px only)
-$$(".tease, .new-card, .quote, .q-card, .tpl").forEach(el => {
-  const s = new Spring(0, { tension: 300, friction: 22 }, y => { el.style.translate = `0 ${y}px`; });
-  el.addEventListener("pointerenter", () => canHover() && innerWidth > 768 && s.set(-6));
-  el.addEventListener("pointerleave", () => s.set(0));
-});
 
 /* ── Home hero: headline, tagline and the sample estimate play in on load ── */
 const heroWords = $("[data-hero-words]");
@@ -178,13 +172,74 @@ if (heroWords) {
   revealInners(words, { stagger: 140, duration: 1100, delay: 80, cap: 2000 });
   revealInners($$("#heroTag .lni"), { stagger: 110, duration: 900, delay: 350 });
   $$("[data-hero-fade]").forEach((el, i) => fadeUp(el, 250 + i * 120, "1rem", 800));
-  const est = $("#heroEst");
-  if (est) {
-    fadeUp(est, 650, "1.75rem", 1000);
-    $$("li", est).forEach((li, i) => fadeUp(li, 900 + i * 110, ".5rem", 600));
-    fadeUp($(".gest-sum", est), 1350, ".5rem", 600);
-    const b = $("[data-to]", est); if (b) countUp(b, +b.dataset.to, 1000, 1350);
-  }
+}
+
+/* ── Home hero: point at a bar (or tap it) to open it. Only classes change here; the movement is CSS transforms. ── */
+const tps = $$("#heroTrades .tp");
+const openBar = tp => tps.forEach(x => {
+  x.classList.toggle("is-on", x === tp);
+  $(".tp-btn", x).setAttribute("aria-expanded", x === tp);
+});
+let barTimer;
+tps.forEach(tp => {
+  $(".tp-btn", tp).addEventListener("click", () => openBar(tp));
+  // The short wait stops every bar from firing when the cursor just sweeps across
+  tp.addEventListener("pointerenter", e => {
+    clearTimeout(barTimer);
+    if (e.pointerType === "mouse" && innerWidth > 1024 && !tp.classList.contains("is-on")) barTimer = setTimeout(openBar, 60, tp);
+  });
+  tp.addEventListener("pointerleave", () => clearTimeout(barTimer));
+});
+
+/* ── Fifth bar: watch, jewelry, tailoring and bowling photos slide by; the estimate follows the photo ── */
+const more = $("#heroMore");
+if (more) {
+  const slides = $$(".sl", more), cards = $$(".gv", more), tabs = $$("[data-sl]", more), pause = $(".sl-pause", more);
+  let at = 0, stopped = REDUCED, seen = false, timer, running = [];
+  const show = n => {
+    if (n === at) return;
+    running.forEach(a => a.finish());
+    const out = slides[at], inn = slides[n], dir = n > at || (at === slides.length - 1 && n === 0) ? 1 : -1;
+    at = n;
+    slides.forEach(s => s.classList.toggle("cur", s === inn || (s === out && !REDUCED)));
+    cards.forEach((c, i) => c.classList.toggle("cur", i === n));
+    tabs.forEach((t, i) => t.setAttribute("aria-pressed", i === n));
+    if (REDUCED) return;
+    const o = { duration: 1000, easing: "cubic-bezier(.6, 0, .2, 1)" };
+    running = [out.animate([{ transform: "none" }, { transform: `translate3d(${-100 * dir}%, 0, 0)` }], o), inn.animate([{ transform: `translate3d(${100 * dir}%, 0, 0)` }, { transform: "none" }], o)];
+    running[0].onfinish = () => { if (slides[at] !== out) out.classList.remove("cur"); };
+  };
+  const plan = () => {
+    clearInterval(timer);
+    if (!stopped && seen && !document.hidden) timer = setInterval(() => { const n = (at + 1) % slides.length; if (slides[n].complete) show(n); }, 4500);
+  };
+  const setStopped = v => { stopped = v; pause.setAttribute("aria-pressed", v); plan(); };
+  tabs.forEach((t, i) => t.addEventListener("click", () => { show(i); setStopped(true); }));
+  pause.addEventListener("click", () => setStopped(!stopped));
+  document.addEventListener("visibilitychange", plan);
+  new IntersectionObserver(es => { seen = es[es.length - 1].isIntersecting; plan(); }).observe(more);
+}
+
+/* ── Home: real app screens. Tabs by click, arrows, Home and End; a trade card opens its own job here. ── */
+const see = $("[data-see]");
+if (see) {
+  const tabs = $$('[role="tab"]', see);
+  const pick = (t, focus) => {
+    tabs.forEach(x => { const on = x === t; x.setAttribute("aria-selected", String(on)); x.tabIndex = on ? 0 : -1; document.getElementById(x.getAttribute("aria-controls")).hidden = !on; });
+    if (focus) t.focus({ preventScroll: true });
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener("click", () => pick(t));
+    t.addEventListener("keydown", e => {
+      const n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (n === undefined) return;
+      e.preventDefault(); pick(tabs[(n + tabs.length) % tabs.length], true);
+    });
+  });
+  $$("[data-see-open]").forEach(b => b.addEventListener("click", () => {
+    pick(document.getElementById("see-t-" + b.dataset.seeOpen), true);
+    see.scrollIntoView({ behavior: REDUCED ? "auto" : "smooth", block: "start" });
+  }));
 }
 
 /* ── Parallax: the hero photo drifts down, ghost words slide apart. Geometry is measured on resize, not per frame. ── */
@@ -207,6 +262,15 @@ if (!REDUCED && (plate || ghosts.length)) {
   addEventListener("load", () => { measure(); onScroll(); });
   measure(); frame();
 }
+
+/* ── Home: everyday problems. One answer is open at a time; on phones the question you pressed stays where it was on screen ── */
+const probs = $$("#probs .prob");
+probs.forEach(p => $("button", p).addEventListener("click", e => {
+  const btn = e.currentTarget, y = btn.getBoundingClientRect().top;
+  probs.forEach(o => { const on = o === p; o.classList.toggle("on", on); $("button", o).setAttribute("aria-expanded", String(on)); });
+  const moved = btn.getBoundingClientRect().top - y;
+  if (innerWidth <= 1024 && Math.abs(moved) > 1) scrollBy({ top: moved, behavior: "instant" });
+}));
 
 /* ── Product: job stages (click a row to see its screen) ── */
 const stepsBox = $("#steps");
@@ -379,8 +443,8 @@ if (plansBox) {
         <div class="price"><span class="c">${cur}</span><span class="a">${fmt(pm(p.monthly))}</span>${yearly ? `<span class="was">${cur}${fmt(p.monthly)}</span>` : ""}</div>
         <p class="unit">${p.unit}</p>
         ${saving}
-        ${extra}
-        <p class="seats">${p.seats}</p>
+        <div class="extras">${extra}</div>
+        <p class="seats">${p.seats.replace(/ · /g, "\u00a0· ")}</p>
         <a class="btn btn-wide ${p.featured ? "btn-solid" : "btn-outline"}" href="${appUrl}${C.signUpPath || "/signup"}?plan=${p.id}&billing=${yearly ? "year" : "month"}" data-spring="nudge">${p.cta} <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a>
         <ul>${p.features.map(x => `<li><svg aria-hidden="true"><use href="#check"/></svg>${x}</li>`).join("")}</ul>
       </article>`;
@@ -439,14 +503,14 @@ if (modal) {
     }
   });
 
-  $("#d-ind")?.insertAdjacentHTML("beforeend", ["Electronics", "Vehicles", "Tools & small engine", "Marine", "More than one of these"].map(t => `<option>${t}</option>`).join(""));
+  $("#d-ind")?.insertAdjacentHTML("beforeend", ["Electronics", "Vehicles", "Tools & small engine", "Marine", "Watches, jewelry or tailoring", "Something else"].map(t => `<option>${t}</option>`).join(""));
   // With no endpoint and no booking calendar set up, requests go out through the visitor's email app: say so up front.
   if (!C.demoEndpoint && !(C.assistant && C.assistant.booking && C.assistant.booking.slug)) {
     const note = $("#mailNote"); if (note) note.hidden = false;
     const btn = $("#demoForm button[type=submit]"); if (btn) btn.textContent = "Continue in my email app";
   }
 
-  /* Demo form → TeklyLead.send (marketing.js): demoEndpoint, else Tekly's Inquiries board, else email. */
+  /* Demo form → TeklyLead.send (marketing.js): demoEndpoint, else Teckli's Inquiries board, else email. */
   const form = $("#demoForm");
   const emailOk = v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
   let tried = false;

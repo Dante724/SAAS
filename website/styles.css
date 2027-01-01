@@ -1,4 +1,4 @@
-/* Tekly — marketing site, built on algolia.design.md
+/* Teckli — marketing site, built on algolia.design.md
    Near-black gradient hero (violet → cobalt), white editorial body, deep-navy product band.
    Sora for display, headings and big numerals; Inter for everything you read. Two voices only.
    Electric blue #003dff is held for pill CTAs and inline links. Hairline #e5e7eb does the elevation. */
@@ -83,7 +83,8 @@ button, input, select { font: inherit; color: inherit; }
 .nav { position: sticky; top: 0; z-index: 50; background: var(--canvas); border-bottom: 1px solid var(--line); }
 .nav-in { height: 64px; display: flex; align-items: center; gap: 28px; }
 .logo { display: inline-flex; align-items: center; gap: 8px; font-family: var(--display); font-weight: 700; font-size: 21px; letter-spacing: -.8px; color: var(--ink); }
-.logo svg { width: 24px; height: 24px; fill: var(--blue); }
+.wordmark { display: inline-flex; color: #001027; }
+.wordmark svg { width: auto; height: 28px; aspect-ratio: 3990 / 1037; }
 .nav-links { display: flex; }
 .nav-links a { font-size: 15px; color: var(--ink-2); padding: 8px 12px; }
 .nav-links a:hover, .nav-links a.cur { color: var(--ink); }
@@ -367,7 +368,7 @@ select.in { appearance: none; background: var(--canvas) url("data:image/svg+xml,
 .done .link { margin-top: 18px; }
 
 /* faq */
-.faq { display: grid; grid-template-columns: .8fr 1.2fr; gap: 72px; }
+.faq { display: grid; row-gap: 32px; }
 .faq details { border-bottom: 1px solid var(--line); }
 .faq details:first-child { border-top: 1px solid var(--line); }
 .faq summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 20px 0; font-family: var(--display); font-weight: 600; font-size: 17px; color: var(--ink); }
@@ -653,7 +654,7 @@ select.in { appearance: none; background: var(--canvas) url("data:image/svg+xml,
 @media (max-width: 767px) { .sub-hero { padding: 56px 0 64px; } .sub-hero .h-display { font-size: 38px; letter-spacing: -1.3px; } .sub-dl { grid-template-columns: minmax(0, 1fr); } .sub-dl div { border-left: 0 !important; border-top: 1px solid var(--line) !important; } .sub-dl div:first-child { border-top: 0 !important; } .sub-price { padding: 24px 20px; } }
 .foot-grid { grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr; } @media (max-width: 1023px) { .foot-grid { grid-template-columns: 1fr 1fr; } } .sub .foot-grid { grid-template-columns: 1.4fr repeat(5, 1fr); } @media (max-width: 1023px) { .sub .foot-grid { grid-template-columns: 1fr 1fr; } }
 
-/* ══ Tekly Assistant ══ */
+/* ══ Teckli Assistant ══ */
 .ta { position: fixed; right: 20px; bottom: 20px; z-index: 80; font-family: var(--text); }
 .ta-launch { display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 18px 0 14px; border: 0; border-radius: 9999px; background: var(--ink); color: #fff; font-family: var(--display); font-size: 15px; cursor: pointer; box-shadow: 0 10px 30px -8px rgba(0,0,51,.45); transition: transform .2s var(--ease), background .2s; }
 .ta-launch:hover { background: #0b0d2a; transform: translateY(-1px); }
@@ -771,7 +772,7 @@ select.in { appearance: none; background: var(--canvas) url("data:image/svg+xml,
 @media (max-width: 1023px) { .plans { grid-template-columns: minmax(0, 1fr); max-width: 560px; } }
 .fx-pro.biz { background: #f3ecff; color: #6b2fd6; }
 
-/* ══ Tekly Sense ══ */
+/* ══ Teckli Sense ══ */
 .sense { background: var(--surface); border-top: 1px solid var(--line); }
 .sense-grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 56px; align-items: start; }
 .sense-list { display: grid; grid-template-columns: 1fr 1fr; gap: 22px 28px; margin-top: 32px; }
@@ -840,7 +841,7 @@ select.in { appearance: none; background: var(--canvas) url("data:image/svg+xml,
    hero in a rounded card — no glow, no dot grid. index.html doesn't load this file. ══ */
 @font-face { font-family: "Geist"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/assets/fonts/geist-latin-wght-normal.woff2) format("woff2-variations"); }
 @font-face { font-family: "Geist Mono"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/assets/fonts/geist-mono-latin-wght-normal.woff2) format("woff2-variations"); }
-:root { --display: "Geist", system-ui, sans-serif; --text: "Geist", system-ui, sans-serif; --blue: #1c5fd6; --cobalt: #164fb8; --link-active: #164fb8;
+:root { --display: "Geist", system-ui, sans-serif; --text: "Geist", system-ui, sans-serif; --blue: #0b49e0; --cobalt: #083ab8; --link-active: #083ab8;
   --ink: #0b1324; --ink-2: #26324a; --ink-muted: #5a6680; --line: #e1e6ef; --deep: #071633; --caption: #9aa6c0; --ring: #5b8ff0; --r-md: 12px; --r-lg: 20px; }
 body { font-feature-settings: "ss01", "cv11"; }
 .sub-hero { background: #071633; margin: 12px; border-radius: 32px; }
