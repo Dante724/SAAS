@@ -26,7 +26,7 @@ export default function ReviewPanel({ tabs, start, onClose, onChanged }: { tabs:
   const [tab, setTab] = useState<ReviewTab>(tabs.includes(start) ? start : tabs[0]);
   return (
     <Drawer title="Review" label="Review" onClose={onClose} size="sm"
-      tabs={tabs.length > 1 ? <Tabs label="What to review" value={tab} onChange={setTab} tabs={[{ id: "watchdog", label: "Watchdog" }, { id: "drafts", label: "Messages" }]} className="px-5" /> : undefined}>
+      tabs={tabs.length > 1 ? <Tabs label="What to review" value={tab} onChange={setTab} tabs={[{ id: "watchdog", label: "Watchdog" }, { id: "drafts", label: "Messages" }]} /> : undefined}>
       {tab === "watchdog" ? <WatchdogList onChanged={onChanged} /> : <DraftList onChanged={onChanged} />}
     </Drawer>
   );

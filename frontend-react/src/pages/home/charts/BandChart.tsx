@@ -42,7 +42,7 @@ export default function BandChart({ points, band, unit, height = 170, summary, n
         </svg>
         {band && <span className="pointer-events-none absolute text-xs text-ink-tertiary" style={{ left: PAD.l + 8, top: Math.min(height - PAD.b - 18, y(band.from) + 3) }}>Usual range</span>}
         {shown != null && points[shown] && (
-          <span role="status" className="pointer-events-none absolute z-10 -translate-y-full whitespace-nowrap rounded bg-white px-1.5 text-label text-ink-secondary shadow-menu"
+          <span role="status" className={`pointer-events-none absolute z-10 -translate-y-full whitespace-nowrap text-label ${at == null ? "font-medium text-amber-800" : "rounded bg-white px-1.5 text-ink-secondary shadow-menu"}`}
             style={{ top: Math.max(20, y(points[shown].value) - 8), ...(x(shown) > width / 2 ? { right: width - x(shown) + 10 } : { left: x(shown) + 10 }) }}>{say(shown)}</span>
         )}
       </div>

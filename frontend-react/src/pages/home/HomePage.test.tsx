@@ -238,6 +238,36 @@ describe("Needs you: snooze", () => {
   });
 });
 
+describe("Needs you: small lists and the server's own snooze marks", () => {
+  it("has no See all under two rows that are both on screen", async () => {
+    answers["/reports/home-feed"] = { ok: false, items: feed().items.slice(0, 2) };
+    show();
+    const card = await screen.findByRole("region", { name: "Needs you" });
+    await within(card).findByText("3 jobs are late");
+    expect(within(card).queryByRole("button", { name: /See all|Snoozed/ })).toBeNull();
+  });
+  it("hides a row the server marks as put away, and offers the way back", async () => {
+    answers["/reports/home-feed"] = { ok: false, items: feed().items.slice(0, 2).map((it, i) => ({ ...it, snoozed: i === 0 })) };
+    show();
+    const card = await screen.findByRole("region", { name: "Needs you" });
+    await within(card).findByText("2 customers are waiting for a reply");
+    expect(within(card).queryByText("3 jobs are late")).toBeNull();
+    expect(within(card).getByRole("button", { name: "Snoozed" })).toBeTruthy();
+  });
+});
+
+describe("Hours by week", () => {
+  it("is asked for and shown only when switched on", async () => {
+    const u = userEvent.setup();
+    answers["/prefs/"] = { value: { v: 1, shown: ["hours_weeks"] } };
+    answers["/home/team"] = { ...team(), hours_weeks: [{ from: "2027-01-04", billed: 60, clocked: 80 }, { from: "2027-01-11", billed: 90, clocked: 120 }] };
+    show();
+    await u.click(await screen.findByRole("tab", { name: "Team" }));
+    expect(await screen.findByRole("heading", { name: "75% of clocked hours were billed over the last 2 weeks" })).toBeTruthy();
+    expect(gets("/home/team").at(-1)!.url).toContain("extras=hours_weeks");
+  });
+});
+
 describe("Send all", () => {
   it("asks first, saying how many people get a message, and tells when it fails", async () => {
     const u = userEvent.setup();
@@ -280,7 +310,7 @@ describe("Customize", () => {
     await screen.findByText("On track for ₹600");
     await u.click(screen.getByRole("button", { name: "Customize" }));
     const field = await screen.findByRole("textbox", { name: "Monthly target" });
-    expect((field as HTMLInputElement).value).toBe("1000");
+    expect((field as HTMLInputElement).value).toBe("1,300,000");                 // from overview's target, with separators until it is edited
     await u.clear(field); await u.type(field, "1500000");
     await u.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls.some((c) => c.method === "PUT" && c.url.includes("/home/target") && c.body.amount === 1500000)).toBe(true));

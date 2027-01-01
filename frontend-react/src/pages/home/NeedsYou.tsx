@@ -23,7 +23,10 @@ const TONE: Record<string, string> = {
 };
 const KIND: Record<string, string> = { overdue: "Late jobs", messages: "Customer messages", ready: "Ready for pickup", urgent: "Urgent jobs", unpaid: "Unpaid invoices", lowstock: "Low stock", tasks: "Tasks", inquiries: "Inquiries" };
 export const TOP = 3;
-export const visibleItems = (feed: Feed | null, layout: Layout, now = Date.now()) => (feed?.items || []).filter((it) => !isSnoozed(layout, it, now));
+const gone = (l: Layout) => Object.values(l.snooze || {}).some((s) => "never" in s);
+// The server marks the rows this person put away (`snoozed`); an older server doesn't, and then the saved layout decides.
+const away = (layout: Layout, it: FeedItem, now = Date.now()) => it.snoozed ?? isSnoozed(layout, it, now);
+export const visibleItems = (feed: Feed | null, layout: Layout, now = Date.now()) => (feed?.items || []).filter((it) => !away(layout, it, now));
 
 function Row({ it, children }: { it: FeedItem; children?: React.ReactNode }) {
   const { me, can } = useMe();
@@ -56,7 +59,7 @@ export default function NeedsYou({ load, layout, onLayout, extras, onExtra, fill
         : items.length === 0 ? <p className="px-[18px] pb-4 text-sm text-ink-secondary">{load.data.items.length ? "Everything here is snoozed." : "Nothing needs you right now."}{load.data.items.length > 0 && <button type="button" onClick={() => setAll(true)} className="hit44 ml-2 text-label font-medium text-primary hover:underline">See all</button>}</p>
         : <>
           <ul className="flex flex-col gap-1.5 px-3.5">{items.slice(0, TOP).map((it) => <Row key={it.key} it={it} />)}</ul>
-          <div className="px-[18px] pb-3 pt-2.5"><button type="button" onClick={() => setAll(true)} className="hit44 text-label font-medium text-primary hover:underline">See all {items.length}</button></div>
+          {(items.length > TOP || load.data.items.length > items.length || gone(layout)) ? <div className="px-[18px] pb-3 pt-2.5"><button type="button" onClick={() => setAll(true)} className="hit44 text-label font-medium text-primary hover:underline">{items.length > TOP ? `See all ${items.length}` : "Snoozed"}</button></div> : <div className="pb-3" />}
         </>}
       {extras.length > 0 && (
         <div className="mt-auto">
@@ -80,7 +83,7 @@ export default function NeedsYou({ load, layout, onLayout, extras, onExtra, fill
 export function NeedsPanel({ feed, layout, onLayout, onClose }: { feed: Feed; layout: Layout; onLayout: (l: Layout) => Promise<void>; onClose: () => void }) {
   const [menu, setMenu] = useState<string | null>(null);
   const [err, setErr] = useState("");
-  const shown = feed.items.filter((it) => !isSnoozed(layout, it)), snoozed = feed.items.filter((it) => isSnoozed(layout, it));
+  const shown = feed.items.filter((it) => !away(layout, it)), snoozed = feed.items.filter((it) => away(layout, it));
   // Kinds hidden for good may not be in today's list at all: they are listed by name so they can come back.
   const gone = Object.entries(layout.snooze || {}).filter(([k, s]) => "never" in s && !feed.items.some((it) => it.key === k)).map(([k]) => k);
   const save = (l: Layout) => { setMenu(null); setErr(""); onLayout(l).catch(() => setErr("That didn't save. Check your connection and try again.")); };

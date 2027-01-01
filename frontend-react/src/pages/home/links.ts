@@ -19,7 +19,7 @@ export const links = {
   assignee: (id: string | null) => q("/orders", { assignee: id || "__none", quick: "open" }),
   invoices: (status: "unpaid" | "overdue") => q("/invoices", { status }),
   lowStock: () => q("/inventory", { avail: "low" }),
-  report: (report: string, d: Dates) => q("/reports", { report, from: d.from, to: d.to, location: getLocationScope() || undefined }),
+  report: (report: string, d: Dates, basis?: "earned") => q("/reports", { report, from: d.from, to: d.to, location: getLocationScope() || undefined, basis }),
   reports: () => "/reports",
   finance: () => "/finance",
 };

@@ -8,6 +8,7 @@ import { IconButton } from "../../components/Button";
 import { api } from "../../api/client";
 import { currencySymbol } from "../orders/types";
 import { parseMoneyInput } from "../../lib/moneyInput";
+import { getLocale } from "../../i18n";
 import { BLOCKS, isShown, moveBlock, ordered, setShown, type BlockDef, type Layout } from "./layout";
 import { PERIOD_LABEL } from "./words";
 import type { Period, TabId } from "./types";
@@ -23,6 +24,9 @@ export default function CustomizeDrawer({ layout, tabs, allowed, owner, target, 
 }) {
   const [l, setL] = useState<Layout>(layout);
   const [amount, setAmount] = useState(target != null ? String(target) : "");
+  const [editing, setEditing] = useState(false);
+  // Separators while it is only being read (1,300,000); the plain number while typing.
+  const shownAmount = editing || amount.trim() === "" || parseMoneyInput(amount) == null ? amount : parseMoneyInput(amount)!.toLocaleString(getLocale(), { maximumFractionDigits: 2 });
   const [busy, setBusy] = useState(false), [err, setErr] = useState(""), [drag, setDrag] = useState<string | null>(null);
   const save = async () => {
     setBusy(true); setErr("");
@@ -64,7 +68,7 @@ export default function CustomizeDrawer({ layout, tabs, allowed, owner, target, 
               <label className="flex min-h-[44px] items-center gap-3 border-b border-hairline text-sm">
                 <span className="min-w-0 flex-1 pl-[22px] text-ink-primary">Monthly target<span className="ml-2 text-xs text-ink-tertiary">for the whole shop</span></span>
                 <span className="text-ink-tertiary">{currencySymbol()}</span>
-                <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="None" aria-label="Monthly target" className="glass-input h-[34px] w-32 rounded-md px-2.5 text-right text-sm tabular-nums max-sm:h-11" />
+                <input inputMode="decimal" value={shownAmount} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} onChange={(e) => setAmount(e.target.value)} placeholder="None" aria-label="Monthly target" className="glass-input h-[34px] w-32 rounded-md px-2.5 text-right text-sm tabular-nums max-sm:h-11" />
               </label>
             )}
             {extra.length > 0 && <><h5 className="pb-1 pt-3 text-xs text-ink-tertiary">More, off until you switch them on</h5><ul aria-label={`More ${TAB_LABEL[t]} blocks`} className="border-t border-hairline">{extra.map((b, i) => row(b, i, extra))}</ul></>}

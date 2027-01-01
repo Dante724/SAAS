@@ -11,7 +11,7 @@ import NeedsYou, { type Extra } from "./NeedsYou";
 import Performance, { ringSpecs } from "./Performance";
 import Figures from "./Figures";
 import { CardSkeleton, EstimatesCard, JobsCard, OwedCard, ProfitCard, TopServicesCard, TypesCard } from "./BusinessCards";
-import TeamTable, { HeldUpCard, RepairTimeCard } from "./TeamTable";
+import TeamTable, { HeldUpCard, HoursWeeksCard, RepairTimeCard } from "./TeamTable";
 import { MyChart, MyJobs, MyRings } from "./TechnicianView";
 import { StagesCard, TechniciansCard } from "./Extras";
 import CustomizeDrawer from "./CustomizeDrawer";
@@ -35,7 +35,8 @@ export function rangeQuery(r: Range): string | null {
 }
 /** The chart is as tall as the window allows, so Overview fits 1440x900 and 1280x720 without scrolling. */
 function useChartHeight() {
-  const calc = () => (typeof window === "undefined" ? 260 : Math.max(170, Math.min(340, window.innerHeight - 490)));
+  // A phone gets a low chart so the figures under it are about a screen and a half away at most.
+  const calc = () => (typeof window === "undefined" ? 260 : window.innerWidth < 640 ? 168 : Math.max(170, Math.min(340, window.innerHeight - 490)));
   const [h, setH] = useState(calc);
   useEffect(() => { const on = () => setH(calc()); window.addEventListener("resize", on); return () => window.removeEventListener("resize", on); }, []);
   return h;
@@ -84,7 +85,8 @@ export default function HomePage() {
   const bizExtras = ["top_services", "jobs"].filter(show);
   const business = useLoad<Business>(forTab("business", mayBusiness) && `business|${q}|${bizExtras}`, () => api.get(`/home/business?${q}${bizExtras.length ? `&extras=${bizExtras.join(",")}` : ""}`));
   const teamOnOverview = tab === "overview" && !own && mayTeam && show("technicians") && !!q;
-  const team = useLoad<Team>(((tab === "team" && mayTeam && q) || teamOnOverview) ? `team|${q}` : null, () => api.get(`/home/team?${q}`));
+  const weeksOn = tab === "team" && show("hours_weeks");
+  const team = useLoad<Team>(((tab === "team" && mayTeam && q) || teamOnOverview) ? `team|${q}|${weeksOn}` : null, () => api.get(`/home/team?${q}${weeksOn ? "&extras=hours_weeks" : ""}`));
   const mine = useLoad<Mine>(forTab("overview", own) && `mine|${q}`, () => api.get(`/home/mine?${q}`));
 
   const [customize, setCustomize] = useState(false), [review, setReview] = useState<ReviewTab | null>(null), [creating, setCreating] = useState(false);
@@ -111,6 +113,7 @@ export default function HomePage() {
     if (["my_jobs", "my_rings", "my_chart"].includes(id)) return false;
     if (id === "accounts") return can("can_view_finance") && can("can_view_balance");
     if (id === "technicians") return mayTeam;
+    if (id === "hours_weeks") return can("can_view_payroll");
     return true;
   };
 
@@ -122,11 +125,13 @@ export default function HomePage() {
           {show("sentence") && <Sentence loading={loading} error={overview.error} onRetry={overview.reload} text={sentence ? overviewSentence(sentence, range.period, true) : null}
             sub={sentence?.next ? nextLine(sentence.next) : undefined} subTo={sentence?.next?.to} onBrief={briefOn ? () => setBriefOpen(true) : undefined} />}
           <div className="grid items-start gap-3.5 lg:grid-cols-3">
-            {show("my_jobs") && <div className="lg:col-span-2">{overview.error ? <Card label="My jobs today"><BlockFailed what="Your jobs" onRetry={overview.reload} /></Card> : <MyJobs jobs={o?.my_jobs} loading={loading} />}</div>}
-            <div className={`grid gap-3.5 ${show("my_jobs") ? "" : "lg:col-span-3 lg:grid-cols-3"}`}>
+            {(show("my_jobs") || show("my_chart")) && <div className="grid gap-3.5 lg:col-span-2">
+              {show("my_jobs") && (overview.error ? <Card label="My jobs today"><BlockFailed what="Your jobs" onRetry={overview.reload} /></Card> : <MyJobs jobs={o?.my_jobs} loading={loading} />)}
+              {show("my_chart") && <MyChart load={mine} />}
+            </div>}
+            <div className={`grid content-start gap-3.5 ${show("my_jobs") || show("my_chart") ? "" : "lg:col-span-3 lg:grid-cols-2"}`}>
               <NeedsYou load={feed} layout={layout} onLayout={persist} extras={[]} onExtra={() => {}} />
               {show("my_rings") && <MyRings load={mine} />}
-              {show("my_chart") && <MyChart load={mine} />}
             </div>
           </div>
         </>
@@ -176,7 +181,11 @@ export default function HomePage() {
     if (!cards.length) return <Card label="Business"><EmptyState title="Nothing to show here" body="Every block on this tab is switched off, or your role doesn't include it. Customize brings blocks back." /></Card>;
     const el = (id: string) => id === "profit" ? <ProfitCard b={b} onRetry={business.reload} /> : id === "types" ? <TypesCard b={b} onRetry={business.reload} /> : id === "owed" ? <OwedCard b={b} onRetry={business.reload} />
       : id === "estimates" ? <EstimatesCard b={b} onRetry={business.reload} /> : id === "top_services" ? <TopServicesCard b={b} onRetry={business.reload} /> : <JobsCard b={b} onRetry={business.reload} />;
-    return <div className="grid gap-3.5 sm:grid-cols-2">{cards.map((c, i) => <div key={c.id} className={`min-w-0 ${cards.length % 2 === 1 && i === cards.length - 1 ? "sm:col-span-2" : ""}`}>{el(c.id)}</div>)}</div>;
+    return (
+      <>
+        <div className="grid gap-3.5 sm:grid-cols-2">{cards.map((c, i) => <div key={c.id} className={`min-w-0 ${cards.length % 2 === 1 && i === cards.length - 1 ? "sm:col-span-2" : ""}`}>{el(c.id)}</div>)}</div>
+      </>
+    );
   }
 
   function teamBody() {
@@ -188,17 +197,18 @@ export default function HomePage() {
         {show("team_table") && <TeamTable team={t} loading={team.loading && !t} error={team.error} onRetry={team.reload} />}
         {!show("team_table") && team.error && <Card label="Team"><BlockFailed what="The team" onRetry={team.reload} /></Card>}
         {quality.length > 0 && <div className={`grid gap-3.5 ${quality.length > 1 ? "sm:grid-cols-2" : ""}`}>{quality}</div>}
+        {t && show("hours_weeks") && t.hours_weeks !== undefined && <HoursWeeksCard team={t} onRetry={team.reload} />}
       </>
     );
   }
 
   return (
     <div className="grid content-start gap-3.5 px-7 pb-4 pt-2 max-sm:px-3">
-      <HomeHeader tabs={tabs} tab={tab} onTab={pickTab} range={range} onRange={pickRange} onCustomize={() => setCustomize(true)}
-        onOrder={!own && me && can("can_create_tickets") ? () => setCreating(true) : undefined} reportsLink={tab === "business" && can("can_view_reports") && hasFeature(me, "reports")} />
+      <HomeHeader tabs={tabs} tab={tab} onTab={pickTab} range={range} onRange={pickRange} onCustomize={() => setCustomize(true)} reportsLink={!own && can("can_view_reports") && hasFeature(me, "reports")}
+        onOrder={!own && me && can("can_create_tickets") ? () => setCreating(true) : undefined} />
       {!q ? <Card label="Dates" className="px-5 py-6 text-sm text-ink-secondary">Choose a start and an end date to see this period.</Card>
         : tab === "business" ? businessBody() : tab === "team" ? teamBody() : overviewBody()}
-      {customize && <CustomizeDrawer layout={layout} owner={owner && !own} target={series.data?.target} allowed={allowed} tabs={own ? ["mine"] : (["overview", ...(mayBusiness ? ["business"] : []), ...(mayTeam ? ["team"] : [])] as (TabId | "mine")[])}
+      {customize && <CustomizeDrawer layout={layout} owner={owner && !own} target={o?.performance && !failed(o.performance) && o.performance.target && !failed(o.performance.target) ? o.performance.target.target : null} allowed={allowed} tabs={own ? ["mine"] : (["overview", ...(mayBusiness ? ["business"] : []), ...(mayTeam ? ["team"] : [])] as (TabId | "mine")[])}
         onSave={persist} onClose={() => setCustomize(false)} onTargetSaved={() => { overview.reload(); series.reload(); }} />}
       {review && reviewTabs.length > 0 && <ReviewPanel tabs={reviewTabs} start={review} onClose={() => setReview(null)} onChanged={overview.reload} />}
       {briefOpen && <BriefPanel load={brief} onClose={() => setBriefOpen(false)} />}

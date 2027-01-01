@@ -57,6 +57,8 @@ export type Team = Common & {
   // Quality, in plain words: how long repairs take against the shop's usual range, and what holds late jobs up.
   repair_time?: Block<RepairTime | null>;
   held_up?: Block<{ late_jobs: number; reasons: { key: string; label: string; jobs: number; to?: string }[] } | null>;
+  // Off until switched on: the last 8 weeks of billed against clocked hours (payroll right).
+  hours_weeks?: Block<{ from: string; billed: number; clocked: number }[]>;
 };
 export type RepairTime = { average_days: number | null; previous_days: number | null; usual: { from: number; to: number } | null; points: { date: string; days: number; jobs: number }[]; unusual: { date: string; days: number }[] };
 export type Mine = Common & {
@@ -64,6 +66,6 @@ export type Mine = Common & {
   on_time?: P & { done: number; counted: number }; hours_billed?: P & { billed: number; clocked: number };
   turnaround_hours?: P; came_back?: P; first_time?: P & { came_back: number; finished: number };
 };
-export type FeedItem = { key: string; kind: string; icon: string; count: number; title: string; to: string };
+export type FeedItem = { key: string; kind: string; icon: string; count: number; title: string; to: string; snoozed?: boolean };
 export type Feed = { items: FeedItem[]; ok: boolean; checked_at?: string };
 export type TabId = "overview" | "business" | "team";

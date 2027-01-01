@@ -68,9 +68,11 @@ export default function TeamTable({ team, loading, error, onRetry }: { team: Tea
         {rows.map((p) => (
           <li key={p.id} className="px-3.5 py-3">
             <button type="button" aria-expanded={open === p.id} onClick={() => toggle(p.id)} className="flex w-full items-center gap-2.5 text-left">
-              <Avatar name={p.name} personId={p.id} size={26} /><span className="min-w-0 flex-1 truncate text-sm font-medium text-ink-primary">{p.name}</span><span className="text-sm font-medium tabular-nums text-ink-primary">{p.finished} finished</span>
+              <Avatar name={p.name} personId={p.id} size={26} />
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-ink-primary">{p.name}</span>
+                <span className="block text-label text-ink-secondary">{p.finished} finished, {p.open} open{p.late > 0 && <>, <span className="font-medium text-rose-700">{p.late} late</span></>}</span></span>
+              {hoursPct(p) != null && <Ring pct={hoursPct(p)} size={40} stroke={5} label={`${Math.round(hoursPct(p)!)}% of clocked hours billed: ${Math.round(p.billed_hours!)} of ${Math.round(p.clocked_hours!)} hours`}>{Math.round(hoursPct(p)!)}</Ring>}
             </button>
-            <p className="mt-1 text-label text-ink-secondary">{p.open} open{p.late > 0 && <>, <span className="font-medium text-rose-700">{p.late} late</span></>}{hoursPct(p) != null && `, ${Math.round(p.billed_hours!)} of ${Math.round(p.clocked_hours!)} hours billed`}</p>
             {open === p.id && <div className="mt-2 rounded-md bg-slate-50 px-3 py-2"><Detail p={p} /></div>}
           </li>
         ))}
@@ -126,6 +128,28 @@ export function HeldUpCard({ team, onRetry }: { team: Team; onRetry: () => void 
           </li>
         ))}
       </ul>
+    </QCard>
+  );
+}
+
+/** Hours billed against hours clocked for the last 8 weeks: off until switched on in Customize. */
+export function HoursWeeksCard({ team, onRetry }: { team: Team; onRetry: () => void }) {
+  const w = team.hours_weeks;
+  if (failed(w)) return <Card label="Hours by week"><BlockFailed what="Hours by week" onRetry={onRetry} /></Card>;
+  const weeks = w || [], max = Math.max(1, ...weeks.flatMap((x) => [x.billed, x.clocked]));
+  const billed = weeks.reduce((s, x) => s + x.billed, 0), clocked = weeks.reduce((s, x) => s + x.clocked, 0);
+  if (!weeks.length || clocked <= 0) return <QCard label="Hours by week" title="No clocked hours in the last 8 weeks" sub="Billed and clocked hours show here once people clock in." />;
+  return (
+    <QCard label="Hours by week" title={`${Math.round(billed / clocked * 100)}% of clocked hours were billed over the last ${weeks.length} weeks`} sub={`${Math.round(billed)} of ${Math.round(clocked)} hours. Each week shows clocked hours, with the billed part filled in.`} link={<OpenLink to={links.report("labor_utilization", { from: weeks[0].from, to: team.to })}>Open Technician utilization</OpenLink>}>
+      <ul className="flex h-[150px] items-end gap-3 border-b border-slate-300 px-2 sm:gap-6 sm:px-8" aria-label="Billed and clocked hours by week">
+        {weeks.map((x) => (
+          <li key={x.from} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end" aria-label={`Week of ${dayLabel(x.from, 0)}: ${Math.round(x.billed)} of ${Math.round(x.clocked)} hours billed`}>
+            <span className="whitespace-nowrap text-xs tabular-nums text-ink-secondary">{x.clocked > 0 ? `${Math.round(x.billed / x.clocked * 100)}%` : ""}</span>
+            <span aria-hidden className="flex w-full max-w-[56px] flex-col justify-end rounded-t bg-blue-100" style={{ height: `${x.clocked / max * 82}%` }}><span className="block w-full rounded-t bg-primary" style={{ height: `${x.clocked > 0 ? Math.min(100, x.billed / x.clocked * 100) : 0}%` }} /></span>
+          </li>
+        ))}
+      </ul>
+      <ul aria-hidden className="flex gap-3 px-2 pt-1.5 text-xs text-ink-tertiary sm:gap-6 sm:px-8">{weeks.map((x) => <li key={x.from} className="min-w-0 flex-1 truncate text-center">{dayLabel(x.from, 0)}</li>)}</ul>
     </QCard>
   );
 }

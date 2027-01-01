@@ -76,6 +76,8 @@ describe("links", () => {
     expect(orderLink(new URLSearchParams("group=new;drop&closed_from=x&closed_to=y"))).toBeNull();
     expect(orderLink(new URLSearchParams("closed_from=2027-02-01&closed_to=2027-01-01"))).toBeNull();
     expect(reportLink(new URLSearchParams("report=wo_closed&from=2027-01-01&to=2027-01-21&location=L1"))).toEqual({ report: "wo_closed", from: "2027-01-01", to: "2027-01-21", location: "L1" });
+    expect(reportLink(new URLSearchParams("report=technicians&basis=earned"))).toEqual({ report: "technicians", basis: "earned" });
+    expect(reportLink(new URLSearchParams("report=technicians&basis=anything"))).toEqual({ report: "technicians" });
     expect(reportLink(new URLSearchParams("report=../x"))).toBeNull();
     expect(reportLink(new URLSearchParams("report=wo_closed&from=bad"))).toEqual({ report: "wo_closed" });
   });
@@ -130,6 +132,7 @@ describe("chart numbers", () => {
   });
   it("an empty chart has one zero line, not a broken axis", () => {
     expect(niceScale(0)).toEqual({ top: 1, ticks: [0] });
+    for (const max of [212_471, 4.6, 1_300_000, 31, 9, 100]) expect(niceScale(max).ticks.filter((t) => t > 0).length, String(max)).toBeGreaterThanOrEqual(2);
     const s = niceScale(1_300_000);
     expect(s.top).toBeGreaterThan(1_300_000); expect(new Set(s.ticks).size).toBe(s.ticks.length);
   });

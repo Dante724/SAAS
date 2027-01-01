@@ -44,10 +44,10 @@ export function MyJobs({ jobs, loading }: { jobs?: MyJob[]; loading: boolean }) 
 export function MyRings({ load }: { load: Load<Mine> }) {
   const m = load.data;
   if (load.error) return <Card label="My numbers"><BlockFailed what="Your numbers" onRetry={load.reload} className="py-4" /></Card>;
-  if (!m) return <Card label="My numbers" className="flex h-[104px] items-center gap-6 px-[18px]"><span className="sr-only">Loading your numbers</span><Sk className="h-[72px] w-[72px] !rounded-full" /><Sk className="h-[72px] w-[72px] !rounded-full" /></Card>;
+  if (!m) return <Card label="My numbers" className="flex h-[104px] items-center gap-6 px-[18px]"><span className="sr-only">Loading your numbers</span><Sk className="h-[60px] w-[60px] !rounded-full" /><Sk className="h-[60px] w-[60px] !rounded-full" /><Sk className="h-[60px] w-[60px] !rounded-full" /></Card>;
   const rings = ringSpecs({ on_time: m.on_time, hours_billed: m.hours_billed, first_time: m.first_time }, m.period, m).map((r) => ({ ...r, to: r.id === "hours_billed" ? null : r.to }));
   if (!rings.length) return null;
-  return <Card label="My numbers" className="grid gap-3 px-[18px] py-4 sm:max-lg:grid-cols-3">{rings.map((r) => <RingItem key={r.id} r={r} size={52} />)}</Card>;
+  return <Card label="My numbers" className={`grid gap-3 px-4 py-4 ${rings.length >= 3 ? "grid-cols-3" : rings.length === 2 ? "grid-cols-2" : "grid-cols-1"}`}>{rings.map((r) => <RingItem key={r.id} r={r} size={60} stack />)}</Card>;
 }
 
 export function MyChart({ load }: { load: Load<Mine> }) {

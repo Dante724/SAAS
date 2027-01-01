@@ -48,10 +48,13 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
   const ahead = s ? aheadWords(s.total, s.previous_to_date, period, fmt) : null;
   const to = s ? (count ? links.finished(s) : links.report("total_profit", s)) : null;
   const pastLabel = period === "month" ? "Last month" : period === "today" ? "Yesterday" : "Before";
-  const quiet = s && period === "month"
-    ? s.forecast_reason === "not_enough_history" ? "The forecast and last month's line appear after your first full month."
+  // Says why there is no forecast, and only claims a missing last-month line when there is none drawn.
+  const hasBefore = !!s && s.previous_points.length > 0;
+  const quiet = s && period === "month" && !s.forecast
+    ? s.forecast_reason === "not_enough_history" ? (hasBefore ? "A forecast appears once there is a full month to learn from." : "The forecast and last month's line appear after your first full month.")
       : s.forecast_reason === "too_early" ? "It is too early in the month to say where it is heading." : null
     : null;
+  const empty = !!s && s.total === 0 && s.points.every((p) => !p.value) && !hasBefore;
   const askTarget = !!s && maySetTarget && measure === "sales" && period === "month" && s.target == null;
   return (
     <Card label="Trend" className="flex h-full flex-col">
@@ -62,7 +65,7 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
               className={`hit44 whitespace-nowrap pb-0.5 text-sm font-medium ${k === measure ? "text-primary shadow-[inset_0_-2px_0_rgb(var(--c-primary-text))]" : "text-ink-tertiary hover:text-ink-primary"}`}>{MEASURE_LABEL[k]}</button>
           ))}
         </div>
-        <div role="group" aria-label="Running total or each day" className="ml-auto inline-flex h-7 items-center gap-0.5 rounded-md p-0.5 shadow-control max-sm:h-11">
+        <div role="group" aria-label="Running total or each day" className="ml-auto inline-flex h-7 items-center gap-0.5 rounded-md p-0.5 shadow-control max-sm:hidden">
           {(["running", "daily"] as const).map((k) => (
             <button key={k} type="button" aria-pressed={mode === k} onClick={() => onMode(k)}
               className={`hit44 h-full whitespace-nowrap rounded px-2 text-xs font-medium ${mode === k ? "bg-blue-50 text-primary" : "text-ink-secondary hover:text-ink-primary"}`}>{k === "running" ? "Running total" : period === "today" ? "Each hour" : "Each day"}</button>
@@ -83,7 +86,13 @@ export default function SalesChart({ measures, measure, onMeasure, mode, onMode,
                 {askTarget && <button type="button" onClick={onSetTarget} className="hit44 font-medium text-primary hover:underline">Set a target</button>}</p>
             )}
             <div className="px-3 pb-3 pt-1">
-              {m.now.length === 0 && m.before.length === 0 ? <p className="flex items-center justify-center text-sm text-ink-tertiary" style={{ height }}>Nothing to draw yet {w.now}.</p> : (
+              {empty || (m.now.length === 0 && m.before.length === 0) ? (
+                // A shop with nothing yet: a short, calm note in place of a tall blank chart.
+                <div className="mx-2 mt-2 rounded-md bg-slate-50 px-4 py-5 text-sm text-ink-secondary">
+                  <p className="font-medium text-ink-primary">{count ? "No finished jobs yet" : `No ${MEASURE_LABEL[measure].toLowerCase()} yet`} {w.now}</p>
+                  <p className="text-label text-ink-tertiary">{count ? "The line starts with the first job you finish." : "The line starts with your first paid job."}</p>
+                </div>
+              ) : (
                 <LineChart height={height} length={m.length} xTicks={m.ticks} todayLabel={period === "today" ? "Now" : `Today, ${dayLabel(s.from, m.last)}`}
                   xLabel={(i) => dayLabel(s.from, i, m.hourly)} format={fmt} short={short} name={`${MEASURE_LABEL[measure]}, ${mode === "running" ? "running total" : "each day"}`}
                   lines={[{ id: "now", label: w.now, values: m.now, tone: "now" }, ...(m.before.length ? [{ id: "before", label: w.before, values: m.before, tone: "past" as const }] : [])]}

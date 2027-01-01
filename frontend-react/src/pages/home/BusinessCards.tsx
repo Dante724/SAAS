@@ -121,7 +121,7 @@ export function TopServicesCard({ b, onRetry }: { b: B; onRetry: () => void }) {
   if (failed(t)) return <Failed label="Top services" onRetry={onRetry} />;
   const rows = t.slice(0, 6), max = Math.max(1, ...rows.map((r) => r.amount));
   return (
-    <Shell label="Top services" title={rows[0] ? `${rows[0].name} brings in the most` : "No services sold yet"} sub={`Sales by service ${periodWords(b.period).now}.`} link={<OpenLink to={links.report("provided_services", b)}>Open Services provided</OpenLink>}>
+    <Shell label="Top services" title={rows[0] ? `${rows[0].name} brings in the most` : "No services sold yet"} sub={`Sales by service ${periodWords(b.period).now}.`} link={<OpenLink to={links.report("provided_services", b, "earned")}>Open Services provided</OpenLink>}>
       <ul className="grid gap-y-3 text-sm">{rows.map((r) => <li key={r.name} className="grid grid-cols-[minmax(0,10rem)_1fr_auto] items-center gap-3"><span className="truncate text-ink-primary" title={r.name}>{r.name}</span><span aria-hidden className="h-3"><span className="block h-full rounded-r bg-primary" style={{ width: `${Math.max(2, r.amount / max * 100)}%` }} /></span><span className="font-medium tabular-nums text-ink-primary">{money(r.amount)}</span></li>)}</ul>
     </Shell>
   );

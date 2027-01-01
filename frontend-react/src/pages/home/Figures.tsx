@@ -30,11 +30,13 @@ export default function Figures({ overview, loading, error, onRetry, extras, wid
   const n = loading ? 4 : figs.length;
   // Two across beside the rings; in one row when it has the full width. An odd one out spans the row.
   const cols = wide ? (n >= 4 ? "grid-cols-2 sm:grid-cols-4" : n === 3 ? "grid-cols-3" : n === 2 ? "grid-cols-2" : "grid-cols-1") : n === 1 ? "grid-cols-1" : "grid-cols-2";
+  // Thin lines between the figures, none around the outside.
+  const line = (i: number) => (wide ? (i > 0 ? "sm:border-l max-sm:[&:nth-child(even)]:border-l max-sm:[&:nth-child(n+3)]:border-t" : "") : `${i % 2 === 1 ? "border-l" : ""} ${i >= 2 ? "border-t" : ""}`);
   return (
-    <Card label="Right now" className={`grid h-full overflow-hidden ${cols} gap-px bg-slate-200/80`}>
-      {loading ? [0, 1, 2, 3].map((i) => <div key={i} className="bg-white px-[18px] py-2.5" aria-busy="true"><Sk className="my-1 h-3 w-24" /><Sk className="my-1 h-5 w-14" /></div>)
+    <Card label="Right now" className={`grid h-full overflow-hidden ${cols}`}>
+      {loading ? [0, 1, 2, 3].map((i) => <div key={i} className={`border-hairline px-[18px] py-2.5 ${line(i)}`} aria-busy="true"><Sk className="my-1 h-3 w-24" /><Sk className="my-1 h-5 w-14" /></div>)
         : figs.map((f, i) => (
-          <NumLink key={f.id} to={f.to} label={`${f.label}: ${f.value}. Open the list`} className={`flex flex-col justify-center bg-white px-[18px] py-2.5 hover:bg-slate-50 ${!wide && n % 2 === 1 && i === n - 1 ? "col-span-2" : ""}`}>
+          <NumLink key={f.id} to={f.to} label={`${f.label}: ${f.value}. Open the list`} className={`flex flex-col justify-center border-hairline px-[18px] py-2.5 hover:bg-slate-50 ${line(i)} ${!wide && n % 2 === 1 && i === n - 1 ? "col-span-2" : ""}`}>
             <span className="block truncate text-label text-ink-tertiary">{f.label}</span>
             <span className="block truncate text-lg font-semibold leading-6 tabular-nums text-ink-primary" title={f.value}>{f.value}</span>
             {f.hint && <span className="block text-xs text-ink-tertiary">{f.hint}</span>}
