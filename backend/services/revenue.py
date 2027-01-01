@@ -44,9 +44,10 @@ from decimal import Decimal
 from itertools import accumulate
 from typing import Optional
 
-from sqlalchemy import Select, case, func, literal_column, select, union_all
+from sqlalchemy import Numeric, Select, case, func, literal_column, select, type_coerce, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.db.exact import ExactNumeric
 from backend.models import (
     ClientReturn,
     ClientReturnLine,
@@ -160,11 +161,24 @@ def chunks(ids, size: int = IN_CHUNK):
         yield ids[i:i + size]
 
 
+class _Plain(Numeric):
+    """A figure read as the float of what ExactNumeric reads, to the same place: a database without exact
+    numbers of its own (SQLite) has each one rounded to its column's scale, Postgres gives it as it is."""
+    cache_ok = True
+
+    def __init__(self, scale=2):
+        super().__init__(scale=scale, asdecimal=False)
+
+    def result_processor(self, dialect, coltype):
+        form = f"%.{self.scale}f"
+        return lambda v: None if v is None else float(form % v)
+
+
 def plain(*cols) -> list:
-    """These figures as plain floats, straight from the database. Where every row's are turned into floats
-    anyway, making an exact number of each first took a third of the time of a year's figures."""
-    from sqlalchemy import Float, type_coerce
-    return [type_coerce(c, Float) for c in cols]
+    """These figures as plain floats. Where every row's are turned into floats anyway, making an exact
+    number of each first took a good part of the time of a year's figures."""
+    return [type_coerce(c, _Plain(c.type.impl_instance._effective_decimal_return_scale))
+            if isinstance(c.type, ExactNumeric) else c for c in cols]
 
 
 async def job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) -> dict:
