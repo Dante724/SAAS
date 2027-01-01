@@ -79,7 +79,7 @@ async def test_over_threshold_refusal_hides_the_total_from_a_no_price_role(clien
 
 @pytest.mark.asyncio
 async def test_sent_message_to_supplier_omits_the_po_total(client, tenant, db):
-    """392: the message written into the supplier's inbox thread states the item count only. The PO
+    """392: the message written into the supplier's inbox thread lists the parts and quantities only. The PO
     total is kept out of it, since staff without the purchase-price right can read the thread."""
     import re
 
@@ -96,8 +96,8 @@ async def test_sent_message_to_supplier_omits_the_po_total(client, tenant, db):
     sent = await client.post(f"/api/inventory/po/{po}/send", headers=tenant, json={"channel": "email"})
     assert sent.status_code == 200 and sent.json()["logged"] is True
     msg = (await db.execute(select(InboxMessage).where(InboxMessage.org_id == org.id))).scalars().all()[-1]
-    assert "item(s)" in msg.body
-    assert "250" not in msg.body and not re.search(r"\d+[.,]\d{2}", msg.body)   # no total / money figure
+    assert "1 x P250" in msg.body
+    assert not re.search(r"\b250\b", msg.body) and not re.search(r"\d+[.,]\d{2}", msg.body)   # no total / money figure
 
 
 @pytest.mark.asyncio
