@@ -44,7 +44,7 @@ describe("Transfers › create while on the tab", () => {
     await userEvent.click(await screen.findByRole("button", { name: /New transfer/ }));
     const pick = (await screen.findByText("Select product…")).closest("select")!;
     await userEvent.selectOptions(pick, "p1");
-    await userEvent.click(screen.getByRole("button", { name: "Create stock transfer" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create transfer" }));
     expect(await screen.findByText("Draft")).toBeInTheDocument();
   });
 });

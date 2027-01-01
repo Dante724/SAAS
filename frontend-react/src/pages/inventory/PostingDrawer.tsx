@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
-import Button from "../../components/Button";
-import Drawer from "../../components/Drawer";
-import SkeletonRows from "../../components/SkeletonRows";
-import { theadRowClass } from "../../components/Table";
+import ControlButton from "../../components/ControlButton";
+import { BODY, HEAD } from "../../components/Sheet";
+import { Badge } from "../../components/Card";
+import { Fact } from "../orders/jobSheet";
 import { confirmDialog } from "../../lib/dialog";
 import { fmtServerTime } from "../../lib/serverTime";
+import { Facts, Lines, Said, SheetDrawer } from "./ui";
 import { money } from "./types";
 
 type Posting = { id: string; number: string; status: "posted" | "deleted"; note?: string | null; at?: string | null; supplier?: string | null;
@@ -38,41 +39,35 @@ export default function PostingDrawer({ id, onClose, onChanged }: { id: string; 
 
   const title = p ? `Stock posting ${p.number}` : "Stock posting";
   return (
-    <Drawer label={title} title={title} onClose={onClose}
-      sub={p ? [p.supplier, p.warehouse, p.at ? fmtServerTime(p.at) : null, undone ? "Undone" : null].filter(Boolean).join(" · ") : undefined}
+    <SheetDrawer label={title} title={<span className="flex items-center gap-2">{title}{undone && <Badge>Undone</Badge>}</span>} onClose={onClose}
       footer={<>
-        {p && !undone && !used.length && <Button variant="danger" onClick={undo} busy={busy}>Undo posting</Button>}
-        <Button onClick={onClose}>Close</Button>
+        <ControlButton onClick={onClose}>Close</ControlButton>
+        {p && !undone && !used.length && <ControlButton onClick={undo} busy={busy} className="!text-rose-700">Undo posting</ControlButton>}
       </>}>
-      {err && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{err}</p>}
-      {done && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{done}</p>}
-      {!p && !err && <table className="w-full"><tbody><SkeletonRows cols={3} /></tbody></table>}
-      {p && (
-        <>
-          <div className="rounded-2xl border border-slate-200/90 overflow-hidden">
-            <table className="w-full text-xs">
-              <thead><tr className={theadRowClass}>
-                <th className="text-left py-2.5 px-3">Product</th>
-                <th className="text-right py-2.5 px-3">Qty</th>
-                {p.total != null && <th className="text-right py-2.5 px-3">Cost each</th>}
-              </tr></thead>
-              <tbody className="divide-y divide-slate-100">
-                {p.lines.map((l) => (
-                  <tr key={l.id}>
-                    <td className="py-2.5 px-3 font-medium text-ink-primary">{l.part_name}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums">{l.qty}</td>
-                    {p.total != null && <td className="py-2.5 px-3 text-right tabular-nums">{money(l.unit_cost ?? 0)}</td>}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {p.total != null && <p className="text-xs text-ink-tertiary">Total: <span className="tabular-nums text-ink-secondary">{money(p.total)}</span></p>}
-          {p.note && <p className="text-xs text-ink-secondary">{p.note}</p>}
-          {p.created_by && <p className="text-xs text-ink-tertiary">Posted by {p.created_by}</p>}
-          {!!used.length && !undone && <p className="text-xs text-ink-secondary">This can't be undone: some of {used.join(", ")} was already used, sold or moved. Correct what is left with a write-off or a stock take.</p>}
-        </>
-      )}
-    </Drawer>
+      <Said err={err} done={done} />
+      {!p && !err && <p role="status" className="text-sm text-ink-tertiary">Loading…</p>}
+      {p && (<>
+        <Facts>
+          <Fact label="Posted" first>{p.at ? fmtServerTime(p.at, { month: "short", day: "numeric", year: "numeric" }) : ""}</Fact>
+          <Fact label="Supplier">{p.supplier || "None"}</Fact>
+          <Fact label="Posted by">{p.created_by || "—"}</Fact>
+        </Facts>
+        <Lines>
+          <thead><tr className={HEAD}><th>Product</th><th className="text-right">Qty</th>{p.total != null && <th className="text-right">Cost each</th>}</tr></thead>
+          <tbody className={BODY}>
+            {p.lines.map((l) => (
+              <tr key={l.id}>
+                <td className="font-medium text-ink-primary">{l.part_name}</td>
+                <td className="text-right tabular-nums">{l.qty}</td>
+                {p.total != null && <td className="text-right tabular-nums">{money(l.unit_cost ?? 0)}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </Lines>
+        {p.total != null && <p className="flex justify-between border-t border-hairline pt-3 text-sm font-medium text-ink-primary"><span>Total</span><span className="tabular-nums">{money(p.total)}</span></p>}
+        {p.note && <p className="text-sm text-ink-secondary">{p.note}</p>}
+        {!!used.length && !undone && <p className="text-sm text-ink-secondary">This can't be undone: some of {used.join(", ")} was already used, sold or moved. Correct what is left with a write-off or a stock take.</p>}
+      </>)}
+    </SheetDrawer>
   );
 }

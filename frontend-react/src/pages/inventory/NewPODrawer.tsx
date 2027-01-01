@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
-import { buttonClass } from "../../components/Button";
-import Drawer from "../../components/Drawer";
+import ControlButton from "../../components/ControlButton";
+import { BODY, HEAD } from "../../components/Sheet";
 import { M } from "../../components/Shell";
-import { api } from "../../api/client";
+import { api, idempotencyKey } from "../../api/client";
+import { alertDialog } from "../../lib/dialog";
 import DateField from "../../components/DateField";
 import { Product, Supplier, money } from "./types";
 import PasteImport, { ImportedLine } from "./PasteImport";
 import { useMe } from "../../context/Me";
 import { loadFailed } from "../../lib/notice";
 import { FIELD_LABELS, FIELD_ORDER, fileToGrid, gridToRows, mapByHeader, knownCost, postingCost, type PasteField } from "./pasteMap";
-import { theadRowClass } from "../../components/Table";
+import { INPUT, LABEL } from "../orders/jobSheet";
+import { TEXT_BTN } from "../timesheets/parts";
+import { Lines, Said, SheetDrawer, homePlace } from "./ui";
 
-/** Create a purchase order: supplier + location + line items → POST /inventory/po.
- * This is the entry point that was missing — the toolbar button used to open the
- * product form, so a PO could never actually be raised from the app. */
+/** Create a purchase order: supplier, location and lines, then POST /inventory/po. */
 type Loc = { id: string; name: string };
 // cost "" = blank (use the product's average cost on receipt, never silently 0); a typed 0 is a free line (B6).
 type Row = { part_id: string; qty: number; cost: number | "" };
@@ -33,7 +34,9 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   const [pool, setPool] = useState<Product[]>(products);
   // inline quick-create so an empty system is never a dead end
   const [newSup, setNewSup] = useState(false); const [supName, setSupName] = useState(""); const [supBusy, setSupBusy] = useState(false);
-  const { can } = useMe();
+  const { can, me } = useMe();
+  const canStock = can("can_manage_inventory"), canCreate = can("can_create_products");   // adding a supplier and matching a sheet need the first
+  const saveKey = useRef(idempotencyKey());           // a double click or a retry makes one order
   const [pasting, setPasting] = useState(false);       // 13b: paste the supplier's sheet
   const [newProd, setNewProd] = useState(false); const [prodName, setProdName] = useState(""); const [prodCost, setProdCost] = useState(""); const [prodBusy, setProdBusy] = useState(false);
   // lines from a supplier's Excel/CSV: same column mapping as postings, remembered per supplier
@@ -43,9 +46,9 @@ export default function NewPODrawer({ products, onClose, onCreated }:
 
   useEffect(() => {
     api.get<any>("/suppliers").then((r) => setSuppliers(r.items || r || [])).catch(loadFailed("suppliers"));
-    api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocs(it); if (it[0]) setLocId(it[0].id); }).catch(loadFailed("locations"));
-    // self-fetch products if the parent hasn't loaded any yet
-    if (!products || products.length === 0) api.get<any>("/catalog/products").then((r) => setPool(r.items || [])).catch(loadFailed("products"));
+    api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocs(it); setLocId(homePlace(it, me?.location_id)); }).catch(loadFailed("locations"));
+    // The stock page's list may be filtered or still on its way, so the form always reads the whole one.
+    api.get<any>("/catalog/products").then((r) => setPool(r.items || [])).catch(loadFailed("products"));
   }, []);
 
   // 13b: imported lines fill the empty first row, then append; new products join the picker.
@@ -64,20 +67,22 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   // saved and received as free (B6).
   function pickPart(i: number, pid: string) {
     const p = pool.find((x) => x.id === pid) as any;
-    setRow(i, { part_id: pid, cost: knownCost(p) });
+    // A cost typed before the product was picked is the supplier's price: it stays.
+    setRows((rs) => rs.map((r, j) => (j === i ? { ...r, part_id: pid, cost: !r.part_id && r.cost !== "" ? r.cost : knownCost(p) } : r)));
   }
 
   async function save(draft = false) {
     setErr(null);
-    if (!supplierId) return setErr("Pick a supplier");
-    if (!locId) return setErr("Pick a location");
+    if (!supplierId) return setErr("Pick a supplier.");
+    if (!locId) return setErr("Pick a location.");
     const lines = rows.filter((r) => r.part_id && r.qty > 0).map((r) => ({ part_id: r.part_id, qty_ordered: r.qty, unit_cost: (r.cost === "" || r.cost == null) ? null : Number(r.cost) }));
-    if (lines.length === 0) return setErr("Add at least one product line");
+    if (lines.length === 0) return setErr("Add at least one product line.");
     setBusy(true);
     try {
-      await api.post("/inventory/po", { supplier_id: supplierId, location_id: locId, on_credit: onCredit, expected_at: expected || null, draft, lines });
+      const r = await api.postOnce<{ po_number?: string; needs_approval?: boolean }>("/inventory/po", { supplier_id: supplierId, location_id: locId, on_credit: onCredit, expected_at: expected || null, draft, lines }, saveKey.current);
       onCreated();
-    } catch (e: any) { setErr(e.message || "Couldn't create purchase order"); setBusy(false); }
+      if (r?.needs_approval) await alertDialog(`${r.po_number || "This order"} is saved as a draft. It is over your approval limit, so a manager has been asked to approve it before it is ordered.`, "Waiting for approval");
+    } catch (e: any) { setErr(e.message || "Couldn't create the purchase order. Try again."); setBusy(false); }
   }
 
   const supQ = (first: boolean) => (supplierId ? `${first ? "?" : "&"}supplier_id=${encodeURIComponent(supplierId)}` : "");
@@ -102,7 +107,7 @@ export default function NewPODrawer({ products, onClose, onCreated }:
   async function matchSheet() {
     if (!sheet) return;
     const lines = gridToRows(sheet.grid, sheet.map).filter((x) => x.qty > 0);
-    if (!lines.length) return setErr("No lines with a product and a quantity — check the column mapping.");
+    if (!lines.length) return setErr("No lines with a product and a quantity. Check the column mapping.");
     setBusy(true); setErr(null);
     try {
       const r = await api.post<any>("/inventory/postings/preview", { rows: lines.map((x) => ({ code: x.code || null, mpn: x.mpn || null, name: x.name || null, qty: x.qty, purchase_price: postingCost(x.purchase_price) })) });
@@ -151,113 +156,107 @@ export default function NewPODrawer({ products, onClose, onCreated }:
     } catch (e: any) { setErr(e.message || "Couldn't add product"); } finally { setProdBusy(false); }
   }
 
-  const fld = "glass-input h-9 rounded-xl px-3 text-xs w-full";
-  const lbl = "block text-xs font-semibold text-ink-tertiary mb-1";
-
   return (
-    <Drawer title="New purchase order" label="New purchase order" onClose={onClose}
+    <SheetDrawer title="Purchase order" label="New purchase order" onClose={onClose}
       footer={<>
-          {/* A refusal sits above the buttons in full width, so it wraps and is never hidden or
-              scrolled out of view at the foot of a long form. */}
-          {err && <div role="alert" className="w-full flex items-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
-            <M n="error" c="text-sm mt-px shrink-0" /><span className="min-w-0">{err}</span>
-          </div>}
-          <button onClick={() => save(false)} disabled={busy} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />{busy ? "Creating…" : "Create and order"}</button>
-          <button onClick={() => save(true)} disabled={busy} className="hit44 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">Save as draft</button>
-          <button onClick={onClose} className={buttonClass("secondary", "md")}>Cancel</button>
-          <span className="ml-auto text-sm font-semibold text-ink-primary tabular-nums">Total {money(total)}</span>
+        {/* A refusal sits above the buttons, so it is never scrolled out of view at the foot of a long form. */}
+        {err && <div className="-mb-2 w-full"><Said err={err} /></div>}
+        <ControlButton variant="main" onClick={() => save(false)} busy={busy}>{busy ? "Creating…" : "Create and order"}</ControlButton>
+        <ControlButton onClick={() => save(true)} disabled={busy}>Save as draft</ControlButton>
+        <ControlButton onClick={onClose}>Cancel</ControlButton>
+        <span className="ml-auto text-sm font-medium tabular-nums text-ink-primary">Total {money(total)}</span>
       </>}>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <div className="flex items-center justify-between mb-1"><label className={lbl} style={{ margin: 0 }}>Supplier *</label>
-                <button type="button" onClick={() => setNewSup((v) => !v)} className="text-xs font-semibold text-primary hover:underline">{newSup ? "Cancel" : "+ New"}</button></div>
-              {newSup ? (
-                <div className="flex gap-1.5">
-                  <input autoFocus value={supName} onChange={(e) => setSupName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addSupplier(); }} placeholder="Supplier name" className={fld} />
-                  <button type="button" onClick={addSupplier} disabled={supBusy || !supName.trim()} className={buttonClass("primary", "md")}>Add</button>
-                </div>
-              ) : (
-                <TeklySelect value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className={fld}>
-                  <option value="">Select supplier…</option>
-                  {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+      <div className="grid grid-cols-2 gap-x-5 gap-y-4 max-sm:grid-cols-1">
+        <div>
+          <div className="flex items-baseline justify-between"><label htmlFor="po-supplier" className={LABEL}>Supplier</label>
+            {canStock && <button type="button" onClick={() => setNewSup((v) => !v)} className={TEXT_BTN}>{newSup ? "Cancel" : "Add supplier"}</button>}</div>
+          {newSup ? (
+            <div className="flex gap-2">
+              <input id="po-supplier" autoFocus value={supName} onChange={(e) => setSupName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addSupplier(); }} placeholder="Supplier name" className={INPUT} />
+              <ControlButton variant="main" onClick={addSupplier} busy={supBusy} disabled={!supName.trim()}>Add</ControlButton>
+            </div>
+          ) : (
+            <TeklySelect id="po-supplier" value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className={INPUT}>
+              <option value="">Select supplier…</option>
+              {suppliers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </TeklySelect>
+          )}
+        </div>
+        <div><label htmlFor="po-location" className={LABEL}>Location</label>
+          <TeklySelect id="po-location" value={locId} onChange={(e) => setLocId(e.target.value)} className={INPUT}>
+            {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </TeklySelect></div>
+        <div><span className={LABEL}>Expected</span><DateField value={expected} onChange={setExpected} /></div>
+        <label className="flex items-center gap-2 self-end text-sm text-ink-primary sm:h-[34px]">
+          <input type="checkbox" checked={onCredit} onChange={(e) => setOnCredit(e.target.checked)} />Buy on credit (adds to the supplier's balance)</label>
+      </div>
+
+      <section aria-label="Products" className="border-t border-hairline pt-5">
+        <div className="mb-1 flex flex-wrap items-center gap-2">
+          <h3 className="mr-auto text-base font-semibold text-ink-primary">Products</h3>
+          {canStock && <ControlButton onClick={() => sheetRef.current?.click()} disabled={busy} icon={<M n="upload" c="text-base" />}>Excel or CSV file</ControlButton>}
+          {canStock && <ControlButton onClick={() => setPasting((v) => !v)} aria-expanded={pasting} icon={<M n="content_paste" c="text-base" />}>Paste rows</ControlButton>}
+          <input ref={sheetRef} type="file" accept=".xlsx,.csv,text/csv" className="hidden" onChange={onSheet} />
+        </div>
+        <Lines stack>
+          <thead><tr className={HEAD}><th>Product</th><th className="w-20 text-right">Qty</th><th className="w-28 text-right">Unit cost</th><th className="w-28 text-right">Total</th><th className="w-10"><span className="sr-only">Remove</span></th></tr></thead>
+          <tbody className={BODY}>
+            {rows.map((r, i) => (
+              <tr key={i}>
+                <td>
+                  <TeklySelect aria-label={`Product, line ${i + 1}`} value={r.part_id} onChange={(e) => pickPart(i, e.target.value)} className={INPUT}>
+                    <option value="">Select product…</option>
+                    {pool.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</option>)}
+                  </TeklySelect>
+                </td>
+                <td data-label="Qty"><input type="number" aria-label={`Quantity, line ${i + 1}`} min={1} value={r.qty} onChange={(e) => setRow(i, { qty: Math.max(1, Number(e.target.value) || 1) })} className={`${INPUT} text-right tabular-nums`} /></td>
+                <td data-label="Unit cost"><input type="number" aria-label={`Unit cost, line ${i + 1}`} min={0} value={r.cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; setRow(i, { cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className={`${INPUT} text-right tabular-nums`} /></td>
+                <td data-label="Total" className="text-right tabular-nums text-ink-primary">{money((r.qty > 0 ? r.qty : 0) * (r.cost || 0))}</td>
+                <td>{rows.length > 1 && <button type="button" aria-label="Remove line" onClick={() => delRow(i)} className="hit44 grid h-8 w-8 place-items-center rounded-md text-ink-tertiary hover:bg-rose-50 hover:text-rose-600"><M n="close" c="text-base" /></button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </Lines>
+        <div className="mt-2 flex flex-wrap items-center gap-5">
+          <button type="button" onClick={addRow} className={TEXT_BTN}>+ Add line</button>
+          {canCreate && <button type="button" onClick={() => setNewProd((v) => !v)} aria-expanded={newProd} className={TEXT_BTN}>{newProd ? "Cancel" : "Add a product to the catalog"}</button>}
+        </div>
+        {newProd && (
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <div className="min-w-[200px] flex-1"><label htmlFor="po-prod" className={LABEL}>Product name</label>
+              <input id="po-prod" autoFocus value={prodName} onChange={(e) => setProdName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addProduct(); }} placeholder="Oil filter" className={INPUT} /></div>
+            <div className="w-28"><label htmlFor="po-prod-cost" className={LABEL}>Cost</label>
+              <input id="po-prod-cost" type="number" min={0} value={prodCost} onChange={(e) => setProdCost(e.target.value)} className={`${INPUT} text-right tabular-nums`} /></div>
+            <ControlButton variant="main" onClick={addProduct} busy={prodBusy} disabled={!prodName.trim()}>Add</ControlButton>
+          </div>
+        )}
+      </section>
+      {pasting && <PasteImport onAdd={addImported} onClose={() => setPasting(false)} canCreate={canCreate} />}
+
+      {sheet && (
+        <section aria-label="Columns" className="space-y-3 border-t border-hairline pt-5">
+          <p className="text-sm text-ink-secondary"><span className="font-medium text-ink-primary">{sheet.name}</span>: {sheet.grid.length} rows. Check the columns{supplierId ? "; they're remembered for this supplier" : ""}.</p>
+          <div className="flex gap-2 overflow-x-auto p-0.5">
+            {sheet.headers.map((h, c) => (
+              <div key={h} className="w-36 shrink-0">
+                <TeklySelect aria-label={`Field for ${h}`} value={sheet.map[c]} onChange={(e) => remapSheet(c, e.target.value as PasteField)} className={INPUT}>
+                  {FIELD_ORDER.map((f) => <option key={f} value={f}>{FIELD_LABELS[f]}</option>)}
                 </TeklySelect>
-              )}
-            </div>
-            <div><label className={lbl}>Location *</label>
-              <TeklySelect value={locId} onChange={(e) => setLocId(e.target.value)} className={fld}>
-                {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </TeklySelect></div>
-            <div><label className={lbl}>Expected</label>
-              <DateField value={expected} onChange={setExpected} /></div>
-            <label className="flex items-end gap-2 pb-2 text-sm text-ink-secondary cursor-pointer">
-              <input type="checkbox" checked={onCredit} onChange={(e) => setOnCredit(e.target.checked)} />Buy on credit (adds to supplier balance)</label>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200/80 overflow-hidden">
-            <table className="stack-lines w-full text-left text-xs">
-              <thead>
-                <tr className={theadRowClass}><th className="py-2.5 px-3">Product</th><th className="py-2.5 px-2 text-right w-20">Qty</th><th className="py-2.5 px-2 text-right w-24">Unit cost</th><th className="py-2.5 px-2 text-right w-24">Total</th><th className="w-8" /></tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {rows.map((r, i) => (
-                  <tr key={i}>
-                    <td className="py-2 px-3">
-                      <TeklySelect value={r.part_id} onChange={(e) => pickPart(i, e.target.value)} className="glass-input h-9 rounded-xl px-2 text-xs w-full">
-                        <option value="">Select product…</option>
-                        {pool.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</option>)}
-                      </TeklySelect>
-                    </td>
-                    <td data-label="Qty" className="py-2 px-2"><input type="number" aria-label={`Quantity, line ${i + 1}`} min={1} value={r.qty} onChange={(e) => setRow(i, { qty: Math.max(1, Number(e.target.value) || 1) })} className="glass-input h-9 rounded-xl px-2 text-xs w-full text-right font-mono" /></td>
-                    <td data-label="Unit cost" className="py-2 px-2"><input type="number" aria-label={`Unit cost, line ${i + 1}`} min={0} value={r.cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; setRow(i, { cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input h-9 rounded-xl px-2 text-xs w-full text-right font-mono" /></td>
-                    <td data-label="Total" className="py-2 px-2 text-right tabular-nums text-ink-primary">{money((r.qty > 0 ? r.qty : 0) * (r.cost || 0))}</td>
-                    <td className="py-2 px-1 text-center">{rows.length > 1 && <button aria-label="Remove line" onClick={() => delRow(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="flex items-center gap-4 flex-wrap">
-            <button onClick={addRow} className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"><M n="add" c="text-sm" />Add line</button>
-            <button onClick={() => sheetRef.current?.click()} disabled={busy} className="text-xs font-semibold text-primary hover:underline flex items-center gap-1 disabled:opacity-50"><M n="upload" c="text-sm" />Lines from Excel / CSV</button>
-            <input ref={sheetRef} type="file" accept=".xlsx,.csv,text/csv" className="hidden" onChange={onSheet} />
-            <button onClick={() => setNewProd((v) => !v)} className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"><M n="add_box" c="text-sm" />{newProd ? "Cancel new product" : "New product"}</button>
-            <button onClick={() => setPasting((v) => !v)} className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"><M n="content_paste" c="text-sm" />Paste from Excel</button>
-          </div>
-          {pasting && <PasteImport onAdd={addImported} onClose={() => setPasting(false)} canCreate={can("can_create_products")} />}
-          {newProd && (
-            <div className="flex gap-1.5 items-end rounded-xl bg-slate-50/70 border border-slate-200/70 p-2.5">
-              <div className="flex-1"><label className={lbl}>New product name</label>
-                <input autoFocus value={prodName} onChange={(e) => setProdName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addProduct(); }} placeholder="Oil filter" className={fld} /></div>
-              <div className="w-24"><label className={lbl}>Cost</label>
-                <input type="number" min={0} value={prodCost} onChange={(e) => setProdCost(e.target.value)} className={`${fld} text-right font-mono`} /></div>
-              <button type="button" onClick={addProduct} disabled={prodBusy || !prodName.trim()} className={buttonClass("primary", "md")}>Add</button>
-            </div>
-          )}
-
-          {sheet && (
-            <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3 space-y-2">
-              <p className="text-xs font-semibold text-primary flex items-center gap-1"><M n="tune" c="text-sm" />{sheet.name}: {sheet.grid.length} rows — check the columns{supplierId ? " (remembered for this supplier)" : ""}</p>
-              <div className="flex gap-2 overflow-x-auto pb-1">
-                {sheet.headers.map((h, c) => (
-                  <div key={h} className="shrink-0 w-32">
-                    <TeklySelect aria-label={`Field for ${h}`} value={sheet.map[c]} onChange={(e) => remapSheet(c, e.target.value as PasteField)} className="glass-input h-9 rounded-xl px-2 text-xs w-full">
-                      {FIELD_ORDER.map((f) => <option key={f} value={f}>{FIELD_LABELS[f]}</option>)}
-                    </TeklySelect>
-                    <div className="text-xs text-ink-tertiary mt-1 px-1 truncate" title={h}>{h}</div>
-                  </div>
-                ))}
+                <div className="mt-1 truncate px-1 text-xs text-ink-tertiary" title={h}>{h}</div>
               </div>
-              <div className="flex items-center gap-2">
-                <button onClick={matchSheet} disabled={busy} className={buttonClass("primary", "sm")}>{busy ? "Matching…" : "Add matching lines"}</button>
-                <button onClick={() => setSheet(null)} className="hit44 px-3 min-h-8 py-1 rounded-xl border border-slate-200 text-ink-secondary text-xs font-semibold">Cancel</button>
-              </div>
-            </div>
-          )}
-          {unmatched.length > 0 && (
-            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
-              {unmatched.length} line{unmatched.length === 1 ? " isn't" : "s aren't"} in your catalog yet: {unmatched.slice(0, 8).join(", ")}{unmatched.length > 8 ? "…" : ""}. Add {unmatched.length === 1 ? "it" : "them"} with New product, or import products first.
-            </div>
-          )}
-    </Drawer>
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <ControlButton variant="main" onClick={matchSheet} busy={busy}>{busy ? "Matching…" : "Add matching lines"}</ControlButton>
+            <ControlButton onClick={() => setSheet(null)}>Cancel</ControlButton>
+          </div>
+        </section>
+      )}
+      {unmatched.length > 0 && (
+        <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          {unmatched.length} line{unmatched.length === 1 ? " isn't" : "s aren't"} in your catalog yet: {unmatched.slice(0, 8).join(", ")}{unmatched.length > 8 ? "…" : ""}. {canCreate ? `Add ${unmatched.length === 1 ? "it" : "them"} to the catalog above, or import products first.` : "Ask someone who can add products."}
+        </p>
+      )}
+    </SheetDrawer>
   );
 }

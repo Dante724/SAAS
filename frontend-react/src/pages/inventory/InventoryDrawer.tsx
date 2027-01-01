@@ -12,6 +12,7 @@ import { BARCODE_TYPES, barcodeTypeLabel, sortBarcodes } from "../../lib/barcode
 import type { BarcodeType } from "../../lib/barcodes";
 import ScanButton from "../../components/ScanButton";
 import { Product, currencySymbol, money } from "./types";
+import { Bar } from "../timesheets/parts";
 import CustomFields from "../../components/CustomFields";
 import CategoryPicker from "../../components/CategoryPicker";
 import CatalogPicker, { CatalogItem } from "../../components/CatalogPicker";
@@ -47,9 +48,9 @@ const field = INPUT;
 const ICON_BTN = "hit44 grid h-8 w-8 shrink-0 place-items-center rounded-md text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary disabled:opacity-50";
 
 type ProdTab = "details" | "stock" | "units" | "movements" | "purchasing" | "batches";
-type Movement = { type: string; qty: number; at?: string; ref_type?: string; ref_id?: string; location?: string; unit_cost?: number };
+type Movement = { type: string; qty: number; at?: string; ref_type?: string; ref_id?: string; location?: string; unit_cost?: number; document?: string | null; note?: string | null; created_by?: string | null };
 type POItem = { id: string; po_number?: string; status?: string; qty_ordered?: number; qty_received?: number; expected_at?: string };
-type Reservation = { id: string; part_id?: string; qty: number; order_id?: string; expires_at?: string };
+type Reservation = { id: string; part_id?: string; qty: number; order_id?: string; order_number?: string | null; expires_at?: string };
 type StockRow = { location: string; location_id?: string; bin_id?: string | null; bin?: string | null; available: number; reserved: number; value: number | null };
 type Unit = { id: string; serial_number: string; status: string; status_label: string; bin?: string | null; supplier_warranty_until?: string | null; received_at?: string | null };
 type StockResp = { total_available: number; total_reserved: number; total_value: number | null; unit_cost: number | null; items: StockRow[] };
@@ -58,6 +59,32 @@ type LocLite = { id: string; name: string };
 const fmtDate = (s?: string) => (!s ? "—" : (s.length <= 10 ? fmtDay(s) : fmtServerTime(s, { month: "short", day: "numeric", year: "numeric" })) || "—");
 // A raw API value ("goods_received") as sentence-case words ("Goods received").
 const sentence = (v?: string | null) => { const h = humanize(v).toLowerCase(); return h ? h[0].toUpperCase() + h.slice(1) : ""; };
+
+// What happened to the stock, in the words the shop uses.
+const MOVED: Record<string, string> = {
+  transfer: "Moved",
+  receive: "Received", use: "Used", return: "Came back", return_reverted: "Return undone", writeoff: "Written off", writeoff_adjust: "Write-off corrected",
+  writeoff_reverted: "Write-off undone", adjust: "Corrected", transfer_out: "Sent to another location", transfer_in: "Came from another location",
+  transfer_cancel: "Transfer canceled", transfer_shortage: "Missing from a transfer", return_to_supplier: "Returned to supplier", posting_undone: "Posting undone",
+  reserve: "Held for a job", unreserve: "No longer held", recost: "Cost updated", import_undo: "Import undone", merge: "Merged from another product", convert_to_asset: "Turned into a device",
+};
+const moveWord = (m: Movement) => (m.type === "use" ? (m.ref_type === "sale" ? "Sold" : m.ref_type === "order" ? "Used on a job" : "Used") : MOVED[m.type] || sentence(m.type));
+function MoveRows({ rows, bins, cost }: { rows: Movement[]; bins: boolean; cost?: boolean }) {
+  return (
+    <ul className="divide-y divide-[rgb(var(--c-hairline))]">
+      {rows.map((m, i) => (
+        <li key={i} className="flex items-center gap-3 py-2.5">
+          <span className="min-w-0 flex-1">
+            <span className="block text-ink-primary"><span className="font-medium">{moveWord(m)}</span>{m.document && <span className="text-ink-secondary"> {m.document}</span>}</span>
+            <span className="block text-xs text-ink-tertiary">{[m.ref_type === "bin_transfer" && bins ? "Bin transfer" : null, m.location, m.created_by, cost && m.unit_cost ? `${money(m.unit_cost)} each` : null, m.note].filter(Boolean).join(" · ")}</span>
+          </span>
+          <span className={`text-right font-medium tabular-nums ${m.qty > 0 ? "text-emerald-700" : "text-ink-primary"}`}>{m.qty > 0 ? "+" : ""}{m.qty}</span>
+          <span className="w-24 whitespace-nowrap text-right text-label text-ink-tertiary">{fmtDate(m.at)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 // Owner rule (22 Dec 2026, like Orderry): a role that can't save a product ("Create products" /
 // "Edit products"), a service ("Edit services") or a job kit ("Manage job kits" + "Manage company
@@ -155,6 +182,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   const [toast, setToast] = useState<string | null>(null);
   const [ptab, setPtab] = useState<ProdTab>("details");
   const [moves, setMoves] = useState<Movement[] | null>(null);
+  const [movesFailed, setMovesFailed] = useState(false);      // on Details the last movements are an extra: the product still opens
   const [mvFilter, setMvFilter] = useState<"all" | "in" | "out">("all");
   const [pos, setPos] = useState<POItem[] | null>(null);
   const [resv, setResv] = useState<Reservation[] | null>(null);
@@ -237,7 +265,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
         putCode({ barcode: r.barcode, barcode_type: r.barcode_type }); setShowCode(true);
         flash(type === "qr" ? "QR generated" : "Barcode generated");
       }
-    } catch (e: any) { flash(e.message || "Could not generate code"); }
+    } catch (e: any) { flash(e.message || "Couldn't make the code. Try again."); }
     finally { setCodeBusy(false); }
   }
 
@@ -267,8 +295,8 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
     const missed = () => setTabFailed(ptab);      // said so, never shown as "no stock"
     if (ptab === "stock" && stock === null)
       api.get<StockResp>(`/inventory/parts/${id}/stock`).then(setStock).catch(missed);
-    if (ptab === "movements" && moves === null)
-      api.get<Movement[]>(`/inventory/parts/${id}/movements`).then((r) => setMoves(Array.isArray(r) ? r : [])).catch(missed);
+    if ((ptab === "movements" || (ptab === "details" && stockTabs)) && moves === null)
+      api.get<Movement[]>(`/inventory/parts/${id}/movements`).then((r) => setMoves(Array.isArray(r) ? r : [])).catch(ptab === "details" ? () => setMovesFailed(true) : missed);
     if (ptab === "units" && units === null)
       api.get<{ items: Unit[] }>(`/serials?part_id=${id}&limit=500`).then((r) => setUnits(r.items || [])).catch(missed);
     if (ptab === "batches" && batches === null)
@@ -409,12 +437,15 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
   const heading = p.name || (editing ? "Edit item" : `New ${NOUN[kind]}`);
   const tabs = ([["details", "Details"], ["stock", "Stock"], ...(p.serialized ? [["units", "Units"]] : []), ["batches", "Batches"], ["movements", "Movements"], ["purchasing", "Purchasing"]] as [ProdTab, string][])
     .filter(([t]) => (stockTabs || t === "details") && !(loose && ["stock", "units", "batches"].includes(t))).map(([id, label]) => ({ id, label }));
-  const figures: [string, ReactNode, string?][] = loose
-    ? [["Stock", "Not tracked"], ...(seeCost ? [["Cost", money(p.unit_cost ?? 0)] as [string, ReactNode]] : [])]
-    : [["Available", p.qty_available ?? 0, p.low_stock ? "text-amber-700" : ""], ["Reserved", p.qty_reserved ?? 0],
-      // The server sends the one valuation basis the Stock tab and stock reports use
-      // (services/valuation: moving average, else list cost) as unit_cost / stock_value.
-      ...(seeCost ? [["Avg cost", money(p.unit_cost ?? 0)], ["Stock value", money(p.stock_value ?? 0)]] as [string, ReactNode][] : [])];
+  const qty = p.qty_available ?? 0, held = p.qty_reserved ?? 0, min = p.min_stock ?? 0;
+  const figures: { l: string; v: ReactNode; sub?: string; tone?: string; bar?: boolean }[] = [
+    loose ? { l: "Stock", v: "Not tracked" }
+      : { l: "Available", v: qty, tone: qty <= 0 ? "text-rose-600" : p.low_stock ? "text-amber-700" : "", bar: min > 0,
+          sub: [min > 0 && `minimum ${min}`, held > 0 && `${held} held`].filter(Boolean).join(" · ") },
+    ...(seePrice ? [{ l: "Price", v: money(Number(p.sell_price ?? p.price) || 0), sub: seeCost && margin != null ? `${margin}% margin` : "" }] : []),
+    // The server sends the one valuation basis the Stock tab and stock reports use
+    // (services/valuation: moving average, else list cost) as unit_cost / stock_value.
+    ...(seeCost ? [{ l: loose ? "Cost" : "Avg cost", v: money(p.unit_cost ?? 0) }, ...(loose ? [] : [{ l: "Stock value", v: money(p.stock_value ?? 0) }])] : [])];
   // the same widths on the heading, the rows and the total, so the figures line up
   const stockCols = binsOn ? "grid-cols-[minmax(0,1fr)_60px_60px_84px_40px]" : "grid-cols-[minmax(0,1fr)_64px_64px_96px]";
   const batchCols = "grid-cols-[minmax(0,1fr)_80px_76px_88px_92px] max-sm:grid-cols-[minmax(0,1fr)_76px_92px]";
@@ -440,14 +471,25 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
         <div className="form-sheet space-y-5 text-sm" onPointerDownCapture={mark} onKeyDownCapture={mark} onInputCapture={mark}>
           <ReadOnly on={readOnly && kind === "product" && ptab === "details"}>
           {kind === "product" && editing && ptab === "details" && (
-            <div className={`grid gap-px overflow-hidden rounded-lg bg-[rgb(var(--c-hairline))] shadow-control ${figures.length > 2 ? "grid-cols-4 max-sm:grid-cols-2" : "grid-cols-2"}`}>
-              {figures.map(([l, v, c]) => (
-                <div key={l} className="min-w-0 bg-white px-4 py-3">
-                  <span className="block text-label text-ink-tertiary">{l}</span>
-                  <p className={`truncate text-lg font-semibold tabular-nums ${c || "text-ink-primary"}`}>{v}</p>
+            <div className={`grid gap-y-4 border-b border-hairline pb-5 ${figures.length > 3 ? "grid-cols-4 max-sm:grid-cols-2" : figures.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+              {figures.map((f) => (
+                <div key={f.l} className="min-w-0 pr-3">
+                  <span className="block text-label text-ink-tertiary">{f.l}</span>
+                  <p className={`truncate text-lg font-semibold tabular-nums ${f.tone || "text-ink-primary"}`}>{f.v}</p>
+                  {f.bar && <Bar className="my-1 w-20" parts={[{ share: qty / (min * 2), cls: qty <= 0 ? "bg-rose-500" : p.low_stock ? "bg-amber-500" : "bg-emerald-500" }]} />}
+                  {f.sub && <span className="block text-xs text-ink-tertiary">{f.sub}</span>}
                 </div>
               ))}
             </div>
+          )}
+          {kind === "product" && editing && ptab === "details" && stockTabs && !movesFailed && (
+            <section aria-label="Last movements" className="border-b border-hairline pb-5">
+              <div className="flex items-baseline gap-3"><h3 className="text-base font-semibold text-ink-primary">Last movements</h3>
+                {!!moves && moves.length > 3 && <a href="#movements" onClick={(e) => { e.preventDefault(); setPtab("movements"); }} className="hit44 text-sm font-medium text-primary hover:underline">See all</a>}</div>
+              {moves === null ? <p role="status" className="pt-2 text-ink-tertiary">Loading…</p>
+                : moves.length === 0 ? <p className="pt-2 text-ink-tertiary">Nothing has come in or gone out yet.</p>
+                  : <MoveRows rows={moves.filter((m) => binsOn || m.ref_type !== "bin_transfer").slice(0, 3)} bins={binsOn} />}
+            </section>
           )}
           {kind === "product" && ptab === "details" && readOnly && p.image_data && (
             <img src={p.image_data} alt="Product photo" className="h-20 w-20 rounded-lg object-cover shadow-control" />
@@ -617,7 +659,7 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                 {seeCost && !adjOut && (
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1"><label className={lbl}>Unit cost (optional)</label>
-                      <input type="number" min={0} value={adjCost} onChange={(e) => setAdjCost(e.target.value === "" ? "" : Math.max(0, Number(e.target.value) || 0))} className={field} placeholder="avg" title="Blank uses the product's average cost; 0 = free stock. Needed only for an item with no saved cost yet." /></div>
+                      <input type="number" min={0} value={adjCost} onChange={(e) => setAdjCost(e.target.value === "" ? "" : Math.max(0, Number(e.target.value) || 0))} className={field} placeholder="Average" title="Blank uses the product's average cost; 0 = free stock. Needed only for an item with no saved cost yet." /></div>
                   </div>
                 )}
                 {!adjOut && adjBins.length > 0 && (
@@ -696,13 +738,13 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
             batches === null
               ? <p className="text-ink-tertiary">Loading batches…</p>
               : batches.length === 0
-                ? <p className="text-ink-tertiary">No cost/stock layers recorded yet. Batches appear as stock is received against purchase orders.</p>
+                ? <p className="text-ink-tertiary">No batches yet. Each delivery shows here with its cost and what is left of it.</p>
                 : <div className="overflow-hidden rounded-lg bg-white shadow-control">
                     <div className={`grid ${batchCols} gap-3 px-4 py-3 border-b border-hairline text-label font-medium text-ink-tertiary`}><span>Document · Supplier</span><span className="text-right max-sm:hidden">{seeCost && "Unit cost"}</span><span className="text-right">Remaining</span><span className="text-right max-sm:hidden">{seeCost && "Amount"}</span><span className="text-right">Expiry</span></div>
                     <div className="divide-y divide-[rgb(var(--c-hairline))]">
                       {batches.map((b) => (
                         <div key={b.id} className={`grid ${batchCols} gap-3 px-4 py-3 items-center`}>
-                          <div className="min-w-0"><span className="font-medium text-ink-primary tabular-nums">{b.document || "—"}</span>{b.supplier && <span className="ml-2 text-ink-tertiary">{b.supplier}</span>}<div className="text-label text-ink-tertiary">{[b.warehouse, b.location].filter(Boolean).join(" · ") || "—"} · {fmtDate(b.received_at || undefined)}</div></div>
+                          <div className="min-w-0"><span className="font-medium text-ink-primary tabular-nums">{b.document || "—"}</span>{b.supplier && <span className="ml-2 text-ink-tertiary">{b.supplier}</span>}<div className="text-label text-ink-tertiary">{[b.warehouse !== b.location && b.warehouse !== "Main stock" ? b.warehouse : null, b.location].filter(Boolean).join(" · ") || "—"} · {fmtDate(b.received_at || undefined)}</div></div>
                           <span className="text-right tabular-nums text-ink-secondary max-sm:hidden">{seeCost && money(b.unit_cost ?? 0)}</span>
                           <span className="text-right tabular-nums font-medium text-ink-primary">{b.qty_remaining ?? 0}<span className="text-ink-tertiary font-normal">/{b.qty_received ?? 0}</span></span>
                           <span className="text-right tabular-nums text-ink-secondary max-sm:hidden">{seeCost && money(b.amount ?? 0)}</span>
@@ -722,24 +764,9 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
                     const shown = moves.filter((m) => mvFilter === "all" || (mvFilter === "in" ? m.qty >= 0 : m.qty < 0));
                     return <>
                       <Segments label="Movements" toggle value={mvFilter} onChange={(v) => setMvFilter(v as typeof mvFilter)}
-                        options={[{ v: "all", t: "All" }, { v: "in", t: "Inbound" }, { v: "out", t: "Outbound" }]} />
-                      <div className="overflow-hidden rounded-lg bg-white shadow-control mt-3">
-                    <div className="grid grid-cols-[minmax(0,1fr)_56px_104px] gap-3 px-4 py-3 border-b border-hairline text-label font-medium text-ink-tertiary"><span>Type · reference</span><span className="text-right">Qty</span><span className="text-right">When</span></div>
-                    <div className="divide-y divide-[rgb(var(--c-hairline))]">
-                      {shown.map((m, i) => (
-                        <div key={i} className="grid grid-cols-[minmax(0,1fr)_56px_104px] gap-3 px-4 py-3 items-center">
-                          <div>
-                            <span className="font-medium text-ink-primary">{sentence(m.type)}</span>
-                            {m.location && <span className="text-ink-tertiary"> · {m.location}</span>}
-                            {m.ref_type && (binsOn || m.ref_type !== "bin_transfer") && <div className="text-label text-ink-tertiary">{humanize(m.ref_type)}{m.ref_id ? ` #${String(m.ref_id).slice(0, 8)}` : ""}{m.unit_cost ? ` · ${money(m.unit_cost)}` : ""}</div>}
-                          </div>
-                          <span className={`text-right tabular-nums font-medium ${m.qty >= 0 ? "text-emerald-600" : "text-rose-600"}`}>{m.qty >= 0 ? "+" : ""}{m.qty}</span>
-                          <span className="text-right text-ink-tertiary whitespace-nowrap">{fmtDate(m.at)}</span>
-                        </div>
-                      ))}
-                      {shown.length === 0 && <p className="text-ink-tertiary px-4 py-3">No {mvFilter === "in" ? "inbound" : "outbound"} movements.</p>}
-                    </div>
-                      </div>
+                        options={[{ v: "all", t: "All" }, { v: "in", t: "In" }, { v: "out", t: "Out" }]} />
+                      <MoveRows rows={shown} bins={binsOn} cost />
+                      {shown.length === 0 && <p className="text-ink-tertiary">Nothing {mvFilter === "in" ? "came in" : "went out"}.</p>}
                     </>;
                   })()
           )}
@@ -748,23 +775,23 @@ export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }:
             <div className="overflow-hidden rounded-lg bg-white shadow-control">
               <div className="px-4 py-3 border-b border-hairline font-medium text-ink-primary">Purchase orders{pos ? ` (${pos.length})` : ""}</div>
               {pos === null ? <p className="text-ink-tertiary p-4">Loading…</p>
-                : pos.length === 0 ? <p className="text-ink-tertiary p-4">No purchase orders reference this product.</p>
+                : pos.length === 0 ? <p className="text-ink-tertiary p-4">Not on an open purchase order.</p>
                 : <div className="divide-y divide-[rgb(var(--c-hairline))]">
                     {pos.map((o) => (
                       <div key={o.id} className="px-4 py-3 flex items-center justify-between">
-                        <div><span className="font-medium text-ink-primary">{o.po_number || o.id.slice(0, 8)}</span><Badge size="sm" className="ml-2">{sentence(o.status)}</Badge></div>
-                        <div className="text-right text-ink-secondary"><span className="tabular-nums font-medium">{o.qty_received ?? 0}/{o.qty_ordered ?? 0}</span><span className="text-ink-tertiary"> · exp {fmtDate(o.expected_at)}</span></div>
+                        <div><span className="font-medium text-ink-primary">{o.po_number || "Purchase order"}</span><Badge size="sm" className="ml-2">{sentence(o.status)}</Badge></div>
+                        <div className="text-right text-ink-secondary"><span className="tabular-nums font-medium">{o.qty_received ?? 0} of {o.qty_ordered ?? 0} received</span>{o.expected_at && <span className="text-ink-tertiary"> · expected {fmtDate(o.expected_at)}</span>}</div>
                       </div>
                     ))}
                   </div>}
             </div>
             <div className="overflow-hidden rounded-lg bg-white shadow-control">
-              <div className="px-4 py-3 border-b border-hairline font-medium text-ink-primary">Reservations{resv ? ` (${resv.length})` : ""}</div>
+              <div className="px-4 py-3 border-b border-hairline font-medium text-ink-primary">Held for jobs{resv ? ` (${resv.length})` : ""}</div>
               {resv === null ? <p className="text-ink-tertiary p-4">Loading…</p>
-                : resv.length === 0 ? <p className="text-ink-tertiary p-4">No open reservations against this product.</p>
+                : resv.length === 0 ? <p className="text-ink-tertiary p-4">None held for a job.</p>
                 : <div className="divide-y divide-[rgb(var(--c-hairline))]">
                     {resv.map((r) => (
-                      <div key={r.id} className="px-4 py-3 flex items-center justify-between"><span className="font-medium text-ink-primary">Order {r.order_id ? `#${String(r.order_id).slice(0, 8)}` : "—"}</span><div className="text-right text-ink-secondary"><span className="font-medium">{r.qty}</span><span className="text-ink-tertiary"> · until {fmtDate(r.expires_at)}</span></div></div>
+                      <div key={r.id} className="px-4 py-3 flex items-center justify-between"><span className="font-medium text-ink-primary">{r.order_number || "A job"}</span><div className="text-right text-ink-secondary"><span className="font-medium">{r.qty}</span>{r.expires_at && <span className="text-ink-tertiary"> · until {fmtDate(r.expires_at)}</span>}</div></div>
                     ))}
                   </div>}
             </div>
