@@ -5,7 +5,7 @@ import pytest_asyncio
 from sqlalchemy import select
 
 from backend.models import Part, StockItemBatch, StockLevel
-from backend.tests.inventory_helpers import branch, limited_role, supplier
+from backend.tests.inventory_helpers import branch, limited_role, purchase_order, supplier
 from backend.tests.secfix_c_helpers import on_hand, product, shop, staff
 
 STOCK = ("can_manage_inventory", "can_view_purchase_price")
@@ -194,3 +194,32 @@ async def test_a_cash_refund_names_the_account_it_goes_into(s):
     assert r.status_code == 422, r.text
     assert "account" in r.json()["detail"]
     assert await on_hand(s["db"], pid, s["loc"]) == 5
+
+
+async def test_a_count_can_be_cleared_again(s):
+    """Emptying a mistyped count means "not counted": posting leaves that product's stock alone."""
+    pid = await product(s["client"], s["H"], s["loc"], qty=7)
+    st = await _post(s, "/api/stocktake", {"location_id": s["loc"], "kind": "full"})
+    url = f"/api/stocktake/{st['id']}"
+    line = next(x for x in (await s["client"].get(url, headers=s["H"])).json()["lines"] if x["part_id"] == pid)
+    for v in (3, None):
+        r = await s["client"].patch(f"{url}/lines/{line['id']}", headers=s["H"], json={"counted_qty": v})
+        assert r.status_code == 200, r.text
+    now = next(x for x in (await s["client"].get(url, headers=s["H"])).json()["lines"] if x["part_id"] == pid)
+    assert now["counted_qty"] is None
+    r = await s["client"].post(f"{url}/post", headers=s["H"], json={"uncounted": "keep"})
+    assert r.status_code == 200, r.text
+    assert await on_hand(s["db"], pid, s["loc"]) == 7
+
+
+async def test_a_movement_names_the_document_behind_it(s):
+    pid = await product(s["client"], s["H"], s["loc"], qty=0)
+    po = await purchase_order(s["client"], s["H"], await supplier(s["client"], s["H"]), s["loc"], pid)
+    r = await s["client"].post(f"/api/inventory/po/{po['id']}/receive", headers=s["H"], json={
+        "lines": [{"po_line_id": po["lines"][0]["id"], "qty": 4}]})
+    assert r.status_code == 200, r.text
+    w = await _post(s, "/api/stock-docs/write-offs", {"location_id": s["loc"], "lines": [{"part_id": pid, "qty": 1}]})
+    rows = (await s["client"].get(f"/api/inventory/parts/{pid}/movements", headers=s["H"])).json()
+    by = {r["ref_type"]: r["document"] for r in rows}
+    assert by["write_off"] == w["number"]
+    assert by["po"] == po["po_number"]

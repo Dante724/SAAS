@@ -1315,6 +1315,21 @@ async def parts_to_order(
         "shortfall_units": round(sum(i["shortfall"] for i in items), 3)}}
 
 
+async def _movement_documents(db, org_id: str, movements) -> dict:
+    """{ref_id: number}: the job, sale or stock document behind each movement, as people know it."""
+    from backend.models import Order, Posting, PurchaseReturn, Sale, StockTransfer, WriteOff
+    kinds = {"order": (Order, Order.order_number), "sale": (Sale, Sale.sale_number),
+             "po": (PurchaseOrder, PurchaseOrder.po_number), "posting": (Posting, Posting.number),
+             "transfer": (StockTransfer, StockTransfer.transfer_number), "write_off": (WriteOff, WriteOff.number),
+             "purchase_return": (PurchaseReturn, PurchaseReturn.number)}
+    out: dict = {}
+    for kind, (model, number) in kinds.items():
+        ids = [m.ref_id for m in movements if m.ref_type == kind and m.ref_id]
+        if ids:
+            out.update(await names_by_id(db, model.id, number, ids, org_col=model.org_id, org_id=org_id))
+    return out
+
+
 @router.get("/parts/{part_id}/movements")
 async def part_movements(
     part_id: str,
@@ -1350,8 +1365,9 @@ async def part_movements(
     notes = dict((await db.execute(select(AuditLog.entity_id, AuditLog.reason).where(
         AuditLog.org_id == current.org_id, AuditLog.entity_type == "stock_movement",
         AuditLog.entity_id.in_(refs)))).all()) if refs else {}
+    docs = await _movement_documents(db, current.org_id, movements)
     show_cost = await can_see_costs(db, current)
-    return [{"note": notes.get(m.ref_id), "type": m.movement_type, "qty": m.qty,
+    return [{"note": notes.get(m.ref_id), "document": docs.get(m.ref_id), "type": m.movement_type, "qty": m.qty,
              "at": m.created_at.isoformat(), "ref_type": m.ref_type,
              "ref_id": getattr(m, "ref_id", None),
              "location": locs.get(getattr(m, "location_id", None)),

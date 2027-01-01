@@ -1776,7 +1776,7 @@ async def get_stocktake(
 
 
 class CountIn(BaseModel):
-    counted_qty: Qty
+    counted_qty: Optional[Qty]      # null = not counted after all
 
 
 @st_router.patch("/{st_id}/lines/{line_id}")
@@ -1791,6 +1791,10 @@ async def set_count(
         StocktakeLine.id == line_id, StocktakeLine.stocktake_id == st_id))).scalar_one_or_none()
     if not line:
         raise HTTPException(404, "Count line not found")
+    if data.counted_qty is None:
+        line.counted_qty, line.variance = None, 0
+        await db.commit()
+        return {"ok": True, "variance": None}
     if data.counted_qty < 0:
         raise HTTPException(422, "A count can't be negative")
     part = (await db.execute(select(Part).where(Part.id == line.part_id))).scalar_one_or_none()
