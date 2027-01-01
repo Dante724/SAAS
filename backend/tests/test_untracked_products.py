@@ -38,7 +38,7 @@ async def _set(client, H, pid, on):
 
 
 async def _part(client, H, *, track=False, name=None, **extra):
-    name = name or "Screws " + uuid.uuid4().hex[:4]
+    name = name or "Screws " + uuid.uuid4().hex[:12]
     r = await client.post("/api/inventory/parts", headers=H, json={
         "name": name, "sku": "U-" + uuid.uuid4().hex[:6], "sell_price": 10, "cost_price": 4,
         "track_inventory": track, **extra})

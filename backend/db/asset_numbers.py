@@ -288,11 +288,16 @@ async def holder(db, org_id: str, *values):
 
 async def set_aside_taken(db, d) -> None:
     """For items made from what a customer typed (self check-in, inquiries): a number that is
-    already on another item is never attached to this one and never refused to the customer. Staff
-    get a note on the item so they can check it and merge the two."""
+    already on another item, or too long to be one, is never attached to this one and never refused
+    to the customer. Staff get a note on the item so they can check it and merge the two."""
     ids.tidy_device(d)
     for kind in KINDS:
         value = getattr(d, kind)
+        if value and len(value) > MAX_LEN[kind]:        # a sentence, not a number: staff read it in the note
+            setattr(d, kind, None)
+            note = f"The customer wrote this as the {LABELS[kind]}: {value}"
+            d.watch_out = f"{d.watch_out}\n{note}" if d.watch_out else note
+            continue
         other = await holder(db, d.org_id, value)
         if other is not None and other.id != d.id:
             setattr(d, kind, None)
