@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useMe } from "../../context/Me";
 import { mayOpen } from "./links";
@@ -30,5 +30,17 @@ export function OpenLink({ to, children }: { to?: string | null; children: React
   const { me, can } = useMe();
   if (!to || !mayOpen(me, can, to)) return null;
   return <Link to={to} className="hit44 text-label font-medium text-primary hover:underline">{children}</Link>;
+}
+/** True on a phone-sized window (the same line as Tailwind's max-sm). */
+export function usePhone(): boolean {
+  const q = "(max-width: 639px)", get = () => typeof window !== "undefined" && !!window.matchMedia && window.matchMedia(q).matches;
+  const [phone, setPhone] = useState(get);
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const m = window.matchMedia(q), on = () => setPhone(m.matches);
+    m.addEventListener?.("change", on);
+    return () => m.removeEventListener?.("change", on);
+  }, []);
+  return phone;
 }
 export const Sk = ({ className = "" }: { className?: string }) => <span aria-hidden className={`sk block ${className}`} />;

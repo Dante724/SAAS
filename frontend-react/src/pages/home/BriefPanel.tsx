@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { Lightbulb } from "lucide-react";
 import Drawer from "../../components/Drawer";
 import { useMe } from "../../context/Me";
-import { money } from "../orders/types";
+import { wholeMoney as money } from "./words";
 import { BlockFailed, Sk } from "./parts";
 import { mayOpen } from "./links";
 import { plural } from "./words";

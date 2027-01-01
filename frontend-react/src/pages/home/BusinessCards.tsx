@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { money } from "../orders/types";
+import { wholeMoney as money } from "./words";
 import Donut, { SLICE_DOT, type Slice } from "./charts/Donut";
 import LineChart from "./charts/LineChart";
-import { BlockFailed, Card, NumLink, OpenLink, Sk } from "./parts";
+import { BlockFailed, Card, NumLink, OpenLink, Sk, usePhone } from "./parts";
 import { links } from "./links";
 import { chartModel, dayLabel } from "./SalesChart";
 import { periodWords, plural, salesTypeLabel, shortMoney } from "./words";
@@ -35,9 +35,9 @@ function useShort() {
 const legend = "grid min-w-0 flex-1 gap-y-3 text-sm";
 
 export function ProfitCard({ b, onRetry }: { b: B; onRetry: () => void }) {
+  const short = useShort();
   const p = b.profit as Block<NonNullable<Exclude<B["profit"], { error: true }>>>;
   if (failed(p)) return <Failed label="Profit" onRetry={onRetry} />;
-  const short = useShort();
   const w = periodWords(b.period), m = chartModel({ ...b, points: p.points, previous_points: p.previous_points, forecast: null, target: null }, "running");
   return (
     <Shell label="Profit" title={p.value == null ? "No profit to show yet" : `Profit is ${money(Math.round(p.value))}${upDown(p.value, p.previous)}`}
@@ -56,16 +56,16 @@ type TypeRow = { key: string; label?: string };
 const typeLabel = (r: TypeRow) => (r.key === "other" ? r.label || "Other" : salesTypeLabel(r.key));
 const share = (n: number | null | undefined) => (n == null ? "–" : `${Math.round(n)}%`);
 export function TypesCard({ b, onRetry }: { b: B; onRetry: () => void }) {
+  const short = useShort(), phone = usePhone();
   const t = b.sales_types!;
   if (failed(t)) return <Failed label="Sales by type" onRetry={onRetry} />;
-  const short = useShort();
   // "Other" (what the three types don't cover) stays last whatever its size, so the rows add up to the total.
   const rows = [...t.rows].sort((x, y) => Number(x.key === "other") - Number(y.key === "other") || y.amount - x.amount), top = rows[0]?.key === "other" ? undefined : rows[0];
   return (
     <Shell label="Sales by type" title={top && t.total > 0 ? `Most money comes from ${typeLabel(top).toLowerCase()}` : "No sales yet in this period"}
-      sub={`Share of sales ${periodWords(b.period).now}${rows.some((r) => r.margin_pct != null) ? ", and how much of it is profit" : ""}.`} link={<OpenLink to={links.report("total_profit", b)}>Open Total profit</OpenLink>}>
+      sub={`Share of sales ${periodWords(b.period).now}${rows.some((r) => r.margin_pct != null) ? ", and how much of it is profit" : ""}.`} link={<OpenLink to={`${links.report("total_profit", b)}#sales-by-type`}>Open sales and margins</OpenLink>}>
       <div className="flex items-center gap-6 max-sm:flex-col max-sm:items-stretch">
-        <span className="shrink-0 max-sm:mx-auto"><Donut size={short ? 140 : 168} slices={rows.map((r, i) => ({ id: r.key, value: Math.max(0, r.amount), tone: r.key === "other" ? "past" : TYPE_TONE[i] || "past" }))} big={top && t.total > 0 ? share(top.share_pct) : "–"} small={top && t.total > 0 ? typeLabel(top).toLowerCase() : "no sales"} /></span>
+        <span className="shrink-0 max-sm:mx-auto"><Donut size={phone ? 128 : short ? 140 : 168} slices={rows.map((r, i) => ({ id: r.key, value: Math.max(0, r.amount), tone: r.key === "other" ? "past" : TYPE_TONE[i] || "past" }))} big={top && t.total > 0 ? share(top.share_pct) : "–"} small={top && t.total > 0 ? typeLabel(top).toLowerCase() : "no sales"} /></span>
         <ul className={legend}>
           {rows.map((r, i) => (
             <li key={r.key} className="flex items-baseline gap-2.5">
@@ -96,7 +96,7 @@ export function OwedCard({ b, onRetry }: { b: B; onRetry: () => void }) {
     <Shell label="Money owed" title={o.overdue > 0 ? `${money(Math.round(o.overdue))} is overdue` : o.total > 0 ? "Nothing is overdue" : "Nobody owes you money"}
       sub={o.overdue > 0 ? `${young * 2 >= o.overdue ? "Most of it is less than two weeks late." : "Most of it is more than two weeks late."} Bars show days past the due date.` : o.total > 0 ? `${money(Math.round(o.total))} is still to come in, none of it late.` : undefined}
       link={<><OpenLink to={links.invoices(o.overdue > 0 ? "overdue" : "unpaid")}>{o.overdue > 0 ? "Open overdue invoices" : "Open unpaid invoices"}</OpenLink>
-        {ni && <span className="ml-auto text-label text-ink-tertiary" title="Jobs that already have prices and no invoice yet. It is part of To collect, and it isn't late.">Not invoiced yet, {plural(ni.jobs, "job")}: <span className="tabular-nums text-ink-secondary">{money(Math.round(ni.amount))}</span></span>}</>}>
+        {ni && <span className="text-label text-ink-tertiary max-sm:w-full sm:ml-auto" title="Jobs that already have prices and no invoice yet. It is part of To collect, and it isn't late.">Not invoiced yet, {plural(ni.jobs, "job")}: <span className="tabular-nums text-ink-secondary">{money(Math.round(ni.amount))}</span></span>}</>}>
       {o.total > 0 && (
         <ul className="flex h-[190px] items-end gap-4 border-b [@media(max-height:800px)]:h-[140px] border-slate-300 px-4 sm:gap-7 sm:px-10" aria-label="Money owed by how late it is">
           {shown.map((k) => (
@@ -113,9 +113,9 @@ export function OwedCard({ b, onRetry }: { b: B; onRetry: () => void }) {
 }
 
 export function EstimatesCard({ b, onRetry }: { b: B; onRetry: () => void }) {
+  const short = useShort(), phone = usePhone();
   const e = b.estimates!;
   if (failed(e)) return <Failed label="Estimates" onRetry={onRetry} />;
-  const short = useShort();
   const total = e.approved + e.waiting + e.declined, w = periodWords(b.period), pctNow = e.approved_pct;
   const rows: [string, number, Slice["tone"]][] = [["Approved", e.approved, "main"], ["Waiting for an answer", e.waiting, "warn"], ["Declined", e.declined, "past"]];
   return (
@@ -123,7 +123,7 @@ export function EstimatesCard({ b, onRetry }: { b: B; onRetry: () => void }) {
       sub={pctNow == null || e.previous_pct == null ? undefined : Math.round(pctNow) === Math.round(e.previous_pct) ? `The same as ${w.before}.` : pctNow > e.previous_pct ? `Better than ${w.before}.` : `Lower than ${w.before}, when it was ${Math.round(e.previous_pct)}%.`}
       link={<OpenLink to={links.quick("quotes")}>Open waiting estimates</OpenLink>}>
       <div className="flex items-center gap-6 max-sm:flex-col max-sm:items-stretch">
-        <span className="shrink-0 max-sm:mx-auto"><Donut size={short ? 140 : 168} slices={rows.map(([l, v, tone]) => ({ id: l, value: v, tone }))} big={pctNow == null ? "–" : `${Math.round(pctNow)}%`} small="approved" /></span>
+        <span className="shrink-0 max-sm:mx-auto"><Donut size={phone ? 128 : short ? 140 : 168} slices={rows.map(([l, v, tone]) => ({ id: l, value: v, tone }))} big={pctNow == null ? "–" : `${Math.round(pctNow)}%`} small="approved" /></span>
         <ul className={legend}>{rows.map(([l, v, tone]) => <li key={l} className="flex items-baseline gap-2.5"><span aria-hidden className={`h-2.5 w-2.5 shrink-0 self-center rounded-sm ${SLICE_DOT[tone]}`} /><span className="min-w-0 flex-1 truncate text-ink-primary">{l}</span><span className="font-medium tabular-nums text-ink-primary">{v}</span></li>)}</ul>
       </div>
     </Shell>

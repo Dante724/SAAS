@@ -1,6 +1,6 @@
-import { money } from "../orders/types";
+import { wholeMoney as money } from "./words";
 import Ring from "./charts/Ring";
-import { BlockFailed, Card, NumLink, Sk } from "./parts";
+import { usePhone, BlockFailed, Card, NumLink, Sk } from "./parts";
 import { links, type Dates } from "./links";
 import { periodWords } from "./words";
 import { failed, type Block, type P, type Performance as Perf, type Period } from "./types";
@@ -34,7 +34,7 @@ const COLS: Record<number, string> = { 1: "grid-cols-1", 2: "grid-cols-2", 3: "g
 
 export function RingItem({ r, size = 72, stack = false }: { r: RingSpec; size?: number; /** Words under the circle: three fit side by side in a narrow column. */ stack?: boolean }) {
   return (
-    <NumLink to={r.to} title={r.hint} className={stack ? "flex min-w-0 flex-col items-center gap-1.5 text-center" : "flex min-w-0 items-center gap-3 max-sm:flex-col max-sm:items-start max-sm:gap-1.5"} label={`${r.title}: ${r.pct == null ? "nothing yet" : `${Math.round(r.pct)}%`}${r.note ? `, ${r.note}` : ""}. ${r.hint ? `${r.hint} ` : ""}Open the list`}>
+    <NumLink to={r.to} title={r.hint} className={stack ? "flex min-w-0 flex-col items-center gap-1.5 text-center" : "flex min-w-0 items-center gap-3 max-sm:gap-2.5"} label={`${r.title}: ${r.pct == null ? "nothing yet" : `${Math.round(r.pct)}%`}${r.note ? `, ${r.note}` : ""}. ${r.hint ? `${r.hint} ` : ""}Open the list`}>
       <Ring pct={r.pct} size={size} label={`${r.title}: ${r.pct == null ? "nothing to measure yet" : `${Math.round(r.pct)}%`}${r.note ? `, ${r.note}` : ""}`} />
       <span className="min-w-0"><span className="block text-sm font-medium leading-5 text-ink-primary">{r.title}</span>{r.note && <span className={`block text-xs ${r.good ? "text-emerald-700" : "text-ink-tertiary"}`}>{r.note}</span>}</span>
     </NumLink>
@@ -43,13 +43,14 @@ export function RingItem({ r, size = 72, stack = false }: { r: RingSpec; size?: 
 
 // How the shop is doing, as up to four rings: target, done on time, hours billed, fixed first time.
 export default function Performance({ data, loading, error, onRetry, period, dates }: { data?: Block<Perf>; loading: boolean; error: boolean; onRetry: () => void; period: Period; dates: Dates }) {
+  const phone = usePhone();
   if (error || failed(data)) return <Card label="Performance" className="h-full"><BlockFailed what="Performance" onRetry={onRetry} className="py-4" /></Card>;
   if (loading) return <Card label="Performance" className="flex h-[110px] items-center gap-8 px-5 max-sm:h-auto max-sm:flex-wrap max-sm:py-4"><span className="sr-only">Loading performance</span>{[0, 1, 2, 3].map((i) => <span key={i} className="flex items-center gap-3"><Sk className="h-[72px] w-[72px] !rounded-full" /><Sk className="h-3.5 w-20" /></span>)}</Card>;
   const rings = data ? ringSpecs(data, period, dates) : [];
   if (!rings.length) return null;
   return (
     <Card label="Performance" className="flex h-full min-h-[110px] items-center px-5 py-4">
-      <div className={`grid w-full gap-x-5 gap-y-4 ${COLS[rings.length]}`}>{rings.map((r) => <RingItem key={r.id} r={r} size={64} />)}</div>
+      <div className={`grid w-full gap-x-5 gap-y-4 ${COLS[rings.length]}`}>{rings.map((r) => <RingItem key={r.id} r={r} size={phone ? 48 : 64} />)}</div>
     </Card>
   );
 }

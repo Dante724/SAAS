@@ -1,4 +1,4 @@
-import { money } from "../orders/types";
+import { wholeMoney as money } from "./words";
 import { accountSymbol } from "../orders/types";
 import { BlockFailed, Card, NumLink, Sk } from "./parts";
 import { links } from "./links";

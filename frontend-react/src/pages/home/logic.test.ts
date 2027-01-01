@@ -218,3 +218,28 @@ describe("a line under zero", () => {
     expect(s.bottom).toBeLessThan(-170000); expect(s.top).toBeGreaterThan(66000);
   });
 });
+
+describe("words on real data", () => {
+  it("a due time is the shop's own clock, with the day when it isn't today", async () => {
+    const { dueWords } = await import("./words");
+    expect(dueWords("2027-01-21T17:00:00", "2027-01-21", "en-US")).toBe("5:00 PM");
+    expect(dueWords("2027-01-20T17:00:00", "2027-01-21", "en-US")).toBe("Yesterday, 5:00 PM");
+    expect(dueWords("2027-01-22T16:00:00", "2027-01-21", "en-US")).toBe("Tomorrow, 4:00 PM");
+    expect(dueWords("2027-01-26T16:00:00", "2027-01-21", "en-US")).toBe("Jan 26, 4:00 PM");
+  });
+  it("Needs you uses the sentence's wording", async () => {
+    const { feedTitle } = await import("./words");
+    expect(feedTitle({ key: "overdue", count: 8, title: "8 work orders overdue" })).toBe("8 jobs are late");
+    expect(feedTitle({ key: "messages", count: 1, title: "x" })).toBe("1 customer is waiting for a reply");
+    expect(feedTitle({ key: "ready", count: 7, title: "x" })).toBe("7 jobs are ready for pickup");
+    expect(feedTitle({ key: "lowstock", count: 6, title: "6 items low or out of stock" })).toBe("6 items low or out of stock");
+  });
+  it("the first day of a month claims nothing against last month", async () => {
+    const { overviewSentence, aheadWords, wholeMoney } = await import("./words");
+    expect(overviewSentence({ measure: "sales", direction: "up", change_pct: null, change: 41097.4, previous_exists: false, driver: null, next: null }, "month")).toBe("The month has just started. ₹41,097 in sales so far.");
+    expect(overviewSentence({ measure: "jobs", direction: "up", change_pct: null, change: 4, previous_exists: false, driver: null, next: null }, "month")).toBe("The month has just started. 4 jobs finished so far.");
+    expect(aheadWords(41097, 0, "month", String)).toBeNull();
+    expect(wholeMoney(108557.46)).toBe("₹108,557");
+    expect(overviewSentence({ measure: "sales", direction: "up", change_pct: 23, change: 1, previous_exists: true, driver: { kind: "type", name: "Parts", key: "parts" }, next: null }, "month")).toBe("Sales are up 23% this month, mostly from parts.");
+  });
+});

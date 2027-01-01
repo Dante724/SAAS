@@ -1,11 +1,11 @@
 import { Link } from "react-router-dom";
-import { fmtAt, useShopTz } from "../../lib/shopTime";
+import { shopLocale, shopToday, useShopTz } from "../../lib/shopTime";
 import { TAG } from "../orders/jobSheet";
 import LineChart from "./charts/LineChart";
 import { BlockFailed, Card, OpenLink, Sk } from "./parts";
 import { ringSpecs, RingItem } from "./Performance";
 import { chartModel, dayLabel } from "./SalesChart";
-import { periodWords, shortNumber } from "./words";
+import { dueWords, periodWords, shortNumber } from "./words";
 import type { Load } from "./useLoad";
 import type { Mine, MyJob } from "./types";
 
@@ -13,7 +13,7 @@ const STAGE_TONE: Record<string, string> = { new: "bg-slate-100 text-ink-seconda
 
 /** The technician's own jobs for today: each opens the job. */
 export function MyJobs({ jobs, loading }: { jobs?: MyJob[]; loading: boolean }) {
-  const tz = useShopTz();
+  const tz = useShopTz(), today = shopToday(tz || "UTC");
   return (
     <Card label="My jobs today" className="overflow-hidden">
       <div className="flex items-center px-[22px] pb-1.5 pt-3.5"><h3 className="text-base font-semibold text-ink-primary">My jobs today</h3><span className="ml-auto"><OpenLink to="/my-work">Open My work</OpenLink></span></div>
@@ -27,9 +27,9 @@ export function MyJobs({ jobs, loading }: { jobs?: MyJob[]; loading: boolean }) 
                   <span className="w-24 shrink-0 font-medium tabular-nums text-primary">{j.number}</span>
                   <span className="min-w-0 flex-1 truncate text-ink-primary">{j.item}{j.work && <span className="text-label text-ink-tertiary">, {j.work}</span>}</span>
                   <span className={`${TAG} ${STAGE_TONE[j.stage] || STAGE_TONE.new}`}>{j.stage_label}</span>
-                  <span className="flex w-40 shrink-0 items-center justify-end gap-1.5 whitespace-nowrap text-ink-primary max-sm:w-auto">
+                  <span className="flex w-52 shrink-0 items-center justify-end gap-1.5 whitespace-nowrap text-ink-primary max-sm:w-auto">
                     {j.late && <span className={`${TAG} bg-rose-50 text-rose-700`}>Late</span>}{j.urgent && !j.late && <span className={`${TAG} bg-amber-50 text-amber-800`}>Urgent</span>}
-                    {j.due_at ? fmtAt(j.due_at, tz, { hour: "numeric", minute: "2-digit" }) : ""}
+                    {j.due_at ? dueWords(j.due_at, today, shopLocale()) : ""}
                   </span>
                 </Link>
               </li>

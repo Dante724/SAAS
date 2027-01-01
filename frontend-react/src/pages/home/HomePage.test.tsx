@@ -8,11 +8,11 @@ import { MemoryRouter } from "react-router-dom";
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 vi.mock("../orders/CreateOrderDrawer", () => ({ default: () => <div>create order form</div> }));
 vi.mock("../../lib/shopTime", async (orig) => ({ ...(await orig<typeof import("../../lib/shopTime")>()), useShopTz: () => "Asia/Kolkata" }));
-const who = vi.hoisted(() => ({ deny: new Set<string>(), owner: true, reportKeys: null as string[] | null }));
+const who = vi.hoisted(() => ({ role: "admin", deny: new Set<string>(), owner: true, reportKeys: null as string[] | null }));
 vi.mock("../../context/Me", async (orig) => {
   const real = await orig<typeof import("../../context/Me")>();
   return { ...real, useMe: () => ({ loading: false, refresh: async () => {}, fmt: String, can: (c?: string) => !c || !who.deny.has(c),
-    me: { is_owner: who.owner, is_shop_owner: who.owner, permissions: Object.fromEntries([...who.deny].map((k) => [k, false])), report_keys: who.reportKeys, billing: { features: ["reports", "inventory", "time_clock"] } } }) };
+    me: { role: who.role, is_owner: who.owner, is_shop_owner: who.owner, permissions: Object.fromEntries([...who.deny].map((k) => [k, false])), report_keys: who.reportKeys, billing: { features: ["reports", "inventory", "time_clock"] } } }) };
 });
 
 import HomePage from "./HomePage";
@@ -28,7 +28,7 @@ const overview = () => ({ ...common,
 const series = () => ({ ...common, points: [10, 20, 30].map((value, i) => ({ date: `2027-01-0${i + 1}`, value })), previous_points: [5, 5, 5, 5].map((value, i) => ({ date: `2026-12-0${i + 1}`, value })), total: 60, previous_to_date: 15, previous_total: 20, forecast: { total: 600, points: [] }, forecast_reason: null, target: 1000 });
 const feed = () => ({ ok: true, items: [
   { key: "overdue", kind: "danger", icon: "schedule", count: 3, title: "3 jobs are late", to: "/orders?quick=late" }, { key: "messages", kind: "info", icon: "chat", count: 2, title: "2 customers are waiting for a reply", to: "/orders?quick=messages" },
-  { key: "ready", kind: "success", icon: "check", count: 7, title: "7 jobs are ready for pickup", to: "/orders?group=ready" }, { key: "unpaid", kind: "warning", icon: "receipt", count: 5, title: "5 invoices are overdue", to: "/invoices?status=overdue" }] });
+  { key: "ready", kind: "success", icon: "check", count: 7, title: "7 jobs are ready for pickup", to: "/orders?group=ready" }, { key: "unpaid", kind: "warning", icon: "receipt", count: 5, title: "5 invoices are unpaid", to: "/invoices?status=overdue" }] });
 const team = () => ({ ...common, sentence: { most_finished: { id: "e0", name: "Rahul Sharma", count: 31 }, came_back: null },
   people: [{ id: "e0", name: "Rahul Sharma", open: 3, late: 1, finished: 31, billed_hours: 112, clocked_hours: 118, sales: 184000, turnaround_hours: 50, came_back: 0, to: "/orders?assignee=e0&quick=open", finished_to: "/orders?closed_from=2027-01-01&closed_to=2027-01-21&assignee=e0" }], unassigned: { open: 4, late: 1 },
   repair_time: null, held_up: { late_jobs: 5, reasons: [{ key: "start", label: "Waiting to start", jobs: 1 }, { key: "part", label: "Waiting for a part", jobs: 4 }] } });
@@ -44,7 +44,7 @@ let calls: { method: string; url: string; body?: any }[] = [];
 const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 const gets = (part: string) => calls.filter((c) => c.method === "GET" && c.url.includes(part));
 beforeEach(() => {
-  localStorage.clear(); setCurrencySymbol("₹"); who.deny = new Set(); who.owner = true; who.reportKeys = null; calls = [];
+  localStorage.clear(); setCurrencySymbol("₹"); who.deny = new Set(); who.owner = true; who.role = "admin"; who.reportKeys = null; calls = [];
   answers = { "/home/overview": overview, "/home/series": series, "/reports/home-feed": feed, "/home/team": team, "/home/business": business, "/sense/brief": { enabled: true, yesterday: { jobs_closed: 6, paid: 100 }, today: { due: 9 }, attention: [] },
     "/sense/agents/drafts": drafts, "/sense/watchdog": { enabled: false }, "/prefs/": { value: null } };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -67,7 +67,7 @@ describe("Overview", () => {
     expect(await screen.findByText("Sales are up 12% this month, mostly from Screen repairs.")).toBeTruthy();
     const needs = await screen.findByRole("region", { name: "Needs you" });
     await within(needs).findByText("3 jobs are late");
-    expect(within(needs).queryByText("5 invoices are overdue")).toBeNull();                   // only the top three
+    expect(within(needs).queryByText("5 invoices are unpaid")).toBeNull();                   // only the top three
     expect(within(needs).getByRole("button", { name: "See all 4" })).toBeTruthy();
     expect(within(needs).getByRole("link", { name: "Reassign: 3 jobs are late" }).getAttribute("href")).toBe("/orders?quick=late");
     expect(screen.getByRole("img", { name: /^Fixed first time: 96%, up from 94%/ })).toBeTruthy();
@@ -224,7 +224,7 @@ describe("Needs you: snooze", () => {
     await waitFor(() => expect(calls.some((c) => c.method === "PUT" && c.url.includes("/prefs/listview%3Ahome") && c.body?.value?.snooze?.overdue?.count === 3)).toBe(true));
     const card = screen.getByRole("region", { name: "Needs you" });
     await waitFor(() => expect(within(card).queryByText("3 jobs are late")).toBeNull());
-    expect(within(card).getByText("5 invoices are overdue")).toBeTruthy();
+    expect(within(card).getByText("5 invoices are unpaid")).toBeTruthy();
     await u.click(within(panel).getByRole("button", { name: "Bring back" }));
     await waitFor(() => expect(within(card).getByText("3 jobs are late")).toBeTruthy());
   });
@@ -232,7 +232,7 @@ describe("Needs you: snooze", () => {
     answers["/prefs/"] = { value: { v: 1, snooze: { overdue: { until: new Date(Date.now() + 864e5).toISOString(), count: 2 }, messages: { until: new Date(Date.now() + 864e5).toISOString(), count: 2 } } } };
     show();
     const card = await screen.findByRole("region", { name: "Needs you" });
-    await within(card).findByText("5 invoices are overdue");
+    await within(card).findByText("5 invoices are unpaid");
     expect(within(card).getByText("3 jobs are late")).toBeTruthy();                              // 3 is more than the 2 it was snoozed at
     expect(within(card).queryByText("2 customers are waiting for a reply")).toBeNull();
   });
@@ -341,7 +341,7 @@ describe("Team and Business", () => {
     expect(within(table).queryByText(/Repair time/)).toBeNull();
     await u.click(within(table).getByRole("button", { name: /Rahul Sharma/ }));
     expect(within(table).getByText("Repair time")).toBeTruthy(); expect(within(table).getByText("₹184,000")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Waiting for a part holds up the most jobs" })).toBeTruthy();   // sorted: the biggest reason is the answer
+    expect(screen.getByRole("heading", { name: "Most late jobs were held up by: Waiting for a part" })).toBeTruthy();   // sorted: the biggest reason is the answer
     expect(screen.getByRole("heading", { name: /Not enough finished jobs yet/ })).toBeTruthy();
     expect(screen.queryByText("Usual range")).toBeNull();
     expect(document.body.textContent).not.toMatch(/sigma|defect|pareto|control limit/i);
@@ -376,6 +376,7 @@ describe("what the server changed", () => {
   });
   it("the tabs are the ones the server lists, and My numbers shows the person's own figures", async () => {
     const u = userEvent.setup();
+    who.role = "technician"; who.owner = false;
     answers["/home/overview"] = { ...overview(), tabs: ["overview", "mine"] };
     answers["/home/mine"] = { ...common, covers: "own", unit: "day", finished: P(4, 2), points: series().points, previous_points: series().previous_points, on_time: P(90, 80), first_time: P(100, 100, { came_back: 0, finished: 4, watching: 4 }) };
     show();
@@ -412,5 +413,14 @@ describe("what the server changed", () => {
     expect(screen.queryByRole("link", { name: "Open late jobs" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Waiting for a part" })).toBeNull();
     expect(screen.getByRole("link", { name: "Open Technician performance" }).getAttribute("href")).toBe("/reports?report=technicians&basis=earned");
+  });
+});
+
+describe("My numbers", () => {
+  it("is not there for someone who doesn't do jobs, even when the server lists it", async () => {
+    answers["/home/overview"] = { ...overview(), tabs: ["overview", "business", "team", "mine"] };
+    show();
+    await screen.findByRole("tab", { name: "Team" });
+    expect(screen.queryByRole("tab", { name: "My numbers" })).toBeNull();
   });
 });

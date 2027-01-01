@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { money } from "../orders/types";
+import { wholeMoney as money } from "./words";
 import LineChart from "./charts/LineChart";
 import { running } from "./charts/scale";
 import { BlockFailed, Card, NumLink, Sk } from "./parts";

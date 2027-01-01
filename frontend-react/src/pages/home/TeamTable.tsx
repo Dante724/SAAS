@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { money } from "../orders/types";
+import { wholeMoney as money } from "./words";
 import { Avatar } from "../orders/look";
 import Ring from "./charts/Ring";
 import BandChart from "./charts/BandChart";
@@ -132,7 +132,7 @@ export function HeldUpCard({ team, onRetry }: { team: Team; onRetry: () => void 
   const w = periodWords(team.period), rows = [...(h?.reasons || [])].filter((r) => r.jobs > 0).sort((a, b) => b.jobs - a.jobs), max = Math.max(1, ...rows.map((r) => r.jobs));
   if (!h || !rows.length) return <QCard label="What holds jobs up" title={`No jobs ran late ${w.now}`} sub="When a job takes longer than promised, the reason shows here." />;
   return (
-    <QCard label="What holds jobs up" title={`${rows[0].label} holds up the most jobs`} sub={`Why ${plural(h.late_jobs, "job")} took longer than promised ${w.now}, each under what took most of its time.`}>
+    <QCard label="What holds jobs up" title={`Most late jobs were held up by: ${rows[0].label}`} sub={`Why ${plural(h.late_jobs, "job")} took longer than promised ${w.now}, each under what took most of its time.`}>
       <ul className="grid gap-y-3 pt-1 text-sm">
         {rows.slice(0, 5).map((r) => (
           <li key={r.key} className="grid grid-cols-[minmax(0,11rem)_1fr_4.5rem] items-center gap-3 max-sm:grid-cols-[minmax(0,8rem)_1fr_4rem]">

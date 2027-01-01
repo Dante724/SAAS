@@ -5,12 +5,13 @@ import Tabs from "../../components/Tabs";
 import ControlButton from "../../components/ControlButton";
 import { api } from "../../api/client";
 import { confirmDialog } from "../../lib/dialog";
-import { money } from "../orders/types";
+import { wholeMoney as money } from "./words";
 import { BlockFailed, Sk } from "./parts";
 import { plural } from "./words";
 
 type Evidence = { date: string; ref?: string; what: string; pct?: number | null; amount: number };
-type Flag = { key: string; employee_name: string; title: string; rule: string; count: number; others_median: number | null; amount: number; evidence: Evidence[] };
+const FLAG_NOUN: Record<string, string> = { big_discounts: "discount", refunds: "refund", many_refunds: "refund", voids: "cancelled sale", price_overrides: "price change" };
+type Flag = { kind?: string; key: string; employee_name: string; title: string; rule: string; count: number; others_median: number | null; amount: number; evidence: Evidence[] };
 type Watch = { enabled: boolean; flags: Flag[]; window_days?: number; checked_at?: string; checks?: { key: string; label: string; looked_at: number; flagged: number }[] };
 type Draft = { id: string; agent: string; customer?: string | null; channel: string; recipient?: string | null; body: string };
 const AGENT: Record<string, string> = { collections: "Collections", quote_followup: "Quote follow-up", win_back: "Win-back" };
@@ -54,7 +55,7 @@ function WatchdogList({ onChanged }: { onChanged: () => void }) {
         <div key={f.key} className="rounded-lg border border-amber-200 bg-amber-50/60 px-3.5 py-3">
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-sm font-semibold text-amber-900">{f.title}</span>
-            <span className="text-label tabular-nums text-amber-900/80">{f.count > 1 ? `${f.count}, ` : ""}{money(f.amount)}</span>
+            <span className="text-label tabular-nums text-amber-900/80">{f.count > 1 ? `${plural(f.count, FLAG_NOUN[f.kind || ""] || "time")}, ${money(f.amount)} in all` : money(f.amount)}</span>
             <button type="button" onClick={() => setOpen(open === f.key ? null : f.key)} aria-expanded={open === f.key} className="hit44 ml-auto text-label text-amber-900 underline decoration-dotted">Why?</button>
           </div>
           {open === f.key && (

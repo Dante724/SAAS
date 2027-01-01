@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import Drawer from "../../components/Drawer";
@@ -28,9 +28,12 @@ const gone = (l: Layout) => Object.values(l.snooze || {}).some((s) => "never" in
 const away = (layout: Layout, it: FeedItem, now = Date.now()) => it.snoozed ?? isSnoozed(layout, it, now);
 export const visibleItems = (feed: Feed | null, layout: Layout, now = Date.now()) => (feed?.items || []).filter((it) => !away(layout, it, now));
 
+/** True for someone who sees only their own jobs: they open a late job, they don't hand it to someone else. */
+export const OwnJobs = createContext(false);
 function Row({ it, children }: { it: FeedItem; children?: React.ReactNode }) {
-  const { me, can } = useMe();
-  const a = ACTION[it.key] || { label: "Review", icon: "chevron_right" }, tone = TONE[it.kind] || TONE.info, open = mayOpen(me, can, it.to);
+  const { me, can } = useMe(), ownOnly = useContext(OwnJobs);
+  // Someone who can't hand a job to another person gets "Open", not "Reassign".
+  const a = (it.key === "overdue" && (ownOnly || !can("can_assign_staff")) ? { label: "Open", icon: "open_in_new" } : ACTION[it.key]) || { label: "Review", icon: "chevron_right" }, tone = TONE[it.kind] || TONE.info, open = mayOpen(me, can, it.to);
   return (
     <li className="flex min-h-[50px] items-center gap-3 rounded-md border border-hairline px-2.5 py-1.5 max-sm:min-h-[56px]">
       <span aria-hidden className={`flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-md border ${tone}`}><M n={it.icon} c="text-base" /></span>

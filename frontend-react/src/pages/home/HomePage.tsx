@@ -7,7 +7,7 @@ import { shopToday, useShopTz } from "../../lib/shopTime";
 import HomeHeader from "./HomeHeader";
 import Sentence from "./Sentence";
 import SalesChart, { type ChartMode } from "./SalesChart";
-import NeedsYou, { type Extra } from "./NeedsYou";
+import NeedsYou, { OwnJobs, type Extra } from "./NeedsYou";
 import Performance, { ringSpecs } from "./Performance";
 import Figures from "./Figures";
 import { CardSkeleton, EstimatesCard, JobsCard, OwedCard, ProfitCard, TopServicesCard, TypesCard } from "./BusinessCards";
@@ -21,7 +21,7 @@ import { BlockFailed, Card } from "./parts";
 import { cachedLayout, isShown, loadLayout, ordered, saveLayout, type Layout } from "./layout";
 import { packRows } from "./pack";
 import { useLoad } from "./useLoad";
-import { nextLine, overviewSentence, periodWords, teamSentence } from "./words";
+import { feedTitle, nextLine, overviewSentence, periodWords, teamSentence } from "./words";
 import { failed, type Business, type Feed, type Measure, type Mine, type Overview, type Range, type Series, type TabId, type Team } from "./types";
 
 const CreateOrderDrawer = lazy(() => import("../orders/CreateOrderDrawer"));
@@ -71,7 +71,9 @@ export default function HomePage() {
   const mayBusiness = !!me && (serverTabs ? serverTabs.includes("business") : can("can_view_finance"));
   const mayTeam = !!me && (serverTabs ? serverTabs.includes("team") : can("can_view_reports"));
   // Someone who sees only their own jobs has their numbers on Overview already.
-  const mayMine = !!me && !own && (serverTabs ? serverTabs.includes("mine") : tab === "mine");
+  // My numbers is for people who do jobs. The server lists "mine" for everyone for now, so until it
+  // leaves it out for people with no jobs or hours lately, only technicians get the tab (never an empty page).
+  const mayMine = !!me && !own && me.role === "technician" && (serverTabs ? serverTabs.includes("mine") : tab === "mine");
   const tabs = useMemo(() => {
     const t: { id: Tab; label: string }[] = [{ id: "overview", label: "Overview" }];
     if (own) { if (hasFeature(me, "time_clock")) t.push({ id: "my_work", label: "My work" }); return t; }
@@ -89,7 +91,7 @@ export default function HomePage() {
   const show = (id: string) => isShown(layout, id);
   const chartOn = !own && show("chart") && !!chosen;
   const series = useLoad<Series>(forTab("overview", chartOn) && `series|${q}|${chosen}`, () => api.get(`/home/series?measure=${chosen}&${q}`));
-  const feed = useLoad<Feed>(tab === "overview" ? "feed" : null, () => api.get("/reports/home-feed"));
+  const feed = useLoad<Feed>(tab === "overview" ? "feed" : null, () => api.get<Feed>("/reports/home-feed").then((f) => ({ ...f, items: (f.items || []).map((it) => ({ ...it, title: feedTitle(it) })) })));
   const [briefOpen, setBriefOpen] = useState(false);
   const brief = useLoad<Brief>(tab === "overview" && (o || briefOpen) ? "brief" : null, () => api.get("/sense/brief?watchdog=false"));
   const bizExtras = ["top_services", "jobs"].filter(show);
@@ -233,7 +235,7 @@ export default function HomePage() {
   }
 
   return (
-    <div className="grid grid-cols-1 content-start gap-3.5 px-7 pb-4 pt-2 max-sm:px-3">
+    <OwnJobs.Provider value={own}><div className="grid grid-cols-1 content-start gap-3.5 px-7 pb-4 pt-2 max-sm:px-3">
       <HomeHeader tabs={tabs} tab={tab} onTab={pickTab} range={range} onRange={pickRange} onCustomize={() => setCustomize(true)} reportsLink={!own && can("can_view_reports") && hasFeature(me, "reports")}
         onOrder={!own && me && can("can_create_tickets") ? () => setCreating(true) : undefined} />
       {!q ? <Card label="Dates" className="px-5 py-6 text-sm text-ink-secondary">Choose a start and an end date to see this period.</Card>
@@ -243,6 +245,6 @@ export default function HomePage() {
       {review && reviewTabs.length > 0 && <ReviewPanel tabs={reviewTabs} start={review} onClose={() => setReview(null)} onChanged={overview.reload} />}
       {briefOpen && <BriefPanel load={brief} onClose={() => setBriefOpen(false)} />}
       {creating && <Suspense fallback={null}><CreateOrderDrawer onClose={() => setCreating(false)} onCreated={() => { overview.reload(); feed.reload(); }} /></Suspense>}
-    </div>
+    </div></OwnJobs.Provider>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { useNavigate } from "react-router-dom";
@@ -48,6 +48,7 @@ export default function TotalProfit({ locs, start }: { locs: { id: string; name:
   const [techId, setTechId] = useState("");
   const [techs, setTechs] = useState<{ id: string; name: string }[]>([]);
   const [rep, setRep] = useState<Report | null>(null);
+  const jumped = useRef(false);   // a link to "#sales-by-type" scrolls to the cards once
   const [err, setErr] = useState("");
   const [drill, setDrill] = useState<{ title: string; d: Drill } | null>(null);
 
@@ -133,7 +134,7 @@ export default function TotalProfit({ locs, start }: { locs: { id: string; name:
             </div>
           </div>
 
-          <div className={`grid grid-cols-1 gap-3 ${cards.length > 3 ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"}`}>
+          <div id="sales-by-type" ref={(el) => { if (el && window.location.hash === "#sales-by-type" && !jumped.current) { jumped.current = true; el.scrollIntoView?.({ block: "start" }); } }} className={`grid scroll-mt-4 grid-cols-1 gap-3 ${cards.length > 3 ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"}`}>
             {cards.map((c) => {
               const b = rep.buckets[c.key]!;
               const pb = rep.previous.buckets[c.key];

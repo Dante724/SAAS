@@ -26,27 +26,61 @@ export function periodWords(p: Period): { now: string; before: string; beforeSoF
 export const PERIOD_LABEL: Record<Period, string> = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days", month: "This month", custom: "Custom dates" };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** Money on Home is whole: a boss reads ₹108,557, not ₹108,557.46. */
+export const wholeMoney = (n: number | null | undefined, symbol?: string) => money(Math.round(Number(n) || 0), symbol);
+
+/** When a job is due, on the shop's own clock (a due time is stored as the shop's wall time, never shifted):
+ *  only the time today, "Yesterday" or "Tomorrow" beside today, else the date. */
+export function dueWords(iso: string, today: string, locale?: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(iso);
+  if (!m) return "";
+  const at = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)));
+  const [ty, tm, td] = today.split("-").map(Number);
+  const days = Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(ty, (tm || 1) - 1, td || 1)) / 86400000);
+  const time = m[4] ? at.toLocaleTimeString(locale || [], { hour: "numeric", minute: "2-digit", timeZone: "UTC" }) : "";
+  const day = days === 0 ? "" : days === -1 ? "Yesterday" : days === 1 ? "Tomorrow" : at.toLocaleDateString(locale || [], { month: "short", day: "numeric", timeZone: "UTC", ...(+m[1] === ty ? {} : { year: "numeric" }) });
+  return [day, time].filter(Boolean).join(", ") || "Today";
+}
+
+/** One wording for the same thing everywhere on Home: the sentence says "8 jobs are late", so the row does too. */
+export function feedTitle(it: { key: string; count?: number; title: string }): string {
+  const c = it.count;
+  if (c == null) return it.title;
+  const are = c === 1 ? "is" : "are";
+  switch (it.key) {
+    case "overdue": return `${plural(c, "job")} ${are} late`;
+    case "messages": return `${plural(c, "customer")} ${are} waiting for a reply`;
+    case "ready": return `${plural(c, "job")} ${are} ready for pickup`;
+    case "urgent": return `${plural(c, "urgent job")} ${are} open`;
+    case "unpaid": return `${plural(c, "invoice")} ${are} unpaid`;
+    case "tasks": return `${plural(c, "task")} ${are} open`;
+    case "inquiries": return `${plural(c, "inquiry", "inquiries")} ${are} waiting for an answer`;
+    default: return it.title;
+  }
+}
 const typeName = (key: string) => (key === "labour" || key === "labor" ? laborWord(true) : key === "counter" ? "counter sales" : key === "parts" ? "parts" : key.replace(/_/g, " "));
 export const salesTypeLabel = (key: string) => (key === "labour" ? laborWord() : key === "counter" ? "Counter sales" : "Parts");
 
+const started = (p: Period) => (p === "month" ? "The month has just started. " : p === "today" ? "The day has just started. " : "");
 /** The one sentence on top of Overview. `own` = this person's own jobs ("You finished …"). */
 export function overviewSentence(s: SentenceData, period: Period, own = false): string {
   const w = periodWords(period);
-  const from = s.driver ? `, mostly from ${s.driver.kind === "type" ? typeName(s.driver.name) : s.driver.name}` : "";
+  const what = s.driver ? (s.driver.kind === "type" ? typeName((s.driver.key || s.driver.name).toLowerCase()) : s.driver.name) : "";
+  const from = what ? `, mostly from ${what}` : "";
   if (s.measure === "jobs") {
     const n = Math.abs(Math.round(s.change)), who = own ? "You finished" : "The shop finished";
-    if (!s.previous_exists) return n > 0 ? `${who} ${n} ${n === 1 ? "job" : "jobs"} so far ${w.now}.` : own ? `You haven't finished a job yet ${w.now}.` : `No jobs finished yet ${w.now}.`;
+    if (!s.previous_exists) return `${started(period)}${n > 0 ? `${n} ${n === 1 ? "job" : "jobs"} finished so far.` : "No jobs finished yet."}`;
     if (s.direction === "same" || n === 0) return `${who} as many jobs ${w.now} as ${w.beforeSoFar}.`;
     return `${who} ${n} ${s.direction === "up" ? "more" : "fewer"} ${n === 1 ? "job" : "jobs"} ${w.now} than ${w.beforeSoFar}.`;
   }
   // Nothing earlier to compare with (a new shop, or the first day of a month): say what there is.
-  if (!s.previous_exists) return s.change > 0 ? `${money(Math.round(s.change))} in sales so far ${w.now}.` : `No sales yet ${w.now}.`;
+  if (!s.previous_exists) return `${started(period)}${s.change > 0 ? `${money(Math.round(s.change))} in sales so far.` : "No sales yet."}`;
   if (s.direction === "same") return `Sales are level with ${w.beforeSoFar}.`;
   const pct = s.change_pct == null ? null : Math.abs(Math.round(s.change_pct));
   if (s.direction === "up") return `Sales are up ${pct == null ? money(Math.abs(s.change)) : `${pct}%`} ${w.now}${from}.`;
   // Behind is said calmly: a small gap is "a little behind".
-  if (pct != null && pct < 10) return `Sales are a little behind ${w.before}${s.driver ? `, mostly ${s.driver.kind === "type" ? typeName(s.driver.name) : s.driver.name}` : ""}.`;
-  return `Sales are down ${pct == null ? money(Math.abs(s.change)) : `${pct}%`} on ${w.beforeSoFar}${s.driver ? `, mostly ${s.driver.kind === "type" ? typeName(s.driver.name) : s.driver.name}` : ""}.`;
+  if (pct != null && pct < 10) return `Sales are a little behind ${w.before}${what ? `, mostly ${what}` : ""}.`;
+  return `Sales are down ${pct == null ? money(Math.abs(s.change)) : `${pct}%`} on ${w.beforeSoFar}${what ? `, mostly ${what}` : ""}.`;
 }
 
 /** The quieter line under the sentence: the one next thing worth doing. */
