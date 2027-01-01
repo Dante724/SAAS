@@ -357,10 +357,16 @@ async def test_the_last_piece_is_sold_once(client, db):
 
 @pytest.mark.asyncio
 async def test_a_cart_kept_on_the_device_is_read_again_by_its_items(client, db):
+    from backend.models import Part
     H, org, loc = await C.shop(client)
     a, b = await C.product(client, H, loc), await C.product(client, H, loc, name="Case")
     r = (await client.get(f"/api/sales/items?ids={b}", headers=H)).json()
     assert [x["id"] for x in r["items"]] == [b] and a != b
+    # "low" is the product's own limit, as in Inventory
+    assert r["items"][0]["low_stock"] is False
+    await db.execute(update(Part).where(Part.id == b).values(min_stock=10))
+    await db.commit()
+    assert (await client.get(f"/api/sales/items?ids={b}", headers=H)).json()["items"][0]["low_stock"] is True
     assert (await client.get("/api/sales/items?ids=", headers=H)).json()["items"] == []
 
 

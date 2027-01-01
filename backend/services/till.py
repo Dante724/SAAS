@@ -183,6 +183,7 @@ async def product_rows(db, org_id: str, parts: list, location_id: str) -> list[d
     return [{"id": p.id, "kind": "product", "name": p.name, "sku": p.sku, "barcode": p.barcode, "code": p.code,
              "mpn": p.mpn, "price": price, "sell_price": price, "uom": p.uom,
              "qty_available": stock.get(p.id, (0.0, 0.0))[0], "qty_reserved": stock.get(p.id, (0.0, 0.0))[1],
+             "low_stock": stock_rows.is_tracked(p) and stock.get(p.id, (0.0, 0.0))[0] <= float(p.min_stock or 0),
              "track_inventory": stock_rows.is_tracked(p), "whole": stock_rows.is_counted(p.uom),
              "serialized": bool(p.serialized), "bins": held.get(p.id, []),
              "image_data": thumbs.get(p.id), "has_image": p.id in thumbs} for p, price in zip(parts, cost)]

@@ -27,7 +27,7 @@ import { useBinsEnabled } from "../../hooks/useBins";
 import { autoPrintForSale } from "../../lib/autoPrint";
 import { scanBeep, useWedgeScanner } from "../../lib/scanner";
 import { approvalNeeded, managerApprovalDialog } from "../../lib/dialog";
-import { binsChanged, heldAt, pickedQty, type BinPick } from "../../lib/stockBins";
+import { binsBlock, binsChanged, chosen, heldAt, pickedQty, type BinPick } from "../../lib/stockBins";
 import PaymentBox from "./PaymentBox";
 import { usePayment } from "./usePayment";
 import { ReceiptActions } from "./Receipt";
@@ -138,7 +138,8 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
         const it = now.get(l.ref_id);
         if (!it || l.kind === "service") return l;
         const next = { ...l, stock: it.track_inventory === false ? null : it.qty_available ?? 0, held: l.serialized || !it.bins ? undefined : heldAt(it.bins, at) };
-        return next.held && JSON.stringify(next.held) !== JSON.stringify(l.held) ? withQty({ ...next, picks: undefined }, l.qty) : next;
+        // bins the till filled in follow the shelves; bins a person chose stay, and the picker says if one ran out
+        return next.held && !chosen(l.picks) && JSON.stringify(next.held) !== JSON.stringify(l.held) ? withQty({ ...next, picks: undefined }, l.qty) : next;
       }));
     } catch { /* the charge still checks the stock */ }
   }, []);
@@ -201,8 +202,8 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const due = quote ? quote.due : Math.max(subtotal - discount, 0), total = quote ? quote.total : Math.max(subtotal - discount, 0);
   const pay = usePayment(accounts, accountId, due, !!quote);
   const payLater = usePayment(accounts, accountId, pending?.due || 0);
-  const wrong = new Map(cart.map((l) => [l.key, lineProblem(l, binsOn, hereName)]));
-  const blocked = !quote || Object.keys(quote.problems || {}).length > 0 || [...wrong.values()].some(Boolean);
+  const wrong = new Map(cart.map((l) => [l.key, lineProblem(l, hereName)]));
+  const blocked = !quote || Object.keys(quote.problems || {}).length > 0 || [...wrong.values()].some(Boolean) || (binsOn && cart.some((l) => !!l.held && !!binsBlock(l.held, l.picks, l.qty)));
 
   // ── charge ──
   // One key per sale as it is sent: a double click or a retry makes one sale, a changed cart is another.
@@ -352,7 +353,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
                 : <div className="grid grid-cols-1 gap-px bg-[rgb(var(--c-hairline))] sm:grid-cols-2 min-[1700px]:grid-cols-3">
                     {!list.rows && Array.from({ length: 8 }, (_, i) => <div key={i} className="h-[60px] bg-white p-4"><div className="h-3 w-2/3 animate-pulse rounded bg-slate-100" /></div>)}
                     {rows.map((it) => {
-                      const service = it.kind === "service", chip = service ? null : stockChip(it.qty_available, it.track_inventory !== false);
+                      const service = it.kind === "service", chip = service ? null : stockChip(it.qty_available, it.low_stock, it.track_inventory !== false);
                       const inCart = cart.find((l) => l.ref_id === it.id && l.kind === (it.kind || "product"))?.qty || 0;
                       const gone = !service && it.track_inventory !== false && (it.qty_available || 0) <= 0;
                       return (
@@ -553,7 +554,7 @@ function MatchPicker({ code, items, onPick, onClose }: { code: string; items: It
         {items.map((m) => (
           <li key={m.id}><button type="button" onClick={() => onPick(m)} className="flex w-full items-center gap-3 py-2.5 text-left hover:bg-slate-50">
             <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-ink-primary">{m.name}</span>
-              <span className="block truncate text-xs text-ink-tertiary">{[m.sku && `SKU ${m.sku}`, m.barcode && `Barcode ${m.barcode}`, stockChip(m.qty_available, m.track_inventory !== false).label].filter(Boolean).join(", ")}</span></span>
+              <span className="block truncate text-xs text-ink-tertiary">{[m.sku && `SKU ${m.sku}`, m.barcode && `Barcode ${m.barcode}`, stockChip(m.qty_available, m.low_stock, m.track_inventory !== false).label].filter(Boolean).join(", ")}</span></span>
             <span className="text-sm font-medium tabular-nums text-ink-primary">{cash(m.sell_price)}</span>
           </button></li>))}
       </ul>

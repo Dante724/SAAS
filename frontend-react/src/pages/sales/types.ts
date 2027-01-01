@@ -1,6 +1,6 @@
 // What the Sales page's parts share: the server's answers and a cart line.
 import { money } from "../orders/types";
-import { binsBlock, fitPicks, heldAt, type BinPick, type HeldBin } from "../../lib/stockBins";
+import { fitPicks, heldAt, type BinPick, type HeldBin } from "../../lib/stockBins";
 import type { BadgeTone } from "../../components/Card";
 
 /** A cashbox the till may take money into (GET /sales/till). */
@@ -13,7 +13,7 @@ export type Till = {
 /** A product or service the till sells (GET /sales/items, /sales/lookup). */
 export type Item = {
   id: string; kind?: "product" | "service"; name: string; sku?: string | null; barcode?: string | null; code?: string | null; mpn?: string | null;
-  sell_price: number; qty_available?: number; qty_reserved?: number; track_inventory?: boolean; whole?: boolean;
+  sell_price: number; qty_available?: number; qty_reserved?: number; low_stock?: boolean; track_inventory?: boolean; whole?: boolean;
   serialized?: boolean; serial?: string | null; bins?: HeldBin[]; image_data?: string | null; matched_on?: string | null;
 };
 export type ClientLite = { id: string; name?: string; phone?: string | null };
@@ -65,12 +65,12 @@ export function saleState(s: Pick<SaleRow, "paid" | "voided_at" | "refunded" | "
   return { label: back >= (s.total || 0) - 0.005 ? "Refunded" : "Partly refunded", tone: "neutral" };
 }
 
-/** Stock on an item row: a quiet count, amber only when it is running low or gone. */
-export function stockChip(qty?: number | null, tracked = true) {
-  if (!tracked) return { label: "Not counted", warn: false };
+/** Stock on an item row: a quiet count, amber only when it is running low (the product's own limit) or gone. */
+export function stockChip(qty?: number | null, low?: boolean, tracked = true) {
+  if (!tracked) return { label: "Not tracked", warn: false };
   const q = qty ?? 0;
   if (q <= 0) return { label: "Out of stock", warn: true };
-  return q <= 2 ? { label: `${qtyText(q)} left`, warn: true } : { label: `${qtyText(q)} in stock`, warn: false };
+  return low ? { label: `${qtyText(q)} left`, warn: true } : { label: `${qtyText(q)} in stock`, warn: false };
 }
 
 export const withQty = (l: CartLine, qty: number): CartLine => ({ ...l, qty, picks: l.held && fitPicks(l.picks, l.held, qty) });
@@ -87,12 +87,11 @@ export function newLine(it: Item, placeId?: string): CartLine {
   }, 1);
 }
 
-/** Why this line can't be sold as it is, or null. */
-export function lineProblem(l: CartLine, binsOn: boolean, place: string): string | null {
+/** Why this line can't be sold as it is, or null. A bin's trouble is told by the bin picker itself. */
+export function lineProblem(l: CartLine, place: string): string | null {
   if (!(l.qty > 0)) return "Enter a quantity";
   if (l.whole && !Number.isInteger(l.qty)) return "Sold in whole pieces";
   if (l.stock != null && l.qty > l.stock) return l.stock > 0 ? `Only ${qtyText(l.stock)} in stock${place ? ` at ${place}` : ""}` : `Out of stock${place ? ` at ${place}` : ""}`;
-  if (binsOn && l.held) return binsBlock(l.held, l.picks, l.qty) || null;
   return null;
 }
 
