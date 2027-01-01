@@ -27,11 +27,15 @@ LABELS = svc.LABELS
 
 @router.get("/board")
 async def leads_board(
+    location_id: Optional[str] = None,        # the branch picker: that branch's, and those with no branch
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_view_leads")),
 ):
     from backend.services import scoping
-    seen = scoping.lead_conds(await scoping.scope_for(db, current))
+    from backend.services.home import at_places
+    await scoping.assert_location(db, current, location_id)
+    seen = [*scoping.lead_conds(await scoping.scope_for(db, current)),
+            *at_places(Lead.location_id, location_id or None, or_none=True)]
     rows = (await db.execute(select(Lead).where(Lead.org_id == current.org_id, *seen)
         .order_by(Lead.created_at.desc()).limit(2000))).scalars().all()
     cards = await svc.ser_many(db, rows)
@@ -45,6 +49,7 @@ async def list_leads(
     status: Optional[str] = None,
     q: Optional[str] = Query(None, max_length=100),
     open_only: bool = False,
+    location_id: Optional[str] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
@@ -53,7 +58,10 @@ async def list_leads(
     """Paged list, newest first (Tekly Go and the list view). PR E: the inquiry right, and the
     role's branches / own contacts (isolation ML3)."""
     from backend.services import scoping
-    cond = [Lead.org_id == current.org_id, *scoping.lead_conds(await scoping.scope_for(db, current))]
+    from backend.services.home import at_places
+    await scoping.assert_location(db, current, location_id)
+    cond = [Lead.org_id == current.org_id, *scoping.lead_conds(await scoping.scope_for(db, current)),
+            *at_places(Lead.location_id, location_id or None, or_none=True)]
     if status:
         if status not in STATUSES:
             raise HTTPException(422, f"status must be one of {STATUSES}")

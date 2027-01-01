@@ -138,9 +138,11 @@ async def test_quote_follow_up_nudges_an_unanswered_quote(client, db):
     cid = await _customer(client, H)
     loc = (await db.execute(select(Location.id).where(Location.org_id == org_id))).scalars().first()
     q = Order(org_id=org_id, order_number="Q-1", location_id=loc, client_id=cid, is_estimate=True, status="new",
-              complaint="x", created_at=NOON - timedelta(days=3))
+              complaint="x", created_at=NOON - timedelta(days=3), status_entered_at=NOON - timedelta(days=3),
+              estimate_shared_revision=1)
     approved = Order(org_id=org_id, order_number="Q-2", location_id=loc, client_id=cid, is_estimate=True, status="new",
-                     complaint="x", created_at=NOON - timedelta(days=3), estimate_approved_at=NOON - timedelta(days=1))
+                     complaint="x", created_at=NOON - timedelta(days=3), estimate_approved_at=NOON - timedelta(days=1),
+                     status_entered_at=NOON - timedelta(days=3), estimate_shared_revision=1)
     db.add_all([q, approved])
     await db.commit()
     await _turn_on(client, H, agent="quote_followup")

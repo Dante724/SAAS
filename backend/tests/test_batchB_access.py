@@ -95,7 +95,9 @@ async def test_reports_stay_inside_a_roles_locations(client):
     b = (await client.post("/api/staff/locations", json={"name": "South"}, headers=H)).json()["id"]
     c = (await client.post("/api/staff/locations", json={"name": "East"}, headers=H)).json()["id"]
     T = await _as_role(client, H, location_scope="selected", location_ids=[a, b])
-    assert (await client.get("/api/reports/company-dashboard", headers=T)).status_code == 403   # must pick one
+    # none picked: its own branches added together (test_home_scope pins the figures)
+    r = await client.get("/api/reports/company-dashboard", headers=T)
+    assert r.status_code == 200 and r.json()["covers"] == "branches"
     assert (await client.get(f"/api/reports/company-dashboard?location_id={c}", headers=T)).status_code == 403
     assert (await client.get(f"/api/reports/company-dashboard?location_id={a}", headers=T)).status_code == 200
 

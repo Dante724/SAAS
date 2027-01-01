@@ -225,11 +225,12 @@ def local_now(tzname) -> datetime:
     return utc_to_wall(now_utc(), tzname)
 
 
-async def wall_now_for(db, org_id: str):
+async def wall_now_for(db, org_id: str, now: datetime | None = None):
     """local_now() per branch, for a list that spans branches: returns f(location_id) → "now" on
     that branch's clock (shop_tzname's rule, one query). Due and scheduled times are shop wall-clock,
     so "overdue" is `due_at < f(location_id)`, never `due_at < now_utc()` (that flagged a New York
-    job due in two hours as overdue, and an IST job two hours late as on time)."""
+    job due in two hours as overdue, and an IST job two hours late as on time). `now` (naive UTC)
+    stands in for the present moment."""
     from sqlalchemy import select
 
     from backend.models import Location, Organisation
@@ -238,7 +239,7 @@ async def wall_now_for(db, org_id: str):
                              .where(Organisation.id == org_id))).all()
     org_tz = (rows[0][0] if rows else None) or "UTC"
     tzs = {lid: tz for _, lid, tz in rows if tz and tz != "UTC"}
-    now = now_utc()
+    now = now or now_utc()
     cache: dict = {}
 
     def at(location_id: str | None = None) -> datetime:

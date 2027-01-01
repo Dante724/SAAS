@@ -242,7 +242,8 @@ async def _invoice_detail(db, inv) -> dict:
 
 @router.get("/invoices")
 async def list_invoices(
-    status: Optional[str] = None, location_id: Optional[str] = None,
+    status: Optional[str] = None,     # a stored status, or "unpaid" / "overdue" (Home's counts)
+    location_id: Optional[str] = None,
     search: Optional[str] = None,     # invoice number, order number or customer name
     skip: int = _paging.skip_query(), limit: int = _paging.limit_query(50),
     db: AsyncSession = Depends(get_db),
@@ -258,7 +259,13 @@ async def list_invoices(
     # job-less invoices by contact scope. The search below is ANDed with it.
     scope_cond = scoping.invoice_conds(await scoping.scope_for(db, current), current.org_id)
     q, cq = q.where(*scope_cond), cq.where(*scope_cond)
-    if status:
+    if status in ("unpaid", "overdue"):
+        from backend.services import revenue as money_rules
+        owing = money_rules.unpaid_invoice_conds(
+            current.org_id, await money_rules.dropped_keys(db, current.org_id),
+            overdue_at=now_utc() if status == "overdue" else None)
+        q, cq = q.where(*owing), cq.where(*owing)
+    elif status:
         q = q.where(Invoice.status == status)
         cq = cq.where(Invoice.status == status)
     if location_id:

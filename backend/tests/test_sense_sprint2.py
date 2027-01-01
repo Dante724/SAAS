@@ -29,7 +29,8 @@ async def _open_job(db, org_id, *, days_in_status=0, estimate=False, created_day
     now = datetime.utcnow()
     o = Order(org_id=org_id, order_number=f"O-{uuid.uuid4().hex[:6]}", location_id=loc, complaint="x",
               status="new", is_estimate=estimate, created_at=now - timedelta(days=created_days),
-              status_entered_at=now - timedelta(days=days_in_status), device_id=device_id)
+              status_entered_at=now - timedelta(days=days_in_status), device_id=device_id,
+              estimate_shared_revision=1 if estimate else None)
     db.add(o)
     await db.flush()
     for d, p, c in lines:
@@ -47,7 +48,7 @@ async def test_the_brief_counts_what_needs_the_owner(client, db):
     j = await _closed_job(db, org_id, "Screen", [("Screen replacement", 100, 40)], days_ago=1)
     j.closed_at = yday
     await _open_job(db, org_id, days_in_status=7)                    # stuck
-    await _open_job(db, org_id, estimate=True, created_days=3)       # cold quote
+    await _open_job(db, org_id, estimate=True, created_days=3, days_in_status=3)       # cold quote
     db.add(Invoice(org_id=org_id, invoice_number=f"I-{uuid.uuid4().hex[:4]}", status="issued",
                    total=250, amount_paid=50, due_at=datetime.utcnow() - timedelta(days=3)))
     await db.commit()
@@ -68,7 +69,7 @@ async def test_only_chosen_people_see_the_brief_and_money_follows_their_rights(c
     db.add(Invoice(org_id=org_id, invoice_number="I-1", status="issued", total=300, amount_paid=0,
                    due_at=datetime.utcnow() - timedelta(days=2)))
     await db.commit()
-    T = await _staff(client, H, {"can_view_finance": False, "can_create_tickets": True})
+    T = await _staff(client, H, {"can_view_finance": False, "can_create_tickets": True, "can_view_invoices": True})
     assert (await client.get("/api/sense/brief", headers=T)).json() == {"enabled": False}   # QA low #10: off, not a 403
 
     tid = await _emp_id(client, T)
@@ -278,7 +279,7 @@ async def test_a_recipient_who_left_drops_off_without_locking_the_owner_out(clie
 async def test_a_reader_without_finance_gets_no_amounts_by_email(client, db, outbox):
     from backend.models import Employee, Invoice
     H, org_id = await _register(client)
-    T = await _staff(client, H, {"can_view_finance": False, "can_create_tickets": True})
+    T = await _staff(client, H, {"can_view_finance": False, "can_create_tickets": True, "can_view_invoices": True})
     tid = await _emp_id(client, T)
     db.add(Invoice(org_id=org_id, invoice_number="I-7", status="issued", total=777, amount_paid=0,
                    due_at=datetime.utcnow() - timedelta(days=2)))

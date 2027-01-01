@@ -404,116 +404,197 @@ async def net_sales(db: AsyncSession, org_id: str, df: Optional[datetime] = None
     figures of the jobs earned in the period are put in (the Home dashboard's average job).
     `earned`: those figures when the caller already has them (job_figures of
     earned_jobs_query(df, dt, location_id, include_dropped=True)), so they aren't worked out twice."""
+    return (await net_sales_windows(db, org_id, [(df, dt)], location_id, dropped=dropped,
+                                    jobs=None if jobs is None else [jobs], earned=earned))[0]
+
+
+def _within(col, df, dt):
+    """`col` in the window, as one SQL condition (None when the window is open at both ends)."""
+    conds = _in(col, df, dt)
+    return conds[0] if len(conds) == 1 else (conds[0] & conds[1]) if conds else None
+
+
+def _per_window(windows: list, col, value, extra=None) -> list:
+    """SUM(value) once per (df, dt) window on `col`, as columns of one statement (None = no rows)."""
+    cols = []
+    for df, dt in windows:
+        cond = _within(col, df, dt)
+        if extra is not None:
+            cond = extra if cond is None else (cond & extra)
+        cols.append(func.sum(value if cond is None else case((cond, value))))
+    return cols
+
+
+def _span(windows: list) -> tuple:
+    """The earliest start and the latest end of the windows (None = open)."""
+    starts, ends = [df for df, _ in windows], [dt for _, dt in windows]
+    return (None if any(x is None for x in starts) else min(starts),
+            None if any(x is None for x in ends) else max(ends))
+
+
+async def net_sales_windows(db: AsyncSession, org_id: str, windows: list, location_id=None, *,
+                            dropped: Optional[set] = None, jobs: Optional[list] = None,
+                            earned: Optional[dict] = None, refunds: Optional[list] = None) -> list:
+    """net_sales for several (df, dt) windows in one pass: every table is read once and each sum is
+    taken per window (Home's today and this month, or a period and the one before it, cost the
+    statements of one). `jobs`: a list with one dict per window, filled as net_sales fills its own.
+    `earned`: see net_sales (one window only). `refunds`: a list with one dict per window, given the
+    ex-tax refunds taken off each job in it ({order id: amount}, services/sales_mix)."""
+    n = len(windows)
+    lo, hi = _span(windows)
     if dropped is None:
         dropped = await _dropped_keys(db, org_id)
-    jf = earned if earned is not None else await job_figures(
-        db, await earned_jobs_query(db, org_id, df, dt, location_id, cols=(Order.id,),
-                                    include_dropped=True, dropped=dropped), dropped)
-    if jobs is not None:
-        jobs.update(jf)
-    # a dropped job adds what it kept (net of its refunds and credit notes already)
-    job_net = sum(f["revenue"] if f["dropped"] else f["net"] for f in jf.values())
-    job_tax = sum(f["tax"] if f["dropped"] else f["gross"] - f["net"] for f in jf.values())
-    job_cost = sum(f["parts_cost"] for f in jf.values())
+
+    def sums(row, i, k):
+        """The k figures of window i, from a row holding every window of one figure, then the next."""
+        return [float(row[j * n + i] or 0) for j in range(k)]
+
+    def falls_in(at, df, dt):
+        return at is not None and (df is None or at >= df) and (dt is None or at <= dt)
 
     # refunds paid in the period, on any job (closed or not): their revenue share, ex tax
-    rq = (select(Payment.order_id, func.sum(Payment.amount)).join(Order, Order.id == Payment.order_id)
-          .where(Order.org_id == org_id, Payment.kind == "refund", *_in(Payment.paid_at, df, dt),
+    rq = (select(Payment.order_id, *_per_window(windows, Payment.paid_at, Payment.amount))
+          .join(Order, Order.id == Payment.order_id)
+          .where(Order.org_id == org_id, Payment.kind == "refund", *_in(Payment.paid_at, lo, hi),
                  Order.archived == False,  # noqa: E712  (a deleted job is out of revenue, its refund too)
                  *([Order.status.notin_(dropped)] if dropped else []))
           .group_by(Payment.order_id))
     if location_id:
         rq = rq.where(_at(Order.location_id, location_id))
-    in_period = {oid: abs(float(a or 0)) for oid, a in (await db.execute(rq)).all()}
-    refund_net = refund_tax = 0.0
-    if in_period:
-        for oid, f in (await job_figures(db, rq.with_only_columns(Payment.order_id).group_by(None)
-                                                .distinct(), dropped)).items():
-            if oid not in in_period or not f["refunded"]:
-                continue
-            share = in_period[oid] / f["refunded"]
-            refund_net += f["refund_net"] * share
-            refund_tax += (f["refund_gross"] - f["refund_net"]) * share
+    refunded = {r[0]: [abs(float(a or 0)) for a in r[1:]] for r in (await db.execute(rq)).all()}
+    refunded_ids = rq.with_only_columns(Payment.order_id).group_by(None)
+
+    # the jobs earned in any window, and which windows each one's date falls in
+    if earned is not None:
+        per_win = [earned]
+        figs = await job_figures(db, refunded_ids.distinct(), dropped) if refunded else {}
+    else:
+        eq = await earned_jobs_query(db, org_id, lo, hi, location_id, cols=(Order.id,),
+                                     include_dropped=True, dropped=dropped, with_date=True)
+        ids_q = eq.with_only_columns(Order.id)
+        if n == 1 and not refunded:
+            figs = await job_figures(db, ids_q, dropped)
+            per_win = [figs]
+        else:
+            dates = dict((r[0], r[1]) for r in (await db.execute(eq)).all())
+            if refunded:      # the refunded jobs' figures come with the earned jobs', in the same pass
+                both = union_all(ids_q, refunded_ids).subquery()
+                ids_q = select(both.c[0]).distinct()
+            figs = await job_figures(db, ids_q, dropped)
+            per_win = [{i: f for i, f in figs.items() if i in dates and falls_in(dates[i], df, dt)}
+                       for df, dt in windows]
 
     # credit notes issued in the period (a branch sees only those on its own jobs' invoices)
-    cq = select(func.coalesce(func.sum(CreditNote.subtotal), 0), func.coalesce(func.sum(CreditNote.tax_total), 0)) \
-        .where(CreditNote.org_id == org_id, CreditNote.status == "issued", *_in(CreditNote.issued_at, df, dt))
+    cq = select(*_per_window(windows, CreditNote.issued_at, CreditNote.subtotal),
+                *_per_window(windows, CreditNote.issued_at, CreditNote.tax_total)) \
+        .where(CreditNote.org_id == org_id, CreditNote.status == "issued", *_in(CreditNote.issued_at, lo, hi))
     if location_id:
         cq = cq.join(Invoice, Invoice.id == CreditNote.invoice_id).join(Order, Order.id == Invoice.order_id) \
             .where(_at(Order.location_id, location_id))
-    cn_net, cn_tax = (float(x or 0) for x in (await db.execute(cq)).one())
+    cn_row = (await db.execute(cq)).one()
+    cd_row = [0] * (2 * n)
     if dropped:   # a dropped job's share of its invoices' credit notes is already inside what it kept
         from backend.services.order_money import invoice_job_shares, with_credit_note
         sh = invoice_job_shares(org_id=org_id, only=with_credit_note(org_id))
-        dq = (select(func.coalesce(func.sum(CreditNote.subtotal * sh.c.share), 0),
-                     func.coalesce(func.sum(CreditNote.tax_total * sh.c.share), 0))
+        dq = (select(*_per_window(windows, CreditNote.issued_at, CreditNote.subtotal * sh.c.share),
+                     *_per_window(windows, CreditNote.issued_at, CreditNote.tax_total * sh.c.share))
               .select_from(CreditNote).join(sh, sh.c.invoice_id == CreditNote.invoice_id)
               .join(Order, Order.id == sh.c.order_id)
               .where(CreditNote.org_id == org_id, CreditNote.status == "issued", Order.status.in_(dropped),
-                     *_in(CreditNote.issued_at, df, dt)))
+                     *_in(CreditNote.issued_at, lo, hi)))
         if location_id:
             dq = dq.where(_at(Order.location_id, location_id))
-        d_net, d_tax = (float(x or 0) for x in (await db.execute(dq)).one())
-        cn_net, cn_tax = cn_net - d_net, cn_tax - d_tax
+        cd_row = (await db.execute(dq)).one()
 
     # counter sales and their card refunds (a sale's tax, where the till stores it, isn't revenue)
-    sale_tax_col = getattr(Sale, "tax", None)
-    sale_tax = func.coalesce(func.sum(sale_tax_col), 0) if sale_tax_col is not None else func.sum(0)
-    sq = select(func.coalesce(func.sum(Sale.total), 0), func.coalesce(func.sum(Sale.total_cost), 0), sale_tax) \
-        .where(Sale.org_id == org_id, Sale.voided_at.is_(None), *_in(Sale.created_at, df, dt))
+    sale_tax = getattr(Sale, "tax", None)
+    sq = select(*_per_window(windows, Sale.created_at, Sale.total),
+                *_per_window(windows, Sale.created_at, Sale.total_cost),
+                *_per_window(windows, Sale.created_at, sale_tax if sale_tax is not None else literal_column("0"))) \
+        .where(Sale.org_id == org_id, Sale.voided_at.is_(None), *_in(Sale.created_at, lo, hi))
     if location_id:
         sq = sq.where(_at(Sale.location_id, location_id))
-    sales, sales_cost, sales_tax = (float(x or 0) for x in (await db.execute(sq)).one())
-    sales -= sales_tax
+    sale_row = (await db.execute(sq)).one()
     # goods brought back to the counter and refunded: a refund tied to no job. A till return
     # (ClientReturn.sale_id, ret01) knows what came back (cash and gift card, tax inside it, cost),
     # so it comes off revenue ex tax, tax and cost of goods; an older one only has its cash refund.
-    cr = select(func.coalesce(func.sum(Refund.amount), 0)).outerjoin(
+    cr = select(*_per_window(windows, Refund.created_at, Refund.amount)).outerjoin(
         ClientReturn, ClientReturn.id == Refund.return_id).where(
         Refund.org_id == org_id, Refund.order_id.is_(None), Refund.voided_at.is_(None),
-        ClientReturn.sale_id.is_(None), *_in(Refund.created_at, df, dt))
+        ClientReturn.sale_id.is_(None), *_in(Refund.created_at, lo, hi))
     if location_id:
         cr = cr.where(_at(ClientReturn.location_id, location_id))
-    counter_returns = float((await db.execute(cr)).scalar() or 0)
-    tq = select(func.coalesce(func.sum(ClientReturn.amount), 0), func.coalesce(func.sum(ClientReturn.tax), 0),
-                func.coalesce(func.sum(ClientReturn.cost), 0)).where(
-        ClientReturn.org_id == org_id, ClientReturn.sale_id.isnot(None), *_in(ClientReturn.created_at, df, dt))
+    back_row = (await db.execute(cr)).one()
+    tq = select(*_per_window(windows, ClientReturn.created_at, ClientReturn.amount),
+                *_per_window(windows, ClientReturn.created_at, ClientReturn.tax),
+                *_per_window(windows, ClientReturn.created_at, ClientReturn.cost)).where(
+        ClientReturn.org_id == org_id, ClientReturn.sale_id.isnot(None), *_in(ClientReturn.created_at, lo, hi))
     if location_id:
         tq = tq.where(_at(ClientReturn.location_id, location_id))
-    till_back, till_back_tax, till_back_cost = (float(x or 0) for x in (await db.execute(tq)).one())
-    counter_returns += till_back - till_back_tax
-    sales_tax -= till_back_tax
-    sales_cost -= till_back_cost
-    srq = select(func.coalesce(func.sum(func.abs(Transaction.amount)), 0)).where(
+    till_row = (await db.execute(tq)).one()
+    srq = select(*_per_window(windows, Transaction.actual_date, func.abs(Transaction.amount))).where(
         Transaction.org_id == org_id, Transaction.status != "deleted", Transaction.ref_type == "sale",
-        Transaction.txn_type.in_(("expense", "refund")), *_in(Transaction.actual_date, df, dt))
+        Transaction.txn_type.in_(("expense", "refund")), *_in(Transaction.actual_date, lo, hi))
     if location_id:
         srq = srq.where(Transaction.ref_id.in_(select(Sale.id).where(_at(Sale.location_id, location_id))))
-    sale_refunds = float((await db.execute(srq)).scalar() or 0)
+    card_row = (await db.execute(srq)).one()
 
     # invoices that bill no job (none for a single branch: they carry no location)
-    man_net = man_tax = man_cost = 0.0
+    man_row, cost_row = [0] * (2 * n), [0] * n
     if not location_id:
         inv_date = func.coalesce(Invoice.issued_at, Invoice.created_at)
         mconds = [Invoice.org_id == org_id, Invoice.status.notin_(_NOT_ISSUED), _manual_invoice(),
-                  *_in(inv_date, df, dt)]
-        man_net, man_tax = (float(x or 0) for x in (await db.execute(select(
-            func.coalesce(func.sum(Invoice.subtotal - Invoice.discount), 0),
-            func.coalesce(func.sum(Invoice.tax), 0)).where(*mconds))).one())
-        man_cost = float((await db.execute(
-            select(func.coalesce(func.sum(InvoiceLine.qty * OrderLine.cost_price), 0))
+                  *_in(inv_date, lo, hi)]
+        man_row = (await db.execute(select(
+            *_per_window(windows, inv_date, Invoice.subtotal - Invoice.discount),
+            *_per_window(windows, inv_date, Invoice.tax)).where(*mconds))).one()
+        cost_row = (await db.execute(
+            select(*_per_window(windows, inv_date, InvoiceLine.qty * OrderLine.cost_price))
             .select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id)
             .join(OrderLine, OrderLine.id == InvoiceLine.order_line_id)
-            .where(*mconds, InvoiceLine.kind == "product"))).scalar() or 0)
+            .where(*mconds, InvoiceLine.kind == "product"))).one()
 
-    revenue = job_net + sales + man_net - cn_net - refund_net - sale_refunds - counter_returns
-    tax = job_tax + sales_tax + man_tax - cn_tax - refund_tax
-    return {
-        "revenue": q2(revenue), "tax": q2(tax), "gross": q2(revenue + tax),
-        "jobs": q2(job_net), "counter_sales": q2(sales), "manual_invoices": q2(man_net),
-        "credit_notes": q2(cn_net), "refunds": q2(refund_net + sale_refunds + counter_returns),
-        "cogs": q2(job_cost + sales_cost + man_cost), "jobs_count": len(jf),
-    }
+    out = []
+    for i, jf in enumerate(per_win):
+        if jobs is not None:
+            jobs[i].update(jf)
+        # a dropped job adds what it kept (net of its refunds and credit notes already)
+        job_net = sum(f["revenue"] if f["dropped"] else f["net"] for f in jf.values())
+        job_tax = sum(f["tax"] if f["dropped"] else f["gross"] - f["net"] for f in jf.values())
+        job_cost = sum(f["parts_cost"] for f in jf.values())
+        refund_net = refund_tax = 0.0
+        for oid, paid_back in refunded.items():
+            f = figs.get(oid)
+            if not f or not f["refunded"]:
+                continue
+            share = paid_back[i] / f["refunded"]
+            refund_net += f["refund_net"] * share
+            if refunds is not None and share:
+                refunds[i][oid] = f["refund_net"] * share
+            refund_tax += (f["refund_gross"] - f["refund_net"]) * share
+        cn_net, cn_tax = sums(cn_row, i, 2)
+        d_net, d_tax = sums(cd_row, i, 2)
+        cn_net, cn_tax = cn_net - d_net, cn_tax - d_tax
+        sales, sales_cost, sales_tax = sums(sale_row, i, 3)
+        sales -= sales_tax
+        till_back, till_back_tax, till_back_cost = sums(till_row, i, 3)
+        counter_returns = float(back_row[i] or 0) + till_back - till_back_tax
+        sales_tax -= till_back_tax
+        sales_cost -= till_back_cost
+        sale_refunds = float(card_row[i] or 0)
+        man_net, man_tax = sums(man_row, i, 2)
+        man_cost = float(cost_row[i] or 0)
+        revenue = job_net + sales + man_net - cn_net - refund_net - sale_refunds - counter_returns
+        tax = job_tax + sales_tax + man_tax - cn_tax - refund_tax
+        out.append({
+            "revenue": q2(revenue), "tax": q2(tax), "gross": q2(revenue + tax),
+            "jobs": q2(job_net), "counter_sales": q2(sales), "manual_invoices": q2(man_net),
+            "credit_notes": q2(cn_net), "refunds": q2(refund_net + sale_refunds + counter_returns),
+            "cogs": q2(job_cost + sales_cost + man_cost), "jobs_count": len(jf),
+            # the till by itself, after what came back to it
+            "counter_net": q2(sales - sale_refunds - counter_returns), "counter_cogs": q2(sales_cost),
+        })
+    return out
 
 
 async def net_sales_by_location(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
@@ -611,7 +692,7 @@ def shop_payments(org_id: str, location_id: Optional[str] = None):
     a branch's are its jobs'."""
     if location_id:
         return (Payment.org_id == org_id) & Payment.order_id.in_(select(Order.id).where(
-            Order.org_id == org_id, Order.location_id == location_id))
+            Order.org_id == org_id, _at(Order.location_id, location_id)))
     return Payment.org_id == org_id
 
 
@@ -631,25 +712,12 @@ async def cash_collected_windows(db: AsyncSession, org_id: str, windows: list,
                                  location_id: Optional[str] = None) -> list:
     """cash_collected for several (df, dt) windows at once: each sum is taken per window in the
     same statement (the Home dashboard's today and this month: 4 statements instead of 8)."""
-    def within(col, df, dt):
-        conds = _in(col, df, dt)
-        return conds[0] if len(conds) == 1 else (conds[0] & conds[1]) if conds else None
-
     def per_window(col, value, extra=None):
-        cols = []
-        for df, dt in windows:
-            cond = within(col, df, dt)
-            if extra is not None:
-                cond = extra if cond is None else (cond & extra)
-            cols.append(func.coalesce(func.sum(value if cond is None else case((cond, value), else_=0)), 0))
-        return cols
+        return _per_window(windows, col, value, extra)
 
     def bound(col):
         """The outer filter: from the earliest start to the latest end (None = open)."""
-        starts = [df for df, _ in windows]
-        ends = [dt for _, dt in windows]
-        return _in(col, None if any(x is None for x in starts) else min(starts),
-                   None if any(x is None for x in ends) else max(ends))
+        return _in(col, *_span(windows))
 
     n = len(windows)
     is_refund = func.coalesce(Payment.kind, "payment") == "refund"
@@ -660,7 +728,7 @@ async def cash_collected_windows(db: AsyncSession, org_id: str, windows: list,
     sq = select(*per_window(Sale.created_at, Sale.total)).where(
         Sale.org_id == org_id, Sale.paid == True, Sale.voided_at.is_(None), *bound(Sale.created_at))  # noqa: E712
     if location_id:
-        sq = sq.where(Sale.location_id == location_id)
+        sq = sq.where(_at(Sale.location_id, location_id))
     srow = (await db.execute(sq)).one()
     # Money handed back at the till moves no Payment: a till return's cash refund (a Refund with no
     # payment of its own; deleted ones put the cash back) and card refunds of counter sales.
@@ -669,13 +737,13 @@ async def cash_collected_windows(db: AsyncSession, org_id: str, windows: list,
         Refund.org_id == org_id, Refund.payment_id.is_(None), Refund.voided_at.is_(None),
         *bound(Refund.created_at))
     if location_id:
-        tq = tq.where(ClientReturn.location_id == location_id)
+        tq = tq.where(_at(ClientReturn.location_id, location_id))
     trow = (await db.execute(tq)).one()
     srq = select(*per_window(Transaction.actual_date, func.abs(Transaction.amount))).where(
         Transaction.org_id == org_id, Transaction.status != "deleted", Transaction.ref_type == "sale",
         Transaction.txn_type.in_(("expense", "refund")), *bound(Transaction.actual_date))
     if location_id:
-        srq = srq.where(Transaction.ref_id.in_(select(Sale.id).where(Sale.location_id == location_id)))
+        srq = srq.where(Transaction.ref_id.in_(select(Sale.id).where(_at(Sale.location_id, location_id))))
     xrow = (await db.execute(srq)).one()
     out = []
     for i in range(n):
@@ -716,6 +784,38 @@ async def owed_without_job(db: AsyncSession, org_id: str) -> float:
         (Invoice.total - Invoice.amount_paid - Invoice.credited) > 0))).scalar() or 0)
 
 
+def invoice_owed():
+    """What is left to pay on an invoice: total less payments less credit notes."""
+    return (Invoice.total - func.coalesce(Invoice.amount_paid, 0) - func.coalesce(Invoice.credited, 0))
+
+
+def unpaid_invoice_conds(org_id: str, dropped=(), *, overdue_at: Optional[datetime] = None,
+                         every_job_live: bool = False) -> list:
+    """An invoice a customer still has to pay: issued (never a draft or a cancelled one), with money
+    left after payments and credit notes, and billing no job or at least one job that is neither
+    dropped (its balance was written off) nor deleted. Home's count, the Invoices filter and the
+    morning brief share it. `overdue_at`: and past its due date at that moment. `every_job_live`:
+    leave out an invoice with any dropped or deleted job (what a customer is asked to pay must not
+    hold a part that was written off)."""
+    from sqlalchemy import and_, exists, or_
+    from sqlalchemy.orm import aliased
+    job = aliased(Order)          # its own name: never mixed up with a job the caller's query reads
+    gone = or_(job.archived == True, job.status.in_(sorted(dropped) or [""]))  # noqa: E712
+
+    def bills_one(cond):
+        """The invoice bills a job that is `cond`, as its first job or a linked one."""
+        return or_(exists(select(job.id).where(job.id == Invoice.order_id, cond)),
+                   exists(select(InvoiceOrder.invoice_id).join(job, job.id == InvoiceOrder.order_id)
+                          .where(InvoiceOrder.invoice_id == Invoice.id, cond)))
+
+    conds = [Invoice.org_id == org_id, Invoice.status.notin_(_NOT_ISSUED + ("paid",)), invoice_owed() > 0]
+    conds.append(~bills_one(gone) if every_job_live else
+                 or_(_manual_invoice(), bills_one(and_(job.org_id == org_id, ~gone))))
+    if overdue_at is not None:
+        conds.append(Invoice.due_at < overdue_at)
+    return conds
+
+
 async def operating_expenses(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
                              dt: Optional[datetime] = None, tzname: Optional[str] = None,
                              locations: Optional[list] = None) -> float:
@@ -729,7 +829,13 @@ async def operating_expenses(db: AsyncSession, org_id: str, df: Optional[datetim
 async def spending(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
                    dt: Optional[datetime] = None, tzname: Optional[str] = None,
                    locations: Optional[list] = None) -> tuple:
-    """(operating expenses, processing fees, unconverted) in two statements (two more when a cashbox
+    """spending_windows for one period."""
+    return (await spending_windows(db, org_id, [(df, dt)], tzname, locations))[0]
+
+
+async def spending_windows(db: AsyncSession, org_id: str, windows: list, tzname: Optional[str] = None,
+                           locations: Optional[list] = None) -> list:
+    """Per (df, dt) window: (operating expenses, processing fees, unconverted), in two statements (two more when a cashbox
     holds another currency). Operating expenses: see operating_expenses. Processing fees: the card and
     online `fee` transactions. Amounts are signed, so a reversed or corrected expense nets out. A
     foreign cashbox's spending is converted with its stored rate; with no rate it is left out and named
@@ -750,39 +856,43 @@ async def spending(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
     opex = case(((Transaction.txn_type == "expense")
                  & func.coalesce(Transaction.ref_type, "").notin_(NOT_SPENDING), -Transaction.amount), else_=0)
     fee = case((Transaction.txn_type == "fee", -Transaction.amount), else_=0)
-    tq = select(Account.currency_code, func.sum(opex), func.sum(fee)).join(
+    n, (lo, hi) = len(windows), _span(windows)
+    tq = select(Account.currency_code, *_per_window(windows, txn_date, opex), *_per_window(windows, txn_date, fee)).join(
         Account, Account.id == Transaction.account_id).where(
         Transaction.org_id == org_id, Transaction.txn_type.in_(("expense", "fee")),
-        Transaction.status != "deleted", *_in(txn_date, df, dt)).group_by(Account.currency_code)
+        Transaction.status != "deleted", *_in(txn_date, lo, hi)).group_by(Account.currency_code)
     econds = [Expense.org_id == org_id, Expense.deleted_at.is_(None)]
     if locations is not None:
         tq = tq.where(Account.location_id.in_(sorted(locations) or [""]))
         econds.append(Expense.location_id.in_(sorted(locations) or [""]))
     groups = (await db.execute(tq)).all()
     base, rates = (await home_rates(db, org_id)) if any(code for code, *_ in groups) else ("", {})
-    txns = fees = Decimal(0)
-    apart: dict = {}
-    for code, spent, charged in groups:
-        home = to_home(spent, code, base, rates)
-        if home is None:
-            apart[code.upper()] = apart.get(code.upper(), Decimal(0)) + Decimal(str(spent or 0)) + Decimal(str(charged or 0))
-            continue
-        txns += home
-        fees += to_home(charged, code, base, rates)
-    unconverted = [{"code": c, "symbol": symbol_for(c, c), "amount": q2(v)} for c, v in sorted(apart.items()) if v]
-    if df is not None:
-        econds.append(Expense.expense_date >= shop_date(df))
-    if dt is not None:
-        econds.append(Expense.expense_date <= shop_date(dt))
-    recs = (await db.execute(select(func.coalesce(func.sum(Expense.amount), 0)).where(*econds))).scalar() or 0
-    return q2(txns + Decimal(str(recs))), q2(fees), unconverted
+    days = [(None if df is None else shop_date(df), None if dt is None else shop_date(dt)) for df, dt in windows]
+    recs = (await db.execute(select(*_per_window(days, Expense.expense_date, Expense.amount)).where(
+        *econds, *_in(Expense.expense_date, *_span(days))))).one()
+    out = []
+    for i in range(n):
+        txns = fees = Decimal(0)
+        apart: dict = {}
+        for code, *sums in groups:
+            spent, charged = sums[i] or 0, sums[n + i] or 0
+            home = to_home(spent, code, base, rates)
+            if home is None:
+                apart[code.upper()] = apart.get(code.upper(), Decimal(0)) + Decimal(str(spent)) + Decimal(str(charged))
+                continue
+            txns += home
+            fees += to_home(charged, code, base, rates)
+        out.append((q2(txns + Decimal(str(recs[i] or 0))), q2(fees),
+                    [{"code": c, "symbol": symbol_for(c, c), "amount": q2(v)} for c, v in sorted(apart.items()) if v]))
+    return out
 
 
-def low_stock_query(org_id: str):
+def low_stock_query(org_id: str, conds: list = ()):
     """Active items with a minimum set, on hand at or under it: (id, name, min_stock, qty) rows,
-    counted in the database."""
+    counted in the database. `conds` on StockLevel keep it to the stock the caller may see (a branch,
+    their warehouses); a part with none of its stock there counts as having none."""
     on_hand = (select(StockLevel.part_id, func.sum(StockLevel.qty_available).label("qty"))
-               .join(Part, Part.id == StockLevel.part_id).where(Part.org_id == org_id)
+               .join(Part, Part.id == StockLevel.part_id).where(Part.org_id == org_id, *conds)
                .group_by(StockLevel.part_id).subquery())
     qty = func.coalesce(on_hand.c.qty, 0)
     return (select(Part.id, Part.name, Part.min_stock, qty.label("qty"))

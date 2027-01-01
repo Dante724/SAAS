@@ -197,7 +197,8 @@ async def test_quote_converted_to_order_is_excluded(client, db):
     db.add(real)
     await db.flush()
     q = Order(org_id=org_id, order_number="Q-9", location_id=loc.id, client_id=cid, is_estimate=True, status="new",
-              complaint="x", created_at=NOON - timedelta(days=3), converted_order_id=real.id)
+              complaint="x", created_at=NOON - timedelta(days=3), status_entered_at=NOON - timedelta(days=3),
+                 estimate_shared_revision=1, converted_order_id=real.id)
     db.add(q)
     await db.commit()
     await _turn_on(client, H, agent="quote_followup")
@@ -271,7 +272,8 @@ async def test_daily_cap_counts_across_agents(client, db):
     for i in range(2):
         cid = await _customer(client, H, name=f"Q {i}", phone=f"55500002{i}0")
         db.add(Order(org_id=org_id, order_number=f"QQ-{i}", location_id=loc.id, client_id=cid, is_estimate=True,
-                     status="new", complaint="x", created_at=NOON - timedelta(days=3)))
+                     status="new", complaint="x", created_at=NOON - timedelta(days=3), status_entered_at=NOON - timedelta(days=3),
+                 estimate_shared_revision=1))
     await db.commit()
     await client.put("/api/sense/settings", json={"agents": {"collections": {"on": True}, "daily_cap": 2}}, headers=H)
     assert await agents.run_agents(db, org_id, now=NOON) == 1
@@ -444,7 +446,8 @@ async def test_quote_older_than_30_days_is_not_chased(client, db):
     cid = await _customer(client, H)
     loc = await _loc(db, org_id)
     db.add(Order(org_id=org_id, order_number="Q-OLD", location_id=loc.id, client_id=cid, is_estimate=True,
-                 status="new", complaint="x", created_at=NOON - timedelta(days=31)))
+                 status="new", complaint="x", created_at=NOON - timedelta(days=31), status_entered_at=NOON - timedelta(days=31),
+                 estimate_shared_revision=1))
     await db.commit()
     await _turn_on(client, H, agent="quote_followup")
     assert await agents.run_agents(db, org_id, now=NOON) == 0

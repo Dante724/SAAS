@@ -56,3 +56,27 @@ async def test_delete_without_move_still_works(client, tenant):
     st = await _by_key(client, tenant)
     r = await client.delete(f"/api/statuses/{st['diagnosed']['id']}", headers=tenant)
     assert r.status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("end,kind,same", [("done", "finished", "delivered"), ("dropped", "dropped", None)])
+async def test_removing_a_status_never_reopens_its_jobs(client, tenant, end, kind, same):
+    """Reopening has its own rules (commissions, balance, plan use, locks): not as a side effect."""
+    jobs = [await _new_order(client, tenant) for _ in range(2)]
+    for o in jobs:
+        r = await client.patch(f"/api/orders/{o['id']}/status", json={"status": end, "reason": "x"}, headers=tenant)
+        assert r.status_code == 200, r.text
+    st = await _by_key(client, tenant)
+    if st[end]["is_default"]:
+        pytest.skip("the default status can't be removed")
+    before = (await client.get(f"/api/orders/{jobs[0]['id']}", headers=tenant)).json()
+    for other in {"in_repair", "done", "dropped"} - {end}:
+        r = await client.delete(f"/api/statuses/{st[end]['id']}?move_to={other}", headers=tenant)
+        assert r.status_code == 409 and f"2 {kind} jobs are in" in r.json()["detail"], r.text
+    after = (await client.get(f"/api/orders/{jobs[0]['id']}", headers=tenant)).json()
+    assert (after["status"], after["closed_at"]) == (end, before["closed_at"]) and end in await _by_key(client, tenant)
+    if same:
+        r = await client.delete(f"/api/statuses/{st[end]['id']}?move_to={same}", headers=tenant)
+        assert r.status_code == 200, r.text
+        moved = (await client.get(f"/api/orders/{jobs[0]['id']}", headers=tenant)).json()
+        assert (moved["status"], moved["closed_at"]) == (same, before["closed_at"])

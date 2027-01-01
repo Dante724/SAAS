@@ -172,9 +172,12 @@ async def margin(order_id: str, db: AsyncSession = Depends(get_db),
 
 
 @router.get("/brief")
-async def brief(db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
+async def brief(location_id: Optional[str] = None, watchdog: bool = True,
+                db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
     """Today's brief for the owner and the people the owner chose; nobody else. Anyone else gets
-    "off", not a refusal (QA low #10): the Today page asks for everyone and shows nothing."""
+    "off", not a refusal (QA low #10): the Today page asks for everyone and shows nothing.
+    It covers the branch picked, or the reader's own branches. watchdog=false leaves that line (and
+    its work) out, for a page that shows Watchdog itself."""
     owner = await is_shop_owner(db, current)
     if not owner:
         s = await sense.get_settings(db, current.org_id)
@@ -183,7 +186,11 @@ async def brief(db: AsyncSession = Depends(get_db), current: Employee = Depends(
     if not await sense.is_on(db, current.org_id, "morning_brief"):
         return {"enabled": False}
     money = await has_perm(db, current, "can_view_finance")
-    return {"enabled": True, **await sense.build_brief(db, current.org_id, show_money=money, owner=owner)}
+    from backend.services.home import places_for
+    return {"enabled": True, **await sense.build_brief(
+        db, current.org_id, show_money=money, owner=owner, reader=current, with_watchdog=watchdog,
+        show_invoices=await has_perm(db, current, "can_view_invoices"),
+        places=await places_for(db, current, location_id))}
 
 
 def _strip_prices(items: list, allowed: bool) -> list:
