@@ -50,7 +50,7 @@ export default function ExpensesPanel() {
 
       {view === "all" ? (
         <TableSheet footer={pager(all, "expenses")}>
-          <table className={`${TABLE} sm:min-w-[640px]`}>
+          <table className={`${TABLE} fit-phone sm:min-w-[640px]`}>
             <thead><tr className={HEAD}><th>Date</th><th>What for</th><th className="max-sm:hidden">Category</th><th className="max-sm:hidden">Receipt</th><th className="text-right">Amount</th></tr></thead>
             <tbody className={BODY}>
               {all.err && <RowsFailed cols={5} what="expenses" onRetry={all.reload} />}
@@ -70,7 +70,7 @@ export default function ExpensesPanel() {
         </TableSheet>
       ) : (
         <TableSheet footer={pager(missing, "missing receipts")}>
-          <table className={`${TABLE} sm:min-w-[640px]`}>
+          <table className={`${TABLE} fit-phone sm:min-w-[640px]`}>
             <thead><tr className={HEAD}><th className="max-sm:hidden">Date</th><th>What for</th><th className="max-sm:hidden">Paid from</th><th className="text-right">Amount</th><th><span className="sr-only">Receipt</span></th></tr></thead>
             <tbody className={BODY}>
               {missing.err && <RowsFailed cols={5} what="missing receipts" onRetry={missing.reload} />}

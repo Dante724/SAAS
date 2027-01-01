@@ -67,17 +67,17 @@ export function Payouts({ tick, onChanged }: { /** Changes when one was recorded
     <Panel title="Payouts">
       {failed ? <LoadFailed what="the payouts" onRetry={load} className="px-4 py-4" /> : (
         <div className="sheet-table sheet-tight overflow-x-auto">
-          <table className={`${TABLE} min-w-[620px]`}>
+          <table className={`${TABLE} phone-rows sm:min-w-[620px]`}>
             <thead><tr className={HEAD}><th>Date</th><th>Reference</th><th className="text-right">Sales</th><th className="text-right">Fee</th><th className="text-right">Into the bank</th>{mayDelete && <th><span className="sr-only">Actions</span></th>}</tr></thead>
             <tbody className={BODY}>
               {rows!.map((p) => (
                 <tr key={p.id}>
-                  <td className="whitespace-nowrap">{fmtDay(p.payout_date) || "—"}</td>
-                  <td className="text-ink-primary">{p.reference || "—"}</td>
-                  <td className="text-right tabular-nums">{money(p.gross_amount)}</td>
-                  <td className="text-right tabular-nums">{money(p.fee_amount)}</td>
-                  <td className="text-right font-medium tabular-nums text-ink-primary">{money(p.net_amount)}</td>
-                  {mayDelete && <td className="text-right"><button type="button" onClick={() => remove(p)} className="hit44 text-label font-medium text-rose-600 hover:underline">Delete</button></td>}
+                  <td className="p-main whitespace-nowrap font-medium text-ink-primary">{fmtDay(p.payout_date) || "—"}</td>
+                  <td className="p-sub">{p.reference || "—"}</td>
+                  <td className="p-none text-right tabular-nums">{money(p.gross_amount)}</td>
+                  <td data-label="Fee" className="p-side text-right tabular-nums">{money(p.fee_amount)}</td>
+                  <td className="p-amt whitespace-nowrap text-right font-medium tabular-nums text-ink-primary">{money(p.net_amount)}</td>
+                  {mayDelete && <td className="p-act text-right"><button type="button" onClick={() => remove(p)} className="hit44 text-label font-medium text-rose-600 hover:underline">Delete</button></td>}
                 </tr>
               ))}
             </tbody>

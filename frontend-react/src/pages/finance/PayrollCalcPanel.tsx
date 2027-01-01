@@ -163,11 +163,11 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
 
       <TableSheet footer={rows && rows.length > 0 && (
         <p className="flex justify-between border-t border-hairline px-4 py-3 text-sm"><span className="text-ink-tertiary">{rows.length} {rows.length === 1 ? "person" : "people"}</span><span className="font-semibold tabular-nums text-ink-primary">{money(total)}</span></p>)}>
-        <table className={`${TABLE} min-w-[900px]`}>
+        <table className={`${TABLE} fit-phone sm:min-w-[680px] xl:min-w-[900px]`}>
           <thead><tr className={HEAD}>
-            <th className="w-10"><span className="sr-only">Breakdown</span></th><th>Employee</th><th>Wage type</th>
-            <th className="text-right">Base</th><th className="text-right">Hourly</th><th className="text-right">Commission</th>
-            <th className="text-right">Bonus</th><th className="text-right">Penalty</th><th className="text-right">Total</th><th className="w-12"><span className="sr-only">Payslip</span></th>
+            <th className="w-10"><span className="sr-only">Breakdown</span></th><th>Employee</th><th className="max-xl:hidden">Wage type</th>
+            <th className="text-right max-sm:hidden">Base</th><th className="text-right max-sm:hidden">Hourly</th><th className="text-right max-sm:hidden">Commission</th>
+            <th className="text-right max-sm:hidden">Bonus</th><th className="text-right max-sm:hidden">Penalty</th><th className="text-right">Total</th><th className="w-12"><span className="sr-only">Payslip</span></th>
           </tr></thead>
           <tbody className={BODY}>
             {!rows && <SkeletonRows cols={10} rows={4} />}
@@ -182,12 +182,12 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
                   <tr className={`cursor-pointer hover:bg-slate-50`} {...clickableRow(() => toggle(p.employee_id))}>
                     <td className="!pr-0"><button type="button" aria-expanded={isOpen} aria-label={`${isOpen ? "Hide" : "Show"} breakdown for ${p.name || "employee"}`} onClick={(e) => { e.stopPropagation(); toggle(p.employee_id); }} className="hit44 grid h-7 w-7 place-items-center rounded-md text-ink-tertiary hover:bg-slate-100"><M n={isOpen ? "expand_more" : "chevron_right"} c="text-sm" /></button></td>
                     <td><span className="flex min-w-0 items-center gap-2.5"><Avatar name={p.name} personId={p.employee_id} size={28} /><span className="min-w-0"><span className="block truncate font-medium text-ink-primary">{p.name || "—"}</span><span className="block truncate text-xs text-ink-tertiary">{humanize(p.position || "") || "—"}</span></span>{acc && <Badge tone={acc[1]} size="sm">{acc[0]}</Badge>}</span></td>
-                    <td className="whitespace-nowrap">{WAGE[p.wage_type || ""] || "—"}</td>
-                    <td className={`text-right tabular-nums ${Number(p.base_salary) ? "" : "text-ink-tertiary"}`}>{money(p.base_salary)}</td>
-                    <td className={`text-right tabular-nums ${Number(p.hourly_total) ? "" : "text-ink-tertiary"}`}>{money(p.hourly_total)}</td>
-                    <td data-col="commission" className={`text-right tabular-nums ${amountTone(p.commissions_total, "gain")}`}>{money(p.commissions_total)}</td>
-                    <td data-col="bonus" className={`text-right tabular-nums ${amountTone(p.bonuses_total, "gain")}`}>{money(p.bonuses_total)}</td>
-                    <td data-col="penalty" className={`text-right tabular-nums ${amountTone(p.penalties_total, "loss")}`}>{money(p.penalties_total)}</td>
+                    <td className="whitespace-nowrap max-xl:hidden">{WAGE[p.wage_type || ""] || "—"}</td>
+                    <td className={`text-right max-sm:hidden tabular-nums ${Number(p.base_salary) ? "" : "text-ink-tertiary"}`}>{money(p.base_salary)}</td>
+                    <td className={`text-right max-sm:hidden tabular-nums ${Number(p.hourly_total) ? "" : "text-ink-tertiary"}`}>{money(p.hourly_total)}</td>
+                    <td data-col="commission" className={`text-right max-sm:hidden tabular-nums ${amountTone(p.commissions_total, "gain")}`}>{money(p.commissions_total)}</td>
+                    <td data-col="bonus" className={`text-right max-sm:hidden tabular-nums ${amountTone(p.bonuses_total, "gain")}`}>{money(p.bonuses_total)}</td>
+                    <td data-col="penalty" className={`text-right max-sm:hidden tabular-nums ${amountTone(p.penalties_total, "loss")}`}>{money(p.penalties_total)}</td>
                     <td className="text-right font-medium tabular-nums text-ink-primary">{money(p.computed_total)}</td>
                     <td className="text-right"><button aria-label={`Print payslip for ${p.name || "employee"}`} onClick={(e) => { e.stopPropagation(); openAuthedDoc(`/print/payroll-statement/${p.employee_id}?month=${month}`).catch(() => alertDialog("Could not open payslip")); }} title="Print payslip" className="hit44 inline-grid h-8 w-8 place-items-center rounded-md text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="print" c="text-base" /></button></td>
                   </tr>
@@ -197,6 +197,11 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
                         {!d && <div className="px-14 py-4 text-sm text-ink-tertiary">Loading the breakdown…</div>}
                         {d === "error" && <div className="px-14 py-4 text-sm text-rose-600" role="alert">Couldn't load the breakdown. <button className="font-semibold underline" onClick={() => loadDetail(p.employee_id)}>Try again</button></div>}
                         {d && d !== "error" && (
+                          <>
+                          <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 border-b border-hairline px-4 py-3 text-sm sm:hidden">
+                            {([["Base", p.base_salary], ["Hourly", p.hourly_total], ["Commission", p.commissions_total], ["Bonus", p.bonuses_total], ["Penalty", p.penalties_total]] as const).map(([k, v]) => (
+                              <div key={k} className="flex justify-between gap-2"><dt className="text-ink-tertiary">{k}</dt><dd className="tabular-nums text-ink-primary">{money(v)}</dd></div>))}
+                          </dl>
                           <div className="grid lg:grid-cols-[2fr_1fr] gap-0 lg:divide-x divide-[rgb(var(--c-hairline))]">
                             <div><div className="px-4 pt-3 text-label font-medium text-ink-primary">Commissions</div><EarningsBreakdown rules={d.breakdown} /></div>
                             <div className="px-4 py-3">
@@ -212,6 +217,7 @@ export default function PayrollCalcPanel({ month, onMonth, headerAction }: { mon
                               )}
                             </div>
                           </div>
+                          </>
                         )}
                       </td>
                     </tr>

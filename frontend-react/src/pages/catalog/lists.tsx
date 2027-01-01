@@ -95,7 +95,7 @@ export function Services({ onOpen, refresh }: { onOpen: (s?: Service) => void; r
         {canCats && <ControlButton onClick={() => setManaging(true)} icon={<M n="inventory" c="text-base" />}>Categories</ControlButton>}
       </Toolbar>
       <TableSheet footer={!err && rows.length > 0 && <Pager total={rows.length} page={page} pageSize={PAGE} onPage={setPage} noun="services" sheet />}>
-        <table className={`${TABLE} sm:min-w-[620px]`}>
+        <table className={`${TABLE} fit-phone sm:min-w-[620px]`}>
           <thead><tr className={HEAD}>
             {th("Service")}{th("Category", "max-sm:hidden")}{th("Duration", "text-right max-sm:hidden")}{seePrice && th("Price", "text-right")}{ACTIONS}
           </tr></thead>
@@ -175,9 +175,9 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
         {canCats && <ControlButton onClick={() => setManaging(true)} icon={<M n="inventory" c="text-base" />}>Categories</ControlButton>}
       </Toolbar>
       <TableSheet footer={!err && rows.length > 0 && <Pager total={rows.length} page={page} pageSize={PAGE} onPage={setPage} noun="products" sheet />}>
-        <table className={`${TABLE} sm:min-w-[820px]`}>
+        <table className={`${TABLE} fit-phone sm:min-w-[640px] xl:min-w-[820px]`}>
           <thead><tr className={HEAD}>
-            {th("Product")}{th("Category", "max-sm:hidden")}{th("SKU", "max-sm:hidden")}{th("MPN", "max-sm:hidden")}{seeCost && th("Cost", "text-right max-sm:hidden")}{seePrice && th("Sell price", "text-right")}{th("In stock", "text-right max-sm:hidden")}{ACTIONS}
+            {th("Product")}{th("Category", "max-sm:hidden")}{th("SKU", "max-sm:hidden")}{th("MPN", "max-xl:hidden")}{seeCost && th("Cost", "text-right max-sm:hidden")}{seePrice && th("Sell price", "text-right")}{th("In stock", "text-right max-sm:hidden")}{ACTIONS}
           </tr></thead>
           <tbody className={BODY}>
             {err ? <RowsFailed cols={cols} what="products" onRetry={load} /> : !items && <SkeletonRows cols={cols} />}
@@ -197,7 +197,7 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
                   </td>
                   <td className="max-sm:hidden">{cats.name(p.category_id) || DASH}</td>
                   <td className="tabular-nums max-sm:hidden">{p.sku || p.code || DASH}</td>
-                  <td className="tabular-nums max-sm:hidden">{p.mpn || DASH}</td>
+                  <td className="tabular-nums max-xl:hidden">{p.mpn || DASH}</td>
                   {seeCost && <td className="text-right tabular-nums max-sm:hidden">{p.cost_price == null ? DASH : money(p.cost_price)}</td>}
                   {seePrice && <td className="text-right font-medium tabular-nums text-ink-primary">{p.sell_price == null ? DASH : money(p.sell_price)}</td>}
                   <td className={`text-right tabular-nums max-sm:hidden ${untracked || out ? "text-ink-tertiary" : p.low_stock ? "font-medium text-amber-700" : "text-ink-primary"}`}>{stock}</td>
@@ -245,7 +245,7 @@ export function Bundles({ onOpen, refresh }: { onOpen: (b?: Bundle) => void; ref
         {canCats && <ControlButton onClick={() => setManaging(true)} icon={<M n="inventory" c="text-base" />}>Categories</ControlButton>}
       </Toolbar>
       <TableSheet tight={false} footer={!err && rows.length > 0 && <Pager total={rows.length} page={page} pageSize={PAGE} onPage={setPage} noun="job kits" sheet />}>
-        <table className={`${TABLE} sm:min-w-[720px]`}>
+        <table className={`${TABLE} fit-phone sm:min-w-[680px]`}>
           <thead><tr className={HEAD}>
             {th("Job kit")}{th("Category", "max-sm:hidden")}{seePrice && <>{th("Bought separately", "text-right max-sm:hidden")}{th("Kit price", "text-right")}{th("Customer saves", "text-right max-sm:hidden")}</>}{ACTIONS}
           </tr></thead>

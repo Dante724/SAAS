@@ -177,11 +177,11 @@ export default function CashPanel() {
 
   return (
     <>
-      <div className="flex flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
+      <div className="flex flex-1 flex-col overflow-y-auto xl:flex-row xl:overflow-hidden">
         {/* LEFT: the cashboxes, one sheet (above the detail on narrow screens) */}
-        <aside aria-label="Cashboxes" className="flex-shrink-0 space-y-2.5 px-6 pt-5 max-sm:px-4 md:w-64 md:overflow-y-auto md:pb-5 md:pr-1">
+        <aside aria-label="Cashboxes" className="flex-shrink-0 space-y-2.5 px-6 pt-5 max-sm:px-4 xl:w-64 xl:overflow-y-auto xl:pb-5 xl:pr-1">
           {accounts.length > 0 && <div className="overflow-hidden rounded-lg bg-white shadow-control">
-            <ul className="divide-y divide-[rgb(var(--c-hairline))]">
+            <ul className="divide-y divide-[rgb(var(--c-hairline))] sm:max-xl:grid sm:max-xl:grid-cols-3 sm:max-xl:divide-y-0">
               {accounts.map((a) => {
                 const active = sel?.id === a.id;
                 return (
@@ -207,11 +207,11 @@ export default function CashPanel() {
               })}
             </ul>
           </div>}
-          {mayNewBox && accounts.length > 0 && <ControlButton onClick={() => setDrawer({ edit: null })} icon={<M n="add" c="text-base" />} className="w-full max-sm:h-11">Cashbox</ControlButton>}
+          {mayNewBox && accounts.length > 0 && <ControlButton onClick={() => setDrawer({ edit: null })} icon={<M n="add" c="text-base" />} className="w-full max-sm:h-11 sm:max-xl:w-auto">Cashbox</ControlButton>}
         </aside>
 
         {/* RIGHT: today, the drawer, the ledger */}
-        <div className="min-w-0 flex-1 space-y-4 px-6 py-5 max-sm:px-4 md:overflow-y-auto">
+        <div className="min-w-0 flex-1 space-y-4 px-6 py-5 max-sm:px-4 xl:overflow-y-auto">
           {failed && <LoadFailed what="the cashboxes" onRetry={() => loadAccounts()} />}
           {!accounts.length ? (failed ? null : !loaded ? <p role="status" className="text-sm text-ink-tertiary">Loading…</p> : (
             <div className="flex flex-col items-start rounded-lg bg-white p-6 shadow-control">
@@ -241,7 +241,7 @@ export default function CashPanel() {
               {sm && <span className="ml-auto text-label text-ink-tertiary max-sm:ml-0 max-sm:w-full">{live.length} transaction{live.length === 1 ? "" : "s"}</span>}
             </div>
             <TableSheet footer={txns && txnTotal > 0 && <Pager sheet total={txnTotal} page={tp.page} pageSize={tp.pageSize} onPage={tp.setPage} noun="transactions" />}>
-            <table className={`${TABLE} stack-lines sm:min-w-[860px]`}>
+            <table className={`${TABLE} phone-rows sm:min-w-[680px] xl:min-w-[860px]`}>
               <thead><tr className={HEAD}>{headers.map((h, i) => <th key={h} className={i > 2 ? "text-right" : undefined}>{h}</th>)}</tr></thead>
               <tbody className={BODY}>
                 {txnsHidden && <tr><td colSpan={7} className="text-ink-tertiary">This cashbox's transactions are hidden. Whoever sets up cashboxes can change it on its Access tab.</td></tr>}
@@ -257,13 +257,13 @@ export default function CashPanel() {
                   const canDelete = mayDeleteTxn && (t.can_delete ?? !DOCUMENT_LEGS.includes(t.ref_type || ""));
                   return (
                     <tr key={t.id} className="hover:bg-slate-50" title={del ? `Deleted${t.void_reason ? `: ${t.void_reason}` : ""}` : corrected ? "Corrected: see the linked adjustment row" : ""}>
-                      <td data-label="Created" className={`whitespace-nowrap ${dim}`}>{(tz ? fmtShop(t.actual_date, tz, ROW_TIME) : fmtServerTime(t.actual_date, ROW_TIME)) || "—"}</td>
-                      <td data-label="Comment" className={`text-ink-primary ${dim}`}>{t.comment || "—"}{corrected && <Badge tone="warning" size="sm" className="ml-2 no-underline">Corrected</Badge>}{t.reverses_txn_id && <Badge tone="info" size="sm" className="ml-2 no-underline">Adjustment</Badge>}{t.split_pending && <span title="Only the till moved; the contact's balance didn't. Settle it with the contact, then accept it here."><Badge tone="warning" size="sm" className="ml-2 no-underline">Out of step with contact</Badge></span>}{(t.tags || []).map((g) => <Badge key={g.id} size="sm" className="ml-2 no-underline">{g.name}</Badge>)}{!!t.attachment_count && <span className="ml-2 inline-flex items-center gap-0.5 text-ink-tertiary no-underline" title={`${t.attachment_count} file${t.attachment_count === 1 ? "" : "s"} attached`}><M n="attach_file" c="text-sm" />{t.attachment_count}</span>}</td>
-                      <td data-label="Category" className={dim}>{t.cash_flow_item || (t.txn_type === "transfer" ? "Transfer" : "—")}</td>
-                      <td data-label="Income" className={`whitespace-nowrap text-right font-medium tabular-nums text-emerald-700 ${inc ? "" : "max-sm:!hidden"} ${dim}`}>{inc ? money(Math.abs(t.amount || 0), sym) : ""}</td>
-                      <td data-label="Expense" className={`whitespace-nowrap text-right font-medium tabular-nums text-rose-600 ${inc ? "max-sm:!hidden" : ""} ${dim}`}>{!inc ? money(Math.abs(t.amount || 0), sym) : ""}</td>
-                      <td data-label="Balance" className={`whitespace-nowrap text-right tabular-nums ${dim}`}>{t.balance_after != null ? money(t.balance_after, sym) : "—"}</td>
-                      <td data-label="Actions" className="whitespace-nowrap text-right no-underline"><span className="inline-flex gap-3.5">
+                      <td className={`p-sub whitespace-nowrap ${dim}`}>{(tz ? fmtShop(t.actual_date, tz, ROW_TIME) : fmtServerTime(t.actual_date, ROW_TIME)) || "—"}</td>
+                      <td className={`p-main text-ink-primary ${dim}`}>{t.comment || "—"}{corrected && <Badge tone="warning" size="sm" className="ml-2 no-underline">Corrected</Badge>}{t.reverses_txn_id && <Badge tone="info" size="sm" className="ml-2 no-underline">Adjustment</Badge>}{t.split_pending && <span title="Only the till moved; the contact's balance didn't. Settle it with the contact, then accept it here."><Badge tone="warning" size="sm" className="ml-2 no-underline">Out of step with contact</Badge></span>}{(t.tags || []).map((g) => <Badge key={g.id} size="sm" className="ml-2 no-underline">{g.name}</Badge>)}{!!t.attachment_count && <span className="ml-2 inline-flex items-center gap-0.5 text-ink-tertiary no-underline" title={`${t.attachment_count} file${t.attachment_count === 1 ? "" : "s"} attached`}><M n="attach_file" c="text-sm" />{t.attachment_count}</span>}</td>
+                      <td className={`p-none ${dim}`}>{t.cash_flow_item || (t.txn_type === "transfer" ? "Transfer" : "—")}</td>
+                      <td className={`p-amt whitespace-nowrap text-right font-medium tabular-nums text-emerald-700 ${dim}`}>{inc ? money(Math.abs(t.amount || 0), sym) : ""}</td>
+                      <td className={`p-amt whitespace-nowrap text-right font-medium tabular-nums text-rose-600 ${dim}`}>{!inc ? money(Math.abs(t.amount || 0), sym) : ""}</td>
+                      <td data-label="Balance" className={`p-side whitespace-nowrap text-right tabular-nums ${dim}`}>{t.balance_after != null ? money(t.balance_after, sym) : "—"}</td>
+                      <td className="p-act whitespace-nowrap text-right no-underline"><span className="inline-flex gap-3.5">
                         {t.split_pending && mayCorrect && <button onClick={() => acceptSplit(t)} className={`${ACT} text-primary`}>Accept</button>}
                         {del ? (
                           mayDeleteTxn && (t.can_restore ?? true) && <button onClick={() => restoreTxn(t)} className={`${ACT} text-primary`}>Restore</button>
@@ -281,7 +281,7 @@ export default function CashPanel() {
                 })}
               </tbody>
               {txns && txns.length > 0 && (
-                <tfoot><tr className="text-ink-primary"><td colSpan={3}>Total ({live.length})</td><td className={`text-right tabular-nums ${income ? "text-emerald-700" : ""}`}>{money(income, sym)}</td><td className={`text-right tabular-nums ${expense ? "text-rose-600" : ""}`}>{money(expense, sym)}</td><td className="text-right tabular-nums">{sel?.balance == null ? hiddenBalance : money(sel.balance, sym)}</td><td></td></tr></tfoot>
+                <tfoot><tr className="text-ink-primary"><td colSpan={3} className="p-main">Total ({live.length})</td><td className={`p-amt text-right tabular-nums ${income ? "text-emerald-700" : ""}`}>{money(income, sym)}</td><td data-label="Out" className={`p-side text-right tabular-nums ${expense ? "text-rose-600" : ""}`}>{money(expense, sym)}</td><td data-label="Balance" className="p-sub text-right tabular-nums max-sm:!text-left">{sel?.balance == null ? hiddenBalance : money(sel.balance, sym)}</td><td></td></tr></tfoot>
               )}
             </table>
             </TableSheet>

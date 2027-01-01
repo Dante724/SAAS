@@ -231,6 +231,28 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
   .stack-lines td[data-label] { flex: 1 1 0; min-width: 0; }
   .stack-lines td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; @apply font-normal text-ink-tertiary; }
 }
+/* Money lists on a phone: each row is two lines, what it is and the amount, then the details, with its
+   buttons underneath. The cells say where they go: p-main, p-amt, p-sub, p-side, p-act (or p-none). */
+@media (max-width: 639.98px) {
+  .phone-rows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .app-main table.phone-rows.phone-rows, .phone-rows tbody, .phone-rows tfoot { display: block; min-width: 0 !important; }
+  .phone-rows tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 16px; }
+  .phone-rows.phone-rows tr > td { position: static !important; display: block; height: auto; min-width: 0; padding: 0 !important; border: 0; background: none !important; white-space: normal; }
+  .phone-rows td:only-child { grid-column: 1 / -1; }
+  .phone-rows .p-main { grid-area: 1 / 1; @apply font-medium text-ink-primary; }
+  .phone-rows .p-amt { grid-area: 1 / 2; text-align: right; }
+  .phone-rows .p-sub { grid-area: 2 / 1; }
+  .phone-rows .p-side { grid-area: 2 / 2; text-align: right; }
+  .phone-rows :is(.p-sub, .p-side) { @apply text-xs font-normal text-ink-tertiary; }
+  .phone-rows :is(.p-sub, .p-side)[data-label]::before { content: attr(data-label) " "; }
+  .phone-rows .p-act { grid-column: 1 / -1; grid-row: 3; text-align: left; margin-top: 6px; }
+  .phone-rows.phone-rows tr > td:is(.p-none, :empty) { display: none; }
+}
+/* Tables that leave out their lesser columns on a phone: what's left fits, so nothing scrolls away. */
+@media (max-width: 639.98px) {
+  .app-main table.fit-phone.fit-phone { min-width: 0 !important; }
+  .app-main table.fit-phone.fit-phone > thead > tr > :first-child { background: rgb(var(--c-card)); }
+}
 /* Tab strips scroll sideways when they don't fit, with no visible scrollbar. */
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }

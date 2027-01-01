@@ -26,9 +26,9 @@ export default function ProfitLoss({ pnl, pack }: { pnl: any; pack: any }) {
     <>
       <div className={`${STRIP} grid-cols-2 lg:grid-cols-4`}>
         <Stat label="Net revenue" value={money(rev)} hint={`${pnl.invoice_count} ${pnl.invoice_count === 1 ? "invoice" : "invoices"}`} />
-        <Stat label="Gross profit" value={money(pnl.gross_profit)} bad={pnl.gross_profit < 0} hint={rev ? `${pnl.gross_margin_pct}% of revenue` : "Nothing sold in these dates"} />
+        <Stat label="Gross profit" value={money(pnl.gross_profit)} bad={pnl.gross_profit < 0} hint={rev > 0 ? `${pnl.gross_margin_pct}% of revenue` : rev < 0 ? "More refunded than earned" : "Nothing sold in these dates"} />
         <Stat label="Expenses and fees" value={money((pnl.opex || 0) + (pnl.fees || 0))} hint="Running the shop" />
-        <Stat label="Net profit" value={money(net)} bad={net < 0} hint={rev ? `${word} · ${pnl.net_margin_pct}% margin` : word} />
+        <Stat label="Net profit" value={money(net)} bad={net < 0} hint={rev > 0 ? `${word} · ${pnl.net_margin_pct}% margin` : word} />
       </div>
       <Panel title="Statement" note={[dayRange(pnl.date_from, pnl.date_to), pnl.location_name].filter(Boolean).join(" · ")}>
         <div className="divide-y divide-[rgb(var(--c-hairline))]">

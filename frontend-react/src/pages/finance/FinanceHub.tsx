@@ -286,13 +286,13 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
           {/* Each number opens the tab that explains it. Sales and expenses are all time and profit is this
               month, and each says so, so nobody subtracts one from the other. A role without the profit
               right gets no profit from the server, so that number is left out, never ₹0. */}
-          <div className={`${STRIP} grid-cols-2 md:grid-cols-3 ${profit != null ? "xl:grid-cols-5" : "xl:grid-cols-4"}`}>
+          <div className={`${STRIP} grid-cols-2 ${profit != null ? "md:grid-cols-3 xl:grid-cols-5" : "md:grid-cols-4"}`}>
             <Stat label="Cash and bank now" value={fig(cash?.total_cash)} onClick={() => setTab(can("can_view_cashbox") ? "cashboxes" : "balances")}
               hint={unconverted.length ? notCounted(unconverted) : undefined} />
             <Stat label="Still owed to you" value={fig(fin?.total_outstanding)} hint="Unpaid jobs and invoices" onClick={() => navigate("/invoices")} />
             <Stat label="Sales" value={fig(fin?.total_revenue)} hint="All time, after returns and refunds" onClick={seesProfit ? () => setTab("pnl") : undefined} />
             <Stat label="Expenses" value={fig(fin?.total_expenses)} hint={fin?.unconverted?.length ? `All time. ${notCounted(fin.unconverted)}` : "All time"} onClick={seesProfit ? () => setTab("pnl") : () => setTab("expenses")} />
-            {profit != null && <Stat label="Profit this month" value={money(profit)} bad={profit < 0} onClick={() => setTab("pnl")}
+            {profit != null && <Stat label="Profit this month" value={money(profit)} bad={profit < 0} onClick={() => setTab("pnl")} className="max-xl:col-span-2"
               hint={fin?.profit_period ? `${dayRange(fin.profit_period.date_from, fin.profit_period.date_to)}, as on Profit & loss. Before tax.` : "Before tax"} />}
           </div>
           <Panel title="Cash accounts" action={can("can_view_cashbox") && accounts.length > 0 ? <button type="button" onClick={() => setTab("cashboxes")} className={TEXT_BTN}>Open cashboxes</button> : undefined}>
@@ -334,7 +334,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
 
         {tab === "reconcile" && (<>
           <Toolbar>
-            <ControlButton onClick={() => setPayingOut(true)} icon={<M n="account_balance" c="text-base text-ink-tertiary" />}>Record payout</ControlButton>
+            <ControlButton variant="main" onClick={() => setPayingOut(true)} icon={<M n="account_balance" c="text-base" />}>Record payout</ControlButton>
           </Toolbar>
           <Panel title="Needs your eyes" note={recon && !failed.recon ? `${recon.count} ${recon.count === 1 ? "issue" : "issues"}` : undefined}>
             {failed.recon ? <LoadFailed what="the check" onRetry={loadRecon} className="px-4 py-4" />
@@ -370,7 +370,7 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
             <section aria-label="Payroll runs" className="space-y-2.5 pt-2">
               <h2 className="text-base font-semibold text-ink-primary">Payroll runs</h2>
               <TableSheet footer={!!runs && runTotal > RUNS && <Pager sheet total={runTotal} page={runPage} pageSize={RUNS} onPage={(p) => { setRunPage(p); loadRuns(p); }} noun="payroll runs" />}>
-              <table className={`${TABLE} min-w-[760px]`}>
+              <table className={`${TABLE} phone-rows sm:min-w-[700px]`}>
                 <thead><tr className={HEAD}><th>Period</th><th>Employee</th><th>Status</th><th>Confirmed</th><th className="text-right">Gross</th><th className="text-right">Action</th></tr></thead>
                 <tbody className={BODY}>
                   {failed.runs && <RowsFailed cols={6} what="the payroll runs" onRetry={() => loadRuns()} />}
@@ -387,14 +387,14 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
                     const act = "hit44 text-label font-medium hover:underline disabled:cursor-not-allowed disabled:text-ink-disabled disabled:no-underline";
                     return (
                       <tr key={r.id}>
-                        <td className="whitespace-nowrap font-medium text-ink-primary">{dayRange(r.period_start, r.period_end)}</td>
-                        <td>{r.employee_name || "—"}</td>
-                        <td><span title={voided ? r.void_reason || undefined : undefined}><Badge tone={paid ? "success" : voided ? "neutral" : "warning"} size="sm">{voided ? "Voided" : r.status === "accrued" ? "Confirmed" : sentence(r.status || "draft")}</Badge></span></td>
-                        <td className="whitespace-nowrap">{r.accrued_at ? fmtServerTime(r.accrued_at, { month: "short", day: "numeric", year: "numeric" }) : "—"}</td>
-                        <td className="text-right tabular-nums font-medium text-ink-primary">{money(r.totals?.gross_total ?? r.gross_total)}
+                        <td className="p-sub whitespace-nowrap font-medium text-ink-primary">{dayRange(r.period_start, r.period_end)}</td>
+                        <td className="p-main">{r.employee_name || "—"}</td>
+                        <td className="p-side"><span title={voided ? r.void_reason || undefined : undefined}><Badge tone={paid ? "success" : voided ? "neutral" : "warning"} size="sm">{voided ? "Voided" : r.status === "accrued" ? "Confirmed" : sentence(r.status || "draft")}</Badge></span></td>
+                        <td className="p-none whitespace-nowrap">{r.accrued_at ? fmtServerTime(r.accrued_at, { month: "short", day: "numeric", year: "numeric" }) : "—"}</td>
+                        <td className="p-amt text-right tabular-nums font-medium text-ink-primary">{money(r.totals?.gross_total ?? r.gross_total)}
                           {/* QA low #2: the manual bonuses and fines join the total at Confirm pay */}
                           {draft && ((r.pending_bonuses || 0) > 0 || (r.pending_fines || 0) > 0) && <div className="text-xs font-normal text-ink-tertiary">Bonuses and fines are added when you confirm pay.</div>}</td>
-                        <td className="whitespace-nowrap text-right space-x-4">
+                        <td className="whitespace-nowrap p-act text-right space-x-4">
                           {draft && !mine && mayAccrue && <button onClick={() => accrueRun(r.id)} disabled={!!payingId || !!accrueWhy} title={accrueWhy || undefined} className={`${act} text-primary`}>{payingId === r.id ? "Confirming…" : "Confirm pay"}</button>}
                           {draft && mayAccrue && <button onClick={() => discardRun(r.id)} disabled={!!payingId} className={`${act} text-ink-secondary`}>Discard</button>}
                           {/* QA H1: paying out or voiding needs Confirm pay; hidden for a role without it */}
@@ -422,8 +422,8 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
 
         {tab === "balances" && (<>
           <div className={`${STRIP} grid-cols-2`}>
-            <Stat label="Customers owe you" value={fig(balances && owed)} />
-            <Stat label="You hold in credit" value={fig(balances && credit)} />
+            <Stat label="Customers owe you" value={fig(balances && owed)} hint="On their account. Unpaid jobs are on Overview." />
+            <Stat label="You hold in credit" value={fig(balances && credit)} hint="Money customers can use on their next bill." />
           </div>
           <Toolbar right={<SearchBox value={balQ} onChange={setBalQ} label="Search customers" placeholder="Search name or phone…" />} />
           <TableSheet footer={balRows.length > 0 && <Pager sheet total={balRows.length} page={Math.min(finPage, balPages)} pageSize={INV_PAGE_SIZE} onPage={setFinPage} noun="customer balances" />}>

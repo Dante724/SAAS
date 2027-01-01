@@ -35,7 +35,7 @@ export function Bar({ parts, className = "" }: { parts: { share: number; cls: st
 }
 
 /** One number in the strip: what it is, the figure, a short note, and a bar when there is a whole to compare with. */
-export function Stat({ label, value, note, hint, bar, bad, good, onClick }: { label: ReactNode; value: ReactNode; note?: ReactNode; /** A line of its own under the figure. */ hint?: ReactNode; bar?: { share: number; cls: string }[]; bad?: boolean; good?: boolean; onClick?: () => void }) {
+export function Stat({ label, value, note, hint, bar, bad, good, onClick, className = "" }: { label: ReactNode; value: ReactNode; note?: ReactNode; /** A line of its own under the figure. */ hint?: ReactNode; bar?: { share: number; cls: string }[]; bad?: boolean; good?: boolean; onClick?: () => void; className?: string }) {
   const body = (
     <>
       <span className="block truncate text-label text-ink-tertiary">{label}</span>
@@ -47,7 +47,7 @@ export function Stat({ label, value, note, hint, bar, bad, good, onClick }: { la
       {bar && <Bar parts={bar} className="mt-2.5" />}
     </>
   );
-  const cls = "min-w-0 bg-white px-4 pb-3.5 pt-3 max-sm:px-3";
+  const cls = `min-w-0 bg-white px-4 pb-3.5 pt-3 max-sm:px-3 ${className}`;
   return onClick
     ? <button type="button" onClick={onClick} className={`${cls} flex flex-col items-stretch justify-start text-left transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40`}>{body}</button>
     : <div className={cls}>{body}</div>;

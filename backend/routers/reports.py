@@ -1367,12 +1367,13 @@ async def _rep_expiration(db, org, df, dt, **kw):
 
 
 async def _rep_payroll(db, org, df, dt, **kw):
-    """Per-employee compensation accrued in the window, straight from the payroll
+    """Per-employee compensation earned in the window, straight from the payroll
     ledger: commissions, hourly wages (both the labour-hours and shop-attendance
     clocks post here), manual bonuses/penalties, and accrued base salary.
     E2: narrowed by location, role (position) and employee; `payroll_ids` is the caller's
     payroll scope (None = everyone)."""
-    from backend.models import EmployeeBalanceLedger, Role
+    from backend.models import EmployeeBalanceLedger, PayrollRun, Role
+    from backend.services.payroll_views import wage_in_period
     q = select(Employee).where(Employee.org_id == org, Employee.active == True)  # noqa: E712
     if kw.get("location_id"):
         # no home location = not tied to a branch, so they count in every branch's report
@@ -1385,10 +1386,18 @@ async def _rep_payroll(db, org, df, dt, **kw):
     emps = [e for e in (await db.execute(q)).scalars().all() if scope is None or e.id in scope]
     roles = {r.id: r.name for r in (await db.execute(
         select(Role).where(Role.org_id == org))).scalars().all()}
-    led = (await db.execute(select(EmployeeBalanceLedger).where(
-        EmployeeBalanceLedger.org_id == org,
-        EmployeeBalanceLedger.created_at >= df,
-        EmployeeBalanceLedger.created_at < dt))).scalars().all()
+    # Pay goes in the period it was earned, as in Finance > Payroll and on the payslip, however late it
+    # was approved: hourly wages by the days worked, a payroll run's lines by the run's last day.
+    L = EmployeeBalanceLedger
+    ps, pe = utc_to_wall(df, kw.get("tz")).date(), utc_to_wall(dt - timedelta(microseconds=1), kw.get("tz")).date()
+    hourly, from_run = L.entry_type == "hourly_wage", func.coalesce(L.ref_type, "").in_(("payroll_run", "payroll_run_void"))
+    led = list((await db.execute(select(L).where(
+        L.org_id == org, ~hourly, ~from_run, L.created_at >= df, L.created_at < dt))).scalars())
+    led += (await db.execute(select(L).where(L.org_id == org, from_run, L.ref_id.in_(
+        select(PayrollRun.id).where(PayrollRun.org_id == org, PayrollRun.period_end >= ps,
+                                    PayrollRun.period_end <= pe))))).scalars()
+    led += [e for e in (await db.execute(select(L).where(L.org_id == org, hourly, ~from_run))).scalars()
+            if wage_in_period(e.ref_id, utc_to_wall(e.created_at, kw.get("tz")), ps, pe)]
     agg = {}
     for e in led:
         a = agg.setdefault(e.employee_id, {"commission": 0.0, "hourly_wage": 0.0,

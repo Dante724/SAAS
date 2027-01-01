@@ -167,6 +167,15 @@ async def test_payslip_table_and_csv_put_late_pay_in_the_month_it_was_earned(cli
     later = await payslip_rows(db, org, emp, ps=after, pe=after + timedelta(days=40), tzname="UTC")
     assert later["rows"] == []
 
+    # Reports › Payroll summary puts the same pay in the same month
+    async def report(f, t):
+        r = await client.get("/api/reports/run/payroll", params={"date_from": str(f), "date_to": str(t)}, headers=tenant)
+        d = r.json()
+        return dict(zip(d["columns"], next(x for x in d["rows"] if x[0] == "Tek")))
+    row = await report(first, last)
+    assert (row["Hourly"], row["Base"], row["Total"]) == (200, 1000, 1200)
+    assert (await report(after, after + timedelta(days=40)))["Total"] == 0
+
 
 def test_a_wage_belongs_to_the_days_in_its_reference():
     a, b = date(2026, 11, 1), date(2026, 11, 30)
@@ -267,6 +276,9 @@ async def test_expense_changes_need_the_right_and_the_branch(client, tenant):
     mine = await _expense(client, tenant, location_id=two)
     r = await client.patch(f"/api/finance/expenses/{mine}", json={"location_id": one}, headers=other)
     assert r.status_code == 403          # not into a branch they can't use
+    r = await client.patch(f"/api/finance/expenses/{mine}", json={"location_id": None}, headers=other)
+    assert r.status_code == 403          # nor out of every branch's books
+    assert (await client.patch(f"/api/finance/expenses/{mine}", json={"location_id": None}, headers=tenant)).status_code == 200
     # 14: nor is another branch's expense in their accountant file
     await client.patch(f"/api/finance/expenses/{eid}", json={"description": "Branch one rent"}, headers=tenant)
     assert "Branch one rent" not in (await client.get("/api/finance/export/accountant.csv", headers=other)).text

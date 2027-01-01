@@ -1602,6 +1602,11 @@ async def edit_expense(
         if not (await db.execute(select(Location.id).where(
                 Location.id == fields["location_id"], Location.org_id == current.org_id))).scalar_one_or_none():
             raise HTTPException(404, "Location not found")
+    elif "location_id" in fields and e.location_id:
+        # out of its branch is out of that branch's books: not for someone limited to some branches
+        from backend.services.scoping import OUT_OF_SCOPE_LOCATION, scope_for
+        if (await scope_for(db, current)).locations is not None:
+            raise HTTPException(403, OUT_OF_SCOPE_LOCATION)
 
     def plain(v):
         return v.isoformat() if isinstance(v, date) else float(v) if k == "amount" else v
