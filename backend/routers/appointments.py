@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.services.dates import parse_dt, parse_wall_dt
 from backend.models import Appointment, Client, Service, Employee
+from backend.services.leads import own
 from backend.services.auth import get_current_employee, require_perm
 
 router = APIRouter(prefix="/api/appointments", tags=["appointments"])
@@ -127,7 +128,7 @@ class AppointmentStatusIn(BaseModel):
     status: Optional[str] = None            # booked|done|canceled|no_show
     # Build 144bq: drag-reschedule on the scheduler timeline
     scheduled_for: Optional[str] = None     # new ISO start
-    employee_id: Optional[str] = None       # move to another technician
+    employee_id: Optional[str] = None       # move to another technician ("" = nobody)
     duration_min: Optional[int] = None
 
 
@@ -142,17 +143,32 @@ async def update_appointment(
     if not b:
         raise HTTPException(404, "Appointment not found")
 
+    moving = data.scheduled_for is not None or data.employee_id is not None or data.duration_min is not None
+    if not moving and data.status is None:
+        raise HTTPException(400, "Nothing to update")
+    if data.status is not None and data.status not in ("booked", "done", "canceled", "no_show"):
+        raise HTTPException(400, "Invalid status")
+    was, was_start, was_emp, was_dur = b.status, b.scheduled_for, b.employee_id, b.duration_min
+    status = data.status or was
+    rebooked = status == "booked" and was != "booked"
+
     # ── Build 144bq: reschedule (move in time and/or to another tech) ──
-    if data.scheduled_for is not None or data.employee_id is not None or data.duration_min is not None:
-        try:
-            new_start = (await parse_wall_dt(db, current.org_id, b.location_id, data.scheduled_for, "scheduled_for")
-                         if data.scheduled_for else b.scheduled_for)
-        except ValueError:
-            raise HTTPException(400, "Bad scheduled_for")
-        new_emp = data.employee_id or b.employee_id
-        new_dur = data.duration_min or b.duration_min or 60
+    try:
+        new_start = (await parse_wall_dt(db, current.org_id, b.location_id, data.scheduled_for, "scheduled_for")
+                     if data.scheduled_for else b.scheduled_for)
+    except ValueError:
+        raise HTTPException(400, "Bad scheduled_for")
+    # left out: whoever has it keeps it; "" takes it off them
+    new_emp = b.employee_id if data.employee_id is None else (data.employee_id or None)
+    new_dur = data.duration_min or b.duration_min or 60
+    if new_emp and (new_emp != was_emp or rebooked):
+        person = await own(db, Employee, new_emp, current.org_id, "Employee")
+        if not person.active:
+            raise HTTPException(400, f"{person.name} is no longer active. Pick someone else")
+    # a booked visit can't double-book its technician, whether it was moved or set back to booked; with
+    # nobody assigned there is no one to double-book, as on create
+    if new_emp and status == "booked" and (moving or rebooked):
         new_end = new_start + timedelta(minutes=new_dur)
-        # the target technician can't be double-booked (ignore this same appointment)
         others = (await db.execute(select(Appointment).where(
             Appointment.org_id == current.org_id, Appointment.employee_id == new_emp,
             Appointment.status == "booked", Appointment.id != b.id))).scalars().all()
@@ -161,32 +177,24 @@ async def update_appointment(
             if new_start < o_end and o.scheduled_for < new_end:
                 raise HTTPException(409,
                     f"That slot clashes with an appointment {o.scheduled_for.strftime('%H:%M')}-{o_end.strftime('%H:%M')}")
-        b.scheduled_for = new_start
-        b.employee_id = new_emp
-        if data.duration_min:
-            b.duration_min = new_dur
+    b.status, b.scheduled_for, b.employee_id = status, new_start, new_emp
+    if data.duration_min:
+        b.duration_min = new_dur
+    from sqlalchemy.exc import IntegrityError
+    try:
         await db.commit()
-        # Build 144bs: tell the client their appointment moved (module="appointment", event="changed")
-        try:
-            from backend.services import notification_rules as _nr
-            await _nr.evaluate_appointment(db, org_id=current.org_id, appointment_id=b.id, event="changed")
-        except Exception:
-            pass
-        return {"ok": True, "status": b.status,
-                "scheduled_for": b.scheduled_for.isoformat(), "employee_id": b.employee_id}
+    except IntegrityError:   # someone took that slot a moment ago (uq_appointment_emp_slot), as on create
+        await db.rollback()
+        raise HTTPException(409, "That time slot was just taken. Please pick another")
 
-    if data.status is None:
-        raise HTTPException(400, "Nothing to update")
-    if data.status not in ("booked", "done", "canceled", "no_show"):
-        raise HTTPException(400, "Invalid status")
-    was = b.status
-    b.status = data.status
-    await db.commit()
-    # Build 144bs: fire client-facing appointment rules on status change (cancel / no-show / done)
-    if was != b.status:
+    # Build 144bs: tell the client once. Another time or length is "moved" (also when a canceled visit is
+    # booked again for it); another technician alone is not something the client is told.
+    retimed = b.scheduled_for != was_start or (data.duration_min is not None and b.duration_min != was_dur)
+    event = ("changed" if retimed and status in ("booked", was) else "status_changed" if status != was else None)
+    if event:
         try:
             from backend.services import notification_rules as _nr
-            await _nr.evaluate_appointment(db, org_id=current.org_id, appointment_id=b.id, event="status_changed")
+            await _nr.evaluate_appointment(db, org_id=current.org_id, appointment_id=b.id, event=event)
         except Exception:
             pass
     # notify the booked technician when an appointment is cancelled
@@ -200,7 +208,8 @@ async def update_appointment(
                          deep_link="/tech#/dashboard")
         except Exception:
             pass
-    return {"ok": True, "status": b.status}
+    return {"ok": True, "status": b.status,
+            "scheduled_for": b.scheduled_for.isoformat() if b.scheduled_for else None, "employee_id": b.employee_id}
 
 
 # ── Build 85: availability, appointment → work order ─────────────────────────────

@@ -59,7 +59,7 @@ export default function BoardView({ statuses, rows, countFor, norm, tags, onOpen
   const menuJob = rows.find((o) => o.id === statusMenu);
 
   const card = (o: Order) => (
-    <div key={o.id} draggable={groupBy === "status"} onDragStart={() => setDrag(o.id)} onDragEnd={() => setDrag(null)} {...clickable(() => onOpen(o))}
+    <div key={o.id} draggable={groupBy === "status"} onDragStart={(e) => { e.dataTransfer?.setData("text/plain", o.id); setDrag(o.id); }} onDragEnd={() => setDrag(null)} {...clickable(() => onOpen(o))}
       className={`bg-white rounded-xl border shadow-clay-sm p-3 hover:border-primary/40 transition-colors ${groupBy === "status" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${o.parts_blocked ? "border-amber-300" : "border-slate-200/80"} ${drag === o.id ? "opacity-50" : ""}`}>
       <div className="flex items-center justify-between gap-2 mb-1">
         <span className="inline-flex items-center gap-1 font-medium tabular-nums text-primary text-xs">{o.order_number || o.id}{(o.priority || 0) >= 1 && <span role="img" aria-label="Urgent" title="Urgent"><M n="flag" c="text-sm text-rose-600" /></span>}</span>
