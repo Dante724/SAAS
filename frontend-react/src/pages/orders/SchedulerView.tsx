@@ -7,7 +7,7 @@ import { controlClass } from "../../components/ControlButton";
 import ViewSwitch from "../../components/ViewSwitch";
 import CalendarGrid, { type CalColumn, type Visit } from "../appointments/CalendarGrid";
 import { Order } from "./types";
-import { api } from "../../api/client";
+import { api, getLocationScope } from "../../api/client";
 import { clickable } from "../../lib/clickable";
 import { loadFailed, saveFailed } from "../../lib/notice";
 import { useMoves } from "../../lib/moves";
@@ -20,7 +20,7 @@ type Status = { id: string; name?: string; key?: string; status_group?: string; 
 type SchedulerViewProps = {
   allOrders: Order[];
   /** The page's search and Filter menu. The range endpoint takes only dates, so they apply here. */
-  filters: { q: string; assignee: string; priority: string; status?: string | null };
+  filters: { q: string; assignee: string; priority: string; status?: string | null; /** the chosen technician, who may have left since */ assigneeName?: string };
   stOf: (o: Order) => Status | undefined;
   onOpen: (o: Order) => void;
   onRefetch: () => void;
@@ -46,7 +46,7 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
   const moves = useMoves<Job>();
   const phone = useMedia("(max-width: 639px)");
   const [workingHours, setWorkingHours] = useState<WorkingHours | null>(null);
-  type TechWorkload = { employee_id: string; name: string; scheduled_count: number; scheduled_minutes: number; daily_capacity_minutes: number; utilization_pct: number };
+  type TechWorkload = { employee_id: string; name: string; scheduled_count: number; scheduled_minutes: number; daily_capacity_minutes: number; utilization_pct: number; location_id?: string | null };
   const [workload, setWorkload] = useState<TechWorkload[]>([]);
 
   useEffect(() => {
@@ -143,18 +143,22 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
   const sameDay = (iso: string, d: Date) => { const x = new Date(iso); return x.getFullYear() === d.getFullYear() && x.getMonth() === d.getMonth() && x.getDate() === d.getDate(); };
   const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const today = new Date(); today.setHours(0, 0, 0, 0);
-  const step = (n: number) => setAnchor((a) => { const d = new Date(a); if (schedMode === "day") d.setDate(d.getDate() + n); else if (schedMode === "month") d.setMonth(d.getMonth() + n); else d.setDate(d.getDate() + n * 7); return d; });
+  const step = (n: number) => setAnchor((a) => { const d = new Date(a); if (schedMode === "day") d.setDate(d.getDate() + n); else if (schedMode === "month") return new Date(a.getFullYear(), a.getMonth() + n, 1); // the 31st has no twin in every month
+     else d.setDate(d.getDate() + n * 7); return d; });
   const dayItems = (d: Date) => list.filter((o) => o.scheduled_for && sameDay(o.scheduled_for, d)).sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for));
   const openCard = (o: any) => onOpen(allOrders.find((x) => x.id === o.id) || o);
 
   // The card moves at once; the server's answer (or its refusal, which puts the card back) follows.
   const save = (o: Job, change: Partial<Job>, what: string) => {
-    const next = { ...o, ...change };
-    setSched((prev) => (prev || []).map((x) => (x.id === o.id ? next : x)));
+    setSched((prev) => (prev || []).map((x) => (x.id === o.id ? { ...x, ...change } : x)));
     const { assigned_to_name: _name, ...sent } = change;
     if ("assigned_to_id" in sent) sent.assigned_to_id = sent.assigned_to_id || "";     // "" = nobody
-    moves.run(o, async () => { await api.patch(`/orders/${o.id}/schedule`, sent); return next; }, (kept, err) => {
-      if (err) { saveFailed(what)(err); setSched((prev) => (prev || []).map((x) => (x.id === o.id ? kept : x))); }
+    // Each change holds only its own fields, so every refusal is told, also when a later change went through.
+    moves.run(o, async (saved) => {
+      try { await api.patch(`/orders/${o.id}/schedule`, sent); } catch (e) { saveFailed(what)(e); throw e; }
+      return { ...saved, ...change };
+    }, (kept) => {
+      setSched((prev) => (prev || []).map((x) => (x.id === o.id ? kept : x)));
       onRefetch();
     });
   };
@@ -169,7 +173,7 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
     if (person !== personOf(o)) { change.assigned_to_id = person === NOBODY ? null : person; change.assigned_to_name = person === NOBODY ? null : nameOf(person); }
     if (Object.keys(change).length) save(o, change, "move the job");
   };
-  const takes = (o: Job, person: string) => canMove && (canAssign || person === personOf(o));
+  const takes = (o: Job, person: string) => canMove && (person === personOf(o) || (canAssign && (person === NOBODY || !people.length || people.some((p) => p.id === person))));
   /** What a date (or a person's date) needs to have a job dropped on it. */
   const drop = (key: string, d: Date, person?: string) => ({
     onDragOver: (e: React.DragEvent) => { if (!drag || (person && !takes(drag, person))) return; e.preventDefault(); if (dropTarget !== key) setDropTarget(key); },
@@ -183,6 +187,7 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
     [...people].sort((a, b) => a.name.localeCompare(b.name)).forEach((p) => all.set(p.id, p.name));
     (sched || []).forEach((o) => { if (o.assigned_to_id && !all.has(o.assigned_to_id)) all.set(o.assigned_to_id, o.assigned_to_name || "Former staff"); });
     const only = filters.assignee === "__none" ? NOBODY : filters.assignee;
+    if (only && !all.has(only)) all.set(only, filters.assigneeName || "Former staff");
     return [...all].filter(([id]) => !only || id === only);
   })();
 
@@ -195,13 +200,15 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
     return (
       <div className="mt-1.5 flex items-center gap-2">
         <span aria-hidden className="h-1 min-w-6 flex-1 overflow-hidden rounded-full bg-slate-200"><span className={`block h-full rounded-full ${color}`} style={{ width: `${Math.min(w.utilization_pct, 100)}%` }} /></span>
-        <span className={`whitespace-nowrap text-xs tabular-nums ${over ? "font-medium text-rose-700" : "text-ink-tertiary"}`}>{durLabel(w.scheduled_minutes)} of {durLabel(w.daily_capacity_minutes)}</span>
+        <span className={`whitespace-nowrap text-xs tabular-nums ${over ? "font-medium text-rose-700" : "text-ink-tertiary"}`}>{durLabel(w.scheduled_minutes)} of {durLabel(w.daily_capacity_minutes)}{getLocationScope() && ", all locations"}</span>
       </div>
     );
   };
 
-  const totalMinutes = workload.reduce((s, t) => s + t.scheduled_minutes, 0);
-  const totalCapacity = workload.reduce((s, t) => s + t.daily_capacity_minutes, 0);
+  // A bar is a person's whole day, wherever they work; the total is the chosen branch's own people.
+  const branch = getLocationScope(), team = workload.filter((t) => !branch || t.location_id === branch);
+  const totalMinutes = team.reduce((s, t) => s + t.scheduled_minutes, 0);
+  const totalCapacity = team.reduce((s, t) => s + t.daily_capacity_minutes, 0);
   const overCapacity = totalCapacity > 0 && totalMinutes > totalCapacity;
 
   const who = (o: Job) => o.client_name || NO_CUSTOMER;

@@ -5891,6 +5891,7 @@ async def scheduler_workload(
         items.append({
             "employee_id": t.id,
             "name": t.name,
+            "location_id": t.location_id,
             "scheduled_count": s["count"],
             "scheduled_minutes": s["minutes"],
             "daily_capacity_minutes": round(daily_cap),
@@ -6138,6 +6139,7 @@ async def reschedule(
     # Build 144ai: distinguish "field omitted" from "field explicitly null" so the
     # reschedule dialog can clear a schedule by sending scheduled_for: null.
     sent = data.model_fields_set
+    was_from, was_to = order.scheduled_for, order.scheduled_to
     if "scheduled_for" in sent:
         order.scheduled_for = (await parse_wall_dt(db, current.org_id, order.location_id, data.scheduled_for, "scheduled_for")
                                if data.scheduled_for else None)
@@ -6150,6 +6152,14 @@ async def reschedule(
         order.scheduled_to = await parse_wall_dt(db, current.org_id, order.location_id, data.scheduled_to, "scheduled_to")
     if data.duration_min is not None:
         order.duration_min = data.duration_min
+    if was_to and "scheduled_to" not in sent:
+        # An end time follows the start and the length, or the job would still end where it was.
+        if not order.scheduled_for:
+            order.scheduled_to = None
+        elif data.duration_min is not None:
+            order.scheduled_to = order.scheduled_for + timedelta(minutes=data.duration_min)
+        elif was_from and order.scheduled_for != was_from:
+            order.scheduled_to = was_to + (order.scheduled_for - was_from)
     prev_assignee = order.assigned_to_id
     if reassigned:
         order.assigned_to_id = new_assignee

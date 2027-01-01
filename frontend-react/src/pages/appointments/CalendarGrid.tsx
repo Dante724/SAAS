@@ -123,7 +123,7 @@ export default function CalendarGrid({ columns, hours, movable, onOpen, onMove, 
                         <span aria-hidden title="Drag to change how long it takes" className="absolute inset-x-0 bottom-0 grid h-2 cursor-ns-resize place-items-center opacity-0 hover:opacity-100 max-sm:hidden"
                           onClick={(e) => e.stopPropagation()}
                           onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); e.currentTarget.setPointerCapture?.(e.pointerId); pull.current = { y: e.clientY, from: lengthOf(v) }; }}
-                          onPointerMove={(e) => { if (!pull.current) return; const min = Math.round((pull.current.from + ((e.clientY - pull.current.y) / HOUR_PX) * 60) / SNAP) * SNAP; setSize({ id: v.id, min: Math.max(SNAP, Math.min(480, min)) }); }}
+                          onPointerMove={(e) => { if (!pull.current) return; const { y, from } = pull.current, by = Math.round((((e.clientY - y) / HOUR_PX) * 60) / SNAP) * SNAP; setSize({ id: v.id, min: by ? Math.max(SNAP, Math.min(Math.max(480, from), from + by)) : from }); }}
                           onPointerUp={() => { const was = pull.current; pull.current = null; if (was && size?.id === v.id && size.min !== was.from) onResize(v, size.min); setSize(null); }}
                           onPointerCancel={() => { pull.current = null; setSize(null); }}>
                           <span className="h-0.5 w-8 rounded-full bg-slate-500" />

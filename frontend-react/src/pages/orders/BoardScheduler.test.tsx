@@ -129,6 +129,41 @@ describe("scheduler", () => {
     show({ canMove: false });
     expect((await screen.findByRole("button", { name: /Bo, WO-2/ })).getAttribute("draggable")).toBe("false");
   });
+  it("tells of a refused change even when a later one went through, and keeps what was saved", async () => {
+    const u = userEvent.setup(), sent: any[] = []; let refuse = (_: Response) => {};
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") { sent.push(JSON.parse(String(init.body))); return sent.length === 1 ? new Promise<Response>((r) => { refuse = r; }) : reply({ ok: true }); }
+      return url.includes("/scheduler/range") ? reply({ items: jobs }) : url.includes("/staff/employees") ? reply({ items: [{ id: "e1", name: "Tess" }, { id: "e2", name: "Uma" }] }) : reply({ items: [], technicians: [] });
+    }));
+    show();
+    await u.click(screen.getByRole("button", { name: "Technicians" }));
+    const day = (new Date().getDay() + 6) % 7, other = day ? 0 : 1;
+    const put = (who: string, d: number) => { const cell = (screen.getByText(who).closest(".grid") as HTMLElement).children[1 + d]; fireEvent.dragStart(screen.getByRole("button", { name: /Ann, WO-1/ })); fireEvent.dragOver(cell); fireEvent.drop(cell); return cell; };
+    await screen.findByRole("button", { name: /Ann, WO-1/ }); await screen.findByText("Uma");
+    put("Uma", day); await waitFor(() => expect(sent).toHaveLength(1)); put("Uma", other);
+    refuse({ ok: false, status: 422, headers: new Headers(), json: async () => ({ detail: "No" }), text: async () => "{\"detail\":\"No\"}" } as Response);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(Object.keys(sent[1])).toEqual(["scheduled_for"]);
+    const tess = (screen.getByText("Tess").closest(".grid") as HTMLElement).children[1 + other] as HTMLElement;
+    await waitFor(() => expect(tess.textContent).toContain("Ann"));
+    expect(await screen.findByText(/move the job/)).toBeTruthy();
+  });
+  it("goes one month on from the 31st", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 0, 31, 12) });
+    try {
+      const u = userEvent.setup();
+      show();
+      await u.click(screen.getByRole("button", { name: "Month" }));
+      await u.click(screen.getByRole("button", { name: "Next" }));
+      expect(screen.getByText("February 2027")).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+  it("keeps a column for a chosen technician who has left", async () => {
+    const u = userEvent.setup();
+    show({ filters: { q: "", assignee: "gone", assigneeName: "Old Hand", priority: "" } });
+    await u.click(await screen.findByRole("button", { name: "Day" }));
+    expect(await screen.findByText("Old Hand")).toBeTruthy();
+  });
   it("opens the job", async () => {
     const onOpen = vi.fn(), u = userEvent.setup();
     show({ onOpen });

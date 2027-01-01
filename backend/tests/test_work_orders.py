@@ -156,6 +156,21 @@ async def test_scheduler_leaves_out_archived_jobs_and_other_branches(client, ten
     assert (await client.get(url + "&location_id=elsewhere", headers=tenant)).json()["items"] == []
 
 
+@pytest.mark.asyncio
+async def test_rescheduling_moves_the_end_time_along(client, tenant):
+    o = await _order(client, tenant)
+    url = f"/api/orders/{o['id']}/schedule"
+
+    async def put(**body):
+        assert (await client.patch(url, json=body, headers=tenant)).status_code == 200
+        items = (await client.get("/api/orders/scheduler/range?from_str=2026-03-01&to_str=2026-03-31", headers=tenant)).json()["items"]
+        return [(i["scheduled_for"], i["scheduled_to"]) for i in items]
+    await put(scheduled_for="2026-03-02T10:00:00", scheduled_to="2026-03-02T11:00:00")
+    assert await put(scheduled_for="2026-03-03T14:00:00") == [("2026-03-03T14:00:00", "2026-03-03T15:00:00")]
+    assert await put(duration_min=90) == [("2026-03-03T14:00:00", "2026-03-03T15:30:00")]
+    assert await put(scheduled_for=None) == []
+
+
 # ── warranty ───────────────────────────────────────────────
 @pytest.mark.asyncio
 async def test_warranty_activates_on_close(client, tenant):

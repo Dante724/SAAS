@@ -221,8 +221,8 @@ export default function WorkOrdersHub() {
   // The board's endpoint takes no customer filter, so its cards are narrowed here (the list asks the server).
   const all = (orders || []).filter((o) => view !== "board" || fCustomer !== "__none" || !o.client?.id && !o.client?.name);
   // Rows are already filtered by the server; the board's status chip narrows its cards locally.
-  // The last page just emptied: the page before it is on its way, so "no matches" would be wrong.
-  const pageBack = view === "table" && total > 0 && all.length === 0 && woPage > Math.ceil(total / WO_PAGE_SIZE);
+  // Jobs match but none came: the last page just emptied and the one before it is on its way.
+  const pageBack = view === "table" && total > 0 && all.length === 0;
   const rows = view === "board" && filter ? all.filter((o) => norm(o.status) === filter) : all;
   // The calendar reads only dates, so a number clicked there opens the list it counts.
   const pickQuick = (k: Quick | "") => { setQuick(k); if (view === "scheduler") setView("table"); };
@@ -521,7 +521,7 @@ export default function WorkOrdersHub() {
         )}
 
         {view === "scheduler" && (
-          <SchedulerView allOrders={all} filters={{ q: dq, assignee: fAssignee, priority: fPriority, status: filter }} canMove={can("can_edit_tickets")} canAssign={canAssign} stOf={stOf} onOpen={setOpen} onRefetch={refetch} refreshKey={tick}
+          <SchedulerView allOrders={all} filters={{ q: dq, assignee: fAssignee, priority: fPriority, status: filter, assigneeName: facets?.assignees.find((a) => a.id === fAssignee)?.name }} canMove={can("can_edit_tickets")} canAssign={canAssign} stOf={stOf} onOpen={setOpen} onRefetch={refetch} refreshKey={tick}
             onCreate={can("can_create_tickets") ? (pf) => { setCreatePrefill(pf); setCreate("order"); } : undefined} />
         )}
       </div>
