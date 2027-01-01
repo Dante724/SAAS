@@ -1,7 +1,5 @@
 import { clockChanged, pauseJob, startJob } from "../../lib/jobClock";
 import { askCancelReason, droppedStatus } from "../../lib/cancelReason";
-import TeklySelect from "../../components/TeklySelect";
-import { buttonClass } from "../../components/Button";
 import Drawer from "../../components/Drawer";
 import ProfitLine from "./ProfitLine";
 import { ReadyWhy } from "../../components/sense/Sense";
@@ -12,6 +10,8 @@ import { minutesText, useLabor } from "./work/clock";
 import JobTimer, { TimeSoFar } from "./work/JobTimer";
 import LineClock from "./work/LineClock";
 import { itemName, type JobItem } from "./jobItems";
+import AddItem, { type AddDraft } from "./AddItem";
+import PrintLabels from "./PrintLabels";
 import { PartArrivedBanner, usePartArrival } from "./PartArrived";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -40,16 +40,18 @@ import { autoPrintIfClosed } from "../../lib/autoPrint";
 import { Order, deviceName, money } from "./types";
 import SuggestedTechs from "./SuggestedTechs";
 import { Avatar, dueText } from "./look";
-import { api, openAuthedDoc } from "../../api/client";
+import { api, idempotencyKey, openAuthedDoc } from "../../api/client";
 import { dataUrlMime, fileForUpload } from "../../lib/media";
 import { confirmDialog, promptDialog } from "../../lib/dialog";
 import AuthedImage from "../../components/AuthedImage";
 import ClientDrawer from "./ClientDrawer";
-import CustomerBox from "../../components/CustomerBox";
-import { contactsServer } from "../../components/customerBox/server";
+import CustomerBox, { type Kept } from "../../components/CustomerBox";
+import { contactsServer, refusalOf } from "../../components/customerBox/server";
+import { jobLabels, type ItemLabel } from "../../lib/itemSticker";
 import { jobCustomer } from "./jobCustomer";
 import AssetDrawer from "./AssetDrawer";
 import { useMe, hasFeature } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import StatusControl, { type FullStatus } from "../../components/StatusControl";
 import { escapeHtml, printHtmlInFrame } from "../../lib/safeHtml";
 import JobCardFields from "../../components/JobCardFields";
@@ -156,10 +158,12 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const [statuses, setStatuses] = useState<FullStatus[]>([]);
   // Edits that only save on an explicit button (notes, watch-outs) register here while
   // unsaved, so "Save and close" can save them and a plain close can warn first.
+  const customerWaits = useRef(false);     // typed in and closed again: never added by Save and close
+  const customerDraft = useRef<Kept | null>(null);     // a new customer half typed in, while another tab is open
   const pending = useRef(new Map<string, () => Promise<boolean>>());
   const setPending = (key: string, save: (() => Promise<boolean>) | null) => { if (save) pending.current.set(key, save); else pending.current.delete(key); };
   // What is being typed on this job, kept here so a tab change, a fold or a narrower window never loses it.
-  const [drafts] = useState(() => ({ activity: newActivityDraft(), team: newDraft({ text: "" }), know: newKnowDraft(), bench: newDraft<BenchDraft>({}), checks: newCheckDrafts() }));
+  const [drafts] = useState(() => ({ activity: newActivityDraft(), team: newDraft({ text: "" }), know: newKnowDraft(), bench: newDraft<BenchDraft>({}), checks: newCheckDrafts(), item: { typed: null, err: null, body: "", key: "" } as AddDraft }));
   // Bench notes saved while another tab is open: once the job holds the typed words, nothing is unsaved.
   useEffect(() => {
     const typed = drafts.bench.get();
@@ -261,7 +265,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     }
   }
   async function continueLinked() {
-    const why = await promptDialog(`Start a new job that carries on from ${d.order_number}? It keeps the customer, device and job details, and the two jobs are linked.`,
+    const why = await promptDialog(`Start a new job that carries on from ${d.order_number}? It keeps the customer${d.device?.id || assets ? ", device" : ""} and job details, and the two jobs are linked.`,
       { title: "Continue as a linked job", placeholder: "What needs doing this time (optional)", defaultValue: "" });
     if (why === null) return;
     try {
@@ -380,7 +384,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   }
   async function saveAndClose() {
     (document.activeElement as HTMLElement | null)?.blur?.();
-    if (!(await leaveDrafts())) return;
+    if (!(await leaveDrafts(customerWaits.current))) return;
     setSaving(true);
     try {
       for (const save of [...pending.current.values()]) if (!(await save())) return;   // stay open on a failed save
@@ -389,7 +393,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   }
   async function mayLeave() {
     await Promise.all(drafts.checks.sending.values());   // a checklist answer saves as its box is left: wait and see
-    return leaveDrafts(pending.current.size > 0);
+    return leaveDrafts(pending.current.size > 0 || customerWaits.current);
   }
   async function tryClose() { if (await mayLeave()) onClose(); }
   async function del() {
@@ -439,7 +443,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       canClock={canClock} busy={clocking} onStart={() => startTimer(l)} onPause={(ids) => pauseTimer(l, ids)} onStop={(ids) => stopTimer(ids, `Clocked out of ${lineName(l)}`)} />
   ) : null;
   async function printWO() {
-    const css = `body{font-family:Inter,system-ui,sans-serif;margin:0;color:#14213f}.s{padding:22px;page-break-after:always}.s:last-child{page-break-after:auto}h1{font-size:16px;margin:0 0 4px}.k{font-size:10px;font-weight:800;text-transform:uppercase;color:#9aa7c4;letter-spacing:.05em;margin-top:12px}.v{font-size:14px;font-weight:600}.n{font-size:22px;font-weight:800;font-family:monospace}hr{border:none;border-top:1px dashed #c9d3ea;margin:12px 0}.b{margin-top:12px}.b svg{max-width:100%;height:auto}`;
+    const css = `body{font-family:Inter,system-ui,sans-serif;margin:0;color:#14213f}.s{padding:22px;page-break-after:always}.s:last-child{page-break-after:auto}h1{font-size:16px;margin:0 0 4px}.k{font-size:10px;font-weight:800;text-transform:uppercase;color:#9aa7c4;letter-spacing:.05em;margin-top:12px}.v{font-size:14px;font-weight:600}.n{font-size:22px;font-weight:800;font-family:monospace}hr{border:none;border-top:1px dashed #c9d3ea;margin:12px 0}.b{margin-top:12px}.b svg{max-width:100%;height:auto}.c{display:flex;align-items:center;gap:12px;margin-top:14px}.q svg{display:block;width:21mm;height:21mm}`;
     const head = `<h1>${escapeHtml(me?.org_name || "Teckli")}</h1>`;   // the shop's own name on its stickers
     const client = `<div class="k">Customer</div><div class="v">${escapeHtml(c.name || "Walk-in")} ${c.phone ? "· " + escapeHtml(c.phone) : ""}</div>`;
     // Several items per job: one bench sticker per item, so each tool on the shelf carries its own.
@@ -452,12 +456,16 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     const statusName = statuses.find((st) => st.key === d.status)?.name || (d.status || "").replace(/_/g, " ");
     let code = "";
     try { const b = await api.get<{ svg: string }>(`/documents/order-barcode/${encodeURIComponent(order.id)}`); code = b?.svg ? `<div class="b">${b.svg}</div>` : ""; } catch { /* print it without */ }
+    // Each item's own code as well, so a scan can open that item or the job.
+    let own: Record<string, ItemLabel> = {};
+    if (items.length > 1) try { own = Object.fromEntries((await jobLabels(order.id)).items.map((l) => [l.id, l])); } catch { /* a role that can't look items up: the job's code only */ }
+    const codes = (it: JobItem) => { const l = own[it.id]; return l?.code ? `<div class="c"><div class="q">${l.code}</div><div><div class="k" style="margin-top:0">This item</div><div class="v">${escapeHtml(l.number)}</div></div></div>${code && `<div class="k">Work order</div>${code}`}` : code; };
     const stickers = items.length > 1
       ? items.map((it, i) => `<div class="s">${head}<div class="n">${escapeHtml(woNum)}-${i + 1}</div><div class="v">Item ${i + 1} of ${items.length}</div><hr/>
           ${client}
           <div class="k">Item</div><div class="v">${escapeHtml(itemName(it))}${it.asset?.serial ? " · SN " + escapeHtml(it.asset.serial) : ""}</div>
           ${field("Problem", it.complaint || (it.is_primary ? d.complaint : ""))}
-          ${it.collected_at ? field("Collected", "Yes") : ""}${code}</div>`).join("")
+          ${it.collected_at ? field("Collected", "Yes") : ""}${codes(it)}</div>`).join("")
       : `<div class="s">${head}<div class="v" style="font-family:monospace">${escapeHtml(woNum)}</div><hr/>
       ${client}
       ${field(dev.asset_label || "Device", hasDevice ? devTitle + (dev.serial ? " · SN " + dev.serial : "") : "")}
@@ -540,7 +548,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
       free > 0.004 && `Credit ${money(free)}`].filter(Boolean) as string[];
     return <span data-testid="client-balance" className="font-medium text-emerald-700 text-right">{parts.join(" · ")}</span>;
   })();
-  const canOpenAsset = can("can_view_asset_info");
+  const assets = useAssets();
+  const canOpenAsset = can("can_view_asset_info") && assets;
+  const itemCard = hasDevice || assets;    // a shop that keeps no items still sees the one a job already has
   const canArchive = can("can_delete_orders") || can("can_delete_tickets");
   const showTiming = !!timing && !timing.is_terminal && (timing.stalled || timing.typical_min != null || !!timing.predicted_ready_at);
   // What to know before starting (back soon after an earlier job, notes on the customer and the item) is
@@ -597,7 +607,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // The button goes once Activity is open, so the keyboard carries on from the tab.
   const openKnow = () => { setTab("activity"); requestAnimationFrame(() => document.getElementById("tab-activity")?.focus()); };
   const ALL_TABS: { id: Tab; label: string; sub?: string; warn?: string; mark?: { text: string; say: string } }[] = [
-    { id: "general", label: "Details", sub: !c.id ? "No customer yet" : wide ? "Customer, asset, notes" : "Customer, asset" },
+    { id: "general", label: "Details", sub: !c.id ? "No customer yet" : `Customer${itemCard ? ", asset" : ""}${wide || !itemCard ? ", notes" : ""}` },
     { id: "services", label: "Work & parts", sub: lineCount ? `${plural(lineCount, "item")}${onOrder ? `, ${onOrder} on order` : ""}` : "Nothing yet" },
     { id: "checklists", label: "Checklists", sub: checks === null ? undefined : checkTotal ? `${checkDone} of ${checkTotal} done` : checks.length ? plural(checks.length, "checklist") : "None yet", warn: d.checklists_pending ? "a required check isn't done" : undefined },
     { id: "invoices", label: "Billing", warn: owedNow ? "still to pay" : undefined, sub: owedNow && Number(d.job_due) > 0.004 ? `${money(d.job_due || 0)} due`
@@ -780,7 +790,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                       <M n="redo" c="text-base text-ink-tertiary" />
                       <span className="flex-1 min-w-0">
                         <span className="block text-sm text-ink-primary">Continue as a linked job</span>
-                        <span className="block text-xs text-ink-tertiary">A new job for the same customer and device</span>
+                        <span className="block text-xs text-ink-tertiary">A new job for the same customer{itemCard ? " and device" : ""}</span>
                       </span>
                     </button>
                   )}
@@ -854,14 +864,15 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
         {phone && lead}
         <div ref={bodyRef} className={`form-sheet min-h-full ${SHEET} ${shown === "activity" ? "" : "pb-6 pt-6"}`}>
           {shown === "general" && (<>
-            <div className={`grid items-start gap-6 max-sm:gap-4 ${customerWide ? "" : "sm:grid-cols-2"}`}>
+            <div className={`grid items-start gap-6 max-sm:gap-4 ${customerWide || !itemCard ? "" : "sm:grid-cols-2"}`}>
               <CustomerBox frame="card" customer={c.id ? { id: String(c.id), name: c.name || "Customer", phone: c.phone, email: c.email } : null}
                 canEdit={!viewOnly} canCreate={can("can_create_clients")} infoHidden={infoHidden} server={contactsServer} job={customerJob}
                 onChanged={async (_c, how) => { await reload(); onChanged?.(); flash(how.added ? "Customer added" : "Customer changed"); }}
                 onStale={async () => { await reload(); }} onOpenContact={canOpenClient ? () => setSub("client") : undefined}
                 onOpen={{ billing: can("can_view_invoices_tab") ? () => setTab("invoices") : undefined, work: () => setTab("services") }}
+                store={customerDraft} onPending={(f, waits) => { customerWaits.current = waits; setPending("customer", f && (async () => { const ok = await f(); if (!ok) { setTab("general"); flash("The new customer isn't on this job yet."); } return ok; })); }}
                 money={moneyLine} onWide={setCustomerWide} focusSignal={customerFocus} />
-              {!customerWide && (
+              {!customerWide && itemCard && (
                 <section aria-label="Asset" className="min-w-0 rounded-lg bg-white p-4 shadow-control">
                   <div className="flex items-start justify-between gap-3">
                     <h3 className="text-label text-ink-tertiary">Asset</h3>
@@ -896,7 +907,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
               </p>
             )}
             <LinkedJobs orderId={order.id} />
-            <JobItems orderId={order.id} readOnly={viewOnly} onFlash={flash} onChanged={reload} />
+            <JobItems kept={drafts.item} onPending={(f) => setPending("item", f && (async () => { const ok = await f(); if (!ok) setTab("general"); return ok; }))} orderId={order.id} client={c.id ? { id: c.id, name: c.name } : null} readOnly={viewOnly} onFlash={flash} onChanged={reload} />
 
             <SheetSection title="Job">
               <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 sm:gap-x-6">
@@ -1059,7 +1070,7 @@ const OUT_TONE: Record<string, string> = { fixed: "bg-emerald-50 text-emerald-70
 
 // Settings › Industry & assets › "Several items per job". Hidden unless the shop has it on, except a
 // job that already holds several items still lists them (read-only) after it's switched off.
-function JobItems({ orderId, onFlash, onChanged, readOnly = false }: { orderId: string; onFlash: (m: string) => void; onChanged?: () => void; readOnly?: boolean }) {
+function JobItems({ kept, onPending, orderId, client, onFlash, onChanged, readOnly = false }: { kept: AddDraft; onPending: (save: (() => Promise<boolean>) | null) => void; orderId: string; client: { id: string; name?: string } | null; onFlash: (m: string) => void; onChanged?: () => void; readOnly?: boolean }) {
   const { can } = useMe();
   const nav = useNavigate();
   const [st, setSt] = useState<{ enabled: boolean; items: JobItem[]; split_from?: JobLink | null; split_off?: JobLink[]; job_unbilled?: number } | null>(null);
@@ -1067,9 +1078,8 @@ function JobItems({ orderId, onFlash, onChanged, readOnly = false }: { orderId: 
   const [pick, setPick] = useState<Set<string> | null>(null);
   const [jobLines, setJobLines] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [cands, setCands] = useState<any[]>([]);
-  const [pickAsset, setPickAsset] = useState(""); const [label, setLabel] = useState(""); const [complaint, setComplaint] = useState("");
+  const [adding, setAdding] = useState(!!kept.typed);
+  const [labels, setLabels] = useState(false);
   const load = () => api.get<any>(`/orders/${orderId}/items`).then((r) => setSt({ enabled: !!r.enabled, items: r.items || [], split_from: r.split_from, split_off: r.split_off || [], job_unbilled: r.job_unbilled || 0 })).catch(() => setSt(null));
   useEffect(() => { load(); setPick(null); /* eslint-disable-next-line */ }, [orderId]);
   if (!st || (!st.enabled && st.items.length < 2)) return null;
@@ -1078,12 +1088,19 @@ function JobItems({ orderId, onFlash, onChanged, readOnly = false }: { orderId: 
     try { const r = await fn(); if (r?.items) setSt((s) => (s ? { ...s, items: r.items } : s)); if (ok) onFlash(ok); onChanged?.(); }
     catch (e: any) { onFlash(e?.message || "Couldn't save that"); }
   }
-  function openAdd() { setAdding(true); setPickAsset(""); setLabel(""); setComplaint(""); api.get<any>(`/orders/${orderId}/items/candidates`).then((r) => setCands(r.items || [])).catch(() => setCands([])); }
-  async function add() {
-    if (!pickAsset && !label.trim()) return;
-    await call(() => api.post(`/orders/${orderId}/items`, { asset_id: pickAsset || undefined, label: pickAsset ? undefined : label, complaint }), "Item added");
-    setAdding(false);
+  /** Returns what went wrong, or null. */
+  async function add(body: Record<string, unknown>): Promise<string | null> {
+    // Sent again after a lost answer, the same item goes under the same key, so it is added once.
+    const text = JSON.stringify(body);
+    if (kept.body !== text) { kept.body = text; kept.key = idempotencyKey(); }
+    try {
+      const r = await api.postOnce<any>(`/orders/${orderId}/items`, body, kept.key);
+      kept.body = "";
+      setSt((s) => (s ? { ...s, items: r.items || s.items } : s)); onFlash("Item added"); onChanged?.();
+      return null;
+    } catch (e: any) { if (e?.status === 409) void load(); return refusalOf(e).message || "Couldn't add that item"; }
   }
+  const seesItems = can("can_view_asset_info") || can("can_create_tickets");
   const done = st.items.filter((i) => i.outcome !== "open").length;
   const waiting = st.items.filter((i) => !i.collected_at);
   const canBill = !ro && can("can_create_invoices") && waiting.length > 0;
@@ -1117,9 +1134,10 @@ function JobItems({ orderId, onFlash, onChanged, readOnly = false }: { orderId: 
   return (
     <Section flush className="mt-6 !rounded-lg !border-0 shadow-control" title="Items on this job" icon="inventory" meta={st.items.length}
       description={`${done} of ${st.items.length} have a result${!st.enabled ? " · read-only, several items per job is off" : ""}`}
-      actions={!ro && !adding && !pick ? (<>
+      actions={!adding && !pick && (!ro || seesItems) ? (<>
         {canBill && <button onClick={startPick} className={btnSecondary}><M n="shopping_bag" c="text-sm" />Collect &amp; invoice</button>}
-        <button onClick={openAdd} className={btnSecondary}><M n="add" c="text-sm" />Add item</button>
+        {!ro && can("can_create_tickets") && <button onClick={() => setAdding(true)} className={btnSecondary}><M n="add" c="text-sm" />Add item</button>}
+        {seesItems && <button onClick={() => setLabels(true)} className={btnSecondary}><M n="print" c="text-sm" />Print labels</button>}
       </>) : undefined}>
       {links.length > 0 && (
         <div className="px-4 py-2 border-b border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-tertiary">
@@ -1134,24 +1152,8 @@ function JobItems({ orderId, onFlash, onChanged, readOnly = false }: { orderId: 
           <span className="font-semibold">What is the customer taking now?</span> <span className="text-ink-secondary">Tick the items. They get one invoice for just their work, and the job stays open for the rest.</span>
         </div>
       )}
-      {adding && (
-        <div className="px-4 py-3 bg-slate-50/70 border-b border-slate-100 space-y-2">
-          <div className="flex flex-wrap gap-2">
-            {cands.length > 0 && (
-              <TeklySelect value={pickAsset} onChange={(e) => { setPickAsset(e.target.value); if (e.target.value) setLabel(""); }} aria-label="Customer's item" className="glass-input h-9 rounded-xl px-2 text-xs font-medium min-w-[200px]">
-                <option value="">Pick one of the customer's items…</option>
-                {cands.map((a) => <option key={a.id} value={a.id}>{[a.brand, a.model].filter(Boolean).join(" ") || "Item"}{a.serial ? ` · ${a.serial}` : ""}</option>)}
-              </TeklySelect>
-            )}
-            <input value={label} onChange={(e) => { setLabel(e.target.value); if (e.target.value) setPickAsset(""); }} placeholder={cands.length ? "Or type what it is" : "Makita grinder"} aria-label="Item name" className="glass-input h-9 flex-1 min-w-[180px] rounded-xl px-3 text-xs" />
-          </div>
-          <textarea value={complaint} onChange={(e) => setComplaint(e.target.value)} rows={2} placeholder="What's wrong with it?" aria-label="Problem" className="glass-input w-full rounded-lg px-3 py-2 text-xs" />
-          <div className="flex gap-2">
-            <button onClick={add} disabled={!pickAsset && !label.trim()} className={buttonClass("primary", "sm")}>Add item</button>
-            <button onClick={() => setAdding(false)} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-ink-secondary hover:bg-slate-100">Cancel</button>
-          </div>
-        </div>
-      )}
+      {adding && <AddItem client={client} kept={kept} onPending={onPending} onAdd={add} onClose={() => { kept.typed = kept.err = null; onPending(null); setAdding(false); }} />}
+      {labels && <PrintLabels orderId={orderId} canNumber={!ro && can("can_create_tickets")} onClose={() => setLabels(false)} onNumbered={load} />}
       <div className="divide-y divide-slate-100">
         {st.items.map((it, n) => (
           <div key={it.id} className="px-4 py-3">
@@ -1291,6 +1293,7 @@ type IntakePhoto = { id: string; url: string; marked_id?: string; marked_url?: s
 function IntakePhotos({ orderId, photos, onChanged, onFlash, readOnly = false }: {
   orderId: string; photos?: IntakePhoto[]; onChanged: () => void; onFlash: (m: string) => void; readOnly?: boolean;
 }) {
+  const assets = useAssets();
   const [busy, setBusy] = useState(false);
   const [annotate, setAnnotate] = useState<IntakePhoto | null>(null);
   const [showOrig, setShowOrig] = useState<Record<string, boolean>>({});   // 144dg — per-photo original⇄marked toggle
@@ -1332,7 +1335,7 @@ function IntakePhotos({ orderId, photos, onChanged, onFlash, readOnly = false }:
           <input type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { add(e.target.files); e.currentTarget.value = ""; }} />
           <M n="add" c="text-base text-ink-tertiary" />{busy ? "Uploading…" : "Add photos"}
         </label>}
-      note={list.length ? "How the device looked at check-in." : readOnly ? "No photos." : "No photos yet. Snap how the device arrived to protect against disputes."}>
+      note={list.length ? assets ? "How the device looked at check-in." : "Taken at check-in." : readOnly ? "No photos." : assets ? "No photos yet. Snap how the device arrived to protect against disputes." : "No photos yet."}>
       {list.length > 0 && (
         <div className="flex flex-wrap gap-3 pb-1 pr-2 pt-4">
           {list.map((p) => {

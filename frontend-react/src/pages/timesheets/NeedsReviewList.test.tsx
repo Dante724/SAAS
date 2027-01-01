@@ -2,6 +2,7 @@
 // (detail.flagged). Confirm accepts an item as it is, Edit fixes its times; either drops the row.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
@@ -56,7 +57,7 @@ describe("NeedsReviewList", () => {
     const rows = screen.getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(within(rows[0]).getByText("Ana Silva")).toBeTruthy();
-    expect(within(rows[0]).getByText(/5 Aug 2026/)).toBeTruthy();
+    expect(within(rows[0]).getByText(/Aug 5, 2026/)).toBeTruthy();
     expect(within(rows[0]).getByText(ENTRY.reason)).toBeTruthy();
     expect(within(rows[1]).getByText(/Shift/)).toBeTruthy();
     const names = within(rows[0]).getAllByRole("button").map((b) => b.textContent);
@@ -93,11 +94,11 @@ describe("NeedsReviewList", () => {
     const end = within(form).getByLabelText("Ended at") as HTMLInputElement;
     expect(end.value).not.toBe("");
     await u.clear(end);
-    await u.type(end, "2026-08-05T17:00");
+    await u.type(end, "2026-08-05T16:45");
     await u.click(within(form).getByRole("button", { name: "Save" }));
     const [p] = patches();
     expect(p.url).toBe("/api/timeclock/entries/te1");
-    expect(p.body.ended_at).toBe(new Date("2026-08-05T17:00").toISOString());
+    expect(p.body).toEqual({ ended_at: new Date("2026-08-05T16:45").toISOString() });   // the start wasn't touched
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryAllByRole("listitem")).toHaveLength(0);
   });
@@ -168,7 +169,7 @@ describe("Requests and Confirm all (PR D)", () => {
 describe("TimesheetsHub", () => {
   it("a blocked Approve range shows the Needs review list from the 409", async () => {
     const u = userEvent.setup();
-    render(<TimesheetsHub />);
+    render(<MemoryRouter><TimesheetsHub /></MemoryRouter>);
     await screen.findByRole("option", { name: "Ana Silva" }).catch(() => null);
     await u.click(screen.getByRole("button", { name: "Approve range" }));
     const list = await screen.findByRole("region", { name: "Needs review" });

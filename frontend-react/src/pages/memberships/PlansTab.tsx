@@ -6,6 +6,7 @@ import Drawer from "../../components/Drawer";
 import EmptyState from "../../components/EmptyState";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { money } from "../orders/types";
 import { tint } from "../../lib/tint";
 import { type Plan, type PlanItem } from "./shared";
@@ -30,6 +31,7 @@ const blankPlan = (): Omit<Plan, "id" | "members"> => ({ name: "", description: 
   price_yearly: null, term: "rolling", season_start: null, season_end: null, presale_days: 60, late_join: "prorated", color: SWATCHES[0], active: true, items: [] });
 
 export default function PlansTab() {
+  const assets = useAssets();
   const { can } = useMe();
   const canEdit = can("can_manage_membership_plans");
   const [plans, setPlans] = useState<Plan[] | null>(null);
@@ -65,7 +67,7 @@ export default function PlansTab() {
       <div className="flex flex-col items-start gap-3">
         <div className="min-w-0">
           <div className="text-base font-semibold text-ink-primary">Membership plans</div>
-          <div className="text-xs text-ink-tertiary">Sell included services and member discounts monthly or yearly. Plans go on a customer's boat, vehicle or device.</div>
+          <div className="text-xs text-ink-tertiary">Sell included services and member discounts monthly or yearly. {assets ? "Plans go on a customer's boat, vehicle or device." : "A plan covers all of the customer's jobs."}</div>
         </div>
         {canEdit && <div className="flex gap-2">
           <button aria-label="New plan" onClick={() => setEdit(blankPlan())} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm flex items-center gap-1.5 whitespace-nowrap"><M n="add" c="text-sm" />Plan</button>

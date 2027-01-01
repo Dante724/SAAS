@@ -428,6 +428,10 @@ async def roster(db: AsyncSession = Depends(get_db),
     open_shifts = (await db.execute(select(Shift).where(
         Shift.ended_at.is_(None), Shift.location_id.in_(list(locs.keys()) or [""]))
         .order_by(Shift.started_at))).scalars().all()
+    from backend.services.payroll_views import payroll_scope_ids
+    scope = await payroll_scope_ids(db, current)    # the people whose time the role may see, as on /entries
+    mine = (lambda eid: True) if scope is None else (lambda eid: eid in scope or eid == current.id)
+    open_shifts = [s for s in open_shifts if mine(s.employee_id)]
     on_shift = [{
         "employee_id": s.employee_id, "employee_name": names.get(s.employee_id, "—"),
         "location_id": s.location_id, "location_name": locs.get(s.location_id, "—"),
@@ -438,6 +442,7 @@ async def roster(db: AsyncSession = Depends(get_db),
     running = (await db.execute(select(TimeEntry).where(
         TimeEntry.org_id == current.org_id, TimeEntry.state == "running",
         TimeEntry.ended_at.is_(None)).order_by(TimeEntry.started_at))).scalars().all()
+    running = [e for e in running if mine(e.employee_id)]
     await load_live(db, running)
     order_nos = await _order_nos(db, current.org_id, [e.order_id for e in running])
     timers = []
@@ -981,6 +986,18 @@ async def _clock_labour_billing_on(db: AsyncSession, org_id: str) -> bool:
     return bool(org and getattr(org, "clock_labour_billing", False))
 
 
+async def _openable(db: AsyncSession, current: Employee, order_ids) -> set:
+    """Which of these jobs the caller's role may open: time can sit on a job outside it (a line of
+    theirs on a colleague's job), and a link there would only be refused."""
+    from backend.services.scoping import order_conds, scope_for
+    ids = {i for i in order_ids if i}
+    conds = order_conds(await scope_for(db, current)) if ids else []
+    if not conds:
+        return ids
+    return set((await db.execute(select(Order.id).where(
+        Order.org_id == current.org_id, Order.id.in_(ids), *conds))).scalars().all())
+
+
 # ── entries: list / manual create / edit / void / approve ────────────────────
 @router.get("/entries")
 async def list_entries(
@@ -1025,7 +1042,9 @@ async def list_entries(
     oids = {e.order_id for e in rows if e.order_id}
     nos = dict((await db.execute(select(Order.id, Order.order_number).where(
         Order.org_id == current.org_id, Order.id.in_(oids)))).all()) if oids else {}
-    return {"items": [_ser(e, nos.get(e.order_id), names.get(e.employee_id), names=names) for e in rows],
+    ok = await _openable(db, current, oids)
+    return {"items": [{**_ser(e, nos.get(e.order_id), names.get(e.employee_id), names=names),
+                       "can_open": e.order_id in ok} for e in rows],
             "total": total, "skip": skip, "limit": limit}
 
 
@@ -1335,6 +1354,10 @@ async def void_entry(
     _audit(db, e, "void", current.id, field="state", old=e.state, new="void")
     e.state = "void"
     e.paused = False
+    if e.disputed:                               # voiding it answers the dispute
+        from backend.services.time_disputes import tell_settled
+        await tell_settled(db, e, current)
+        e.disputed = False
     warn = await _apply_labour_billing(db, e, remove=True)   # drop any labour line it created
     if e.shared:                                 # the jobs it ran beside get their time back
         await db.flush()
@@ -1532,11 +1555,14 @@ async def dispute_entry(
         raise HTTPException(404, "Entry not found")
     if not await _can_manage_emp(db, current, e.employee_id):
         raise HTTPException(403, "Not allowed")
+    from backend.services.time_disputes import tell_managers
+    again = bool(e.disputed) and e.dispute_note == data.note      # a repeated press tells nobody twice
     e.disputed = True
     e.dispute_note = data.note
     _audit(db, e, "dispute", current.id, field="disputed", old=False, new=(data.note or "disputed"))
+    told = 0 if again else await tell_managers(db, e, current)
     await db.commit()
-    return {"ok": True, "disputed": True}
+    return {"ok": True, "disputed": True, "told": told}
 
 
 @router.post("/entries/{eid}/resolve-dispute")
@@ -1551,6 +1577,9 @@ async def resolve_dispute(
     if not e:
         raise HTTPException(404, "Entry not found")
     await _assert_manage_emp(db, current, e.employee_id)
+    if e.disputed:
+        from backend.services.time_disputes import tell_settled
+        await tell_settled(db, e, current)
     e.disputed = False
     _audit(db, e, "resolve_dispute", current.id, field="disputed", old=True, new=False)
     await db.commit()
@@ -1670,6 +1699,8 @@ async def my_work(
         lines_by_order: dict = {}
         for ln in my_lines:
             lines_by_order.setdefault(ln["order_id"], []).append(ln)
+        from backend.services.scoping import order_visible, scope_for
+        access = await scope_for(db, current)
         next_by_status: dict = {}   # the next step depends only on the status: worked out once each
         for oid in my_order_ids:
             o = order_by_id.get(oid)
@@ -1700,6 +1731,7 @@ async def my_work(
                 "next_status": nxt.key if nxt else None,
                 "next_label": nxt.name if nxt else None,
                 "checklist_done": done, "checklist_total": total,
+                "can_open": order_visible(access, o),
                 "client": clients.get(o.client_id),
                 "device": (" ".join(x for x in [dv.brand, dv.model] if x) or dv.serial) if dv else None,
                 "lines": lines_by_order.get(oid, []),
@@ -1983,6 +2015,7 @@ async def timesheet(
     approved = [e for e in rows if e.state == "approved"]
     nos = await _order_nos(db, current.org_id, [e.order_id for e in rows])
     names = await _emp_map(db, current.org_id) if any(e.created_by_id for e in rows) else {}
+    ok = await _openable(db, current, [e.order_id for e in rows])
     return {
         "employee_id": emp_id, "date_from": date_from, "date_to": date_to,
         "total_sec": total, "total_hours": q2(total / 3600),
@@ -1992,7 +2025,8 @@ async def timesheet(
         "labor_cost": q2(cost), "labor_billable": q2(bill),
         "approved_count": len(approved), "entry_count": len(rows),
         "utilization": round(billable / total, 3) if total else 0,
-        "entries": [_ser(e, nos.get(e.order_id), None, names=names) for e in rows],
+        "entries": [{**_ser(e, nos.get(e.order_id), None, names=names),
+                     "can_open": e.order_id in ok} for e in rows],
     }
 
 

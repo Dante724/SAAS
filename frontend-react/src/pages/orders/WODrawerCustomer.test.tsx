@@ -142,6 +142,21 @@ describe("WODrawer customer card", () => {
     expect(second.headers["If-Match"]).toBe("v2");
   });
 
+  it("Save and close never adds someone typed in and closed again: it asks, as closing does", async () => {
+    const u = userEvent.setup(), onClose = vi.fn();
+    routes = (_m, url) => url.includes("/customer-change") ? reply({ from: { id: "c1", name: "Ananya Iyer" }, to: null, blocked: null, warnings: [], items: null }) : undefined;
+    order = job({ client: { id: "c1", name: "Ananya Iyer", balance: 0 } });
+    render(<MemoryRouter><WODrawer order={order} onClose={onClose} /></MemoryRouter>);
+    const card = await screen.findByRole("region", { name: "Customer" });
+    await u.click(within(card).getByRole("button", { name: "Change" })); await u.click(await within(card).findByRole("button", { name: "Customer" }));
+    await u.type(within(card).getByLabelText(/^Name/), "Al"); await u.type(within(card).getByLabelText(/^Phone/), "5550199"); await u.keyboard("{Escape}{Escape}");
+    expect(within(card).getByText("Not on this job yet: Al")).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "Save and close" }));
+    expect(await screen.findByText("Unsaved changes")).toBeInTheDocument(); expect(onClose).not.toHaveBeenCalled();
+    await u.click(screen.getByRole("button", { name: "Close without saving" })); await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(sent("POST", "/clients")).toHaveLength(0); expect(sent("GET", "/customer-change?client_id")).toHaveLength(0);
+  });
+
   it("without Edit work orders there is no Change and no search", async () => {
     perms.deny = new Set(["can_edit_tickets"]);
     const card = await show(job({ client: { id: "c1", name: "Ananya Iyer", balance: 0 } }));

@@ -424,6 +424,7 @@ async def create_transfer(
     await db.flush()
     seen: set = set()
     bins_on = await bin_picks.enabled(db, current.org_id)
+    await stock_rows.tracked_ids(db, [li.part_id for li in data.lines])
     for li in data.lines:
         if li.qty <= 0:
             raise HTTPException(400, "Quantities must be positive")
@@ -431,6 +432,7 @@ async def create_transfer(
             Part.id == li.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
         if not part:
             raise HTTPException(404, "Product not found")
+        await stock_rows.require_tracked(db, part, doing="there is nothing to transfer")
         stock_rows.check_whole(part, li.qty)
         units = await _pick_units(db, current.org_id, part, data.from_location_id, li.serials, li.qty)
         if seen & {u.id for u in units}:
@@ -856,6 +858,7 @@ async def scan_transfer_line(
                 Part.id == unit.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
     if not part:
         raise HTTPException(404, f"Nothing matches “{code}”")
+    await stock_rows.require_tracked(db, part, doing="there is nothing to transfer")
     if part.serialized and not unit:
         raise HTTPException(422, f"Scan the IMEI / serial of the “{part.name}” going in the box")
     qty = 1 if unit else data.qty

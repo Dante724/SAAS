@@ -1640,7 +1640,10 @@ def _booking_id_kind(org) -> str:
 
 
 def _booking_asset(org) -> dict:
+    from backend.services import asset_tracking
     from backend.services import industry as _ind
+    if not asset_tracking.on(org):
+        return {"asset_label": None, "identifier": None}      # the shop keeps no items: nothing to ask
     d = _ind.describe(getattr(org, "industry_template", None))
     kind = _booking_id_kind(org)
     label, hint = _BOOKING_ID[kind]
@@ -1649,7 +1652,10 @@ def _booking_asset(org) -> dict:
 
 def _booking_id_note(org, raw: Optional[str]) -> Optional[str]:
     """'VIN: 1HGCM82633A004352' for the appointment note, tidied the same way assets are."""
+    from backend.services import asset_tracking
     from backend.services.identifiers import normalize
+    if not asset_tracking.on(org):
+        return None
     kind = _booking_id_kind(org)
     v = normalize(kind, (raw or "")[:40])
     return f"{_BOOKING_ID[kind][0].split(' (')[0]}: {v}" if v else None

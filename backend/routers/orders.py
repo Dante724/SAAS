@@ -1,6 +1,7 @@
 import logging
 import re
 import secrets
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import List, Literal, Optional
@@ -13,7 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from backend.core import paging as _paging
 from backend.db.database import get_db
-from backend.services import bin_picks, locked_codes
+from backend.services import bin_picks, locked_codes, multi_asset
 from backend.services.currency import group_amount
 from backend.services.dates import parse_dt, parse_wall_dt
 from backend.models import (
@@ -185,10 +186,24 @@ class LineIn(BaseModel):
         return self
 
 class NewCustomerIn(BaseModel):
-    """Someone new, typed on the job: added to Contacts in the same transaction as the job."""
+    """Someone new, typed on the job: added to Contacts in the same transaction as the job. Beyond
+    the first three, what the full contact form sends, named and checked as in ClientIn."""
     name: str = Field(min_length=1, max_length=200)
     phone: Optional[str] = Field(None, max_length=40)
     email: Optional[str] = Field(None, max_length=254)
+    client_type: str = "person"
+    addr_street: Optional[str] = None
+    addr_city: Optional[str] = None
+    addr_region: Optional[str] = None
+    addr_postcode: Optional[str] = None
+    addr_country: Optional[str] = None
+    source: Optional[str] = None
+    loyalty_tier: str = "standard"
+    discount_card: Optional[str] = None
+    notes: Optional[str] = None
+    custom_data: Optional[dict] = None
+    currency_code: Optional[str] = None
+    add_key: Optional[str] = Field(None, max_length=80)     # NewClientIn
 
     @field_validator("name")
     @classmethod
@@ -198,22 +213,9 @@ class NewCustomerIn(BaseModel):
         return v.strip()
 
 
-class OrderIn(BaseModel):
-    client_id: Optional[str] = None
-    new_client: Optional[NewCustomerIn] = None     # instead of client_id
+class ItemFields(BaseModel):
+    """What a form says about one item: one on file (device_id), or the details of a new one."""
     device_id: Optional[str] = None
-    location_id: Optional[str] = None   # Build 144df: default to the org's first location if omitted
-    complaint: Optional[str] = None
-    priority: int = 0
-    assigned_to_id: Optional[str] = None
-    manager_id: Optional[str] = None   # 144cp: WO manager/owner (Orderry parity)
-    scheduled_for: Optional[str] = None
-    scheduled_to: Optional[str] = None
-    due_at: Optional[str] = None   # gc144g3 — promised-by date/time set at intake (drives "overdue")
-    duration_min: int = 60
-    resource_id: Optional[str] = None
-    type_id: Optional[str] = None
-    custom_data: Optional[dict] = None
     asset_serial: Optional[str] = None
     asset_imei: Optional[str] = None
     asset_vin: Optional[str] = None
@@ -226,10 +228,27 @@ class OrderIn(BaseModel):
     asset_type: Optional[str] = None
     asset_color: Optional[str] = None
     asset_condition: Optional[str] = None
-    template_key: Optional[str] = None   # industry template; defaults to the org's active one
     asset_group_id: Optional[str] = None
     asset_custom_data: Optional[dict] = None
     device_passcode: Optional[str] = None   # J3: the device's unlock code, stored encrypted on the device
+
+
+class OrderIn(ItemFields):
+    client_id: Optional[str] = None
+    new_client: Optional[NewCustomerIn] = None     # instead of client_id
+    template_key: Optional[str] = None   # industry template; defaults to the org's active one
+    location_id: Optional[str] = None   # Build 144df: default to the org's first location if omitted
+    complaint: Optional[str] = None
+    priority: int = 0
+    assigned_to_id: Optional[str] = None
+    manager_id: Optional[str] = None   # 144cp: WO manager/owner (Orderry parity)
+    scheduled_for: Optional[str] = None
+    scheduled_to: Optional[str] = None
+    due_at: Optional[str] = None   # gc144g3 — promised-by date/time set at intake (drives "overdue")
+    duration_min: int = 60
+    resource_id: Optional[str] = None
+    type_id: Optional[str] = None
+    custom_data: Optional[dict] = None
     intake_photos: Optional[List[str]] = None   # 144ak: media blob ids documenting condition at check-in
     is_estimate: bool = False
     currency_code: Optional[str] = None   # Build 122: per-document currency override
@@ -252,9 +271,16 @@ class PrepaidIn(BaseModel):
         return v
 
 
+class MoreItemIn(ItemFields):
+    """Another item on the same new job (several items per job)."""
+    complaint: Optional[str] = Field(None, max_length=4000)
+
+
 class NewOrderIn(OrderIn):
     """The app's own create form. The public API's create takes no money, so it keeps OrderIn."""
     prepayment: Optional[PrepaidIn] = None
+    item_complaint: Optional[str] = Field(None, max_length=4000)    # what's wrong with the first item
+    more_items: List[MoreItemIn] = Field(default_factory=list, max_length=200)     # the items after the first
 
 
 class RescheduleIn(BaseModel):
@@ -538,11 +564,13 @@ def _apply_order_filters(q, org_id: str, *, status=None, location_id=None, searc
                          type_id=None, assigned_to_id=None, priority=None, priority_min=None,
                          client_id=None, brand=None, model=None, is_estimate=None,
                          created_from=None, created_to=None, include_archived=False,
-                         scheduled=None, tz=None):
+                         scheduled=None, tz=None, quick=()):
     """The work-order list filters, shared by the list, its facet counts and the board, so a
     total always counts exactly the rows the filters select. Device/client filters use
     subqueries (not joins) so rows never duplicate and the count stays a plain count."""
     from backend.models import Device
+    if quick:                                 # services/quick_filters.conditions
+        q = q.where(*quick)
     if is_estimate is not None:
         q = q.where(Order.is_estimate == is_estimate)
     if not include_archived:
@@ -697,6 +725,21 @@ def _order_list_options():
             selectinload(Order.assigned_to), selectinload(Order.manager))
 
 
+@router.get("/quick-counts")
+async def quick_counts(location_id: Optional[str] = None, db: AsyncSession = Depends(get_db),
+                       current: Employee = Depends(get_current_employee)):
+    """The figures on the quick filters above the list; each counts exactly what `quick=` selects."""
+    from backend.services import quick_filters, scoping
+    return await quick_filters.counts(db, current, await scoping.role_for(db, current), location_id)
+
+
+async def _quick(db, current, quick: Optional[str]) -> list:
+    from backend.services import quick_filters
+    if quick == "owed" and not await quick_filters.may_see_owed(db, current):
+        raise HTTPException(403, quick_filters.OWED_DENIED)
+    return await quick_filters.conditions(db, current.org_id, quick)
+
+
 @router.get("")
 async def list_orders(
     status: Optional[str] = None,
@@ -716,6 +759,7 @@ async def list_orders(
     created_to: Optional[str] = None,
     include_archived: bool = False,
     facets: bool = False,                     # also return status counts + assignees for the toolbar
+    quick: Optional[str] = Query(None, pattern="^(open|urgent|late|owed)$"),
     open_first: bool = False,                 # open jobs (closed_at unset) before closed, then newest first
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=1000),
@@ -729,7 +773,8 @@ async def list_orders(
                assigned_to_id=assigned_to_id, priority=priority, priority_min=priority_min,
                client_id=client_id, brand=brand, model=model, is_estimate=is_estimate,
                created_from=created_from, created_to=created_to,
-               include_archived=include_archived, scheduled=scheduled)
+               include_archived=include_archived, scheduled=scheduled,
+               quick=await _quick(db, current, quick))
     if created_from or created_to:
         from backend.services.dates import shop_tzname
         flt["tz"] = await shop_tzname(db, current.org_id)
@@ -771,9 +816,15 @@ async def list_orders(
     wall_now = await wall_now_for(db, current.org_id)
     show_info = await has_perm(db, current, "can_view_client_info")
     show_money = await has_perm(db, current, "can_view_item_prices")
+    owed = {}
+    if quick == "owed":
+        from backend.services.quick_filters import owed_by_order
+        owed = await owed_by_order(db, current.org_id, oids)
     items = []
     for o in orders:
         row = _serialize_order_row(o, o.device_id in with_img, wall_now(o.location_id))
+        if owed:
+            row["owed"] = owed.get(o.id)
         row["invoice_status"] = inv_status.get(o.id)  # None = not invoiced
         row["checklists_pending"] = o.id in pending_cl
         if not show_money:
@@ -1445,25 +1496,42 @@ async def initial_job_status(db, org_id: str, *, is_estimate: bool = False, type
 async def assert_asset_free(db, org_id: str, device_id: Optional[str], *,
                             exclude_order_id: Optional[str] = None) -> None:
     """Q27: with "one open ticket per asset" on, refuse (409) a job for an asset that is already on
-    an open (non-terminal, not archived) work order. Estimates don't count: they aren't tickets."""
+    an open (non-terminal, not archived) work order. Estimates don't count: they aren't tickets. Nor does an item the customer has collected:
+    it left the shop, whatever its job still waits for."""
     if not device_id:
         return
+    # A shop that keeps no items has no such rule to run into (Settings › Industry › Asset tracking).
     on = (await db.execute(select(Organisation.asset_one_open_ticket).where(
-        Organisation.id == org_id))).scalar_one_or_none()
+        Organisation.id == org_id, Organisation.enable_asset_tracking.is_not(False)))).scalar_one_or_none()
     if not on:
         return
+    from backend.models import OrderItem
+    its = (OrderItem.org_id == org_id, OrderItem.asset_id == device_id)
+    here = select(OrderItem.order_id).where(*its, OrderItem.collected_at.is_(None))      # any of a job's items
+    gone = select(OrderItem.order_id).where(*its, OrderItem.collected_at.isnot(None))
     q = (select(Order.id).join(
             OrderStatus,
             (OrderStatus.key == Order.status) & (OrderStatus.org_id == Order.org_id)
             & (OrderStatus.record_type == "work_order"),
             isouter=True)
-         .where(Order.org_id == org_id, Order.device_id == device_id,
+         .where(Order.org_id == org_id,
+                or_(and_(Order.device_id == device_id, Order.id.notin_(gone)), Order.id.in_(here)),
                 Order.is_estimate == False, Order.archived_at.is_(None),  # noqa: E712
                 ((OrderStatus.is_terminal == False) | (OrderStatus.id.is_(None)))))  # noqa: E712
     if exclude_order_id:
         q = q.where(Order.id != exclude_order_id)
     if (await db.execute(q.limit(1))).first():
         raise HTTPException(409, "This asset is already used in an open work order")
+
+
+async def assert_items_free(db, order: Order) -> None:
+    """Q27 for every item of an estimate that is about to become a job."""
+    from backend.models import OrderItem
+    others = (await db.execute(select(OrderItem.asset_id).where(
+        OrderItem.org_id == order.org_id, OrderItem.order_id == order.id, OrderItem.asset_id.isnot(None))
+        .order_by(OrderItem.sort_order))).scalars().all()
+    for item_id in dict.fromkeys([order.device_id, *others]):
+        await assert_asset_free(db, order.org_id, item_id, exclude_order_id=order.id)
 
 
 async def active_employee_id(db, org_id: str, employee_id: Optional[str]) -> Optional[str]:
@@ -1612,7 +1680,8 @@ async def create_order(
     if claim.replay is not None:
         return claim.replay
     try:
-        result = await _create_order(data, db, current)
+        with multi_asset.one_at_a_time():
+            result = await _create_order(data, db, current)
     except BaseException:
         await claim.release(db)
         raise
@@ -1620,7 +1689,7 @@ async def create_order(
     return result
 
 
-async def _item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> None:
+async def item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> None:
     """One number, one item: a typed number the shop already knows means that item, so the job goes on
     it (with its history) instead of a copy. An item brings its owner when the job has no client. A
     number that is another client's item is refused by name, unless the item was picked on purpose."""
@@ -1700,16 +1769,119 @@ async def _item_on_file(data: OrderIn, db: AsyncSession, current: Employee) -> N
     data.device_id = item.id
 
 
+async def new_item(db: AsyncSession, current: Employee, data: OrderIn, template_key: str,
+                   type_asset_type: Optional[str] = None) -> Optional[str]:
+    """The item a job form describes, saved as a new one of the job's customer. Returns its id, or None
+    when the form says nothing about an item. Look it up first (item_on_file): one number is one item."""
+    if not (data.asset_serial or data.asset_imei or data.asset_vin or data.asset_hin or data.asset_brand
+            or data.asset_model or data.asset_image or data.asset_color or data.asset_condition or data.asset_generate):
+        return None
+    from backend.models import Device
+    from backend.routers.assets import absorb_custom_passcode
+    from backend.services import asset_catalog as _cat
+    from backend.services import identifiers as _ids
+    from backend.services import media as _media_svc
+    item = Device(
+        org_id=current.org_id,
+        client_id=data.client_id, owner_type="client",
+        asset_type=data.asset_type or type_asset_type or "Device",
+        brand=data.asset_brand, model=data.asset_model,
+        serial=data.asset_serial, imei=data.asset_imei,
+        vin=data.asset_vin, hin=data.asset_hin,
+        color=data.asset_color, condition=data.asset_condition,
+        template_key=template_key, asset_group_id=data.asset_group_id,
+        custom_data=data.asset_custom_data or {},
+        image_data=await _media_svc.inline_photo(data.asset_image),   # PERF-22: 10 MB, shrunk
+    )
+    if data.asset_generate:
+        item.given_number = data.asset_serial
+    absorb_custom_passcode(item)
+    _ids.tidy_device(item)
+    item.brand, item.model = await _cat.canonical(db, current.org_id, template_key, item.brand, item.model)
+    db.add(item)
+    await db.flush()
+    return item.id
+
+
+async def lock_item_code(db: AsyncSession, current: Employee, data: OrderIn) -> None:
+    """J3: the unlock code typed for an item after the first is kept locked on that item."""
+    if not (data.device_passcode or "").strip():
+        return
+    from backend.models import Device
+    from backend.routers.assets import typed_passcode
+    item = (await db.execute(select(Device).where(
+        Device.id == data.device_id, Device.org_id == current.org_id))).scalar_one()
+    locked_codes.lock_new(item, {}, {}, typed_passcode(data.device_passcode))
+
+
+@contextmanager
+def _about_item(n: Optional[int]):
+    """A refusal says which of the job's items it is about (0 = the first), so the form can open that one."""
+    try:
+        yield
+    except HTTPException as e:
+        if n is None:
+            raise
+        detail = e.detail if isinstance(e.detail, dict) else {"message": str(e.detail)}
+        raise HTTPException(e.status_code, {**detail, "item": n}, headers=e.headers) from e
+
+
+async def _more_items(data: NewOrderIn, db: AsyncSession, current: Employee) -> list[OrderIn]:
+    """The items after the first, each under the first one's rules. Nothing is saved as a new item yet."""
+    from backend.db import asset_numbers
+    from backend.services import identifiers as ids
+    from backend.services import multi_asset as ma
+    await ma.require_enabled(db, current.org_id)
+    if len(data.more_items) + 1 > ma.MAX_ITEMS:
+        raise HTTPException(422, f"A job can hold up to {ma.MAX_ITEMS} items")
+    more = [OrderIn(client_id=data.client_id, **m.model_dump(exclude={"complaint"})) for m in data.more_items]
+    every = [data, *more]
+    seen: dict = {}
+    for n, x in enumerate(every):
+        with _about_item(n):
+            typed = {ids.number_key(ids.normalize(k, v)) for k in asset_numbers.KINDS if (v := getattr(x, f"asset_{k}"))}
+            keys = {k for k in typed if k} if not x.device_id else set()
+            if not (x.device_id or keys or x.asset_generate):
+                raise HTTPException(422, "Enter this item's number, or tap Generate if it has none.")
+            for k in keys:
+                if k in seen:
+                    raise HTTPException(409, {"code": "number_twice", "message":
+                                              f"Item {seen[k] + 1} on this job has the same number. Each item needs its own."})
+                seen[k] = n
+    return more
+
+
+async def _several_on_file(data: NewOrderIn, more: list[OrderIn], db: AsyncSession, current: Employee) -> None:
+    """Every item that is on file is that item, each by the first one's rule: another customer's item
+    picked on purpose may come in for this customer, and its owner stays the same."""
+    every, on = [data, *more], {}
+    for n, x in enumerate(every):
+        x.client_id = data.client_id
+        with _about_item(n):
+            await item_on_file(x, db, current)
+            if x.device_id in on:
+                raise HTTPException(409, {"code": "item_twice",
+                                          "message": f"This is the same item as item {on[x.device_id] + 1} on this job."})
+            if x.device_id:
+                on[x.device_id] = n
+        if x.client_id and not data.client_id:      # this item brought the customer: the earlier ones are theirs too
+            data.client_id = x.client_id
+            for e in every[:n]:
+                e.client_id = x.client_id
+                await item_on_file(e, db, current)
+
+
 async def _add_new_customer(data: OrderIn, db: AsyncSession, current: Employee) -> None:
     """The job's new customer, by the same rules as adding a contact. Not committed here: a job that
     is refused leaves no contact behind. A refusal says it is about the customer."""
     if data.client_id:
         raise HTTPException(422, "Send either client_id or new_client, not both")
-    from backend.routers.clients import ClientIn, add_client
+    from backend.routers.clients import ClientIn, _guard_standing_discount, add_client
     await assert_perm(db, current, "can_create_clients")
     try:
-        client = await add_client(ClientIn(name=data.new_client.name, phone=data.new_client.phone,
-                                           email=data.new_client.email, client_type="person"), db, current)
+        who = ClientIn(**data.new_client.model_dump(exclude_unset=True, exclude={"add_key"}))
+        await _guard_standing_discount(db, current, None, who.model_dump())
+        client, _ = await add_client(who, db, current, add_key=data.new_client.add_key)
     except HTTPException as e:
         detail = e.detail if isinstance(e.detail, dict) else {"message": str(e.detail)}
         raise HTTPException(e.status_code, {**detail, "about": "customer"})
@@ -1725,7 +1897,25 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
         await assert_payment_pin(db, current)
     if data.new_client is not None:
         await _add_new_customer(data, db, current)
-    await _item_on_file(data, db, current)
+    from backend.services import asset_tracking
+    item_text = ""
+    if not await asset_tracking.tracks_items(db, current.org_id):
+        if not data.device_id:     # a form opened before the switch: a code has nowhere locked to go
+            if (data.device_passcode or "").strip() or any(
+                    v and locked_codes.is_code_key(k) for k, v in (data.asset_custom_data or {}).items()) \
+                    or await locked_codes.item_codes_typed(db, current.org_id, data.type_id, data.custom_data):
+                raise HTTPException(422, locked_codes.NO_ITEM)
+            item_text = asset_tracking.item_text(
+                data.asset_brand, data.asset_model, data.asset_serial, data.asset_imei, data.asset_vin,
+                data.asset_hin, data.asset_color, data.asset_condition)
+        asset_tracking.without_item(data)      # no item is made; one picked by id is still the job's
+    more = await _more_items(data, db, current) if data.more_items else []
+    from backend.db import asset_numbers
+    await asset_numbers.take_turns(db, current.org_id, [data, *more])
+    if more:
+        await _several_on_file(data, more, db, current)
+    else:
+        await item_on_file(data, db, current)
     # Build 144df: location is optional from the client — default to the org's
     # first active location, creating a "Main" one if the org has none yet, so a
     # fresh shop can raise its first work order without a setup dead-end.
@@ -1762,6 +1952,16 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
         raise HTTPException(422, "Choose a customer first, or add a new one.")
     if _missing:
         raise HTTPException(422, f"Fill in {', '.join(_missing)} first.")
+    for n, x in enumerate(more, 1):     # what the form asks of an item (its unlock code), it asks of each
+        lacks = await missing_at_intake(db, current.org_id, data.type_id, data.model_copy(update=x.model_dump(include=set(ItemFields.model_fields))))
+        if lacks:
+            with _about_item(n):
+                raise HTTPException(422, f"Fill in {', '.join(lacks)} first.")
+    if (data.item_complaint or "").strip() and not more:     # one item: kept on it, or on the job when it can't be
+        if not multi_asset.enabled(await multi_asset.org_of(db, current.org_id)):
+            data.complaint, data.item_complaint = "\n".join(x for x in (data.complaint, data.item_complaint.strip()) if x), None
+    if item_text:
+        data.complaint = "\n".join(x for x in (data.complaint, item_text) if x)
 
     # Checklists picked on the form go on with the job (one set to attach by itself isn't added twice).
     from backend.models import ChecklistTemplate
@@ -1845,33 +2045,9 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
 
     # Auto-create an asset (device) if asset details given and no device_id
     device_id = data.device_id
-    if not device_id and (data.asset_serial or data.asset_imei or data.asset_vin or data.asset_hin or data.asset_brand or data.asset_model or data.asset_image or data.asset_color or data.asset_condition or data.asset_generate):
-        from backend.models import Device
-        from backend.services import media as _media_svc
-        new_asset = Device(
-            org_id=current.org_id,
-            client_id=data.client_id, owner_type="client",
-            asset_type=data.asset_type or type_asset_type or "Device",
-            brand=data.asset_brand, model=data.asset_model,
-            serial=data.asset_serial, imei=data.asset_imei,
-            vin=data.asset_vin, hin=data.asset_hin,
-            color=data.asset_color, condition=data.asset_condition,
-            template_key=order_template_key, asset_group_id=data.asset_group_id,
-            custom_data=data.asset_custom_data or {},
-            image_data=await _media_svc.inline_photo(data.asset_image),   # PERF-22: 10 MB, shrunk
-        )
-        from backend.routers.assets import absorb_custom_passcode
-        from backend.services import asset_catalog as _cat
-        from backend.services import identifiers as _ids
-        if data.asset_generate:
-            new_asset.given_number = data.asset_serial
-        absorb_custom_passcode(new_asset)
-        _ids.tidy_device(new_asset)
-        new_asset.brand, new_asset.model = await _cat.canonical(
-            db, current.org_id, order_template_key, new_asset.brand, new_asset.model)
-        db.add(new_asset)
-        await db.flush()
-        device_id = new_asset.id
+    if not device_id:
+        with _about_item(0 if more else None):
+            device_id = await new_item(db, current, data, order_template_key, type_asset_type)
 
     # J3 — the unlock code the customer gives at intake, stored encrypted on the device. One typed in
     # a field of the shop's own goes there too, never onto the job where anyone could read it.
@@ -1883,11 +2059,24 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
         _dev = (await db.execute(select(_Dev).where(
             _Dev.id == device_id, _Dev.org_id == current.org_id))).scalar_one_or_none()
         if _dev:
-            _custom = locked_codes.lock_new(_dev, _custom, _codes, typed_passcode(data.device_passcode))
+            with _about_item(0 if more else None):
+                _custom = locked_codes.lock_new(_dev, _custom, _codes, typed_passcode(data.device_passcode))
+
+    said = (data.item_complaint or "").strip()
+    if said and not more and not device_id:      # there is no item to keep it on
+        data.complaint, said = "\n".join(x for x in (data.complaint, said) if x), ""
+
+    for n, x in enumerate(more, 1):
+        with _about_item(n):
+            x.client_id = data.client_id
+            x.device_id = x.device_id or await new_item(db, current, x, order_template_key, type_asset_type)
+            await lock_item_code(db, current, x)
 
     # Item 1 / Q27: optionally forbid an asset being on more than one open ticket.
     if not data.is_estimate:
-        await assert_asset_free(db, current.org_id, device_id)
+        for n, item_id in enumerate([device_id, *(x.device_id for x in more)]):
+            with _about_item(n if more else None):
+                await assert_asset_free(db, current.org_id, item_id)
     # order has no one assigned yet.
     assigned_to_id = data.assigned_to_id
     manager_id = data.manager_id
@@ -1952,6 +2141,11 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
     )
     db.add(order)
     await db.flush()
+    if more or said:
+        from backend.models import OrderItem
+        rows = [(device_id, said), *((x.device_id, m.complaint) for x, m in zip(more, data.more_items))]
+        db.add_all([OrderItem(org_id=current.org_id, order_id=order.id, asset_id=item_id, sort_order=n,
+                              complaint=(text or "").strip() or None) for n, (item_id, text) in enumerate(rows)])
     await record_job_created(db, current.org_id, current.id, order)
     log = OrderStatusLog(order_id=order.id, from_status=None, to_status=initial_status, changed_by_id=current.id)
     db.add(log)
@@ -1969,6 +2163,8 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
     # record the shortfall as pending_stock (Orderry's "add without deduction"). Same deduction as
     # adding a line later: reservation-aware, row-locked, cost layers + serials drawn, and
     # (ii144c) taken from the bin the line names first.
+    from backend.services import stock_rows
+    await stock_rows.tracked_ids(db, [w[0] for w in stock_writeoffs])
     # Lines whose bins somebody chose go first, so a prefilled line can't use those bins up.
     for part_id, qty, line_obj, line_picks in sorted(stock_writeoffs, key=lambda w: not bin_picks.is_chosen(w[3])):
         before = line_obj.pending_stock or 0
@@ -2027,6 +2223,7 @@ async def board(
     assigned_to_id: Optional[str] = None,     # "__none" = unassigned
     priority_min: Optional[int] = Query(None, ge=0, le=9),
     scheduled: Optional[str] = Query(None, pattern="^(yes|no)$"),
+    quick: Optional[str] = Query(None, pattern="^(open|urgent|late|owed)$"),
     per_column: int = Query(50, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
@@ -2063,12 +2260,14 @@ async def board(
     from backend.services import scoping
     _brole = await scoping.role_for(db, current)
 
+    quick_conds = await _quick(db, current, quick)
+
     def _scoped(base):
         base = scoping.scope_orders(base.where(Order.org_id == current.org_id), _brole, current)
         return _apply_order_filters(base, current.org_id, is_estimate=is_estimate,
                                     location_id=location_id, search=search,
                                     assigned_to_id=assigned_to_id, priority_min=priority_min,
-                                    scheduled=scheduled)
+                                    scheduled=scheduled, quick=quick_conds)
 
     status_counts = dict((await db.execute(_scoped(select(Order.status, func.count(Order.id)))
                                            .group_by(Order.status))).all())
@@ -2128,13 +2327,16 @@ async def board(
     all_card_ids = [c["id"] for cards in cards_by_group.values() for c in cards]
     parts_blocked_ids: set = set()
     if all_card_ids:
-        from backend.models import OrderLine, StockLevel
+        from backend.models import OrderLine, Part, StockLevel
+        from backend.services.stock_rows import TRACKED
         pb = await db.execute(
             select(OrderLine.order_id).where(
                 OrderLine.order_id.in_(all_card_ids),
                 OrderLine.line_type == "part",
                 OrderLine.ref_id != None,  # noqa: E711
-            ).join(StockLevel, StockLevel.part_id == OrderLine.ref_id, isouter=True)
+            ).join(Part, Part.id == OrderLine.ref_id, isouter=True)
+            .where(TRACKED)
+            .join(StockLevel, StockLevel.part_id == OrderLine.ref_id, isouter=True)
             .group_by(OrderLine.order_id)
             .having(func.coalesce(func.sum(StockLevel.qty_available), 0) < func.sum(OrderLine.qty))
         )
@@ -2469,7 +2671,10 @@ async def _retake_parts_on_reopen(db, current, order) -> None:
     shelf and the rest stays pending, exactly like adding the line. Parts held for another job stay
     pending rather than blocking the reopen."""
     perms = {**(await _order_perms(db, current)), "can_add_without_stock": True}
-    for line in await _job_product_lines(db, order):
+    lines = await _job_product_lines(db, order)
+    from backend.services import stock_rows
+    await stock_rows.tracked_ids(db, [line.ref_id for line in lines])
+    for line in lines:
         want = line.pending_stock or 0
         if want <= 0:
             continue
@@ -2646,7 +2851,7 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     # the one-open-ticket rule is a gate here, before anything is saved.
     if order.is_estimate and target and getattr(target, "converts_to_order", False) \
             and not order.converted_order_id:
-        await assert_asset_free(db, current.org_id, order.device_id, exclude_order_id=order.id)
+        await assert_items_free(db, order)
     is_closing = target.is_terminal if target else (data.status in ("done", "closed", "delivered"))
     # Reopening a closed job counts as editing it. Moving it on between closed statuses
     # (done -> delivered) doesn't: the desk hands the device over without "Edit the closed ticket".
@@ -3085,7 +3290,7 @@ async def _convert_estimate(db, current, estimate):
 
     from backend.models import OrderLine
     # Q27: the new job takes the asset; refuse before anything changes.
-    await assert_asset_free(db, current.org_id, estimate.device_id, exclude_order_id=estimate.id)
+    await assert_items_free(db, estimate)
     won = await db.execute(_update(Order).where(
         Order.id == estimate.id, Order.is_estimate == True)  # noqa: E712
         .values(is_estimate=False).execution_options(synchronize_session=False))
@@ -3108,6 +3313,8 @@ async def _convert_estimate(db, current, estimate):
     # stock (+ this job's own holds), cost layers and serials drawn, every shortfall booked as
     # pending (a line with no stock row too, so removing it later can't conjure stock).
     src_lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == estimate.id))).scalars().all()
+    from backend.services import stock_rows
+    await stock_rows.tracked_ids(db, [l.ref_id for l in src_lines if l.kind == "product"])
     for l in src_lines:
         if l.kind == "product" and l.ref_id:
             l.pending_stock = 0
@@ -4437,6 +4644,8 @@ async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSessi
     import uuid as _uuid
     _groups: dict = {}   # each kit on the copy gets its own group id
     from backend.routers.engage import redemption_kind
+    from backend.services.stock_rows import tracked_ids
+    _tracked = await tracked_ids(db, [l.ref_id for l in src.lines if l.kind == "product"])
     for l in src.lines:
         if l.kind == "refund":
             continue            # money given back on the old job isn't a discount on the copy
@@ -4445,6 +4654,7 @@ async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSessi
             # of it, so it gets no discount, and deleting such a line there would hand back value
             # it never took
             continue
+        _owes = l.kind == "product" and l.ref_id and not src.is_estimate
         _gid = (_groups.setdefault(l.bundle_group_id, str(_uuid.uuid4())) if l.bundle_group_id else None)
         nl = OrderLine(
             bundle_group_id=_gid, bundle_name=l.bundle_name, bundle_print_mode=l.bundle_print_mode,
@@ -4458,7 +4668,8 @@ async def _duplicate_order(order_id: str, data: DuplicateOrderIn, db: AsyncSessi
             tax_mode=l.tax_mode, total=l.total,
             # The copy takes no stock: its products are owed (pending) until written off, so
             # removing one later can't "return" units it never held.
-            pending_stock=float(l.qty or 0) if (l.kind == "product" and l.ref_id and not src.is_estimate) else 0.0,
+            pending_stock=float(l.qty or 0) if _owes and l.ref_id in _tracked else 0.0,
+            stock_draws={"untracked": float(l.qty or 0)} if _owes and l.ref_id not in _tracked else None,
             discount_by_id=l.discount_by_id)   # a copied discount stays with whoever gave it
         new_lines.append(nl)
         if l.line_type == "labour":
@@ -4662,6 +4873,8 @@ async def _link_part_lines(db, current, order) -> tuple[list, list]:
     """Give every part line without a catalog product one. Returns (created, linked) as [{id, name}]."""
     from backend.models import Part
     from backend.services import product_codes
+    from backend.services.stock_consume import note_untracked
+    from backend.services.stock_rows import tracked_ids
     created, linked = [], []
     todo = [ln for ln in order.lines if _is_part_line(ln) and not ln.ref_id]
     if todo and db.get_bind().dialect.name == "postgresql":
@@ -4681,8 +4894,13 @@ async def _link_part_lines(db, current, order) -> tuple[list, list]:
             await db.flush()
             created.append({"id": part.id, "name": part.name})
         ln.ref_id, ln.kind = part.id, "product"     # so arrivals and later stock moves find it
-        if not order.is_estimate:
-            ln.pending_stock = ln.qty               # nothing was taken from stock for it yet
+    counted = await tracked_ids(db, [ln.ref_id for ln in todo])
+    if not order.is_estimate:
+        for ln in todo:
+            if ln.ref_id in counted:
+                ln.pending_stock = ln.qty           # nothing was taken from stock for it yet
+            else:
+                note_untracked(ln, float(ln.qty or 0))
     return created, linked
 
 
@@ -4714,8 +4932,11 @@ async def _create_po_from_order(order_id: str, data: CreatePoIn, db: AsyncSessio
     held = await _held_for_job(db, current.org_id, order_id) if data.only_shortfall else {}
     seen: set = set()
     needed = []          # (part_id, qty, unit_cost)
+    counted = await stock_rows.tracked_ids(db, [l.ref_id for l in order.lines if _is_part_line(l)])
     for l in order.lines:
         if not _is_part_line(l) or not l.ref_id:
+            continue
+        if l.ref_id not in counted:      # never short of it
             continue
         # What a job line took from stock needs no order; an estimate has taken nothing.
         want = float((l.qty if order.is_estimate else l.pending_stock) or 0)
@@ -4874,9 +5095,9 @@ async def reserve_stock_for_order(
     # round (a job needing [X, Y] and one needing [Y, X] deadlocked)
     for part_id, qty_needed in sorted(need.items()):
         want = qty_needed - held.get(part_id, 0)      # still to hold for this job
-        if want <= 0:
-            continue
         from backend.services import stock_rows
+        if want <= 0 or not await stock_rows.tracked(db, part_id):
+            continue
         # lock the rows before counting (stock_consume.lock_rows order): two jobs reserving the
         # last unit at once both used to get it
         await stock_rows.rows(db, part_id, order.location_id, lock=True)
@@ -5164,6 +5385,8 @@ async def _archive_order(db, current, order_id, reason, do_refund):
     _holds = (await db.execute(_hold_q)).scalars().all()
     _stock_keys = {(_h.part_id, _h.location_id) for _h in _holds}
     if not order.is_estimate:
+        await stock_rows.tracked_ids(db, (await db.execute(select(OrderLine.ref_id).where(
+            OrderLine.order_id == order_id, OrderLine.kind == "product"))).scalars().all())
         _stock_keys |= {tuple(k) for k in (await db.execute(
             select(StockMovement.part_id, StockMovement.location_id).where(
                 StockMovement.ref_id == order.id, StockMovement.ref_type == "order",
@@ -5174,16 +5397,25 @@ async def _archive_order(db, current, order_id, reason, do_refund):
     # deducted (reuses the same reversal the delete-line/reopen paths use). Safe against re-run:
     # archiving an already-archived order is rejected above.
     if not order.is_estimate:
-        from backend.models import OrderLine
+        from backend.services import stock_consume
+        from backend.services.job_returns import returned_on_lines
         _lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == order_id))).scalars().all()
+        _back: dict = {}      # line id: units of it the customer had returned; they stay returned
+        for _pid in sorted({_l.ref_id for _l in _lines if _l.kind == "product" and _l.ref_id}):
+            _its = sorted((_l for _l in _lines if _l.kind == "product" and _l.ref_id == _pid), key=lambda x: x.id)
+            _left = await returned_on_lines(db, order.id, _pid, _its)
+            for _l in _its if _left else ():
+                _back[_l.id] = max(min(_left, stock_consume.taken_qty(_l)), 0.0)
+                _left -= _back[_l.id]
         for _l in _lines:
             if _l.kind == "product" and _l.ref_id:
-                _ded = (_l.qty or 0) - (_l.pending_stock or 0)
+                _ded = stock_consume.taken_qty(_l)
                 if _ded > 0:
                     await _reverse_fulfillment(db, order, _l.ref_id, _ded)
                     # The parts are back on the shelf: the line no longer holds stock. Without this,
                     # restore -> archive (or delete the line) returned the same parts again.
-                    _l.pending_stock = _l.qty or 0
+                    _l.pending_stock = (_l.qty or 0) - stock_consume.untracked_qty(_l)
+                    stock_consume.note_waiting_back(_l, _back.get(_l.id, 0.0))
     # Its stock holds go with it: an archived job must not keep its units reserved (up to 180
     # days) from every other job and transfer. Same release as the expiry sweep. Restore un-hides
     # only — reserve again by hand if the job still needs the parts.
@@ -5266,6 +5498,15 @@ async def _restore_order(db, current, order_id):
     order.archive_reason = None
     order.archived_at = None
     order.archived_by_id = None
+    if not order.is_estimate:
+        from backend.services import stock_consume, stock_rows
+        _lines = await _job_product_lines(db, order)
+        _counted = await stock_rows.tracked_ids(db, [_l.ref_id for _l in _lines])
+        for _l in _lines:   # Track inventory switched off meanwhile: owed nothing
+            if (_l.pending_stock or 0) > 0 and _l.ref_id not in _counted:
+                stock_consume.note_untracked(_l, float(_l.pending_stock), back=stock_consume.waiting_back(_l))
+                _l.pending_stock = 0
+                stock_consume.note_waiting_back(_l)
     from backend.routers.feed import log_system_event
     from backend.services.audit import record as _audit
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.restore",
@@ -5524,10 +5765,12 @@ async def scheduler_day(
 async def scheduler_range(
     from_str: str,
     to_str: str,
+    location_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    """Return scheduled orders between two dates (inclusive). Used by week/month views."""
+    """Scheduled orders between two dates (inclusive), of one branch when it is chosen. An archived
+    job is in no list, so not here either."""
     try:
         d_from = datetime.fromisoformat(from_str).date()
         d_to = datetime.fromisoformat(to_str).date()
@@ -5544,6 +5787,8 @@ async def scheduler_range(
             Order.scheduled_for != None,  # noqa: E711
             Order.scheduled_for >= start,
             Order.scheduled_for <= end,
+            Order.archived == False,  # noqa: E712
+            *([Order.location_id == location_id] if location_id else []),
         ),
         _role, current,
     )
@@ -5631,6 +5876,7 @@ async def scheduler_workload(
             Order.org_id == current.org_id,
             Order.scheduled_for >= start, Order.scheduled_for <= end,
             Order.assigned_to_id != None,  # noqa: E711
+            Order.archived == False,  # noqa: E712
         ),
         _role, current,
     ).group_by(Order.assigned_to_id)
@@ -5645,6 +5891,7 @@ async def scheduler_workload(
         items.append({
             "employee_id": t.id,
             "name": t.name,
+            "location_id": t.location_id,
             "scheduled_count": s["count"],
             "scheduled_minutes": s["minutes"],
             "daily_capacity_minutes": round(daily_cap),
@@ -5823,6 +6070,10 @@ async def save_custom_data(
     # Only a code typed now goes to the item: the form sends every field back, and an old code it
     # merely carries along must never replace the one the item has. The daily sweep moves that one.
     codes = {k: cur[k] for k in code_fields if k in cur and cur[k] != was.get(k)}
+    if codes and not order.device_id and await locked_codes.item_codes_typed(db, current.org_id, order.type_id, codes):
+        from backend.services.asset_tracking import tracks_items
+        if not await tracks_items(db, current.org_id):
+            raise HTTPException(422, locked_codes.NO_ITEM)
     if codes and dev is not None:
         kept = locked_codes.lock_new(dev, codes, code_fields, job=order.order_number)
         cur = {k: v for k, v in cur.items() if k not in codes or k in kept}
@@ -5888,6 +6139,7 @@ async def reschedule(
     # Build 144ai: distinguish "field omitted" from "field explicitly null" so the
     # reschedule dialog can clear a schedule by sending scheduled_for: null.
     sent = data.model_fields_set
+    was_from, was_to = order.scheduled_for, order.scheduled_to
     if "scheduled_for" in sent:
         order.scheduled_for = (await parse_wall_dt(db, current.org_id, order.location_id, data.scheduled_for, "scheduled_for")
                                if data.scheduled_for else None)
@@ -5900,6 +6152,17 @@ async def reschedule(
         order.scheduled_to = await parse_wall_dt(db, current.org_id, order.location_id, data.scheduled_to, "scheduled_to")
     if data.duration_min is not None:
         order.duration_min = data.duration_min
+    if was_to and "scheduled_to" not in sent:
+        # An end time follows the start and the length, or the job would still end where it was.
+        if not order.scheduled_for:
+            if "scheduled_for" in sent:
+                order.scheduled_to = None
+        elif data.duration_min is not None:
+            order.scheduled_to = order.scheduled_for + timedelta(minutes=data.duration_min)
+        elif order.scheduled_for != was_from:
+            # An end that was before its start (or had none) says nothing: start again from the length.
+            span = was_to - was_from if was_from and was_to > was_from else timedelta(minutes=order.duration_min or 60)
+            order.scheduled_to = order.scheduled_for + span
     prev_assignee = order.assigned_to_id
     if reassigned:
         order.assigned_to_id = new_assignee
@@ -6022,7 +6285,7 @@ async def receive_pending_stock(
     pend = line.pending_stock or 0
     line.pending_stock = 0
     deduct = await _maybe_deduct(db, order, line, pend, {}, current, lenient=True)
-    if deduct <= 0:
+    if deduct <= 0 and (line.pending_stock or 0) > 0:
         raise HTTPException(409, "No stock available to write off yet")
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "order", order.id,
@@ -6087,7 +6350,7 @@ async def rounded_total(db, org_id: str, total):
 
 async def _recalc_order(db, order):
     """Recompute an order's labour/parts/total from its lines, and its unsent invoices with it."""
-    prev_total = float(order.total or 0)
+    prev_total, prev_tax = float(order.total or 0), float(order.tax or 0)
     lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == order.id))).scalars().all()
     labour = msum(l.total for l in lines if l.line_type == "labour")
     parts = msum(l.total for l in lines if l.line_type == "part")
@@ -6106,7 +6369,7 @@ async def _recalc_order(db, order):
     order.total = max(total, 0)   # (rounding can't push a 0 below zero; kept for clarity)
     order.tax = order_tax(lines)
     from backend.services.invoice_money import sync_order_invoices
-    await sync_order_invoices(db, order, prev_total)
+    await sync_order_invoices(db, order, prev_total, prev_tax)
 
 
 def _all_codes():
@@ -6380,6 +6643,7 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
     await _assert_line_rights(db, current, data)
     await _assert_line_ref(db, current.org_id, data)
     await _validate_line_assignment(db, current.org_id, technician_id=data.technician_id, co_technicians=data.co_technicians)
+    data.order_item_id = data.order_item_id or None      # "" = the whole job
     if data.order_item_id:
         from backend.services import multi_asset as _ma
         await _ma.require_enabled(db, current.org_id)
@@ -6496,6 +6760,8 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
         if locked is not None and not kit_print.price_ok(locked):
             raise HTTPException(400, "That many kits comes to more than one job can hold")
         made = []
+        from backend.services import stock_rows
+        await stock_rows.tracked_ids(db, [s[1] for s in std if s[5] == "product"])
         for c, eff_ref_id, name, price, ltype, kind in std:
             li = LineIn(line_type=ltype, kind=kind, ref_id=eff_ref_id,
                         description=f"{name} ({bundle.name})",
@@ -6540,14 +6806,16 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
         data.order_item_id = kit_group.order_item_id
 
     # Merge: the same line added again (a double click) just bumps qty (Orderry). Only an
-    # identical line: the same product at the same price with the same description. A second
+    # identical line: the same product at the same price with the same description, for the same
+    # item of the job (or the whole job): each item keeps its own parts. A second
     # line for the product with its own description ("stick R" next to "stick L") stays its own
     # line (QA wave 3).
     if data.kind == "product" and data.ref_id:
         # A kit's lines are never merged into: an extra must stay a line of its own.
         same = (await db.execute(select(OrderLine).where(
             OrderLine.order_id == order_id, OrderLine.ref_id == data.ref_id, OrderLine.kind == "product",
-            OrderLine.bundle_group_id.is_(None), OrderLine.description == data.description)
+            OrderLine.bundle_group_id.is_(None), OrderLine.description == data.description,
+            OrderLine.order_item_id == data.order_item_id)
             .execution_options(populate_existing=True))).scalars().all()
         existing = next((ln for ln in same if abs(float(ln.unit_price or 0) - float(data.unit_price or 0)) < 0.005), None)
         if existing and not kit_group:
@@ -6618,7 +6886,7 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
         from backend.services import memberships as _mb
         _hit = await _mb.coverage_for_line(db, await _mb.memberships_for_line(db, order, line), line)
         if _hit:
-            _mb._cover(line, *_hit)
+            await _mb.cover(db, order, line, *_hit)
             line.total = _calc_line(line)
             await db.flush()
     _prev_total = float(order.total or 0)
@@ -6639,6 +6907,13 @@ async def _add_line(order_id: str, data: LineIn, db: AsyncSession, current: Empl
     return resp
 
 
+async def _take_off(db, order, line, qty, had) -> None:
+    """`qty` of the `had` units the job took for `line` come off it (services/job_returns.take_off)."""
+    from backend.services.job_returns import take_off
+    if qty > 0:
+        await _reverse_fulfillment(db, order, line.ref_id, await take_off(db, order.id, line, float(qty), float(had)))
+
+
 async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref_id=None, units=None,
                                capped=True, to_bin=None):
     """Unwind a fulfillment: return qty to warehouse stock, release serialized
@@ -6647,9 +6922,13 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     W3-C: never more than the job still holds — units the customer already brought back on a goods
     return (services/job_returns) aren't restocked a second time. A goods return calls this with its
     own movement ref, the units it named, capped=False (it checked the cap itself) and `to_bin`, the
-    bin the person chose to put it in. Returns the qty put back."""
+    bin the person chose to put it in. `qty` are units that left a shelf (stock_consume.taken_qty).
+    Track inventory off by now: they are off the job but on no shelf, written down as a return and
+    an "untracked" movement that cancel out. Returns the qty put back."""
+    from backend.services import stock_rows
     if not part_id or qty <= 0:
         return 0.0
+    counts = await stock_rows.tracked(db, part_id)
     if capped:
         from backend.services.job_returns import returned_qty, still_held
         if await returned_qty(db, order.id, part_id) > 1e-9:
@@ -6664,7 +6943,6 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     # Goods returns against the job (ref_type "client_return") gave some back already: they count too.
     # Units a goods return names go back to their own bins; a deleted bin's stock to the default bin.
     from backend.models import ClientReturn
-    from backend.services import stock_rows
     held: dict = {}
     job_returns = select(ClientReturn.id).where(ClientReturn.order_id == order.id)
     for m_loc, m_bin, m_qty in (await db.execute(select(
@@ -6677,6 +6955,15 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     parts, left = stock_rows.pick_back(held, qty, first=[(u.location_id, u.bin_id) for u in units or ()])
     if left > 1e-9:
         parts.append(((parts[0][0][0] if parts else None, None), left))
+    if not counts:
+        from backend.services import stock_consume
+        for (m_loc, m_bin), q in parts:
+            loc_id = m_loc or order.location_id
+            for kind, n in (("return", q), ("untracked", -q)):
+                db.add(StockMovement(part_id=part_id, location_id=loc_id, bin_id=m_bin,
+                                     movement_type=kind, qty=n, ref_type=ref_type, ref_id=ref_id or order.id))
+            await stock_consume.forget_draws(db, order.id, part_id, loc_id, q)
+        return 0.0
     to_bin = await bin_picks.put_in(db, order.org_id, to_bin)
     plan = []         # (location, the bin it left, the bin it goes back to, qty)
     for (m_loc, m_bin), q in parts:
@@ -6763,7 +7050,8 @@ async def _resolve_variant_part(db, org_id, configured, device):
         return configured
     # prefer a fitting part that has stock, else the first fitting one (stable by name)
     fits.sort(key=lambda p: p.name or "")
-    with_stock = [p for p in fits if sum((sl.qty_available or 0) for sl in (p.stock_levels or [])) > 0]
+    from backend.services.stock_rows import is_tracked
+    with_stock = [p for p in fits if not is_tracked(p) or sum((sl.qty_available or 0) for sl in (p.stock_levels or [])) > 0]
     return (with_stock or fits)[0]
 
 
@@ -6779,10 +7067,17 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, ser
     job's hold and never refuse; whatever can't be taken freely stays pending.
     ii144c — `picks` ([(bin, qty), …], services/bin_picks) are the bins the person chose: exactly those,
     or 409. Only what the location doesn't hold at all may stay pending. `serial_number` is the exact
-    unit used, from its own bin. Each bin drawn gets its own "use" movement."""
+    unit used, from its own bin. Each bin drawn gets its own "use" movement.
+    A product with Track inventory off is only noted on the line (stock_consume.note_untracked)."""
     if order.is_estimate or not line.ref_id or qty <= 0:
         return 0.0
     from backend.services import stock_rows
+    if not await stock_rows.tracked(db, line.ref_id):     # used freely: no shelf, no pending, no bins
+        from backend.services.stock_consume import note_untracked, settle_waiting_back
+        note_untracked(line, qty, back=settle_waiting_back(line))
+        if not line.cost_price:      # no deliveries to cost it from: the product's own cost price
+            line.cost_price = await _catalog_cost(db, order.org_id, "product", line.ref_id)
+        return 0.0
     bin_id = None
     if picks:
         from backend.models import Part
@@ -6849,6 +7144,7 @@ async def _maybe_deduct(db, order, line, qty, perms, current, *, picks=None, ser
                                      bin_id=bin_id, serial_number=serial_number, picks=picks)
     shortfall += g["take"] - taken          # lost the last unit to a concurrent job → pending
     line.pending_stock = (line.pending_stock or 0) + shortfall
+    stock_consume.note_waiting_back(line)
     return taken
 
 
@@ -7224,9 +7520,9 @@ async def update_line(
             dec = -delta
             from_pending = min(dec, line.pending_stock or 0)
             line.pending_stock = (line.pending_stock or 0) - from_pending
-            physical = dec - from_pending
-            if physical > 0:
-                await _reverse_fulfillment(db, order, line.ref_id, physical)
+            from backend.services import stock_consume
+            stock_consume.note_waiting_back(line)
+            await _take_off(db, order, line, dec - from_pending, old_qty - from_pending - (line.pending_stock or 0))
     # 144hd — discount-approval gate on edit
     await _guard_discount_approval(db, current.org_id, await _order_perms(db, current),
                                    line.discount, line.discount_type, is_owner=await _no_role_limits(db, current),
@@ -7298,9 +7594,8 @@ async def delete_line(
         await _guard_kit_change(db, current, order_id, line.bundle_group_id, adds_value=False)
     # return previously-deducted stock for product lines (incl. serials + cost layers)
     if line.kind == "product" and line.ref_id and not order.is_estimate:
-        deducted = (line.qty or 0) - (line.pending_stock or 0)
-        if deducted > 0:
-            await _reverse_fulfillment(db, order, line.ref_id, deducted)
+        had = (line.qty or 0) - (line.pending_stock or 0)
+        await _take_off(db, order, line, had, had)
     _prev_total = float(order.total or 0)
     _kit = line.bundle_group_id
     from backend.services.invoice_money import release_line
@@ -7360,11 +7655,12 @@ async def delete_kit(
             raise HTTPException(403, "You don't have permission to remove this kit from the job")
     await _guard_kit_change(db, current, order_id, group_id, adds_value=False)
     _prev_total = float(order.total or 0)
+    from backend.services import stock_rows
+    await stock_rows.tracked_ids(db, [ln.ref_id for ln in lines if ln.kind == "product"])
     for line in lines:
         if line.kind == "product" and line.ref_id and not order.is_estimate:
-            deducted = (line.qty or 0) - (line.pending_stock or 0)
-            if deducted > 0:
-                await _reverse_fulfillment(db, order, line.ref_id, deducted)
+            had = (line.qty or 0) - (line.pending_stock or 0)
+            await _take_off(db, order, line, had, had)
         await _audit_line(db, current, order_id, line, "order.line_delete")     # INV-10
     # H2: as delete_line, free the time billed onto these lines before they go.
     from sqlalchemy import update as _update

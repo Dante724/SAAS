@@ -94,7 +94,7 @@ export function PublicFooter({ place }: { place?: string | null }) {
   return (
     <footer className="flex items-center justify-center gap-1.5 px-4 py-8 text-xs text-ink-tertiary">
       {place && <span className="truncate">{place} ·</span>}
-      <TeckliMark size={14} />
+      <TeckliMark size={16} />
       <span className="whitespace-nowrap">Powered by Teckli</span>
     </footer>
   );
@@ -126,7 +126,7 @@ export default function PublicLayout({ shop, title, right, onBack, backLabel = "
             <ShopTile shop={shop} />
             <span className="min-w-0 flex-1 truncate text-base font-semibold text-ink-primary">{shop.name}</span>
           </>) : (<>
-            <a href="/login" aria-label="Teckli" className="flex h-11 shrink-0 items-center"><TeckliLogo size={28} /></a>
+            <a href="/login" aria-label="Teckli" className="flex h-11 shrink-0 items-center"><TeckliLogo size={24} /></a>
             {title && <span className="min-w-0 flex-1 truncate border-l border-slate-200 pl-3 text-sm font-medium text-ink-secondary">{title}</span>}
           </>)}
           {right && <span className="ml-auto shrink-0">{right}</span>}

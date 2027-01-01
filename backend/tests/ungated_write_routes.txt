@@ -176,6 +176,7 @@ POST /api/orders/{order_id}/finish [staff]  # _apply_status_change gates (access
 # kits: checked per field in the handler — can_change_kit_print / can_change_kit_price
 PATCH /api/orders/{order_id}/kits/{group_id} [staff]  # inline _guard_editable + _guard_kit_change + assert_perm can_change_kit_price/print
 DELETE /api/orders/{order_id}/kits/{group_id} [staff]  # inline _guard_editable + _guard_kit_change (can_add_products/services per line)
+POST /api/orders/{order_id}/items/labels [staff]  # inline may_look_up (assets.has_perm: may see items, or can_create_tickets); _order refuses jobs outside their scope
 POST /api/orders/{order_id}/lines [staff]  # inline: can_add_services/can_add_products by kind, custom items + discounts asserted, _guard_editable
 DELETE /api/orders/{order_id}/lines/{line_id} [staff]  # inline _guard_editable + _guard_kit_change + can_add_services/products by kind
 PATCH /api/orders/{order_id}/lines/{line_id} [staff]  # inline assert_line_editable + per-field assert_perm (price, discount, cost) + _guard_editable

@@ -187,6 +187,58 @@ async def _billed_lines_tax(db: AsyncSession, inv: Invoice) -> float:
         if ids else 0.0
 
 
+def _left_tax(net: float, tax: float, discount: float, refunds) -> float:
+    """The tax once the invoice's discount is off: it takes the same share off the tax as off the
+    work, whatever its rates. Money refunded since (``refunds``: lines of their own, already in net
+    and tax) had no share of the discount."""
+    back_tax = _lines_tax(refunds)
+    work = net - (sum(float(l.total or 0) for l in refunds) - back_tax)
+    share = min(float(discount or 0) / work, 1.0) if work > 0 else 1.0
+    return q2((tax - back_tax) * (1 - share) + back_tax)
+
+
+async def _refund_lines(db: AsyncSession, where) -> list[OrderLine]:
+    return list((await db.execute(select(OrderLine).where(where, OrderLine.kind == "refund"))).scalars().all())
+
+
+async def _discounted_jobs(db: AsyncSession, inv: Invoice, net_moved: float, tax_moved: float) -> tuple[float, float] | None:
+    """Subtotal and tax of a discounted invoice for whole jobs, from its jobs as they are now.
+    None when its figures weren't its jobs' before they moved by ``net_moved`` and ``tax_moved``:
+    an amount or a tax typed by hand is kept."""
+    orders = await invoice_orders(db, inv)
+    tax = _jobs_tax(orders)
+    net = q2(sum(float(o.total or 0) for o in orders) - tax)
+    refunds = await _refund_lines(db, OrderLine.order_id.in_([o.id for o in orders]))
+    near = 0.01 * (len(orders) + 1)
+    if abs(float(inv.subtotal or 0) - (net - net_moved)) > near or abs(float(inv.tax or 0) - _left_tax(
+            net - net_moved, tax - tax_moved, inv.discount, refunds)) > near:
+        return None
+    return net, _left_tax(net, tax, inv.discount, refunds)
+
+
+async def _whole_jobs(db: AsyncSession, inv: Invoice, net_moved: float, tax_moved: float) -> tuple[float, float] | None:
+    """_discounted_jobs, for an invoice that is nothing but whole jobs."""
+    await db.flush()
+    if await _billed_rows(db, inv) or await _has_free_lines(db, inv):
+        return None
+    return await _discounted_jobs(db, inv, net_moved, tax_moved)
+
+
+async def _listed_lines(db: AsyncSession, inv: Invoice) -> tuple[float, float]:
+    """Subtotal and tax of an invoice that lists job lines, from what it bills now. A job it bills
+    whole beside them brings its own tax."""
+    tax = await _billed_lines_tax(db, inv)
+    if not inv.discount:
+        return q2(await source_subtotal(db, inv) - tax), tax
+    ids = [r.order_line_id for r in await _billed_rows(db, inv)]
+    listed = set((await db.execute(select(OrderLine.order_id).where(OrderLine.id.in_(ids)))).scalars().all())
+    whole = [o for o in await invoice_orders(db, inv) if o.id not in listed]
+    tax = q2(tax + _jobs_tax(whole))
+    sub = q2(await source_subtotal(db, inv) - tax)
+    refunds = await _refund_lines(db, OrderLine.id.in_(ids) | OrderLine.order_id.in_([o.id for o in whole]))
+    return sub, _left_tax(sub, tax, inv.discount, refunds)
+
+
 async def _has_free_lines(db: AsyncSession, inv: Invoice) -> bool:
     return bool((await db.execute(select(InvoiceLine.id).where(
         InvoiceLine.invoice_id == inv.id, InvoiceLine.order_line_id.is_(None)).limit(1))).scalar_one_or_none())
@@ -508,14 +560,16 @@ async def release_line(db: AsyncSession, line_id: str) -> None:
     await db.flush()
 
 
-async def sync_order_invoices(db: AsyncSession, order: Order, prev_total: float) -> None:
+async def sync_order_invoices(db: AsyncSession, order: Order, prev_total: float, prev_tax: float | None = None) -> None:
     """The job's lines changed (F4). Unlocked invoices follow: one listing job lines is
     recomputed from them, one billing the whole job moves by the change in the job total (so a
     hand-set amount is kept). A locked invoice keeps its total; the job's history says the
     difference is still owed on the job. Refused when a draft would drop below what's been
-    paid on it. Money held on the job then lands on what grew."""
+    paid on it. Money held on the job then lands on what grew. A discount stays the amount it was,
+    and keeps its share off the tax."""
     from backend.routers.feed import log_system_event
     delta = q2(float(order.total or 0) - float(prev_total or 0))
+    tax_delta = q2(float(order.tax or 0) - float(prev_tax or 0)) if prev_tax is not None else 0.0
     for inv in await invoices_for_order(db, order.id):
         if is_locked(inv):
             if delta:
@@ -526,8 +580,11 @@ async def sync_order_invoices(db: AsyncSession, order: Order, prev_total: float)
             continue
         if await _billed_rows(db, inv):
             # Job lines: recomputed from them, and the tax follows the lines (their totals include it)
-            tax = await _billed_lines_tax(db, inv)
-            sub = q2(await source_subtotal(db, inv) - tax)
+            sub, tax = await _listed_lines(db, inv)
+        elif inv.discount and not await _has_free_lines(db, inv):
+            moved = q2(delta - tax_delta)
+            sub, tax = await _discounted_jobs(db, inv, moved, tax_delta) or (
+                q2(float(inv.subtotal or 0) + moved), q2(max(float(inv.tax or 0) + tax_delta, 0)))
         else:
             sub, tax = q2(float(inv.subtotal or 0) + delta), q2(float(inv.tax or 0))
             if not await _has_free_lines(db, inv):
@@ -561,8 +618,9 @@ async def attach_order(db: AsyncSession, inv: Invoice, order: Order) -> None:
     if not inv.order_id:
         inv.order_id = order.id
     jt = _jobs_tax([order])
-    inv.subtotal = q2(float(inv.subtotal or 0) + float(order.total or 0) - jt)
-    inv.tax = q2(float(inv.tax or 0) + jt)
+    now = await _whole_jobs(db, inv, float(order.total or 0) - jt, jt) if inv.discount else None
+    inv.subtotal, inv.tax = now or (q2(float(inv.subtotal or 0) + float(order.total or 0) - jt),
+                                    q2(float(inv.tax or 0) + jt))
     retotal(inv)
     await db.flush()
     await apply_order_money(db, order)
@@ -585,6 +643,8 @@ async def detach_order(db: AsyncSession, inv: Invoice, order_id: str) -> bool:
     amount = sum(float(r.total or 0) for r in billed) if billed else float(order.total or 0) if order else 0.0
     billed_tax = min(_lines_tax((await db.execute(select(OrderLine).where(OrderLine.id.in_(
         [r.order_line_id for r in billed])))).scalars().all()), float(inv.tax or 0)) if billed else 0.0
+    was = await _listed_lines(db, inv) if billed and inv.discount else None
+    follows = was is not None and abs(was[0] - float(inv.subtotal or 0)) <= 0.02 and abs(was[1] - float(inv.tax or 0)) <= 0.02
     for r in billed:
         await db.delete(r)
     if link:
@@ -594,10 +654,16 @@ async def detach_order(db: AsyncSession, inv: Invoice, order_id: str) -> bool:
             InvoiceOrder.invoice_id == inv.id, InvoiceOrder.order_id != order_id)
             .order_by(InvoiceOrder.sort_order))).scalars().first()
         inv.order_id = nxt.order_id if nxt else None
+    await db.flush()
+    now = None
+    if follows:
+        now = await _listed_lines(db, inv)
+    elif inv.discount and order and not billed:
+        now = await _whole_jobs(db, inv, -(amount - _jobs_tax([order])), -_jobs_tax([order]))
     jt = billed_tax if billed else \
         _jobs_tax([order]) if order and float(inv.tax or 0) >= _jobs_tax([order]) else 0.0
-    inv.subtotal = q2(max(float(inv.subtotal or 0) - (amount - jt), 0))
-    inv.tax = q2(float(inv.tax or 0) - jt)
+    inv.subtotal, inv.tax = now or (q2(max(float(inv.subtotal or 0) - (amount - jt), 0)),
+                                    q2(float(inv.tax or 0) - jt))
     retotal(inv)
     settle_status(inv)
     await db.flush()

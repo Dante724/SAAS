@@ -3,6 +3,7 @@ import { nextStep } from "../lib/nextStatus";
 import { tint, hueText } from "../lib/tint";
 import { M } from "./Shell";
 import FloatingMenu from "./FloatingMenu";
+import { useAssets } from "../hooks/useAssets";
 
 // 144ik/il — status UI, split into two pieces so neither is cramped:
 //   <StatusStepper>  — full-width lifecycle band that sits on its own row
@@ -35,13 +36,13 @@ const fmtDur = (min?: number | null) => {
   return m ? `${h}h ${m}m` : `${h}h`;
 };
 
-function hint(s: FullStatus, isEstimate?: boolean): string {
+function hint(s: FullStatus, isEstimate?: boolean, assets = true): string {
   const parts: string[] = [];
   if (s.converts_to_order) parts.push("converts to work order");
   if (s.triggers_invoice) parts.push("invoices");
   if (s.triggers_payment) parts.push("needs payment");
   if (s.shows_accept) parts.push(isEstimate ? "customer sign-off" : "customer accept");
-  if (s.moves_asset_to) parts.push("moves asset");
+  if (s.moves_asset_to && assets) parts.push("moves asset");
   if (s.locks_edits) parts.push("locks edits");
   if (!parts.length && s.time_limit_min) parts.push(`SLA ${fmtDur(s.time_limit_min)}`);
   return parts.slice(0, 2).join(" · ");
@@ -108,6 +109,7 @@ export default function StatusControl({
   /** "tag": 24px high with square-ish corners, beside a large title. */
   look?: "pill" | "tag";
 }) {
+  const assets = useAssets();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   // The picker is a FloatingMenu (portal + fixed), so the drawer header can't clip it.
@@ -136,7 +138,7 @@ export default function StatusControl({
     .filter((x) => x.items.length);
 
   const Row = ({ s, recommended }: { s: FullStatus; recommended?: boolean }) => {
-    const h = hint(s, isEstimate);
+    const h = hint(s, isEstimate, assets);
     const off = lockedOut(s);
     return (
       <button

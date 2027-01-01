@@ -174,6 +174,220 @@ async def test_a_new_customer_follows_the_rules_of_adding_one(client, tenant, db
     assert r.status_code == 403
 
 
+FULL = {"name": "Nair Co", "phone": "+14165550177", "email": "n@example.com", "client_type": "company", "addr_street": "12 High St",
+        "addr_city": "Pune", "addr_region": "MH", "addr_postcode": "411001", "addr_country": "IN", "source": "Referral",
+        "loyalty_tier": "gold", "discount_card": "D-9", "notes": "Gate 4", "currency_code": "INR"}
+
+
+async def test_the_full_contact_form_is_saved_with_the_job_as_contacts_saves_it(client, tenant, db):
+    tid = await _type(client, tenant)
+    f = await client.post("/api/forms/entity-fields", json={"entity_type": "client", "field_label": "VAT group", "field_type": "text"}, headers=tenant)
+    assert f.status_code == 201, f.text
+    full, H = {**FULL, "custom_data": {f.json()["field_key"]: "Standard"}}, {**tenant, "Idempotency-Key": "job-full"}
+    job = {"type_id": tid, "new_client": full, "asset_serial": "N1"}
+    r = await client.post("/api/orders", json=job, headers=H)
+    assert r.status_code == 201, r.text
+    assert (await client.post("/api/orders", json=job, headers=H)).json()["id"] == r.json()["id"]
+    alone = await client.post("/api/clients", json={**full, "phone": "+14165550188", "email": "o@example.com"}, headers=tenant)
+    db.expire_all()
+    rows = (await db.execute(select(Client).where(Client.name == "Nair Co"))).scalars().all()
+    assert len(rows) == 2
+    skip = {"id", "phone", "email", "created_at", "updated_at"}
+    ours, theirs = sorted(rows, key=lambda c: c.id == alone.json()["id"])
+    diff = [c.key for c in Client.__table__.columns if c.key not in skip and getattr(ours, c.key) != getattr(theirs, c.key)]
+    assert [k for k in diff if "token" not in k and "number" not in k] == []
+    assert ours.address and ours.addr_city == "Pune" and ours.notes == "Gate 4" and ours.custom_data == full["custom_data"]
+
+
+async def test_the_full_contact_form_keeps_the_shops_rules_and_is_all_or_nothing(client, tenant):
+    tid = await _type(client, tenant)
+    f = await client.post("/api/forms/entity-fields", json={"entity_type": "client", "field_label": "VAT group", "field_type": "text", "required": True}, headers=tenant)
+    key = f.json()["field_key"]
+    lay = (await client.get("/api/forms/layout?form=client", headers=tenant)).json()["items"]
+    items = [{"ref": i["ref"], "visible": True, "required": "intake" if i["ref"] == "sys:source" else i["require"]} for i in lay]
+    assert (await client.put("/api/forms/layout", json={"form": "client", "items": items}, headers=tenant)).status_code == 200
+    ok = {**FULL, "custom_data": {key: "Standard"}}
+    for who, extra in [({**ok, "source": None}, {}), ({**ok, "custom_data": {}}, {}), (ok, {"device_passcode": "9" * 65}), ({**ok, "client_type": None}, {})]:
+        r = await client.post("/api/orders", json={"type_id": tid, "new_client": who, "asset_serial": "N1", **extra}, headers=tenant)
+        assert r.status_code == 422, r.text
+        alone = await client.post("/api/clients", json=who, headers=tenant) if not extra else None
+        if alone is not None:
+            assert alone.status_code == 422
+            if who["client_type"]:
+                told, own = r.json()["detail"], alone.json()["detail"]
+                assert told["about"] == "customer" and told["message"] == (own["message"] if isinstance(own, dict) else own)
+        assert await _names(client, tenant) == []
+    r = await client.post("/api/orders", json={"type_id": tid, "new_client": ok, "asset_serial": "N1"}, headers=tenant)
+    assert r.status_code == 201, r.text
+
+
+PERSON = {"name": "Rohan Mehta", "phone": "+14165550123", "add_key": "web-1"}
+
+
+async def _row(db, cid):
+    db.expire_all()
+    return (await db.execute(select(Client).where(Client.id == cid))).scalar_one_or_none()
+
+
+@pytest.mark.parametrize("no_twice", [False, True])
+@pytest.mark.parametrize("first,then", [("contact", "contact"), ("contact", "job"), ("job", "contact"), ("job", "job")])
+async def test_someone_sent_again_after_a_lost_reply_is_one_contact(client, tenant, db, no_twice, first, then):
+    tid = await _type(client, tenant)
+    if no_twice:
+        assert (await client.put("/api/staff/company", json={"prohibit_dup_phone": True}, headers=tenant)).status_code == 200
+
+    async def send(how, who, n):
+        H = {**tenant, "Idempotency-Key": f"try-{n}"}       # another form, or changed since: another request
+        r = await (client.post("/api/clients", json=who, headers=H) if how == "contact"
+                   else client.post("/api/orders", json={"type_id": tid, "new_client": who, "asset_serial": f"N{n}"}, headers=H))
+        assert r.status_code == 201, r.text
+        return r.json()["id"] if how == "contact" else r.json()["client"]["id"]
+    a = await send(first, {**PERSON, "notes": "Gate 4"}, 1)
+    b = await send(then, {**PERSON, "email": "r@example.com", "addr_city": "Pune", "notes": ""}, 2)
+    assert a == b and await _names(client, tenant) == ["Rohan Mehta"]
+    c = await _row(db, a)
+    if first == "contact":          # as if the second were the first
+        assert (c.email, c.addr_city, c.address, c.notes) == ("r@example.com", "Pune", "Pune", "")
+    else:                           # a job is theirs already: as it was
+        assert (c.email, c.addr_city, c.notes) == (None, None, "Gate 4")
+
+
+async def test_an_untouched_contact_sent_again_is_saved_as_sent(client, tenant, db):
+    from backend.models import AuditLog, Supplier
+    f = (await client.post("/api/forms/entity-fields", json={"entity_type": "client", "field_label": "VAT", "field_type": "text"}, headers=tenant)).json()["field_key"]
+    a = (await client.post("/api/clients", json={**PERSON, "client_type": "company", "loyalty_tier": "gold", "email": "wrong@x.dev", "source": "Yelp", "notes": "n",
+         "addr_city": "Pune", "is_supplier": True, "custom_data": {f: "x"}}, headers=tenant)).json()["id"]
+    again = {"name": "Rohan Mehtaa", "phone": "+14165550124", "add_key": "web-1", "source": "Referral", "is_supplier": True}      # corrected, and the rest cleared
+    for _ in range(2):
+        r = await client.post("/api/clients", json=again, headers=tenant)
+        assert r.status_code == 201 and r.json() == {"id": a, "name": "Rohan Mehtaa"}
+    c = await _row(db, a)
+    assert (c.name, c.phone, c.client_type, c.loyalty_tier, c.email, c.source, c.notes, c.address, c.addr_city) == (
+        "Rohan Mehtaa", "+14165550124", "person", "standard", None, "Referral", None, None, None) and not c.custom_data
+    s = (await db.execute(select(Supplier).where(Supplier.client_id == a))).scalars().all()
+    assert [(x.name, x.phone) for x in s] == [("Rohan Mehtaa", "+14165550124")]
+    log = {x.action: x.diff for x in (await db.execute(select(AuditLog).where(AuditLog.entity_id == a))).scalars()}
+    assert {"name", "phone", "email", "loyalty_tier"} <= set(log["client.update"]["fields"]) and "marketing_source.corrected" in log
+    bad = await client.post("/api/clients", json={**again, "addr_country": "Nowhere"}, headers=tenant)
+    assert bad.status_code == 422 and (await _row(db, a)).name == "Rohan Mehtaa"
+
+
+@pytest.mark.parametrize("how", ["edit", "job", "device", "tag", "note", "address", "portal", "payer", "supplier"])
+async def test_a_contact_touched_since_is_left_as_it_is(client, tenant, db, how):
+    from backend.models import ChatMessage, DeliveryAddress, Supplier, Tag, Taggable
+    a = (await client.post("/api/clients", json={**PERSON, "notes": "first", "is_supplier": how == "supplier"}, headers=tenant)).json()["id"]
+    org = (await _row(db, a)).org_id
+    if how == "edit":
+        assert (await client.patch(f"/api/clients/{a}", json={"phone": "+14165559999"}, headers=tenant)).status_code == 200
+    elif how == "job":
+        assert (await client.post("/api/orders", json={"type_id": await _type(client, tenant), "client_id": a, "asset_serial": "N1"}, headers=tenant)).status_code == 201
+    elif how == "portal":
+        assert (await client.post(f"/api/clients/{a}/portal-link", headers=tenant)).status_code < 300
+    else:
+        if how == "tag":
+            t = Tag(org_id=org, name="VIP")
+            db.add(t)
+            await db.flush()
+        s = (await db.execute(select(Supplier))).scalars().first()
+        if how == "supplier":
+            s.balance = 5
+        else:
+            db.add({"device": lambda: Device(org_id=org, client_id=a, brand="X"), "tag": lambda: Taggable(org_id=org, tag_id=t.id, entity_type="contact", entity_id=a),
+                    "note": lambda: ChatMessage(org_id=org, client_id=a, kind="note", direction="note", body="hi"),
+                    "address": lambda: DeliveryAddress(org_id=org, client_id=a, label="Home", street="1 High St"),
+                    "payer": lambda: Client(org_id=org, name="Child", payer_id=a)}[how]())
+        await db.commit()
+    r = await client.post("/api/clients", json={**PERSON, "name": "Changed", "notes": "late"}, headers=tenant)
+    c = await _row(db, a)
+    assert r.status_code == 201 and r.json() == {"id": a, "name": "Rohan Mehta", "phone": c.phone, "email": None}
+    assert (c.name, c.notes) == ("Rohan Mehta", "first")
+
+
+async def test_sent_at_the_same_time_they_are_one_contact(client, tenant, db):
+    import asyncio
+    tid = await _type(client, tenant)
+    for n in range(4):
+        who = {"name": f"T{n}", "phone": f"+1416555060{n}", "add_key": f"t-{n}"}
+        jobs = [client.post("/api/clients", json={**who, "notes": f"n{i}"}, headers=tenant) for i in range(3)]
+        if n % 2:
+            jobs.append(client.post("/api/orders", json={"type_id": tid, "new_client": who, "asset_serial": f"S{n}"}, headers=tenant))
+        rs = await asyncio.gather(*jobs)
+        assert [r.status_code for r in rs] == [201] * len(rs), [r.text for r in rs]
+    a = (await client.post("/api/clients", json={"name": "Ed", "phone": "+14165550700", "add_key": "ed"}, headers=tenant)).json()["id"]
+    await asyncio.gather(client.patch(f"/api/clients/{a}", json={"notes": "a colleague's"}, headers=tenant),
+                         client.post("/api/clients", json={"name": "Ed", "phone": "+14165550700", "add_key": "ed", "notes": "late"}, headers=tenant))
+    assert (await _row(db, a)).notes == "a colleague's"       # whoever came first
+    assert sorted(await _names(client, tenant)) == ["Ed", "T0", "T1", "T2", "T3"]
+
+
+async def test_a_contact_deleted_or_merged_since(client, tenant, db):
+    async def post(**k):
+        return await client.post("/api/clients", json={**PERSON, **k}, headers=tenant)
+    a = (await post()).json()["id"]
+    assert (await client.delete(f"/api/clients/{a}", headers=tenant)).status_code == 200
+    b = (await post()).json()["id"]
+    assert b != a and (await post(notes="x")).json()["id"] == b and (await _row(db, b)).notes == "x"
+    keep, last = [(await post(name=n, add_key=n)).json()["id"] for n in ("Keep", "Last")]
+    for src, dst in ((b, keep), (keep, last)):
+        assert (await client.post("/api/clients/merge", json={"target_id": dst, "source_ids": [src]}, headers=tenant)).status_code == 200
+    r = await post(notes="late")
+    assert r.json()["id"] == last and r.json()["name"] == "Last" and (await _row(db, last)).notes != "late"
+    assert await _names(client, tenant) == ["Last"]
+
+
+async def test_sent_again_by_someone_who_can_no_longer_open_the_contact(client, tenant, db):
+    from backend.tests.test_sec_e_scope import _person as _staff
+    from backend.tests.test_sec_e_scope import _role
+    from backend.tests.test_wo_visibility_campaign_right import _shop
+    org, loc = await _shop(client, tenant)
+    _, kim, _ = await _staff(client, db, org, loc, await _role(db, org, "Own", permissions={"can_create_clients": True, "can_create_tickets": True}, contact_scope="own"), "Kim")
+    a = (await client.post("/api/clients", json=PERSON, headers=kim)).json()["id"]
+    assert (await client.post("/api/clients", json={**PERSON, "notes": "mine"}, headers=kim)).json()["id"] == a      # nobody has taken them on
+    assert (await client.patch(f"/api/clients/{a}", json={"name": "Secret"}, headers=tenant)).status_code == 200
+    r = await client.post("/api/clients", json=PERSON, headers=kim)
+    assert r.status_code == 403 and "Secret" not in r.text
+    me = (await client.get("/api/auth/me", headers=tenant)).json()["id"]
+    assert (await client.patch(f"/api/clients/{a}", json={"manager_id": me}, headers=tenant)).status_code == 200
+    closed = await client.patch(f"/api/clients/{a}", json={"notes": "x"}, headers=kim)
+    r = await client.post("/api/clients", json={**PERSON, "notes": "late"}, headers=kim)
+    assert (r.status_code, r.json()) == (closed.status_code, closed.json()) == (403, {"detail": "You can only act on contacts within your access"})
+    j = await client.post("/api/orders", json={"type_id": await _type(client, tenant), "new_client": PERSON, "asset_serial": "N9"}, headers=kim)
+    assert j.status_code == 403 and j.json()["detail"] == {"message": closed.json()["detail"], "about": "customer"}
+    assert (await _row(db, a)).notes == "mine" and await _names(client, tenant) == ["Secret"]
+
+
+async def test_the_key_of_someone_added_is_the_senders_own(client, tenant, db):
+    from backend.tests.test_sec_e_scope import _person as _staff
+    from backend.tests.test_sec_e_scope import _role
+    from backend.tests.test_wo_visibility_campaign_right import _shop
+    a = await client.post("/api/clients", json=PERSON, headers=tenant)
+    org, loc = await _shop(client, tenant)
+    _, kim, _ = await _staff(client, db, org, loc, await _role(db, org, "Desk", permissions={"can_create_clients": True}), "Kim")
+    theirs = await client.post("/api/clients", json={**PERSON, "notes": "Mine"}, headers=kim)
+    assert theirs.status_code == 201 and theirs.json()["id"] != a.json()["id"]
+
+
+async def test_a_required_address_is_filled_in_by_any_of_its_parts(client, tenant):
+    tid = await _type(client, tenant)
+    lay = (await client.get("/api/forms/layout?form=client", headers=tenant)).json()["items"]
+    items = [{"ref": i["ref"], "visible": True, "required": "intake" if i["ref"] == "sys:address" else i["require"]} for i in lay]
+    assert (await client.put("/api/forms/layout", json={"form": "client", "items": items}, headers=tenant)).status_code == 200
+    for n, (part, ok) in enumerate([({}, False), ({"addr_city": "  "}, False), ({"addr_street": "12 High St"}, True), ({"addr_city": "Pune"}, True), ({"address": "12 High St"}, True)]):
+        who = {"name": f"P{n}", "phone": f"+1416555020{n}", **part}
+        r = await client.post("/api/clients", json=who, headers=tenant)
+        assert r.status_code == (201 if ok else 422), (part, r.text)
+        if "address" not in part:
+            r = await client.post("/api/orders", json={"type_id": tid, "new_client": {**who, "phone": f"+1416555030{n}"}, "asset_serial": f"N{n}"}, headers=tenant)
+            assert r.status_code == (201 if ok else 422), (part, r.text)
+
+
+async def test_the_public_api_takes_no_new_customer_on_a_job():
+    from backend.routers import v1
+    assert set(v1.OrderIn.model_fields) == {"client_id", "location_id", "complaint", "assigned_to_id", "duration_min"}
+    assert v1.OrderIn.model_config["extra"] == "forbid"
+    assert set(v1.ContactIn.model_fields) == {"name", "phone", "email", "address", "client_type"}
+
+
 # ── Unlock codes ─────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("label,secret", [
     ("Passcode", True), ("Device passcode", True), ("Login password", True), ("Pattern lock", True), ("PIN", True),

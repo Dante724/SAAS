@@ -52,8 +52,8 @@ describe("AppointmentsHub scheduler", () => {
     await waitFor(() => expect(calls.some((c) => c.url.includes(`/appointments?date_str=${N}`))).toBe(true));
     // 18:30 is after closing (16:00): the grid widens so the appointment still shows.
     expect(await screen.findByText(/Screen repair/)).toBeInTheDocument();
-    expect(screen.getByText("18:00")).toBeInTheDocument();
-    expect(screen.queryByText("09:00")).not.toBeInTheDocument();
+    expect(screen.getByText("6:00 PM")).toBeInTheDocument();
+    expect(screen.queryByText("9:00 AM")).not.toBeInTheDocument();
 
     // Switching views keeps the chosen day.
     await userEvent.click(screen.getByRole("button", { name: /Agenda/ }));
@@ -68,9 +68,9 @@ describe("AppointmentsHub scheduler", () => {
     await userEvent.click(screen.getByRole("button", { name: "Next day" }));
     expect(await screen.findByText(/Screen repair/)).toBeInTheDocument();
     expect(screen.getByText("Closed")).toBeInTheDocument();
-    expect(screen.getByText("09:00")).toBeInTheDocument();
-    expect(screen.queryByText("08:00")).toBeNull();
-    expect(screen.getByText("16:00")).toBeInTheDocument();
+    expect(screen.getByText("9:00 AM")).toBeInTheDocument();
+    expect(screen.queryByText("8:00 AM")).toBeNull();
+    expect(screen.getByText("4:00 PM")).toBeInTheDocument();
   });
 
   it("books from the empty day with the date filled in, a picked client and a slot", async () => {

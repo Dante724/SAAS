@@ -1,6 +1,7 @@
 import { forwardRef, useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { Loader2, Plus, Search } from "lucide-react";
 import type { Hit } from "./server";
+import { useAssets } from "../../hooks/useAssets";
 
 // Sizes come from the approved drawings: 34px controls with 6px corners (44px on a phone or in
 // Tekly Go), 8px card corners, and one hairline ring in place of a border.
@@ -51,6 +52,9 @@ export const TextField = forwardRef<HTMLInputElement, TextProps>(function TextFi
   );
 });
 
+export const digits = (s: string) => s.replace(/\D/g, "");
+export const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export type AddKind = "name" | "phone" | "email";
 /** What the typed text is, so a new customer starts with it in the right field. */
 export function typedKind(q: string): AddKind {
@@ -77,6 +81,8 @@ type FinderProps = {
   active: number; onActive: (i: number) => void;
   onPick: (h: Hit) => void;
   onAdd?: () => void;          // absent for a role that can't create contacts
+  /** Someone half typed in: a row of their own goes on with them. */
+  resume?: { name: string; run: () => void };
   busy?: string;            // what is happening to the pick, said in the list
   touch?: boolean;
   /** In a form: the list floats over the fields below, as wide as the row, with each person's devices. */
@@ -87,14 +93,16 @@ const deviceNames = (h: Hit) => (h.devices || []).map((d) => d.model || d.brand)
 
 /** The search box and its list. The list sits in the card, under the box, so it can't be clipped. */
 export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
-  { q, onQ, hits, state, open, onOpen, active, onActive, onPick, onAdd, busy, touch, floating }, ref) {
+  { q, onQ, hits, state, open, onOpen, active, onActive, onPick, onAdd, resume, busy, touch, floating }, ref) {
   const id = useId();
+  const assets = useAssets();
   const typed = q.trim();
   // The add row waits for the first answer: if it showed at once, a match would land under the pointer a moment later.
   const adds = !!onAdd && !!typed && !(state === "loading" && !hits.length);
-  const count = hits.length + (adds ? 1 : 0);
+  const goes = !!resume && adds;
+  const count = hits.length + (goes ? 1 : 0) + (adds ? 1 : 0);
   const shown = open && !!typed;
-  const choose = (i: number) => { if (busy) return; if (i < hits.length) onPick(hits[i]); else onAdd?.(); };
+  const choose = (i: number) => { if (busy) return; if (i < hits.length) onPick(hits[i]); else if (goes && i === hits.length) resume!.run(); else onAdd?.(); };
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Escape") { if (shown) { e.stopPropagation(); onOpen(false); } return; }
@@ -135,7 +143,7 @@ export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
                   {floating ? <>
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-medium text-ink-primary"><Marked text={h.name} q={typed} /></span>
-                      <span className="mt-0.5 block truncate text-label text-ink-secondary">{deviceNames(h)}</span>
+                      {assets && <span className="mt-0.5 block truncate text-label text-ink-secondary">{deviceNames(h)}</span>}
                     </span>
                     <span className="shrink-0 text-right text-label">
                       <span className="block tabular-nums text-ink-secondary"><Marked text={h.phone || ""} q={typed} /></span>
@@ -148,12 +156,12 @@ export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
                   <span className="shrink-0 text-label text-ink-tertiary">{pastJobs(h.order_count)}</span></>}
                 </li>
               ))}
-              {adds && (
-                <li id={`${id}-${hits.length}`} role="option" aria-selected={active >= hits.length} onMouseMove={() => active < hits.length && onActive(hits.length)} onClick={() => choose(hits.length)}
-                  className={`flex min-h-[44px] cursor-pointer items-center gap-2 px-3.5 py-2 text-sm font-medium text-primary ${hits.length || status ? "mt-1.5 border-t border-slate-200" : ""} ${active >= hits.length ? on : ""}`}>
-                  <Plus size={16} className="shrink-0" aria-hidden /><span className="min-w-0 break-words">{addLabel(q)}</span>
+              {[...(goes ? [`Go on adding ${resume!.name}`] : []), ...(adds ? [addLabel(q)] : [])].map((label, n) => { const i = hits.length + n; return (
+                <li key={n} id={`${id}-${i}`} role="option" aria-selected={i === active} onMouseMove={() => i !== active && onActive(i)} onClick={() => choose(i)}
+                  className={`flex min-h-[44px] cursor-pointer items-center gap-2 px-3.5 py-2 text-sm font-medium text-primary ${!n && (hits.length || status) ? "mt-1.5 border-t border-slate-200" : ""} ${i === active ? on : ""}`}>
+                  <Plus size={16} className="shrink-0" aria-hidden /><span className="min-w-0 break-words">{label}</span>
                 </li>
-              )}
+              ); })}
             </ul>
           )}
         </div>
@@ -161,3 +169,13 @@ export const Finder = forwardRef<HTMLInputElement, FinderProps>(function Finder(
     </div>
   );
 });
+
+/** What was typed in a full form that was then closed: it is saved with the rest, unless discarded. */
+export function KeptLine({ names, onDiscard, touch, disabled }: { names: string[]; onDiscard: () => void; touch?: boolean; disabled?: boolean }) {
+  return (
+    <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-label text-ink-secondary">
+      <span role="status" className="min-w-0 break-words">Also saved: {names.join(", ")}</span>
+      <button type="button" disabled={disabled} onClick={onDiscard} className={`hit44 rounded font-medium text-primary hover:underline ${touch ? "min-h-[44px]" : ""}`}>Discard</button>
+    </p>
+  );
+}

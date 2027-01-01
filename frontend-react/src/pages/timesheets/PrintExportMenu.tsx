@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { M } from "../../components/Shell";
 import FloatingMenu from "../../components/FloatingMenu";
-import { buttonClass } from "../../components/Button";
+import { controlClass } from "../../components/ControlButton";
 import { api, downloadAuthed } from "../../api/client";
 import { printHtmlInFrame } from "../../lib/safeHtml";
 import { rotaHtml, timesheetHtml, type Rota, type TimesheetDays } from "./printViews";
@@ -32,12 +32,12 @@ export default function PrintExportMenu({ from, to, onError }: { from: string; t
     }
   }
 
-  const row = "flex w-full min-h-10 items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-ink-primary hover:bg-slate-50";
+  const row = "flex h-[34px] w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm font-medium text-ink-primary hover:bg-slate-50 max-sm:h-11";
   return (
     <>
       <button type="button" data-print-export aria-haspopup="menu" aria-expanded={open} disabled={busy}
-        onClick={() => setOpen((v) => !v)} className={buttonClass("secondary", "md")}>
-        <M n="print" c="text-sm" />{busy ? "Preparing…" : "Print & export"}<M n="expand_more" c="text-sm" />
+        onClick={() => setOpen((v) => !v)} className={controlClass("plain", false, "max-sm:h-11")}>
+        <M n="print" c="text-base" />{busy ? "Preparing…" : "Print & export"}<M n="expand_more" c="text-base text-ink-tertiary" />
       </button>
       {open && (
         <FloatingMenu anchorSel="[data-print-export]" onClose={() => setOpen(false)} width={248}>

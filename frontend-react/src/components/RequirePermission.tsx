@@ -2,8 +2,10 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import Shell, { M } from "./Shell";
 import { useMe, NAV_PERM, NAV_PERM_ANY, navAllowed } from "../context/Me";
+import { useAssets } from "../hooks/useAssets";
 import { needsPermission } from "./permissionText";
 import { buttonClass } from "./Button";
+import { useTerminology } from "../lib/useTerminology";
 
 // QA 12-13 P3/P4: the menu hides an area a role can't use, but typing its address used to open it
 // anyway, with Save buttons that then failed. Wrap such a route in this: someone without the
@@ -26,20 +28,35 @@ const AREAS: Record<string, { area: string; perm: string; title?: string }> = {
 
 export default function RequirePermission({ path, children }: { path: string; children: ReactNode }) {
   const { me, loading, can } = useMe();
+  const assets = useAssets();
   const code = NAV_PERM[path] ?? NAV_PERM_ANY[path]?.[0];
   if (!code) return <>{children}</>;
   if (!me && loading) return <div className="p-10 text-ink-tertiary text-sm">Loading…</div>;
-  if (navAllowed(can, path)) return <>{children}</>;
   const a = AREAS[path] || { area: "this page", perm: code };
+  if (navAllowed(can, path)) return path !== "/assets" || assets ? <>{children}</> : <AssetsOff />;
+  return <Closed name={a.title || a.area} icon="lock" title={`You don't have access to ${a.area}`} text={needsPermission(a.perm)} />;
+}
+
+/** The Assets page of a shop that keeps no items (Settings › Industry › Asset tracking). */
+export function AssetsOff() {
+  const { can } = useMe();
+  const word = useTerminology().assets;
+  return <Closed name={word} icon="info" title="Asset tracking is off"
+    text={`This shop doesn't keep a list of ${word.toLowerCase()}. Nothing was deleted, and it all comes back when tracking is on again.`}
+    settings={can("can_manage_settings") ? "/settings?section=industry" : undefined} />;
+}
+
+function Closed({ name, icon, title, text, settings }: { name: string; icon: string; title: string; text: string; settings?: string }) {
   return (
-    <Shell title={a.title || a.area}>
+    <Shell title={name}>
       <div className="flex-1 overflow-y-auto grid place-items-center p-10">
         <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-6">
-          <M n="lock" c="text-lg text-ink-tertiary" />
-          <h1 className="mt-2 text-base font-semibold text-ink-primary">You don't have access to {a.area}</h1>
-          <p className="mt-1.5 text-sm text-ink-secondary">{needsPermission(a.perm)}</p>
-          <div className="mt-5 flex">
-            <Link to="/" className={buttonClass("primary")}>Go to Home</Link>
+          <M n={icon} c="text-lg text-ink-tertiary" />
+          <h1 className="mt-2 text-base font-semibold text-ink-primary">{title}</h1>
+          <p className="mt-1.5 text-sm text-ink-secondary">{text}</p>
+          <div className="mt-5 flex gap-2">
+            {settings && <Link to={settings} className={buttonClass("primary")}>Open Settings</Link>}
+            <Link to="/" className={buttonClass(settings ? "secondary" : "primary")}>Go to Home</Link>
           </div>
         </div>
       </div>

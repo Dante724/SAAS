@@ -11,6 +11,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, UserPlus, X } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
+import { useAssets, useAssetsCheck } from "../../hooks/useAssets";
 import { Card, GoButton, IconButton, Page, PrimaryButton, goArea, goField } from "../components/ui";
 import Chip from "../components/Chip";
 import IntakeFields, { intakeFieldsFrom } from "../components/IntakeFields";
@@ -44,6 +45,7 @@ export default function NewJob() {
   const toast = useToast();
   const wide = useWide();
   const { me, can } = useMe();
+  const assets = useAssets(), checkAssets = useAssetsCheck();
   const fmt = (n?: number | null) => money(me?.currency, n);
   const staff = useStaff();
   const mayEstimate = can("can_create_estimates");
@@ -110,13 +112,14 @@ export default function NewJob() {
     if (!typeId) { setFields([]); return; }
     api.get<{ items: any[] }>(`/forms/layout?form=order&type_id=${encodeURIComponent(typeId)}`)
       .then((r) => {
-        setFields(intakeFieldsFrom(r.items || []));
+        checkAssets(r.items || []);
+        setFields(intakeFieldsFrom(r.items || []).filter((f) => assets || !f.locked));   // an unlock code is the item's
         const it = (r.items || []).find((i) => i.kind === "system" && i.key === "asset");
         setAsksItem(!it || !!it.visible);
         const c = (r.items || []).find((i) => i.kind === "system" && i.key === "client");
         setNeedsCustomer(!!c?.visible && !!c?.required);
       }).catch(() => setFields([]));
-  }, [typeId]);
+  }, [typeId, assets]);
 
   useEffect(() => {
     if (client || adding) return;
@@ -137,6 +140,7 @@ export default function NewJob() {
 
   function pickClient(c: Client) {
     setClient(c); setResults([]); setQ(""); setCustomerGap(false);
+    if (!assets) return;
     const devs = c.devices || [];
     setDeviceId(devs.length === 1 ? devs[0].id : null);
     setNewDevice(devs.length ? null : { brand: "", model: "", serial: "", imei: "" });
@@ -253,7 +257,7 @@ export default function NewJob() {
           intro={
             <div className="mb-3 rounded-xl border border-slate-200 bg-white p-4 text-left">
               <p className="text-go-sub font-semibold text-ink-tertiary">{terms?.shop || "Drop-off terms"} · {created.order_number}</p>
-              <p className="mt-1.5 max-h-[18vh] overflow-y-auto whitespace-pre-wrap text-go-body leading-relaxed text-ink-primary">{terms?.terms || "Please sign to confirm you've left this item with us."}</p>
+              <p className="mt-1.5 max-h-[18vh] overflow-y-auto whitespace-pre-wrap text-go-body leading-relaxed text-ink-primary">{terms?.terms || (assets ? "Please sign to confirm you've left this item with us." : "Please sign to confirm the drop-off.")}</p>
               <p className="mt-2 text-go-sub text-ink-secondary">{client?.name ? `${client.name}, please sign below.` : "Please sign below."}</p>
             </div>
           } />
@@ -304,7 +308,7 @@ export default function NewJob() {
                 {results.map((c) => (
                   <button key={c.id} onClick={() => pickClient(c)} className="w-full min-h-[3.25rem] px-4 py-2 text-left active:bg-slate-50">
                     <p className="font-medium text-ink-primary">{c.name}</p>
-                    <p className="text-go-sub text-ink-secondary truncate">{[c.phone, ...(c.devices || []).slice(0, 2).map(deviceLabel)].filter(Boolean).join(" · ")}</p>
+                    <p className="text-go-sub text-ink-secondary truncate">{[c.phone, ...(assets ? c.devices || [] : []).slice(0, 2).map(deviceLabel)].filter(Boolean).join(" · ")}</p>
                   </button>
                 ))}
                 {term.length >= 2 && (
@@ -320,7 +324,7 @@ export default function NewJob() {
         )}
       </section>
 
-      {client && (
+      {client && assets && (
         <section className="mb-5">
           <Label>Device</Label>
           <div className="flex flex-wrap gap-2">
@@ -347,8 +351,8 @@ export default function NewJob() {
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <input value={newDevice.brand} onChange={(e) => setNewDevice({ ...newDevice, brand: e.target.value })} placeholder="Brand" aria-label="Brand" className={field} />
                 <input value={newDevice.model} onChange={(e) => setNewDevice({ ...newDevice, model: e.target.value })} placeholder="Model" aria-label="Model" className={field} />
-                <input value={newDevice.imei} onChange={(e) => setNewDevice({ ...newDevice, imei: e.target.value })} placeholder="IMEI" aria-label="IMEI" inputMode="numeric" className={`${field} col-span-2 md:col-span-1`} />
-                <input value={newDevice.serial} onChange={(e) => setNewDevice({ ...newDevice, serial: e.target.value })} placeholder="Serial number" aria-label="Serial number" autoCapitalize="characters" className={`${field} col-span-2 md:col-span-1`} />
+                <input value={newDevice.imei} onChange={(e) => setNewDevice({ ...newDevice, imei: e.target.value })} placeholder="IMEI" aria-label="IMEI" autoCapitalize="characters" autoCorrect="off" spellCheck={false} autoComplete="off" className={`${field} col-span-2 md:col-span-1`} />
+                <input value={newDevice.serial} onChange={(e) => setNewDevice({ ...newDevice, serial: e.target.value })} placeholder="Serial number" aria-label="Serial number" autoCapitalize="characters" autoCorrect="off" spellCheck={false} autoComplete="off" className={`${field} col-span-2 md:col-span-1`} />
                 {(newDevice.brand.trim() || newDevice.model.trim()) && !newDevice.imei.trim() && !newDevice.serial.trim() && <p className="col-span-2 text-go-sub text-ink-secondary">No number on it? Leave these empty and it gets one when you save.</p>}
               </div>
               <p className="mt-3 mb-2 px-1 text-go-sub font-semibold text-ink-tertiary">Condition at drop-off</p>
@@ -365,9 +369,9 @@ export default function NewJob() {
         <Label>Problem</Label>
         <textarea value={complaint} onChange={(e) => setComplaint(e.target.value)} rows={3} placeholder="What's wrong?" aria-label="Problem"
           className={goArea("min-h-[5.5rem]")} />
-        <div className="mt-2 flex flex-wrap gap-2">
+        {assets && <div className="mt-2 flex flex-wrap gap-2">
           {PROBLEMS.map((p) => <Chip key={p} onClick={() => setComplaint((c) => addProblem(c, p))}>{p}</Chip>)}
-        </div>
+        </div>}
       </section>
 
       {types.length > 1 && (
@@ -487,7 +491,7 @@ export default function NewJob() {
             <Card className="p-4 space-y-2.5 text-go-body">
               <p className="text-go-sub font-semibold text-ink-tertiary">Booking in</p>
               <Row k="Customer" v={client?.name || NO_CUSTOMER} />
-              <Row k="Device" v={deviceId ? deviceLabel((client?.devices || []).find((d) => d.id === deviceId) || { id: "" }) : newDevice && (newDevice.brand || newDevice.model) ? `${newDevice.brand} ${newDevice.model}`.trim() : "—"} />
+              {assets && <Row k="Device" v={deviceId ? deviceLabel((client?.devices || []).find((d) => d.id === deviceId) || { id: "" }) : newDevice && (newDevice.brand || newDevice.model) ? `${newDevice.brand} ${newDevice.model}`.trim() : "—"} />}
               <Row k="Problem" v={complaint.trim() || "—"} />
               {types.length > 1 && <Row k="Type" v={types.find((t) => t.id === typeId)?.name || "—"} />}
               <Row k="Priority" v={PRIORITY_LABEL[priority]} warn={priority > 0} />

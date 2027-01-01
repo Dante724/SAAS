@@ -1,11 +1,18 @@
+// The work orders calendar: Day by person, Week and Month by date, and Technicians by person and date.
+// A job is the same block in all of them, in its status colour; it moves by dragging it.
 import { NO_CUSTOMER } from "../../lib/noCustomer";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { M } from "../../components/Shell";
+import { controlClass } from "../../components/ControlButton";
+import ViewSwitch from "../../components/ViewSwitch";
+import CalendarGrid, { type CalColumn, type Visit } from "../appointments/CalendarGrid";
 import { Order } from "./types";
-import { api } from "../../api/client";
+import { api, getLocationScope } from "../../api/client";
 import { clickable } from "../../lib/clickable";
 import { loadFailed, saveFailed } from "../../lib/notice";
-import { Avatar, statusPill, statusTone } from "./look";
+import { useMoves } from "../../lib/moves";
+import { useMedia } from "../../hooks/useMedia";
+import { Avatar, statusTone } from "./look";
 
 type WorkingHours = Record<string, { open?: string; close?: string; closed?: boolean }>;
 
@@ -13,7 +20,7 @@ type Status = { id: string; name?: string; key?: string; status_group?: string; 
 type SchedulerViewProps = {
   allOrders: Order[];
   /** The page's search and Filter menu. The range endpoint takes only dates, so they apply here. */
-  filters: { q: string; assignee: string; priority: string };
+  filters: { q: string; assignee: string; priority: string; status?: string | null; /** the chosen technician, who may have left since */ assigneeName?: string };
   stOf: (o: Order) => Status | undefined;
   onOpen: (o: Order) => void;
   onRefetch: () => void;
@@ -21,17 +28,25 @@ type SchedulerViewProps = {
   refreshKey: number;
   /** Left out for a role that can't create jobs: the empty slots are then not clickable. */
   onCreate?: (prefill: { assigneeId?: string; scheduledFor?: string }) => void;
+  /** Changing a job's time, and handing it to someone else: two separate rights. */
+  canMove?: boolean;
+  canAssign?: boolean;
 };
+type Job = { id: string; order_number?: string; status?: string; priority?: number; client_name?: string | null; scheduled_for: string; duration_min?: number; assigned_to_id?: string | null; assigned_to_name?: string | null };
+type Person = { id: string; name: string; in_assignees?: boolean; active?: boolean };
+const NOBODY = "__un";
 
-export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefetch, refreshKey, onCreate }: SchedulerViewProps) {
+export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefetch, refreshKey, onCreate, canMove = true, canAssign = true }: SchedulerViewProps) {
   const [schedMode, setSchedMode] = useState<"day" | "week" | "month" | "techs">("week");
   const [anchor, setAnchor] = useState<Date>(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; });
-  const [sched, setSched] = useState<any[] | null>(null);
-  const [dragId, setDragId] = useState<string | null>(null);
+  const [sched, setSched] = useState<Job[] | null>(null);
+  const [drag, setDrag] = useState<Job | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const [resizing, setResizing] = useState<{ id: string; startY: number; startDur: number } | null>(null);
+  const [people, setPeople] = useState<Person[]>([]);
+  const moves = useMoves<Job>();
+  const phone = useMedia("(max-width: 639px)");
   const [workingHours, setWorkingHours] = useState<WorkingHours | null>(null);
-  type TechWorkload = { employee_id: string; name: string; scheduled_count: number; scheduled_minutes: number; daily_capacity_minutes: number; utilization_pct: number; skills: string[] };
+  type TechWorkload = { employee_id: string; name: string; scheduled_count: number; scheduled_minutes: number; daily_capacity_minutes: number; utilization_pct: number; location_id?: string | null };
   const [workload, setWorkload] = useState<TechWorkload[]>([]);
 
   useEffect(() => {
@@ -46,6 +61,8 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
     const dateStr = isoD(anchor);
     api.get<{ technicians: TechWorkload[] }>(`/orders/scheduler/workload?date_str=${dateStr}`).then((r) => setWorkload(r.technicians || [])).catch(() => setWorkload([]));
   }, [anchor, refreshKey]);
+
+  useEffect(() => { api.get<any>("/staff/employees").then((r) => setPeople((r.items || r || []).filter((e: Person) => e.in_assignees !== false && e.active !== false))).catch(() => setPeople([])); }, []);
 
   const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
   const bizHours = useMemo(() => {
@@ -110,7 +127,7 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
   useEffect(() => {
     const [from, to] = schedRange();
     let live = true;
-    api.get<any>(`/orders/scheduler/range?from_str=${isoD(from)}&to_str=${isoD(to)}`).then((r) => { if (live) setSched(r.items || []); })
+    api.get<any>(`/orders/scheduler/range?from_str=${isoD(from)}&to_str=${isoD(to)}`).then((r) => { if (live && !moves.busy()) setSched(r.items || []); })
       .catch((e) => { if (live) { setSched([]); loadFailed("the schedule")(e); } });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -121,137 +138,108 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
   const list = (sched || []).filter((o) =>
     (!needle || `${o.order_number || ""} ${o.client_name || ""}`.toLowerCase().includes(needle))
     && (!filters.assignee || (filters.assignee === "__none" ? !o.assigned_to_id : o.assigned_to_id === filters.assignee))
+    && (!filters.status || (o.status || "").toLowerCase().replace(/\s+/g, "_") === filters.status)
     && (!filters.priority || (filters.priority === "urgent" ? (o.priority || 0) >= 1 : String(o.priority || 0) === filters.priority)));
   const sameDay = (iso: string, d: Date) => { const x = new Date(iso); return x.getFullYear() === d.getFullYear() && x.getMonth() === d.getMonth() && x.getDate() === d.getDate(); };
   const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const today = new Date(); today.setHours(0, 0, 0, 0);
-  const step = (n: number) => setAnchor((a) => { const d = new Date(a); if (schedMode === "day") d.setDate(d.getDate() + n); else if (schedMode === "month") d.setMonth(d.getMonth() + n); else d.setDate(d.getDate() + n * 7); return d; });
+  const step = (n: number) => setAnchor((a) => { const d = new Date(a); if (schedMode === "day") d.setDate(d.getDate() + n); else if (schedMode === "month") return new Date(a.getFullYear(), a.getMonth() + n, 1); // the 31st has no twin in every month
+     else d.setDate(d.getDate() + n * 7); return d; });
   const dayItems = (d: Date) => list.filter((o) => o.scheduled_for && sameDay(o.scheduled_for, d)).sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for));
   const openCard = (o: any) => onOpen(allOrders.find((x) => x.id === o.id) || o);
 
-  const reschedule = useCallback(async (orderId: string, newDate: Date) => {
-    const order = list.find((o) => o.id === orderId);
-    if (!order) return;
-    const oldDt = new Date(order.scheduled_for);
-    const newDt = new Date(newDate);
-    newDt.setHours(oldDt.getHours(), oldDt.getMinutes(), 0, 0);
-    // Scheduled times are the shop's own clock with no zone; a UTC time would shift for a browser elsewhere.
-    const scheduled_for = `${isoD(newDt)}T${String(newDt.getHours()).padStart(2, "0")}:${String(newDt.getMinutes()).padStart(2, "0")}:00`;
-    setSched((prev) => (prev || []).map((o) => o.id === orderId ? { ...o, scheduled_for } : o));
-    try {
-      await api.patch(`/orders/${orderId}/schedule`, { scheduled_for });
+  // The card moves at once; the server's answer (or its refusal, which puts the card back) follows.
+  const save = (o: Job, change: Partial<Job>, what: string) => {
+    setSched((prev) => (prev || []).map((x) => (x.id === o.id ? { ...x, ...change } : x)));
+    const { assigned_to_name: _name, ...sent } = change;
+    if ("assigned_to_id" in sent) sent.assigned_to_id = sent.assigned_to_id || "";     // "" = nobody
+    // Each change holds only its own fields, so every refusal is told, also when a later change went through.
+    moves.run(o, async (saved) => {
+      try { await api.patch(`/orders/${o.id}/schedule`, sent); } catch (e) { saveFailed(what)(e); throw e; }
+      return { ...saved, ...change };
+    }, (kept) => {
+      setSched((prev) => (prev || []).map((x) => (x.id === o.id ? kept : x)));
       onRefetch();
-    } catch (e) {
-      saveFailed("move the job")(e);
-      setSched((prev) => (prev || []).map((o) => o.id === orderId ? { ...o, scheduled_for: order.scheduled_for } : o));
-    }
-  }, [list, onRefetch]);
-
-  const updateDuration = useCallback(async (orderId: string, durationMin: number) => {
-    const clamped = Math.max(15, Math.min(480, Math.round(durationMin / 15) * 15));
-    setSched((prev) => (prev || []).map((o) => o.id === orderId ? { ...o, duration_min: clamped } : o));
-    try {
-      await api.patch(`/orders/${orderId}/schedule`, { duration_min: clamped });
-      onRefetch();
-    } catch (e) {
-      saveFailed("change the length of the job")(e);
-      onRefetch();
-    }
-  }, [onRefetch]);
-
-  const onDragStart = (e: React.DragEvent, orderId: string) => {
-    setDragId(orderId);
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", orderId);
-    if (e.currentTarget instanceof HTMLElement) e.currentTarget.style.opacity = "0.5";
+    });
   };
-  const onDragEnd = (e: React.DragEvent) => {
-    setDragId(null); setDropTarget(null);
-    if (e.currentTarget instanceof HTMLElement) e.currentTarget.style.opacity = "1";
+  // Scheduled times are the shop's own clock with no zone; a UTC time would shift for a browser elsewhere.
+  const wall = (d: Date, minute: number) => `${isoD(d)}T${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}:00`;
+  const minuteOf = (iso: string) => { const d = new Date(iso); return d.getHours() * 60 + d.getMinutes(); };
+  const personOf = (o: { assigned_to_id?: string | null }) => o.assigned_to_id || NOBODY;
+  const nameOf = (id: string) => columnsOf.find(([x]) => x === id)?.[1];
+  const moveTo = (o: Job, d: Date, minute = minuteOf(o.scheduled_for), person = personOf(o)) => {
+    const at = wall(d, minute), change: Partial<Job> = {};
+    if (at !== o.scheduled_for.slice(0, 19)) change.scheduled_for = at;
+    if (person !== personOf(o)) { change.assigned_to_id = person === NOBODY ? null : person; change.assigned_to_name = person === NOBODY ? null : nameOf(person); }
+    if (Object.keys(change).length) save(o, change, "move the job");
   };
-  const onDragOver = (e: React.DragEvent, dateKey: string) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; setDropTarget(dateKey); };
-  const onDragLeave = () => setDropTarget(null);
-  const onDrop = (e: React.DragEvent, targetDate: Date) => {
-    e.preventDefault();
-    const orderId = e.dataTransfer.getData("text/plain");
-    if (orderId) reschedule(orderId, targetDate);
-    setDragId(null); setDropTarget(null);
-  };
+  const takes = (o: Job, person: string) => canMove && (person === personOf(o) || (canAssign && (person === NOBODY || !people.length || people.some((p) => p.id === person))));
+  /** What a date (or a person's date) needs to have a job dropped on it. */
+  const drop = (key: string, d: Date, person?: string) => ({
+    onDragOver: (e: React.DragEvent) => { if (!drag || (person && !takes(drag, person))) return; e.preventDefault(); if (dropTarget !== key) setDropTarget(key); },
+    onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropTarget((k) => (k === key ? null : k)); },
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); const o = drag; setDrag(null); setDropTarget(null); if (o && (!person || takes(o, person))) moveTo(o, d, undefined, person); },
+  });
 
-  useEffect(() => {
-    if (!resizing) return;
-    const onMove = (e: MouseEvent) => {
-      if (!resizing) return;
-      const dy = e.clientY - resizing.startY;
-      const newDur = resizing.startDur + Math.round(dy / 2);
-      const clamped = Math.max(15, Math.min(480, Math.round(newDur / 15) * 15));
-      setSched((prev) => (prev || []).map((o) => o.id === resizing.id ? { ...o, duration_min: clamped } : o));
-    };
-    const onUp = () => {
-      if (resizing) {
-        const order = list.find((o) => o.id === resizing.id);
-        if (order) updateDuration(resizing.id, order.duration_min || 60);
-      }
-      setResizing(null);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    return () => { window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); };
-  }, [resizing, list, updateDuration]);
+  // Everyone who can be given a job, and anyone who already has one here. Nobody comes first.
+  const columnsOf: [string, string][] = (() => {
+    const all = new Map<string, string>([[NOBODY, "Unassigned"]]);
+    [...people].sort((a, b) => a.name.localeCompare(b.name)).forEach((p) => all.set(p.id, p.name));
+    (sched || []).forEach((o) => { if (o.assigned_to_id && !all.has(o.assigned_to_id)) all.set(o.assigned_to_id, o.assigned_to_name || "Former staff"); });
+    const only = filters.assignee === "__none" ? NOBODY : filters.assignee;
+    if (only && !all.has(only)) all.set(only, filters.assigneeName || "Former staff");
+    return [...all].filter(([id]) => !only || id === only);
+  })();
 
   const durLabel = (min: number) => min >= 60 ? `${Math.floor(min / 60)}h${min % 60 ? ` ${min % 60}m` : ""}` : `${min}m`;
 
   const WorkloadBar = ({ techId }: { techId: string }) => {
     const w = workload.find((t) => t.employee_id === techId);
     if (!w) return null;
-    const pct = Math.min(w.utilization_pct, 100);
-    const color = w.utilization_pct > 90 ? "bg-rose-500" : w.utilization_pct > 70 ? "bg-amber-500" : "bg-emerald-500";
+    const over = w.utilization_pct > 90, color = over ? "bg-rose-500" : w.utilization_pct > 70 ? "bg-amber-500" : "bg-emerald-500";
     return (
-      <div className="mt-1 flex items-center gap-1.5" title={`${w.scheduled_minutes} of ${w.daily_capacity_minutes} min`}>
-        <div className="flex-1 h-1.5 rounded-full bg-slate-200 overflow-hidden">
-          <div className={`h-full rounded-full ${color} transition-all`} style={{ width: `${pct}%` }} />
-        </div>
-        <span className={`text-xs font-semibold tabular-nums ${w.utilization_pct > 90 ? "text-rose-600" : "text-ink-tertiary"}`}>{w.utilization_pct}%</span>
+      <div className="mt-1.5 flex items-center gap-2">
+        <span aria-hidden className="h-1 min-w-6 flex-1 overflow-hidden rounded-full bg-slate-200"><span className={`block h-full rounded-full ${color}`} style={{ width: `${Math.min(w.utilization_pct, 100)}%` }} /></span>
+        <span className={`whitespace-nowrap text-xs tabular-nums ${over ? "font-medium text-rose-700" : "text-ink-tertiary"}`}>{durLabel(w.scheduled_minutes)} of {durLabel(w.daily_capacity_minutes)}{getLocationScope() && ", all locations"}</span>
       </div>
     );
   };
 
-  const totalMinutes = workload.reduce((s, t) => s + t.scheduled_minutes, 0);
-  const totalCapacity = workload.reduce((s, t) => s + t.daily_capacity_minutes, 0);
+  // A bar is a person's whole day, wherever they work; the total is the chosen branch's own people,
+  // and those with no branch of their own who have a job there that day.
+  const branch = getLocationScope(), team = workload.filter((t) => !branch || t.location_id === branch || (!t.location_id && (sched || []).some((o) => o.assigned_to_id === t.employee_id)));
+  const totalMinutes = team.reduce((s, t) => s + t.scheduled_minutes, 0);
+  const totalCapacity = team.reduce((s, t) => s + t.daily_capacity_minutes, 0);
   const overCapacity = totalCapacity > 0 && totalMinutes > totalCapacity;
 
-  const DragCard = ({ o, showTime = true, compact = false }: { o: any; showTime?: boolean; compact?: boolean }) => {
-    const dur = o.duration_min || 60;
+  const who = (o: Job) => o.client_name || NO_CUSTOMER;
+  const look = (o: Job) => { const t = statusTone(o.status, stOf(o as unknown as Order)); return { cls: t.cls, style: t.style, dot: <span aria-hidden className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle ${t.dotCls}`} style={t.dotStyle} />, status: stOf(o as unknown as Order)?.name || o.status || "" }; };
+  const aria = (o: Job) => [who(o), o.order_number, look(o).status, o.assigned_to_name].filter(Boolean).join(", ");
+  const flag = (o: Job) => (o.priority || 0) >= 1 && <M n="flag" c="ml-auto shrink-0 text-sm text-rose-600" />;
+  const dragProps = (o: Job) => ({
+    draggable: canMove,
+    onDragStart: (e: React.DragEvent) => { e.stopPropagation(); if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", o.id); } setDrag(o); },
+    onDragEnd: () => { setDrag(null); setDropTarget(null); },
+  });
+  /** One job on a date: the full block in Week, two lines by technician, one line in Month. */
+  const block = (o: Job, size: "full" | "short" | "line") => {
+    const l = look(o);
     return (
-      <div
-        draggable
-        onDragStart={(e) => onDragStart(e, o.id)}
-        onDragEnd={onDragEnd}
-        className={`group/card relative w-full text-left bg-white rounded-lg border shadow-clay-sm hover:border-primary/40 transition-colors select-none ${dragId === o.id ? "border-primary/60 ring-1 ring-primary/20" : "border-slate-200/80"} ${compact ? "p-1" : "p-2"} cursor-grab active:cursor-grabbing`}
-      >
-        <button onClick={() => openCard(o)} className="w-full text-left">
-          <div className="flex items-center justify-between gap-1">
-            <span className="font-medium tabular-nums text-xs text-primary truncate">{o.order_number || o.id?.slice(0, 6)}</span>
-            {showTime && <span className="text-xs font-semibold text-ink-tertiary flex-shrink-0">{hhmm(o.scheduled_for)}</span>}
-          </div>
-          {!compact && <div className="text-xs font-semibold text-ink-primary truncate">{o.client_name || NO_CUSTOMER}</div>}
-          <div className={`flex flex-wrap items-center justify-between gap-1 ${compact ? "" : "mt-1"}`}>
-            {statusPill(o.status, stOf(o), true)}
-            {!compact && o.assigned_to_name && <span className="text-xs text-ink-tertiary truncate">{o.assigned_to_name}</span>}
-          </div>
-          {!compact && <div className="mt-1 flex items-center gap-1 text-xs text-ink-tertiary"><M n="schedule" c="text-xs" />{durLabel(dur)}</div>}
-        </button>
-        {!compact && (
-          <div
-            onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); setResizing({ id: o.id, startY: e.clientY, startDur: dur }); }}
-            className="absolute bottom-0 left-2 right-2 h-2 cursor-ns-resize flex items-center justify-center opacity-0 group-hover/card:opacity-100 transition-opacity"
-          >
-            <div className="w-8 h-0.5 rounded-full bg-slate-300" />
-          </div>
-        )}
+      <div key={o.id} {...clickable((e) => { e.stopPropagation(); openCard(o); })} {...dragProps(o)} aria-label={`${hhmm(o.scheduled_for)}, ${aria(o)}`} title={size === "full" ? undefined : `${hhmm(o.scheduled_for)} ${aria(o)}`}
+        className={`min-w-0 rounded-md text-left text-xs leading-4 transition-shadow hover:shadow-control ${l.cls} ${size === "line" ? "px-1.5 py-0.5" : "px-2 py-1.5"} ${canMove ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${drag?.id === o.id ? "opacity-40" : ""}`} style={l.style}>
+        {size === "line" ? <div className="truncate"><span className="tabular-nums">{hhmm(o.scheduled_for)}</span> <span className="font-medium">{who(o)}</span></div> : <>
+          <div className="flex items-center gap-1"><span className="truncate tabular-nums">{hhmm(o.scheduled_for)}{size === "full" && ` · ${durLabel(o.duration_min || 60)}`}</span>{flag(o)}</div>
+          <div className="truncate text-label font-medium">{who(o)}</div>
+          {size === "full" && <>
+            <div className="truncate tabular-nums">{o.order_number || o.id.slice(0, 6)}</div>
+            <div className="truncate">{l.dot}{l.status}</div>
+            {o.assigned_to_name && <div className="mt-1 flex min-w-0 items-center gap-1.5"><Avatar personId={o.assigned_to_id} name={o.assigned_to_name} size={18} /><span className="truncate">{o.assigned_to_name}</span></div>}
+          </>}
+        </>}
       </div>
     );
   };
+  const openDay = (d: Date) => { setAnchor(d); setSchedMode("day"); };
 
   const [rFrom] = schedRange();
   const label = schedMode === "day" ? anchor.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" })
@@ -265,199 +253,94 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
     onCreate?.({ assigneeId: techId, scheduledFor });
   };
 
+  const tall = "max(420px, calc(100vh - 326px))";   // the page's own head, so the calendar ends with the screen
   const fmtLong = (d: Date) => d.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
   const nWeeks = monthWeeks();
+  const arrow = controlClass("plain", false, "w-[34px] !px-0 max-sm:h-11 max-sm:w-11");
 
   return (
     <div>
-      <div className="flex items-center gap-2 mb-3 flex-wrap">
-        <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/70 text-xs">
-          {MODES.map(([m, l]) => <button key={m} aria-pressed={schedMode === m} onClick={() => setSchedMode(m)} className={`hit44 px-2.5 py-1 rounded-md font-semibold ${schedMode === m ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}>{l}</button>)}
-        </div>
-        <button aria-label="Previous" onClick={() => step(-1)} className="hit44 w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-ink-secondary"><M n="chevron_left" c="text-base" /></button>
-        <button onClick={() => { const d = new Date(); d.setHours(0, 0, 0, 0); setAnchor(d); }} className="hit44 px-3 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-ink-secondary">Today</button>
-        <button aria-label="Next" onClick={() => step(1)} className="hit44 w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-ink-secondary"><M n="chevron_right" c="text-base" /></button>
-        <span className="text-sm font-semibold text-ink-primary ml-1">{label}</span>
-        {sched === null && <span className="text-xs text-ink-tertiary ml-2">Loading…</span>}
-        <span className="ml-auto text-xs font-semibold text-ink-tertiary">{list.length} scheduled</span>
+      <div className="mb-3.5 flex flex-wrap items-center gap-2.5">
+        <ViewSwitch label="Calendar" value={schedMode} onChange={setSchedMode} views={MODES.map(([id, label]) => ({ id, label }))} />
+        <button aria-label="Previous" onClick={() => step(-1)} className={arrow}><M n="chevron_left" c="text-base" /></button>
+        <button onClick={() => { const d = new Date(); d.setHours(0, 0, 0, 0); setAnchor(d); }} className={controlClass("plain", false, "max-sm:h-11")}>Today</button>
+        <button aria-label="Next" onClick={() => step(1)} className={arrow}><M n="chevron_right" c="text-base" /></button>
+        <span className="ml-1 text-sm font-medium text-ink-primary">{label}</span>
+        {sched === null && <span className="ml-2 text-label text-ink-tertiary">Loading…</span>}
+        <span className="ml-auto text-label tabular-nums text-ink-tertiary">{list.length} scheduled</span>
       </div>
 
-      {overCapacity && (
-        <div className="mb-3 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 flex items-center gap-2">
-          <M n="warning" c="text-base text-rose-600" />
-          <span className="text-xs font-semibold text-rose-700">Over capacity: {durLabel(totalMinutes)} scheduled vs {durLabel(totalCapacity)} available</span>
-        </div>
+      {schedMode === "day" && overCapacity && (
+        <p className="mb-3 flex items-center gap-2 text-label font-medium text-rose-700"><M n="warning" c="text-base" />Over capacity: {durLabel(totalMinutes)} scheduled, {durLabel(totalCapacity)} available</p>
       )}
 
-      {/* DAY: time grid, one column per technician */}
       {schedMode === "day" && (() => {
         const items = dayItems(anchor);
-        const SLOT_MIN = 30;
         // Opening hours, stretched when a job sits outside them so none is left off the grid.
-        const startMin = (o: any) => { const d = new Date(o.scheduled_for); return d.getHours() * 60 + d.getMinutes(); };
-        const endMin = (o: any) => startMin(o) + (o.duration_min || 60);
-        const START_HOUR = Math.min(bizHours.start, ...items.map((o) => Math.floor(startMin(o) / 60)));
-        const END_HOUR = Math.min(24, Math.max(bizHours.end, ...items.map((o) => Math.ceil(endMin(o) / 60))));
-        // Jobs of one person that overlap sit side by side instead of on top of each other.
-        const lanes = (mine: any[]) => {
-          const ends: number[] = [], at = new Map<string, number>();
-          for (const o of mine) { let i = ends.findIndex((e) => e <= startMin(o)); if (i < 0) i = ends.length; ends[i] = endMin(o); at.set(o.id, i); }
-          return { at, n: Math.max(1, ends.length) };
-        };
-        const slots = Array.from({ length: (END_HOUR - START_HOUR) * 60 / SLOT_MIN }, (_, i) => {
-          const totalMin = START_HOUR * 60 + i * SLOT_MIN;
-          const h = Math.floor(totalMin / 60), m = totalMin % 60;
-          return { h, m, label: `${String(h % 12 || 12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`, totalMin };
-        });
-        const SLOT_H = 42;
-        const totalGridH = slots.length * SLOT_H;
-        const techMap = new Map<string, string>();
-        techMap.set("__un", "Unassigned");
-        items.forEach((o) => { const id = o.assigned_to_id || "__un"; if (!techMap.has(id)) techMap.set(id, o.assigned_to_name || "Unassigned"); });
-        const techs = [...techMap.entries()];
-        const topOf = (iso: string) => { const d = new Date(iso); const min = d.getHours() * 60 + d.getMinutes(); return ((min - START_HOUR * 60) / SLOT_MIN) * SLOT_H; };
-        const heightOf = (dur: number) => Math.max((dur / SLOT_MIN) * SLOT_H, SLOT_H * 0.6);
+        const first = Math.min(bizHours.start, ...items.map((o) => Math.floor(minuteOf(o.scheduled_for) / 60)));
+        const last = Math.min(24, Math.max(bizHours.end, ...items.map((o) => Math.ceil((minuteOf(o.scheduled_for) + (o.duration_min || 60)) / 60))));
+        const columns: CalColumn[] = columnsOf.map(([id, name]) => ({
+          id, title: name, icon: <Avatar personId={id === NOBODY ? null : id} name={id === NOBODY ? "" : name} size={24} />,
+          extra: id === NOBODY ? undefined : <WorkloadBar techId={id} />,
+          visits: items.filter((o) => personOf(o) === id) as Visit[],
+        }));
+        const job = (v: Visit) => v as Job;
         return (
-          <div className="overflow-x-auto">
-            <div className="min-w-[600px]">
-              <div className="grid sticky top-0 z-10 bg-white border-b border-slate-200/70" style={{ gridTemplateColumns: `64px repeat(${techs.length}, 1fr)` }}>
-                <div className="px-1 py-2 text-xs font-semibold text-ink-tertiary" />
-                {techs.map(([tid, tname]) => (
-                  <div key={tid} className="px-2 py-2 text-center border-l border-slate-200/60">
-                    <div className="flex items-center justify-center gap-1.5">
-                      {tid !== "__un" && <Avatar personId={tid} name={tname} size={24} />}
-                      {tid === "__un" && <M n="person_off" c="text-base text-ink-tertiary" />}
-                      <span className="text-xs font-semibold text-ink-primary truncate">{tname}</span>
-                    </div>
-                    {tid !== "__un" && <WorkloadBar techId={tid} />}
-                  </div>
-                ))}
-              </div>
-              <div className="grid" style={{ gridTemplateColumns: `64px repeat(${techs.length}, 1fr)` }}>
-                <div className="relative" style={{ height: totalGridH }}>
-                  {slots.map((s, i) => (
-                    <div key={i} className="absolute right-0 left-0 flex items-start justify-end pr-2" style={{ top: i * SLOT_H }}>
-                      <span className={`text-xs tabular-nums font-semibold text-ink-tertiary ${i ? "-mt-1.5" : ""}`}>{s.label}</span>
-                    </div>
-                  ))}
-                </div>
-                {techs.map(([tid]) => {
-                  const techItems = items.filter((o) => (o.assigned_to_id || "__un") === tid);
-                  const lane = lanes(techItems);
-                  return (
-                    <div key={tid} className="relative border-l border-slate-200/60" style={{ height: totalGridH }}>
-                      {slots.map((s, i) => {
-                        const outside = isOutsideHours(anchor, s.totalMin);
-                        return (
-                          <div key={i}
-                            aria-label={onCreate ? `Add a job at ${s.label}` : undefined}
-                            {...clickable(onCreate && (() => { const scheduledFor = `${isoD(anchor)}T${String(START_HOUR + Math.floor((i * SLOT_MIN) / 60)).padStart(2, "0")}:${String((i * SLOT_MIN) % 60).padStart(2, "0")}:00`; onCreate({ assigneeId: tid === "__un" ? undefined : tid, scheduledFor }); }))}
-                            className={`absolute left-0 right-0 border-t border-slate-100 transition-colors ${outside ? "bg-slate-100" : ""} ${onCreate ? "hover:bg-primary/5 cursor-pointer" : ""}`}
-                            style={{ top: i * SLOT_H, height: SLOT_H }}
-                          >
-                          </div>
-                        );
-                      })}
-                      {techItems.map((o) => {
-                        const dur = o.duration_min || 60;
-                        const top = topOf(o.scheduled_for);
-                        const h = heightOf(dur);
-                        const t = statusTone(o.status, stOf(o));
-                        return (
-                          <div key={o.id} className="absolute z-[5] px-0.5 bg-white rounded-lg" style={{ top, height: h, left: `${(lane.at.get(o.id) || 0) / lane.n * 100}%`, width: `${100 / lane.n}%` }}>
-                            <button onClick={() => openCard(o)} className={`w-full h-full flex flex-col items-stretch justify-start text-left rounded-lg border shadow-clay-sm overflow-hidden px-1.5 py-1 ${t.cls} hover:ring-1 hover:ring-primary/30`} style={t.style}>
-                              <div className="flex items-center gap-1">
-                                <span className="font-medium tabular-nums text-xs truncate">{o.order_number || o.id?.slice(0, 6)}</span>
-                                <span className="text-xs font-semibold flex-shrink-0">{hhmm(o.scheduled_for)}</span>
-                              </div>
-                              {h > SLOT_H * 0.8 && <div className="text-xs font-semibold truncate">{o.client_name || NO_CUSTOMER}</div>}
-                              {h > SLOT_H * 1.2 && (
-                                <div className="flex items-center gap-1 mt-0.5">
-                                  <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${t.dotCls}`} style={t.dotStyle} />
-                                  <span className="text-xs font-semibold truncate">{stOf(o)?.name || o.status}</span>
-                                </div>
-                              )}
-                              {h > SLOT_H * 1.5 && <div className="text-xs mt-0.5 opacity-70">{durLabel(dur)}</div>}
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
+          <CalendarGrid label={`Jobs on ${fmtLong(anchor)}`} columns={columns} hours={Array.from({ length: last - first }, (_, i) => first + i)} maxHeight={tall}
+            movable={() => canMove} accepts={(v, id) => takes(job(v), id)} closedAt={(min) => isOutsideHours(anchor, min)}
+            look={(v) => { const o = job(v), l = look(o); return { cls: l.cls, style: l.style, title: who(o), aria: aria(o), lines: [<span className="tabular-nums">{o.order_number}</span>, <>{l.dot}{l.status}</>, durLabel(o.duration_min || 60)] }; }}
+            onOpen={(v) => openCard(v)} onMove={(v, id, min) => moveTo(job(v), anchor, min, id)}
+            onResize={canMove ? (v, min) => save(job(v), { duration_min: min }, "change the length of the job") : undefined}
+            onAdd={onCreate && ((id, min) => onCreate({ assigneeId: id === NOBODY ? undefined : id, scheduledFor: wall(anchor, min) }))} />
         );
       })()}
 
-      {/* WEEK */}
+      {/* Seven columns; on a phone the same days follow each other down the page. */}
       {schedMode === "week" && (
-        <div className="grid grid-cols-7 gap-2">
-          {weekDays.map((d) => {
-            const items = dayItems(d); const isToday = d.getTime() === today.getTime();
-            const isPast = d.getTime() < today.getTime();
-            const dayOff = isDayOff(d);
-            const dateKey = isoD(d);
-            const isDropHere = dropTarget === dateKey && dragId !== null;
-            return (
-              <div key={d.toISOString()}
-                onDragOver={(e) => onDragOver(e, dateKey)} onDragLeave={onDragLeave} onDrop={(e) => onDrop(e, d)}
-                className={`rounded-2xl border flex flex-col min-h-[200px] transition-colors ${isDropHere ? "border-primary bg-primary/10 ring-2 ring-primary/30" : isToday ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20" : dayOff ? "border-slate-200/50 bg-slate-100/50" : isPast ? "border-slate-200/50 bg-slate-50/30" : "border-slate-200/70 bg-slate-50/60"}`}>
-                <div className={`px-2.5 py-2 border-b text-center ${isToday ? "border-primary/30" : "border-slate-200/70"}`}>
-                  <div className={`text-xs font-semibold ${isPast && !isToday ? "text-ink-tertiary" : "text-ink-tertiary"}`}>{d.toLocaleDateString([], { weekday: "short" })}</div>
-                  <div className={`text-sm font-semibold ${isToday ? "text-primary" : isPast ? "text-ink-tertiary" : "text-ink-primary"}`}>{d.getDate()}</div>
-                  {dayOff && items.length === 0 && <div className="text-xs font-semibold mt-0.5 text-ink-tertiary">Closed</div>}
-                  {items.length > 0 && <div className={`text-xs font-semibold mt-0.5 ${isToday ? "text-primary" : "text-ink-tertiary"}`}>{items.length} job{items.length !== 1 ? "s" : ""}</div>}
-                </div>
-                <div className="p-1.5 space-y-1.5 overflow-y-auto flex-1">
-                  {onCreate && items.length === 0 && (
-                    <button aria-label={`Add a job on ${fmtLong(d)}`} title="Add a job" onClick={() => handleEmptyClick(d)} className="w-full h-full min-h-[60px] text-xs text-ink-tertiary text-center py-3 rounded-lg border border-dashed border-slate-200 hover:border-primary/40 hover:text-primary hover:bg-primary/5 transition-colors flex items-center justify-center gap-0.5">
-                      <M n="add" c="text-xs" />
+        <div className="overflow-x-auto rounded-lg bg-white shadow-control">
+          <div className="grid sm:min-w-[840px] sm:grid-cols-7" style={phone ? undefined : { minHeight: tall }}>
+            {weekDays.map((d) => {
+              const items = dayItems(d), isToday = d.getTime() === today.getTime(), dayOff = isDayOff(d), key = isoD(d), here = !!drag && dropTarget === key;
+              return (
+                <section key={key} aria-label={fmtLong(d)} {...drop(key, d)}
+                  className={`flex min-w-0 flex-col border-hairline transition-colors max-sm:border-t max-sm:first:border-t-0 sm:border-l sm:first:border-l-0 ${here ? "bg-blue-50 ring-2 ring-inset ring-primary" : dayOff ? "bg-slate-50" : ""}`}>
+                  <div className="flex items-center gap-2 border-hairline px-3 py-2.5 sm:border-b">
+                    <button type="button" onClick={() => openDay(d)} title="Open this day" className="hit44 min-w-0 flex-1 text-left max-sm:flex max-sm:items-baseline max-sm:gap-2">
+                      <span className={`block truncate text-sm font-medium hover:underline ${isToday ? "text-primary" : "text-ink-primary"}`}>{d.toLocaleDateString([], { weekday: "short" })} {d.getDate()}</span>
+                      <span className="block truncate text-xs text-ink-tertiary">{items.length ? `${items.length} job${items.length === 1 ? "" : "s"}` : dayOff ? "Closed" : "No jobs"}</span>
                     </button>
-                  )}
-                  {items.map((o) => <DragCard key={o.id} o={o} />)}
-                  {onCreate && items.length > 0 && (
-                    <button aria-label={`Add a job on ${fmtLong(d)}`} title="Add a job" onClick={() => handleEmptyClick(d)} className="w-full text-xs text-ink-tertiary py-1.5 text-center rounded-lg border border-dashed border-transparent hover:border-primary/30 hover:text-primary transition-colors flex items-center justify-center gap-0.5 opacity-0 hover:opacity-100 focus-visible:opacity-100">
-                      <M n="add" c="text-xs" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+                    {onCreate && <button type="button" aria-label={`Add a job on ${fmtLong(d)}`} title="Add a job" onClick={() => handleEmptyClick(d)} className="hit44 grid h-7 w-7 shrink-0 place-items-center rounded-md text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary"><M n="add" c="text-base" /></button>}
+                  </div>
+                  <div className="flex flex-1 flex-col gap-1.5 p-2 max-sm:px-3 max-sm:pb-3 max-sm:pt-0 max-sm:empty:hidden">{items.map((o) => block(o, "full"))}</div>
+                </section>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      {/* MONTH */}
       {schedMode === "month" && (
-        <div>
-          <div className="grid grid-cols-7 gap-1 mb-1">
-            {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => <div key={w} className="text-xs font-semibold text-ink-tertiary text-center py-1">{w}</div>)}
-          </div>
-          <div className="grid grid-cols-7 gap-1">
-            {Array.from({ length: nWeeks * 7 }, (_, i) => { const d = new Date(rFrom); d.setDate(d.getDate() + i); return d; }).map((d) => {
-              const items = dayItems(d); const inMonth = d.getMonth() === anchor.getMonth(); const isToday = d.getTime() === today.getTime();
-              const dayOff = isDayOff(d);
-              const dateKey = isoD(d);
-              const isDropHere = dropTarget === dateKey && dragId !== null;
+        <div className="overflow-hidden rounded-lg bg-white shadow-control">
+          <div className="grid grid-cols-7">
+            {weekDays.map((d, i) => <div key={i} className={`truncate px-2.5 py-2.5 text-label font-medium text-ink-tertiary max-sm:px-0 max-sm:text-center ${i ? "border-l border-hairline max-sm:border-l-0" : ""}`}>{d.toLocaleDateString([], { weekday: "short" })}</div>)}
+            {Array.from({ length: nWeeks * 7 }, (_, i) => { const d = new Date(rFrom); d.setDate(d.getDate() + i); return d; }).map((d, i) => {
+              const items = dayItems(d), inMonth = d.getMonth() === anchor.getMonth(), isToday = d.getTime() === today.getTime(), key = isoD(d), here = !!drag && dropTarget === key;
+              const cell = `min-w-0 border-t border-hairline ${i % 7 ? "border-l" : ""}`, num = isToday ? "font-semibold text-primary" : inMonth ? "text-ink-secondary" : "text-ink-tertiary";
+              // A phone has no room for names: the day shows a dot per job and opens the day itself.
+              if (phone) return (
+                <button key={key} type="button" onClick={() => openDay(d)} aria-label={`${fmtLong(d)}, ${items.length} job${items.length === 1 ? "" : "s"}`} className={`${cell} flex h-14 flex-col items-center gap-1.5 pt-2 text-sm tabular-nums ${num} ${isToday ? "bg-blue-50" : ""}`}>
+                  {d.getDate()}
+                  <span aria-hidden className="flex gap-0.5">{items.slice(0, 4).map((o) => { const t = statusTone(o.status, stOf(o as unknown as Order)); return <span key={o.id} className={`h-1.5 w-1.5 rounded-full ${t.dotCls}`} style={t.dotStyle} />; })}</span>
+                </button>
+              );
+              const free = onCreate && items.length === 0;
               return (
-                <div key={d.toISOString()}
-                  onDragOver={(e) => onDragOver(e, dateKey)} onDragLeave={onDragLeave} onDrop={(e) => onDrop(e, d)}
-                  aria-label={onCreate && items.length === 0 ? `Add a job on ${fmtLong(d)}` : undefined}
-                  {...clickable(onCreate && items.length === 0 && (() => handleEmptyClick(d)))}
-                  className={`rounded-lg border p-1 min-h-[92px] transition-colors ${onCreate && items.length === 0 && !isDropHere ? "cursor-pointer hover:border-primary/40 hover:bg-primary/5" : ""} ${isDropHere ? "border-primary bg-primary/10 ring-2 ring-primary/30" : isToday ? "border-primary/40 bg-primary/5" : dayOff && inMonth ? "border-slate-200/50 bg-slate-100/50" : inMonth ? "border-slate-200/70 bg-white" : "border-slate-100 bg-slate-50/40"}`}>
-                  <div className={`text-xs font-semibold mb-1 ${isToday ? "text-primary" : inMonth ? "text-ink-secondary" : "text-ink-tertiary"}`}>{d.getDate()}</div>
-                  <div className="space-y-0.5">
-                    {items.slice(0, 3).map((o) => {
-                      const t = statusTone(o.status, stOf(o));
-                      return (
-                        <div key={o.id} draggable onDragStart={(e) => onDragStart(e, o.id)} onDragEnd={onDragEnd} className="cursor-grab active:cursor-grabbing">
-                          <button onClick={(e) => { e.stopPropagation(); openCard(o); }} className={`w-full text-left truncate rounded px-1 py-0.5 text-xs font-semibold ${t.cls} hover:ring-1 hover:ring-primary/30`} style={t.style}>{hhmm(o.scheduled_for)} {o.order_number || o.client_name || ""}</button>
-                        </div>
-                      );
-                    })}
-                    {items.length > 3 && <div className="text-xs text-ink-tertiary px-1">+{items.length - 3} more</div>}
+                <div key={key} {...drop(key, d)} aria-label={free ? `Add a job on ${fmtLong(d)}` : undefined} {...clickable(free && (() => handleEmptyClick(d)))}
+                  className={`group ${cell} min-h-[106px] p-1.5 transition-colors ${here ? "bg-blue-50 ring-2 ring-inset ring-primary" : free ? "cursor-pointer hover:bg-slate-50" : ""} ${!here && (isDayOff(d) || !inMonth) ? "bg-slate-50" : ""}`}>
+                  <div className={`mb-1 flex items-center justify-between px-1 text-label tabular-nums ${num}`}>{d.getDate()}{free && <M n="add" c="text-sm text-ink-tertiary opacity-0 group-hover:opacity-100" />}</div>
+                  <div className="space-y-1">
+                    {items.slice(0, 3).map((o) => block(o, "line"))}
+                    {items.length > 3 && <button type="button" onClick={() => openDay(d)} className="hit44 px-1.5 text-xs font-medium text-primary hover:underline">{items.length - 3} more</button>}
                   </div>
                 </div>
               );
@@ -466,47 +349,37 @@ export default function SchedulerView({ allOrders, filters, stOf, onOpen, onRefe
         </div>
       )}
 
-      {/* TECHS */}
-      {schedMode === "techs" && (() => {
-        const techMap = new Map<string, string>();
-        list.forEach((o) => { const id = o.assigned_to_id || "__un"; techMap.set(id, o.assigned_to_name || "Unassigned"); });
-        const techs = [...techMap.entries()];
-        if (techs.length === 0) return <div className="text-xs text-ink-tertiary py-8 text-center">No scheduled work orders this week.</div>;
-        return (
-          <div className="overflow-x-auto">
-            <div className="min-w-[900px]">
-              <div className="grid" style={{ gridTemplateColumns: "160px repeat(7, 1fr)" }}>
-                <div className="px-2 py-2 text-xs font-semibold text-ink-tertiary">Technician</div>
-                {weekDays.map((d) => { const isToday = d.getTime() === today.getTime(); return <div key={d.toISOString()} className={`px-2 py-2 text-center border-l border-slate-200/60 ${isToday ? "bg-primary/5" : ""}`}><div className="text-xs font-semibold text-ink-tertiary">{d.toLocaleDateString([], { weekday: "short" })}</div><div className={`text-xs font-semibold ${isToday ? "text-primary" : "text-ink-primary"}`}>{d.getDate()}</div></div>; })}
-              </div>
-              {techs.map(([tid, tname]) => (
-                <div key={tid} className="grid border-t border-slate-200/60" style={{ gridTemplateColumns: "160px repeat(7, 1fr)" }}>
-                  <div className="px-2 py-2 text-xs font-semibold text-ink-primary">
-                    <div className="flex items-center gap-1.5"><Avatar personId={tid === "__un" ? null : tid} name={tid === "__un" ? "" : tname} size={24} /><span className="truncate">{tname}</span></div>
-                    {tid !== "__un" && <WorkloadBar techId={tid} />}
+      {schedMode === "techs" && (
+        <div className="overflow-auto rounded-lg bg-white shadow-control" style={{ maxHeight: tall }}>
+          <div className="min-w-[980px]">
+            <div className="sticky top-0 z-20 grid bg-white" style={{ gridTemplateColumns: "190px repeat(7, minmax(0, 1fr))" }}>
+              <div className="sticky left-0 bg-white px-3 py-2.5 text-label font-medium text-ink-tertiary">Technician</div>
+              {weekDays.map((d) => <div key={isoD(d)} className={`truncate border-l border-hairline px-3 py-2.5 text-label font-medium ${d.getTime() === today.getTime() ? "text-primary" : "text-ink-tertiary"}`}>{d.toLocaleDateString([], { weekday: "short" })} {d.getDate()}</div>)}
+            </div>
+            {columnsOf.map(([tid, name]) => {
+              const week = weekDays.flatMap(dayItems).filter((o) => personOf(o) === tid);
+              return (
+                <div key={tid} className="grid border-t border-hairline" style={{ gridTemplateColumns: "190px repeat(7, minmax(0, 1fr))" }}>
+                  <div className="sticky left-0 z-10 flex min-w-0 items-start gap-2 bg-white px-3 py-2.5">
+                    <Avatar personId={tid === NOBODY ? null : tid} name={tid === NOBODY ? "" : name} size={24} />
+                    <span className="min-w-0"><span className="block truncate text-sm font-medium text-ink-primary">{name}</span><span className="block truncate text-xs text-ink-tertiary">{week.length ? `${week.length} job${week.length === 1 ? "" : "s"} · ${durLabel(week.reduce((n, o) => n + (o.duration_min || 60), 0))}` : "No jobs"}</span></span>
                   </div>
                   {weekDays.map((d) => {
-                    const items = dayItems(d).filter((o) => (o.assigned_to_id || "__un") === tid);
-                    const isToday = d.getTime() === today.getTime();
-                    const dateKey = `${isoD(d)}_${tid}`;
-                    const isDropHere = dropTarget === dateKey && dragId !== null;
+                    const items = week.filter((o) => sameDay(o.scheduled_for, d)), key = `${isoD(d)}_${tid}`, here = !!drag && dropTarget === key, free = onCreate && items.length === 0;
                     return (
-                      <div key={d.toISOString()}
-                        onDragOver={(e) => onDragOver(e, dateKey)} onDragLeave={onDragLeave} onDrop={(e) => onDrop(e, d)}
-                        aria-label={onCreate && items.length === 0 ? `Add a job for ${tname} on ${fmtLong(d)}` : undefined}
-                        {...clickable(onCreate && items.length === 0 && (() => handleEmptyClick(d, tid === "__un" ? undefined : tid)))}
-                        className={`px-1 py-1 border-l border-slate-200/60 space-y-1 min-h-[54px] transition-colors ${onCreate && items.length === 0 ? "cursor-pointer hover:bg-primary/5" : ""} ${isDropHere ? "bg-primary/10 ring-2 ring-primary/30" : isToday ? "bg-primary/5" : ""}`}>
-                        {onCreate && items.length === 0 && <div className="w-full h-full min-h-[40px] rounded border border-dashed border-transparent hover:border-primary/30 flex items-center justify-center"><M n="add" c="text-xs text-slate-300 hover:text-primary/40" /></div>}
-                        {items.map((o) => <DragCard key={o.id} o={o} compact />)}
+                      <div key={key} {...drop(key, d, tid)} aria-label={free ? `Add a job for ${name} on ${fmtLong(d)}` : undefined} {...clickable(free && (() => handleEmptyClick(d, tid === NOBODY ? undefined : tid)))}
+                        className={`group min-h-[60px] min-w-0 space-y-1 border-l border-hairline p-1.5 transition-colors ${here ? "bg-blue-50 ring-2 ring-inset ring-primary" : isDayOff(d) ? "bg-slate-50" : ""} ${free ? "grid cursor-pointer place-items-center hover:bg-slate-50" : ""}`}>
+                        {free && <M n="add" c="text-base text-ink-tertiary opacity-0 group-hover:opacity-100" />}
+                        {items.map((o) => block(o, "short"))}
                       </div>
                     );
                   })}
                 </div>
-              ))}
-            </div>
+              );
+            })}
           </div>
-        );
-      })()}
+        </div>
+      )}
     </div>
   );
 }

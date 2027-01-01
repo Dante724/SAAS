@@ -17,7 +17,7 @@ export type Field = {
   show_when?: { key: string; op: string; value?: string } | null;
 };
 export type Form = {
-  asset_label: string;
+  asset_label: string | null;   // null: the shop doesn't ask about the customer's item
   groups: { key: string; label: string; identifier: { primary: string; allowed: string[] } }[];
   fields: Field[]; reading: { key: string; label: string } | null;
   job_types: { id: string; name: string; fields: Field[] }[]; device_fields: Field[];
@@ -267,7 +267,7 @@ export default function PublicCheckin({ token }: { token: string }) {
   const core = form.fields.filter((f) => CORE.has(f.key));
   const extra = form.fields.filter((f) => !CORE.has(f.key));
   const setAnswer = (k: string, v: unknown) => setAnswers((a) => ({ ...a, [k]: v }));
-  const asset = form.asset_label.toLowerCase();
+  const asset = form.asset_label?.toLowerCase();
 
   async function identify(value: string) {
     if (!value.trim()) { setCar(""); setHint(""); return; }
@@ -306,7 +306,7 @@ export default function PublicCheckin({ token }: { token: string }) {
     if (form.job_types.length > 1 && !jobType) return setErr("Choose what you need");
     if (!issue.trim()) return setErr("Tell us what's wrong");
     for (const f of mustAsk) if (answers[f.key] == null || answers[f.key] === "") return setErr(`${f.label} is required`);
-    if (keyDrop && form.require_photo && !photos.length) return setErr("Add a photo of the dashboard");
+    if (keyDrop && form.require_photo && !photos.length) return setErr(asset ? "Add a photo of the dashboard" : "Add a photo");
     if (!name.trim()) return setErr("Enter your name");
     if (phone.replace(/\D/g, "").length < 7) return setErr("Enter a mobile number so the shop can reach you");
     if (!sig) return setErr("Sign to agree to the shop's terms");
@@ -368,14 +368,15 @@ export default function PublicCheckin({ token }: { token: string }) {
           <div className="mt-3 grid grid-cols-2 gap-3">
             <Float id="ci-tag" label="Key tag number"><input id="ci-tag" value={keyTag} onChange={(e) => setKeyTag(e.target.value)} placeholder=" " className={inputCls} /></Float>
             <label className={buttonClass("secondary", "lg", "mt-6 w-full cursor-pointer text-center")}>
-              {photos.length ? `${photos.length} photo${photos.length > 1 ? "s" : ""} · add` : `Dashboard photo${form.require_photo ? "" : " (optional)"}`}
+              {photos.length ? `${photos.length} photo${photos.length > 1 ? "s" : ""} · add` : `${asset ? "Dashboard photo" : "Add a photo"}${form.require_photo ? "" : " (optional)"}`}
               <input id="ci-photo" type="file" accept="image/*" capture="environment" onChange={(e) => addPhoto(e.target.files)} className="sr-only" />
             </label>
           </div>
         )}
 
-        {/* 2 · the vehicle / boat / device */}
-        <div className={sec}>
+        {/* 2 · the vehicle / boat / device, for a shop that asks */}
+        {(asset || mayAsk.length > 0) && <div className={sec}>
+          {asset ? <>
           <H2>Your {asset}</H2>
           {car ? (
             <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
@@ -400,6 +401,7 @@ export default function PublicCheckin({ token }: { token: string }) {
             <p className={`mt-1.5 text-sm ${hint ? "text-amber-700" : "text-ink-tertiary"}`}>{hint || `${ID_HINT[idKind] || ""}${ID_HINT[idKind] ? ". " : ""}No ${idLabel}? Just tell us below.`}</p>
             {core.length > 0 && <div className="mt-3 grid grid-cols-2 gap-3">{core.map((f) => <FieldInput key={f.key} f={f} value={answers[f.key]} onChange={(v) => setAnswer(f.key, v)} />)}</div>}
           </>)}
+          </> : <H2>Anything else?</H2>}
 
           {(extra.length > 0 || form.reading || mayAsk.length > 0) && (
             more ? (
@@ -416,7 +418,7 @@ export default function PublicCheckin({ token }: { token: string }) {
               <Button variant="link" onClick={() => setMore(true)} className="mt-3 text-sm">+ Add more details{form.reading ? ` (${[...extra.map((f) => f.label), form.reading.label].slice(0, 3).join(", ").toLowerCase()})` : ""}</Button>
             )
           )}
-        </div>
+        </div>}
 
         {/* 3 · the customer */}
         <div className={sec}>

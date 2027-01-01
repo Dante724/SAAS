@@ -384,6 +384,9 @@ async def submit_checkin(token: str, data: CheckinIn, request: Request, db: Asyn
     issue = (data.issue or "").strip()
     if not issue:
         raise HTTPException(422, "Tell us what's wrong")
+    items = bool(form["asset_label"])       # off: the shop keeps no items, so what an open page still sends is left out
+    if not items:
+        data.asset_group = data.identifier = None
     group = next((g for g in form["groups"] if g["key"] == data.asset_group), None)
     if data.asset_group and not group:
         raise HTTPException(422, "Choose what we're looking at")
@@ -392,8 +395,8 @@ async def submit_checkin(token: str, data: CheckinIn, request: Request, db: Asyn
         allowed = (group or {}).get("identifier", {}).get("allowed") or svc.IDENTIFIER_KINDS
         ident_kind = data.identifier_kind if data.identifier_kind in allowed else (
             ids.guess_kind(data.identifier) if ids.guess_kind(data.identifier) in allowed else allowed[0])
-        ident_value = (ids.normalize(ident_kind, data.identifier) if ident_kind in ids.KINDS
-                       else data.identifier.strip().upper())[:100]
+        ident_value = ((ids.normalize(ident_kind, data.identifier) if ident_kind in ids.KINDS
+                        else data.identifier.strip().upper()) or "")[:100] or None      # "N/A": no number
     answers = svc.clean_answers(form, job_type_id, data.answers)
     if not data.agree or not (data.signature or "").startswith("data:image/png;base64,"):
         raise HTTPException(422, "Sign to agree to the shop's terms")
@@ -407,7 +410,7 @@ async def submit_checkin(token: str, data: CheckinIn, request: Request, db: Asyn
     if len(data.photos) > MAX_PHOTOS:
         raise HTTPException(422, f"Add up to {MAX_PHOTOS} photos")
     if mode == "key_drop" and point.require_photo and not data.photos:
-        raise HTTPException(422, "Add a photo of the dashboard")
+        raise HTTPException(422, "Add a photo of the dashboard" if items else "Add a photo")
     from backend.services import media as _media
     for p in data.photos:
         if not p.startswith("data:image/"):
@@ -468,10 +471,11 @@ async def submit_checkin(token: str, data: CheckinIn, request: Request, db: Asyn
         await db.flush()
         c = Checkin(org_id=point.org_id, location_id=point.location_id, point_id=point.id, lead_id=lead.id,
                     queue_day=day, queue_no=0, state="waiting", status_token=svc.new_token())
-    lead.device_brand = (answers.get("make") or answers.get("brand") or (decoded or {}).get("make")
-                         or (decoded or {}).get("manufacturer"))
-    lead.device_model = answers.get("model") or (decoded or {}).get("model")
-    lead.serial = ident_value
+    if items:
+        lead.device_brand = (answers.get("make") or answers.get("brand") or (decoded or {}).get("make")
+                             or (decoded or {}).get("manufacturer"))
+        lead.device_model = answers.get("model") or (decoded or {}).get("model")
+        lead.serial = ident_value
     c.kind = mode
     c.job_type_id, c.asset_group = job_type_id, (group or {}).get("key")
     c.identifier_kind, c.identifier_value, c.decoded = ident_kind, ident_value, decoded
@@ -506,7 +510,7 @@ async def submit_checkin(token: str, data: CheckinIn, request: Request, db: Asyn
         asset = " ".join(x for x in [lead.device_brand, lead.device_model] if x) or (form["asset_label"])
         title = (f"Key drop: {name}" + (f", key tag {c.key_tag}" if c.key_tag else "")) if mode == "key_drop" \
             else f"{name} checked in, #{c.queue_no}"
-        await svc.alert_staff(db, point.org_id, point.location_id, title, f"{asset} · {issue[:80]}")
+        await svc.alert_staff(db, point.org_id, point.location_id, title, " · ".join(x for x in (asset, issue[:80]) if x))
         place = loc.name if loc else "the shop"
         body = (f"Hi, we've got your keys and details at {place}. "   # never the typed name: anyone can type one
                 f"We'll text you once we've looked at it. {svc.status_url(c)}") if mode == "key_drop" else (

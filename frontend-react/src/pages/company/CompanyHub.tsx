@@ -1,11 +1,10 @@
 import SkeletonRows from "../../components/SkeletonRows";
-import { laborText } from "../../lib/labor";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import PageSummary, { type SummaryStat } from "../../components/PageSummary";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useMe } from "../../context/Me";
 import Shell, { M } from "../../components/Shell";
 import { TableEmpty } from "../../components/EmptyState";
@@ -17,12 +16,16 @@ import { shopTodayDate, useShopTz } from "../../lib/shopTime";
 import CategoryManager from "../../components/CategoryManager";
 import Pager from "../../components/Pager";
 import { useServerPage } from "../../hooks/useServerPage";
+import { useVisibleInterval } from "../../hooks/useVisibleInterval";
 import { inputCls } from "../invoices/billing";
 import { clickable, clickableRow } from "../../lib/clickable";
 import ImportDrawer from "../../components/ImportDrawer";
-import { Badge } from "../../components/Card";
 import { theadRowClass } from "../../components/Table";
 import { fmtServerTime } from "../../lib/serverTime";
+import { humanize } from "../../lib/humanize";
+import { Avatar } from "../orders/look";
+import { TAG } from "../orders/jobSheet";
+import { Panel, onClock, type OnClock } from "../timesheets/parts";
 
 const CO_PAGE = 50;
 
@@ -87,11 +90,8 @@ type Dash = {
 };
 
 type Entry = {
-  id: string; employee_name?: string; order_number?: string | null; category?: string;
-  started_at?: string | null; ended_at?: string | null; duration_min?: number; running?: boolean;
-};
-type RosterRow = {
-  employee_name?: string; on_shift?: boolean; elapsed_sec?: number; order_number?: string | null;
+  id: string; employee_id?: string; employee_name?: string; order_id?: string | null; order_number?: string | null; category?: string; state?: string;
+  started_at?: string | null; ended_at?: string | null; duration_min?: number; running?: boolean; can_open?: boolean;
 };
 
 // Home = the company overview landing. Catalog (services/products/job kits) moved to
@@ -183,7 +183,7 @@ function Dashboard() {
     ...(show(t.paid, "can_view_finance") ? [{ label: "Paid today", value: val(money(t.paid)), hint: t.refunds ? `${money(t.refunds)} refunded` : "Money in", onClick: () => navigate("/finance") }] : []),
     { label: "Waiting to start", value: val(String(k.new ?? 0)), onClick: () => navigate("/orders?status=new") },
     { label: "Urgent", value: val(String(k.urgent ?? 0)), onClick: () => navigate("/orders?priority=urgent") },
-    { label: "Late", value: val(String(k.overdue ?? 0)), tone: "bad", zero: isZero(k.overdue), onClick: () => navigate("/orders") },
+    { label: "Late", value: val(String(k.overdue ?? 0)), tone: "bad", zero: isZero(k.overdue), onClick: () => navigate("/orders?quick=late") },
     ...(show(k.receivables, "can_view_finance", "can_view_invoices") ? [{ label: "To collect", value: val(money(k.receivables)), onClick: () => navigate("/invoices") }] : []),
     ...(show(k.total_money, "can_view_finance", "can_view_balance") ? [{ label: "In your accounts", value: val(money(k.total_money)),
       hint: loading ? <span className="sk inline-block h-3 w-24 align-middle" aria-hidden /> : `${money(k.cash)} cash · ${money(k.cashless)} bank${unconverted.length ? `. Not included, no exchange rate: ${unconverted.map((u) => money(u.amount, accountSymbol(u.code))).join(", ")}. Add a rate in Settings › Currencies.` : ""}`, onClick: () => navigate("/finance") }] : []),
@@ -298,62 +298,73 @@ function Metric({ l, v, mono, loading }: { l: string; v: string; mono?: boolean;
 }
 
 /* ── Employee hours tab ────────────────────────────────────────── */
+const WHEN: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" };
 export function EmployeeHours() {
-  const [roster, setRoster] = useState<RosterRow[] | null>(null);
+  // Who is on the clock is for people who manage time: the server refuses it to anyone else, and
+  // gives them their own entries only.
+  const { me, can } = useMe();
+  const mayViewOthers = !!me && can("can_manage_payroll");
+  const [roster, setRoster] = useState<OnClock[] | null>(null);
+  const [rosterErr, setRosterErr] = useState(false);
   // Time entries page on the server (the API serves at most 200 rows per request).
   const ep = useServerPage<Entry>("/timeclock/entries", {}, { pageSize: CO_PAGE });
-  const entries = ep.err ? [] : ep.rows;
-  useEffect(() => {
-    api.get<{ items: RosterRow[] }>("/timeclock/roster").then((r) => setRoster(r.items || [])).catch(() => setRoster([]));
-  }, []);
-  const onClock = (roster ?? []).filter((r) => r.on_shift);
-  const entTotal = ep.total;
-  const pageEntries = entries || [];
+  const entries = ep.err ? null : ep.rows;
+  useVisibleInterval(() => {
+    api.get<Parameters<typeof onClock>[0]>("/timeclock/roster").then((r) => { setRoster(onClock(r)); setRosterErr(false); }).catch(() => setRosterErr(true));
+  }, 30000, mayViewOthers);
+  const kind = (e: Entry) => humanize(e.category || "") || "—";
+  const state = (e: Entry) => e.running ? <span className={`${TAG} bg-blue-100 text-blue-900`}>Running</span> : e.state === "void" ? <span className={`${TAG} bg-slate-100 text-ink-tertiary`}>Void</span>
+    : e.state === "approved" ? <span className={`${TAG} bg-green-100 text-green-900`}>Approved</span> : <span className={`${TAG} bg-slate-100 text-ink-secondary`}>Done</span>;
+  const failed = <p className="p-4 text-sm text-rose-700">Couldn't load the time entries. <button onClick={ep.reload} className="font-medium underline">Try again</button></p>;
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-semibold text-ink-primary">Employee hours</h2>
-        <p className="text-sm text-ink-tertiary">Who's on the clock and recent {laborText("labour")} time entries.</p>
-      </div>
-      <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-sm p-5">
-        <h3 className="text-sm font-semibold text-ink-primary mb-3">On the clock now</h3>
-        {!roster ? <p className="text-sm text-ink-tertiary">Loading…</p> :
-          onClock.length === 0 ? <p className="text-sm text-ink-tertiary">Nobody is currently clocked in.</p> :
-          <div className="flex flex-wrap gap-3">
-            {onClock.map((r, i) => (
-              <div key={i} className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="text-sm font-semibold text-ink-primary">{r.employee_name}</span>
-                <span className="text-xs tabular-nums text-emerald-700">{hm((r.elapsed_sec ?? 0) / 60)}</span>
-              </div>
-            ))}
-          </div>}
-      </div>
-      <div className="rounded-2xl bg-white border border-slate-200/80 shadow-clay-card overflow-hidden">
-        <table className="w-full text-left border-collapse">
-          <thead><tr className={theadRowClass}>
-            <th className="py-3 px-5">Employee</th><th className="py-3 px-3">Work order</th><th className="py-3 px-3">Type</th>
-            <th className="py-3 px-3">Started</th><th className="py-3 px-3 text-right">Duration</th><th className="py-3 px-3">Status</th>
-          </tr></thead>
-          <tbody className="divide-y divide-slate-100 text-xs">
-            {!entries && <SkeletonRows cols={6} />}
-            {entries?.length === 0 && <TableEmpty cols={6} icon={<M n="schedule" c="text-lg" />} title="No time entries yet." />}
-            {pageEntries.map((e) => (
-              <tr key={e.id} className="hover:bg-blue-50/30">
-                <td className="py-3 px-5 font-semibold text-ink-primary">{e.employee_name || "—"}</td>
-                <td className="py-3 px-3 text-primary font-mono">{e.order_number || "—"}</td>
-                <td className="py-3 px-3 text-ink-secondary capitalize">{e.category || "—"}</td>
-                <td className="py-3 px-3 text-ink-secondary">{fmtServerTime(e.started_at, {}) || "—"}</td>
-                <td className="py-3 px-3 text-right tabular-nums font-semibold text-ink-primary">{hm(e.duration_min)}</td>
-                <td className="py-3 px-3">{e.running
-                  ? <Badge tone="success" size="sm">Running</Badge>
-                  : <Badge size="sm">Done</Badge>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {entries && entTotal > 0 && <Pager total={entTotal} page={ep.page} pageSize={CO_PAGE} onPage={ep.setPage} noun="time entries" />}
-      </div>
+    <div className="space-y-4">
+      {mayViewOthers && (
+        <Panel title="On the clock now" note={roster?.length || undefined}>
+          {!roster ? <p className="p-4 text-sm text-ink-tertiary">{rosterErr ? "Couldn't load who is on the clock." : "Loading…"}</p>
+            : roster.length === 0 ? <p className="p-4 text-sm text-ink-tertiary">Nobody is clocked in.</p>
+            : <ul className="flex flex-wrap gap-x-8 gap-y-3 px-4 py-3.5">
+              {roster.map((r) => (
+                <li key={r.employee_id} className="flex items-center gap-2.5">
+                  <Avatar personId={r.employee_id} name={r.employee_name} size={28} />
+                  <span><span className="block text-sm font-medium text-ink-primary">{r.employee_name}</span><span className="block text-xs text-ink-tertiary"><span className="font-medium tabular-nums text-emerald-700">{hm(r.elapsed_sec / 60)}</span>{r.doing && ` · ${r.doing}`}</span></span>
+                </li>
+              ))}
+            </ul>}
+        </Panel>
+      )}
+      <Panel title="Time entries" note={ep.total || undefined}>
+        <ul className="divide-y divide-hairline sm:hidden">
+          {ep.err ? <li>{failed}</li> : !entries ? <li className="p-4 text-sm text-ink-tertiary">Loading entries…</li> : entries.length === 0 && <li className="p-4 text-sm text-ink-tertiary">No time entries yet.</li>}
+          {entries?.map((e) => (
+            <li key={e.id} className="px-4 py-3">
+              <div className="flex items-baseline justify-between gap-3 text-sm font-medium text-ink-primary"><span className="truncate">{e.employee_name || "—"}</span><span className="tabular-nums">{hm(e.duration_min)}</span></div>
+              <div className="mt-1 flex items-center justify-between gap-3 text-xs text-ink-tertiary"><span>{[e.order_number || kind(e), fmtServerTime(e.started_at, WHEN)].filter(Boolean).join(" · ")}</span>{state(e)}</div>
+            </li>
+          ))}
+        </ul>
+        <div className="sheet-table hidden overflow-x-auto sm:block">
+          <table className="w-full min-w-[720px] border-collapse text-left">
+            <thead><tr className={theadRowClass}>
+              <th>Employee</th><th>Work order</th><th>Type</th><th>Started</th><th className="text-right">Duration</th><th>Status</th>
+            </tr></thead>
+            <tbody className="divide-y divide-hairline">
+              {ep.err ? <tr><td colSpan={6}>{failed}</td></tr> : !entries && <SkeletonRows cols={6} />}
+              {entries?.length === 0 && <TableEmpty cols={6} icon={<M n="schedule" c="text-lg" />} title="No time entries yet." />}
+              {entries?.map((e) => (
+                <tr key={e.id} className="hover:bg-slate-50">
+                  <td className="font-medium text-ink-primary"><span className="flex items-center gap-2.5"><Avatar personId={e.employee_id} name={e.employee_name} size={24} />{e.employee_name || "—"}</span></td>
+                  <td className="tabular-nums">{e.order_number && e.can_open === false ? <span className="text-ink-primary">{e.order_number}</span> : e.order_number && e.order_id ? <Link to={`/orders?open=${encodeURIComponent(e.order_id)}`} className="font-medium text-primary hover:underline">{e.order_number}</Link> : <span className="text-ink-tertiary">—</span>}</td>
+                  <td className="text-ink-secondary">{kind(e)}</td>
+                  <td className="text-ink-secondary">{fmtServerTime(e.started_at, WHEN) || "—"}</td>
+                  <td className="text-right font-medium tabular-nums text-ink-primary">{hm(e.duration_min)}</td>
+                  <td>{state(e)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {entries && ep.total > 0 && <Pager total={ep.total} page={ep.page} pageSize={CO_PAGE} onPage={ep.setPage} noun="time entries" sheet />}
+      </Panel>
     </div>
   );
 }
@@ -505,7 +516,7 @@ export function Products({ onOpen, refresh }: { onOpen: (p?: Product) => void; r
                 <td className="py-3 px-3 text-ink-tertiary font-mono">{p.mpn || "—"}</td>
                 <td className="py-3 px-3 text-right text-ink-secondary tabular-nums">{money(p.cost_price)}</td>
                 <td className="py-3 px-3 text-right font-semibold text-ink-primary tabular-nums">{money(p.sell_price)}</td>
-                <td className={`py-3 px-3 text-right tabular-nums ${(p.qty_available ?? 0) <= 0 ? "text-ink-tertiary" : p.low_stock ? "text-amber-700 font-semibold" : "text-ink-primary"}`}>{p.qty_available ?? 0}</td>
+                <td className={`py-3 px-3 text-right tabular-nums ${(p.qty_available ?? 0) <= 0 || p.track_inventory === false ? "text-ink-tertiary" : p.low_stock ? "text-amber-700 font-semibold" : "text-ink-primary"}`}>{p.track_inventory === false ? "Not tracked" : p.qty_available ?? 0}</td>
                 <td className="py-3 pr-4 text-right">{canEdit && <RowMenu label={`More actions for ${p.name}`} items={[
                   { label: "Edit", icon: "edit", onClick: () => onOpen(p) },
                   { label: "Duplicate", icon: "content_copy", onClick: () => onOpen({ ...p, id: undefined as unknown as string, name: `${p.name || ""} (copy)`, sku: undefined, code: undefined, barcode: undefined, mpn: undefined }) },

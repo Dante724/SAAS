@@ -251,6 +251,17 @@ async def live_on_device(db: AsyncSession, org_id: str, device_id: str) -> list[
         Membership.id.in_(ids), Membership.status.in_(LIVE)))).scalars().all())
 
 
+async def live_on_client(db: AsyncSession, org_id: str, client_id: Optional[str]) -> list[Membership]:
+    """In a shop that keeps no items (Settings › Industry › Asset tracking off) every plan is simply the
+    customer's, one sold for an item earlier too: these cover all of the customer's jobs."""
+    from backend.services.asset_tracking import tracks_items
+    if not client_id or await tracks_items(db, org_id):
+        return []
+    return list((await db.execute(select(Membership).where(
+        Membership.org_id == org_id, Membership.client_id == client_id, Membership.status.in_(LIVE))
+        .order_by(Membership.created_at))).scalars().all())
+
+
 async def _new_invoice(db: AsyncSession, org_id: str, client_id: str, plan: MembershipPlan,
                        description: str, amount: float, due: date) -> Invoice:
     from backend.services.numbering import next_number
@@ -302,12 +313,15 @@ async def sell(db: AsyncSession, *, org_id: str, actor: Employee, plan_id: str, 
             raise HTTPException(409, f"{plan.name} isn't for this kind of asset")
         if any(m.plan_id == plan.id for m in await live_on_device(db, org_id, device.id)):
             raise HTTPException(409, f"This asset already has {plan.name}")
+    if any(m.plan_id == plan.id for m in await live_on_client(db, org_id, client.id)):
+        raise HTTPException(409, f"This customer already has {plan.name}")
     order = None
     if order_id:
         order = (await db.execute(select(Order).where(
             Order.id == order_id, Order.org_id == org_id))).scalar_one_or_none()
         if not order:
             raise HTTPException(404, "Work order not found")
+        await _lock_job(db, order)      # the plan covers its lines: before anything is written here
     if manager_id:
         ok = (await db.execute(select(Employee.id).where(
             Employee.id == manager_id, Employee.org_id == org_id))).scalar_one_or_none()
@@ -339,7 +353,8 @@ async def sell(db: AsyncSession, *, org_id: str, actor: Employee, plan_id: str, 
     db.add(period)
     await db.flush()
     await sync_tags(db, org_id, client.id)
-    if order and order.device_id and device and order.device_id == device.id and status == "active":
+    if order and status == "active" and (
+            (device and order.device_id == device.id) or await live_on_client(db, org_id, order.client_id)):
         await apply_to_order(db, order)
     # Welcome text: what's included and when it renews, so the customer leaves feeling a member.
     included = [label_of(it) for it in await plan_items(db, plan.id) if it.kind != "perk"][:4]
@@ -513,7 +528,22 @@ def _cover(line: OrderLine, m: Membership, item: MembershipPlanItem) -> None:
     line.membership_id = m.id
 
 
+# In the line's own journal: the plan that covered it as the customer's while the shop kept no items.
+CLIENT_PLAN = "client_plan"
+
+
+async def cover(db: AsyncSession, order: Order, line: OrderLine, m: Membership, item: MembershipPlanItem) -> None:
+    """Cover a line, and note on it when the shop keeps no items just then: that cover never was about
+    an item, so keeping items again, or what happens to one, doesn't end it."""
+    from backend.services.asset_tracking import tracks_items
+    _cover(line, m, item)
+    if not await tracks_items(db, order.org_id):
+        line.stock_draws = {**(line.stock_draws or {}), CLIENT_PLAN: m.id}
+
+
 def uncover(line: OrderLine) -> None:
+    if CLIENT_PLAN in (line.stock_draws or {}):
+        line.stock_draws = {k: v for k, v in line.stock_draws.items() if k != CLIENT_PLAN}
     line.discount = 0.0
     line.discount_type = "pct"
     line.discount_paid_by = "client"
@@ -530,26 +560,37 @@ async def line_asset(db: AsyncSession, order: Order, line: OrderLine) -> Optiona
 
 
 async def memberships_for_line(db: AsyncSession, order: Order, line: OrderLine) -> list[Membership]:
-    """Plans that may cover this line: on the line's own asset, held by the job's own client."""
-    if order.is_estimate:
+    """Plans that may cover this line: on the line's own asset, held by the job's own client; and that
+    client's own plans in a shop that keeps no items."""
+    if order.is_estimate or not order.client_id:
         return []
     asset = await line_asset(db, order, line)
-    if not asset or not order.client_id:
-        return []
-    return [m for m in await live_on_device(db, order.org_id, asset) if m.client_id == order.client_id]
+    on_item = [m for m in await live_on_device(db, order.org_id, asset) if m.client_id == order.client_id] if asset else []
+    seen = {m.id for m in on_item}
+    return on_item + [m for m in await live_on_client(db, order.org_id, order.client_id) if m.id not in seen]
+
+
+async def _lock_job(db: AsyncSession, order: Order) -> None:
+    """The job's lock, taken first and the job re-read, as every change to its lines does."""
+    from backend.services.invoice_money import lock_order
+    await lock_order(db, order.id)
+    await db.refresh(order)
 
 
 async def apply_to_order(db: AsyncSession, order: Order) -> int:
-    """Cover every eligible line on an order. Returns how many lines changed."""
+    """Cover every eligible line on an order. Returns how many lines changed. The caller holds the
+    job's lock (_lock_job); the lines are read again under it, so a line somebody else just changed
+    keeps their change and its stock record."""
     if order.is_estimate or order.closed_at:
         return 0
-    lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == order.id))).scalars().all()
+    lines = (await db.execute(select(OrderLine).where(OrderLine.order_id == order.id)
+                              .execution_options(populate_existing=True))).scalars().all()
     n = 0
     for line in lines:
         ms = await memberships_for_line(db, order, line)
         hit = await coverage_for_line(db, ms, line) if ms else None
         if hit:
-            _cover(line, *hit)
+            await cover(db, order, line, *hit)
             await db.flush()
             n += 1
     return n
@@ -571,7 +612,9 @@ async def check_order_lines(db: AsyncSession, order: Order) -> list[OrderLine]:
             Membership.id == line.membership_id, Membership.org_id == order.org_id))).scalar_one_or_none()
         ok = False
         asset = await line_asset(db, order, line)
-        if m and m.status == "active" and asset and asset in (await asset_ids(db, m)) \
+        if m and m.status == "active" and ((line.stock_draws or {}).get(CLIENT_PLAN) == m.id
+                                           or (asset and asset in (await asset_ids(db, m)))
+                                           or m.id in {x.id for x in await live_on_client(db, order.org_id, order.client_id)}) \
                 and m.client_id == order.client_id and not order.is_estimate:
             for it in await plan_items(db, m.plan_id):
                 if it.kind == "service" and line.kind == "service" and line.ref_id == it.service_id \
@@ -652,6 +695,8 @@ async def offer_for_order(db: AsyncSession, org: Organisation, order: Order,
         device = (await db.execute(select(Device).where(Device.id == order.device_id))).scalar_one_or_none()
         if await live_on_device(db, org.id, order.device_id):
             return None
+    if await live_on_client(db, org.id, order.client_id):
+        return None
     plans = (await db.execute(select(MembershipPlan).where(
         MembershipPlan.org_id == org.id, MembershipPlan.active == True))).scalars().all()  # noqa: E712
     lines = (await db.execute(select(OrderLine).where(

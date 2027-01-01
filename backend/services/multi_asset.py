@@ -12,12 +12,15 @@ Rules
   * The job's own device (orders.device_id) is item #1, created on demand, so everything that
     knows one item per job keeps working. Item #1 can't be removed.
 """
+from contextlib import contextmanager
 from typing import Optional
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.services.dates import now_utc
 from backend.services.industry import normalize_template_key
 from backend.services.money import q2
 
@@ -31,7 +34,8 @@ def available(org) -> bool:
 
 
 def enabled(org) -> bool:
-    return bool(getattr(org, "multi_asset_jobs", False)) and available(org)
+    from backend.services import asset_tracking
+    return bool(getattr(org, "multi_asset_jobs", False)) and available(org) and asset_tracking.on(org)
 
 
 async def org_of(db: AsyncSession, org_id: str):
@@ -49,17 +53,38 @@ async def require_enabled(db: AsyncSession, org_id: str):
 
 
 async def ensure_primary(db: AsyncSession, order) -> None:
-    """Item #1 = the job's own device. Idempotent."""
-    from backend.models import OrderItem
+    """Item #1 = the job's own device. Idempotent, also when two screens open the job at once."""
+    from backend.models import OrderItem, _uuid
     if not order.device_id:
         return
     have = (await db.execute(select(OrderItem.id).where(
         OrderItem.org_id == order.org_id, OrderItem.order_id == order.id,
         OrderItem.asset_id == order.device_id))).scalar_one_or_none()
     if not have:
-        db.add(OrderItem(org_id=order.org_id, order_id=order.id, asset_id=order.device_id,
-                         complaint=None, sort_order=0))
-        await db.flush()
+        if db.get_bind().dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert
+        await db.execute(insert(OrderItem).values(
+            id=_uuid(), org_id=order.org_id, order_id=order.id, asset_id=order.device_id, outcome="open",
+            sort_order=0, created_at=now_utc()).on_conflict_do_nothing(index_elements=["order_id", "asset_id"]))
+
+
+async def lock_job(db: AsyncSession, order) -> None:
+    """Changes to one job's items go one after another, so its limit and "already on it" hold."""
+    from backend.models import Order
+    await db.execute(select(Order.id).where(Order.id == order.id, Order.org_id == order.org_id).with_for_update())
+
+
+@contextmanager
+def one_at_a_time():
+    """Two saves that wait for each other: Postgres stops one of them. That is a "try again", not a fault."""
+    try:
+        yield
+    except DBAPIError as e:
+        if getattr(e.orig, "sqlstate", None) != "40P01":
+            raise
+        raise HTTPException(409, "Someone else is saving one of these items right now. Try again.") from e
 
 
 async def item_for_order(db: AsyncSession, org_id: str, order_id: str, item_id: Optional[str]):

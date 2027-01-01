@@ -271,8 +271,12 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
     # not a marketing source, so it is not copied.)
     mk.carry(lead, client)
 
-    device_id = None
-    if device_for is not None:
+    device_id, item = None, ""
+    from backend.services import asset_tracking
+    if not await asset_tracking.tracks_items(db, org_id):
+        # the shop keeps no items: what they said it is stays readable on the job
+        item = asset_tracking.item_text(lead.device_brand, lead.device_model, lead.serial)
+    elif device_for is not None:
         device_id = await device_for(client)
     elif lead.device_brand or lead.device_model or lead.serial:
         from backend.services import identifiers as ids
@@ -311,7 +315,7 @@ async def convert_lead(db: AsyncSession, org_id: str, lead: Lead, *, actor: Opti
     order = Order(org_id=org_id, location_id=location_id, client_id=client.id, device_id=device_id,
                   order_number=await next_number(db, org_id, "order"),
                   status=await initial_job_status(db, org_id, is_estimate=is_estimate), is_estimate=is_estimate,
-                  complaint=lead.inquiry or f"Inquiry from {lead.name}",
+                  complaint="\n".join(x for x in (lead.inquiry or f"Inquiry from {lead.name}", item) if x),
                   assigned_to_id=assignee, manager_id=manager)
     # the job keeps the inquiry's own source; with none, it takes the client's (db/marketing_carry)
     mk.carry(lead, order)

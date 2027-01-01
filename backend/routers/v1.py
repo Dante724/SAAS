@@ -152,6 +152,7 @@ class ProductOut(BaseModel):
     uom: Optional[str] = None
     barcode: Optional[str] = None
     active: Optional[bool] = None
+    track_inventory: Optional[bool] = Field(None, description="False: no stock quantity is kept for this product.")
 
 
 class AppointmentOut(BaseModel):
@@ -296,7 +297,8 @@ def _order(o: Order) -> dict:
 
 def _product(p: Part, costs: bool = False) -> dict:
     out = {"id": p.id, "sku": p.sku, "mpn": p.mpn, "name": p.name, "brand": p.brand, "category": p.category,
-           "sell_price": p.sell_price, "uom": p.uom, "barcode": p.barcode, "active": p.active}
+           "sell_price": p.sell_price, "uom": p.uom, "barcode": p.barcode, "active": p.active,
+           "track_inventory": p.track_inventory is not False}
     if costs:   # A2: cost fields only for keys holding costs:read
         out["cost_price"] = p.cost_price
     return out

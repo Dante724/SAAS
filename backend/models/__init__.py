@@ -999,6 +999,7 @@ class OrderLine(OrgScoped, Base):
     # w4i01 (INV-02): the cost layers this line drew and still holds, {"layers": [{"batch_id",
     # "location_id", "qty"}, ...]} in draw order, so giving units back refills exactly those layers
     # (services/stock_consume). Null on lines drawn before it existed (they restore newest-first).
+    # "client_plan" beside the layers: see services/memberships.cover.
     stock_draws: Mapped[Optional[dict]] = mapped_column(JSON)
     # FIN-03 (w4s01): what the line is. 'item' = work, parts, fees, discounts; 'giftcard' / 'coupon' /
     # 'loyalty' = a redemption (a negative line plus a ledger row or a coupon use), which only the
@@ -3408,6 +3409,8 @@ class ClientReturnLine(OrgScoped, Base):
     part_id: Mapped[str] = mapped_column(String, ForeignKey("parts.id"), index=True)
     qty: Mapped[float] = mapped_column(Money(14, 4), default=1.0)
     restock: Mapped[bool] = mapped_column(Boolean, default=True)
+    # of a job's `qty`: units put on it while the product wasn't tracked, so on no shelf (ut02; empty = none)
+    uncounted: Mapped[Optional[float]] = mapped_column(Money(14, 4))
 
 
 class Refund(OrgScoped, Base):

@@ -28,27 +28,27 @@ export function addressPayload(a: Address): Address {
   return out;
 }
 
-export default function AddressFields({ value, onChange, legacy, idPrefix = "addr", required }: {
-  value: Address; onChange: (v: Address) => void; legacy?: string | null; idPrefix?: string; required?: boolean;
+export default function AddressFields({ value, onChange, legacy, idPrefix = "addr", required, sheet }: {
+  value: Address; onChange: (v: Address) => void; legacy?: string | null; idPrefix?: string; required?: boolean; /** in a panel with the work order's field look */ sheet?: boolean;
 }) {
   const set = (k: keyof Address, v: string) => onChange({ ...value, [k]: v });
-  const lbl = "block font-semibold text-ink-secondary mb-1";
-  const field = "glass-input h-9 w-full px-3 rounded-xl text-ink-primary text-xs";
+  const lbl = sheet ? "mb-1.5 block text-label font-medium text-ink-secondary" : "block text-xs font-semibold text-ink-secondary mb-1";
+  const field = sheet ? "glass-input w-full text-ink-primary" : "glass-input h-9 w-full px-3 rounded-xl text-ink-primary text-xs";
   const id = (k: string) => `${idPrefix}-${k}`;
   const current = (value.addr_country || "").toUpperCase();
   const options = current && !COUNTRIES.includes(current) ? [current, ...COUNTRIES] : COUNTRIES;
   return (
-    <fieldset className="space-y-2.5">
-      <legend className={`${lbl} text-xs`}>Address{required && <span className="text-rose-500"> *</span>}</legend>
+    <fieldset className={sheet ? "[&>div+div]:mt-3.5" : "space-y-2.5"}>
+      <legend className={lbl}>Address{required && <span className="text-rose-500"> *</span>}</legend>
       {legacy && !hasParts(value) && <p className="text-xs text-ink-tertiary">Saved as one line: <span className="text-ink-secondary">{legacy}</span>. Fill in the fields below to split it.</p>}
       <div><label htmlFor={id("street")} className="sr-only">Street</label>
         <input id={id("street")} value={value.addr_street || ""} onChange={(e) => set("addr_street", e.target.value)} placeholder="Street and number" className={field} /></div>
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className={`grid grid-cols-2 ${sheet ? "gap-x-4 gap-y-3.5" : "gap-2.5"}`}>
         <div><label htmlFor={id("city")} className="sr-only">City</label><input id={id("city")} value={value.addr_city || ""} onChange={(e) => set("addr_city", e.target.value)} placeholder="City" className={field} /></div>
         <div><label htmlFor={id("region")} className="sr-only">State or region</label><input id={id("region")} value={value.addr_region || ""} onChange={(e) => set("addr_region", e.target.value)} placeholder="State or region" className={field} /></div>
         <div><label htmlFor={id("postcode")} className="sr-only">Postcode</label><input id={id("postcode")} value={value.addr_postcode || ""} onChange={(e) => set("addr_postcode", e.target.value)} placeholder="Postcode / ZIP" className={field} /></div>
         <div><label htmlFor={id("country")} className="sr-only">Country</label>
-          <TeklySelect id={id("country")} value={current} onChange={(e) => set("addr_country", e.target.value)} className={`${field} appearance-none`}>
+          <TeklySelect id={id("country")} value={current} onChange={(e) => set("addr_country", e.target.value)} className={`${field} appearance-none ${sheet && !current ? "is-empty" : ""}`}>
             <option value="">Country</option>
             {options.map((c) => <option key={c} value={c}>{countryName(c)}</option>)}
           </TeklySelect></div>

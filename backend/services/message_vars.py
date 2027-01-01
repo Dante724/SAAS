@@ -239,4 +239,10 @@ async def render_for_order(db: AsyncSession, org_id: str, order, *texts: str | N
     """Render a subject/body pair (or any texts) for one order: short tokens and the document
     catalog in a single pass, with the order's values looked up once for all of them."""
     vals = await order_values(db, org_id, order, *texts, issue_links=issue_links)
+    if not getattr(order, "device_id", None):
+        # A shop that keeps no items: its saved wording ("your {Asset Model} is ready") says "order".
+        named = {t[1:-1] for x in texts for t in _TOKEN.findall(x or "") if t.startswith("{Asset ") or t == "{device}"}
+        from backend.services.asset_tracking import tracks_items
+        if named and not await tracks_items(db, org_id):
+            vals.update({k: "order" if k in ("Asset Model", "device") else "" for k in named})
     return [apply(t, vals, doc_vars) if t else t for t in texts]

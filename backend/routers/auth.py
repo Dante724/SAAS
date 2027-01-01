@@ -916,6 +916,7 @@ async def me(current: Employee = Depends(get_current_employee),
         permissions["can_set_discount"] = levels["sale_discount"] == "allow"
         permissions["can_edit_sale_price"] = levels["sale_price"] == "allow"
     cap = await perm_value(db, current, "max_discount_pct")
+    from backend.services import asset_tracking, multi_asset
     return {
         "levels": levels,
         "max_discount_pct": float(cap) if cap is not None else None,
@@ -953,6 +954,9 @@ async def me(current: Employee = Depends(get_current_employee),
         # build 144x: org master switches — effective clock = org ON *and* employee tracks it
         "clock_wo_enabled": (org.clock_wo_enabled if org and org.clock_wo_enabled is not None else True),
         "clock_attendance_enabled": (org.clock_attendance_enabled if org and org.clock_attendance_enabled is not None else True),
+        # Settings › Industry › Asset tracking: off hides the customer's items everywhere in the app
+        "asset_tracking": asset_tracking.on(org),
+        "several_items": multi_asset.enabled(org) if org else False,   # Settings › Industry › Several items per job
         # Card readers are off until a shop can connect one: the app hides every reader entry point.
         "card_readers": bool(settings.CARD_READERS_ENABLED),
         # where the Help & support menu and "contact support" errors point

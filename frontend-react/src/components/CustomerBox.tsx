@@ -1,16 +1,16 @@
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ExternalLink, Plus } from "lucide-react";
-import { idempotencyKey } from "../api/client";
 import NewClientDrawer from "./NewClientDrawer";
-import { Btn, Finder, TextField, cardLook, typedKind, type SearchState } from "./customerBox/parts";
-import { refusalOf, type Block, type ChangeCheck, type ContactsServer, type Customer, type Hit, type JobLink, type NewCustomer, type OpenTarget } from "./customerBox/server";
+import { Btn, EMAIL_OK, Finder, KeptLine, TextField, cardLook, digits, typedKind, type SearchState } from "./customerBox/parts";
+import { confirmDialog } from "../lib/dialog";
+import { newPerson, refusalOf, type Block, type ChangeCheck, type ContactsServer, type Customer, type FullDraft, type Hit, type JobLink, type Needs, type NewCustomer, type OpenTarget, type Person } from "./customerBox/server";
 
 export type { Customer } from "./customerBox/server";
 
 // The one place a job's customer is chosen: search, add someone new in place, change, confirm.
 // rest    the customer as saved, or the search box when the job has none
 // find    choosing someone else; the saved customer stays until the change is confirmed
-// add     a new contact, typed in the card
+// add     a new contact, typed in the card; "More details" opens the whole contact form over it
 // confirm the chosen person, what changes with them, and who owns the item
 // blocked why the customer can't change yet, and where to fix it
 type Mode = "rest" | "find" | "add" | "confirm" | "blocked";
@@ -36,8 +36,13 @@ type Props = {
   touch?: boolean;           // 44px controls everywhere (Teckli Go)
   /** "wide": no card of its own until it takes the full row (a sheet that already draws its sections). "none": never (inside a dialog). */
   frame?: "card" | "wide" | "none" | "form";
-  /** "form" only: the person being typed in, and who already has that number, as it changes. Null when nobody is being added. */
+  /** The person being typed in, and who already has that number, as it changes. Null when nothing is typed and the fields are closed. */
   onDraft?: (d: Draft | null) => void;
+  /** Someone is typed in and not on the job: closing it asks first. With their fields open, Save and close
+   *  runs `save`; closed again (`waits`), nobody is added without + Customer. */
+  onPending?: (save: (() => Promise<boolean>) | null, waits: boolean) => void;
+  /** Where the job keeps it while another tab is open. */
+  store?: { current: Kept | null };
   /** "form" only: "work order" or "estimate", for the line under the new customer's fields. */
   savedWith?: string;
   /** Changes when something outside sends the user here: focus moves to the search box or Change. */
@@ -45,11 +50,15 @@ type Props = {
   className?: string;
 };
 
-export type Draft = { name: string; phone: string; email: string; taken: boolean };
+/** `more`: typed in the full form and not in these fields, by name. `open`: the fields are on screen, so
+ *  this is who it is for; closed, it waits for + Customer. */
+export type Draft = { name: string; phone: string; email: string; taken: boolean; more: string[]; open: boolean };
+/** Someone half typed in. */
+export type Kept = { form: NewCustomer; full: FullDraft | null; person: Person; open: boolean };
 /** What a form that holds the box can ask of it. */
 export type CustomerBoxHandle = {
-  /** The person being typed in, checked. Null when a field needs fixing: the box says which. */
-  readDraft: () => NewCustomer | null;
+  /** The person being typed in, checked, with what was typed in the full form. Null when a field needs fixing: the box says which. */
+  readDraft: () => (NewCustomer & { full?: FullDraft["form"]; person: Person }) | null;
   /** The server refused the person typed in: the box says why, and offers the one on file or more fields. */
   refused: (e: unknown) => void;
   /** Words left in the search with nobody chosen from it. */
@@ -58,11 +67,10 @@ export type CustomerBoxHandle = {
 };
 
 const EMPTY = { name: "", phone: "", email: "" };
-const digits = (s: string) => s.replace(/\D/g, "");
 const STALE = "Someone else saved this job while you had it open. It has been reloaded with their changes.";
 
-export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ customer, canEdit, canCreate, infoHidden, server, job, onChanged, onStale, onOpenContact, onOpen, money, onWide, touch, frame = "card", focusSignal, className = "", onDraft, savedWith = "job" }, handle) {
-  const [mode, setMode] = useState<Mode>("rest");
+export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ customer, canEdit, canCreate, infoHidden, server, job, onChanged, onStale, onOpenContact, onOpen, money, onWide, touch, frame = "card", focusSignal, className = "", onDraft, onPending, store, savedWith = "job" }, handle) {
+  const [mode, setMode] = useState<Mode>(() => (store?.current?.open ? "add" : "rest"));
   const [backTo, setBackTo] = useState<Mode>("rest");
   const [busy, setBusy] = useState<"" | "check" | "create" | "attach">("");
   const lock = useRef(false);   // state lags a fast second click; this doesn't
@@ -75,15 +83,20 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
   const [listOpen, setListOpen] = useState(false);
   const [active, setActive] = useState(0);
 
-  const [form, setForm] = useState(EMPTY);
+  const [form, setForm] = useState<NewCustomer>(() => store?.current?.form || EMPTY);
   const [bad, setBad] = useState<Partial<typeof EMPTY>>({});
   const [owner, setOwner] = useState<{ id?: string; name?: string; hidden?: boolean; refused?: string } | null>(null);
   const [fullForm, setFullForm] = useState(false);
-  const [offerFull, setOfferFull] = useState(false);
-  // The contact this form already created, and the key it was sent with: pressing Add again
-  // with the same details must never make a second contact.
-  const made = useRef<{ sig: string; c: Customer } | null>(null);
-  const addKey = useRef<{ sig: string; key: string } | null>(null);
+  const [kept, setKept] = useState<FullDraft | null>(() => store?.current?.full || null);      // typed in the full form, which was then closed: saved with the quick fields
+  const [needs, setNeeds] = useState<Needs | null>(null);     // what this shop's contact form asks for
+  // Who is being added: the small fields, the full form and the job all send them under one key, so a
+  // reply that was lost never makes a second contact, whichever of them asks again.
+  const [person] = useState(() => ({ current: store?.current?.person || newPerson() }));
+  const typed = !!(form.name + form.phone + form.email).trim() || !!kept;
+  const [ofDraft, setOfDraft] = useState(false);      // the person to confirm is the one typed in
+  const [dropped, setDropped] = useState<string | null>(null);      // said after Discard of someone who is in Contacts
+  const here = useRef(true);      // a reply that comes after the job was closed chooses nobody
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
 
   const [picked, setPicked] = useState<Customer | null>(null);
   const [check, setCheck] = useState<ChangeCheck | null>(null);
@@ -94,6 +107,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
   const nameRef = useRef<HTMLInputElement>(null);
   const phoneRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const headRef = useRef<HTMLHeadingElement>(null);
   const changeRef = useRef<HTMLButtonElement>(null);
   const radios = useId();
@@ -127,6 +141,14 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phoneDigits]);
 
+  useEffect(() => {
+    if (mode !== "add" || needs) return;
+    let live = true;
+    server.needs?.().then((n) => { if (live) setNeeds(n); }).catch(() => { /* silent: the server refuses with the same words */ });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
   // Focus follows the step: the box to type in, or the heading of what just appeared.
   const mounted = useRef(false);
   const choseHere = useRef(false);
@@ -141,17 +163,17 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
     if (focusSignal) (findRef.current || changeRef.current || headRef.current)?.focus();
   }, [focusSignal]);
 
-  function go(next: Mode) { setError(null); setNotice(null); setMode(next); }
+  function go(next: Mode) { setDropped(null); setError(null); setNotice(null); setMode(next); }
   function reset() {
-    setQ(""); setForm(EMPTY); setBad({}); setOwner(null); setOfferFull(false); setPicked(null); setCheck(null); setBlock(null); setMoveItems(false);
-    made.current = null; addKey.current = null;
+    setQ(""); setForm(EMPTY); setKept(null); setBad({}); setOwner(null); setPicked(null); setCheck(null); setBlock(null); setMoveItems(false);
+    person.current = newPerson();
     go("rest");
   }
   function back() {
     if (lock.current) return;
     if (mode === "confirm" || mode === "blocked") { setPicked(null); setCheck(null); setBlock(null); go(backTo); }
-    else if (mode === "add") go(customer ? "find" : "rest");
-    else reset();
+    else if (mode === "add") go(customer ? "find" : "rest");     // what was typed waits for the next + Customer
+    else { setQ(""); go("rest"); }
   }
   function onKeyDown(e: KeyboardEvent) {
     if (e.key !== "Escape" || mode === "rest" || fullForm) return;
@@ -170,37 +192,52 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
     finally { lock.current = false; setBusy(""); }
   }
 
+  /** What was typed about someone goes; the box stays where it is. */
+  function drop() {
+    const who = form.name.trim() || form.phone.trim() || "That customer", { saved } = person.current;
+    setForm(EMPTY); setKept(null); setBad({}); setOwner(null); person.current = newPerson();
+    setDropped(saved ? `${who} ${saved === "yes" ? "stays in Contacts." : "may be in Contacts already."}` : null);
+    (findRef.current || changeRef.current || headRef.current)?.focus();
+  }
+  /** The words in the search are someone else than the person half typed in. */
+  async function addOther() {
+    const words = q.trim(), who = form.name.trim() || "the new customer";
+    if (typed && !(await confirmDialog(`What you typed about ${who} will be lost.`, { title: "Add someone else?", confirmLabel: "Discard and add", cancelLabel: `Keep ${who}`, danger: true }))) return;
+    setForm({ ...EMPTY, [typedKind(words)]: words }); setKept(null); setBad({}); setOwner(null); person.current = newPerson(); setQ("");
+    go("add");
+  }
   function startAdd() {
-    const typed = q.trim(), kind = typedKind(typed);
-    setForm({ ...EMPTY, [kind]: typed });
-    setBad({}); setOwner(null); setOfferFull(false);
+    if (!typed) { const words = q.trim(); setForm({ ...EMPTY, [typedKind(words)]: words }); person.current = newPerson(); setOwner(null); }
+    setQ(""); setBad({});
     go("add");
   }
 
   /** Someone is chosen: check the job, then attach at once (a job with no customer) or ask first. */
-  async function choose(c: Customer, from: Mode) {
-    if (lock.current) return;
-    setPicked(c); setError(null); setNotice(null);
-    if (!job) { choseHere.current = true; await onChanged(c, { added: !customer }); reset(); return; }
+  async function choose(c: Customer, from: Mode): Promise<boolean> {
+    if (lock.current) return false;
+    setPicked(c); setOfDraft(from === "add"); setError(null); setNotice(null); setDropped(null);
+    if (!job) { choseHere.current = true; await onChanged(c, { added: !customer }); reset(); return true; }
     // A contact made in the add form is saved already: Back must not return to a form that could make it again.
     setBackTo(from === "add" ? (customer ? "find" : "rest") : from);
     lock.current = true; setBusy("check");
     let plan: ChangeCheck;
     try { plan = await job.check(c.id); }
-    catch (e) { setCheck(null); setError(refusalOf(e).message || "Couldn't check this job. Try again."); setMode("confirm"); return; }
+    catch (e) { setCheck(null); setError(refusalOf(e).message || "Couldn't check this job. Try again."); setMode("confirm"); return false; }
     finally { lock.current = false; setBusy(""); }
-    if (plan.blocked) { setBlock(plan.blocked); go("blocked"); return; }
+    if (plan.blocked) { setBlock(plan.blocked); go("blocked"); return false; }
     setCheck(plan); setMoveItems(false);
-    if (plan.from) go("confirm"); else await attach(c, false, plan);
+    if (plan.from) { go("confirm"); return false; }
+    return attach(c, false, plan);
   }
 
-  async function attach(c: Customer, move: boolean, plan: ChangeCheck) {
-    if (!job || lock.current) return;
+  async function attach(c: Customer, move: boolean, plan: ChangeCheck): Promise<boolean> {
+    if (!job || lock.current) return false;
     lock.current = true; setBusy("attach"); setError(null); setNotice(null);
     try {
       await job.attach(c.id, move && !!plan.items);
       await onChanged(c, { added: !plan.from });
       reset();
+      return true;
     } catch (e) {
       if (job.isStale(e)) {
         // Keep the pick; show the job as it is now, and what the change means for it.
@@ -213,60 +250,64 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
         if (r.status === 409 && r.code) { setBlock({ code: r.code, message: r.message, open: r.open }); setMode("blocked"); }
         else { setError(r.message || "That didn't save. Try again."); setMode("confirm"); }
       }
+      return false;
     } finally { lock.current = false; setBusy(""); }
   }
 
+  const asked = needs?.more.filter((n) => !kept?.has.includes(n)) || [];      // still to fill in under More details
   function readNew(): NewCustomer | null {
     const v = { name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim() };
     const errs: Partial<typeof EMPTY> = {};
     if (!v.name) errs.name = "Enter the customer's name.";
     if (!v.phone) errs.phone = "Enter a phone number.";
     else if (digits(v.phone).length < 4) errs.phone = "That number looks too short. Check it.";
-    if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) errs.email = "That email doesn't look right. Check it.";
+    if (!v.email && needs?.email) errs.email = "Enter an email.";
+    if (v.email && !EMAIL_OK.test(v.email)) errs.email = "That email doesn't look right. Check it.";
     setBad(errs);
     if (errs.name || errs.phone || errs.email) { (errs.name ? nameRef : errs.phone ? phoneRef : emailRef).current?.focus(); return null; }
+    if (asked.length) { setError(`Fill in ${asked.join(", ")} under More details.`); moreRef.current?.focus(); return null; }
     return v;
   }
   function refusedNew(err: unknown) {
     const r = refusalOf(err);
     if (r.status === 409 && r.existingId) setOwner({ id: r.existingId, name: r.existingName, refused: r.message });
-    else { setError(r.message || "Couldn't add the customer. Try again."); setOfferFull(r.status === 422); }
+    else setError(r.message || "Couldn't add the customer. Try again.");
   }
-  async function submitAdd(e: FormEvent) {
-    e.preventDefault();
-    if (lock.current) return;
+  /** `closing`: Save and close asked for it, from any tab. */
+  async function add(closing = false): Promise<boolean> {
+    if (lock.current) return false;
     const v = readNew();
-    if (!v) return;
-    const sig = JSON.stringify(v);
-    let c = made.current?.sig === sig ? made.current.c : null;
-    if (!c) {
-      if (addKey.current?.sig !== sig) addKey.current = { sig, key: idempotencyKey() };
-      lock.current = true; setBusy("create"); setError(null); setOfferFull(false);
-      try { c = await server.create(v, addKey.current.key); made.current = { sig, c }; }
-      catch (err) { refusedNew(err); return; }
-      finally { lock.current = false; setBusy(""); }
-    }
-    await choose(c, "add");
+    if (!v) { if (mode !== "add") setMode("add"); return false; }
+    let c: Customer;
+    lock.current = true; setBusy("create"); setError(null);
+    try { c = await server.create(v, person.current, kept?.form); person.current.saved = "yes"; }
+    catch (err) { refusedNew(err); if (mode !== "add") setMode("add"); return false; }
+    finally { lock.current = false; setBusy(""); }
+    return (closing || here.current) && choose(c, "add");
   }
 
   // The form chose someone another way (from the item, or by saving the job with the person typed here): show them.
   useEffect(() => {
-    if (frame === "form" && customer) reset();
+    if (frame === "form" && customer) { if (mode === "add" || !typed) reset(); else { setQ(""); go("rest"); } }     // someone half typed in waits
     if (choseHere.current && customer) { choseHere.current = false; changeRef.current?.focus(); }   // the box they typed in is gone
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customer?.id]);
 
   useImperativeHandle(handle, () => ({
-    readDraft: () => { setError(null); setOfferFull(false); return readNew(); },
+    readDraft: () => { setError(null); const v = readNew(); return v && { ...v, full: kept?.form, person: person.current }; },
     refused: refusedNew,
     searchText: () => term,
     focus: () => (mode === "add" ? (form.name.trim() ? phoneRef : nameRef) : findRef).current?.focus(),
   }));
   const taken = !!owner;
   useEffect(() => {
-    onDraft?.(mode === "add" ? { ...form, taken } : null);
+    onDraft?.(mode === "add" || typed ? { ...form, taken, more: kept?.typed || [], open: mode === "add" } : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, form, taken]);
+  }, [mode, form, taken, kept]);
+  useEffect(() => {
+    if (store) store.current = typed ? { form, full: kept, person: person.current, open: mode === "add" } : null;
+    onPending?.(typed && mode === "add" ? () => add(true) : null, typed && mode !== "add");
+  });
 
   // Inside a host that already titles it "Customer" (a sheet), the empty card doesn't say it again.
   const label = frame === "none" && !customer ? null
@@ -275,9 +316,16 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
   const problem = error && <p role="alert" className="mt-3 text-label text-rose-700">{error}</p>;
   const finder = (
     <Finder ref={findRef} q={q} onQ={setQ} hits={hits} state={found} open={listOpen} onOpen={setListOpen} active={active} onActive={setActive}
-      onPick={(h) => choose({ id: h.id, name: h.name, phone: h.phone, email: h.email }, mode)} onAdd={canCreate ? startAdd : undefined} touch={touch} floating={frame === "form"}
+      onPick={(h) => choose({ id: h.id, name: h.name, phone: h.phone, email: h.email }, mode)} onAdd={canCreate ? addOther : undefined} resume={typed ? { name: form.name.trim() || "the new customer", run: startAdd } : undefined} touch={touch} floating={frame === "form"}
       busy={busy === "check" ? "Checking this job…" : busy === "attach" && picked ? `Adding ${picked.name}…` : undefined} />
   );
+  // Someone typed in and closed again is always shown, whatever the box shows: + Customer goes on with them.
+  const waiting = typed && mode !== "add" && !((mode === "confirm" || mode === "blocked") && ofDraft) ? (
+    <p className="mt-2.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-label text-ink-secondary">
+      <span className="min-w-0 break-words">Not on this {savedWith} yet: {form.name.trim() || form.phone.trim() || "new customer"}</span>
+      <button type="button" disabled={!!busy} onClick={drop} className="hit44 rounded font-medium text-primary hover:underline">Discard</button>
+    </p>
+  ) : dropped && <p role="status" className="mt-2.5 text-label text-ink-secondary">{dropped}</p>;
   const addButton = canCreate && <Btn touch={touch} icon={<Plus size={16} className="text-ink-tertiary" aria-hidden />} onClick={startAdd}>Customer</Btn>;
 
   /** The fields of someone new, shared by the card and the form. */
@@ -292,10 +340,13 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
         {same && <Btn touch={touch} disabled={!!busy} onClick={() => choose(same, "add")}>Use this customer</Btn>}
       </div>
     );
-    return { whose,
+    const left = !!kept?.typed.length && <KeptLine touch={touch} names={kept.typed} disabled={!!busy}
+      onDiscard={() => { setKept(null); setError(null); moreRef.current?.focus(); }} />;
+    const asks = !error && !!asked.length && <p className="text-label text-ink-secondary">This shop also asks for {asked.join(", ")}. {asked.length > 1 ? "They are" : "It is"} under More details.</p>;
+    return { whose, asks, left,
       name: <TextField ref={nameRef} label="Name" required touch={touch} value={form.name} error={bad.name} autoCapitalize="words" onChange={type("name")} />,
       phone: (below: ReactNode) => <TextField ref={phoneRef} label="Phone" required touch={touch} type="tel" inputMode="tel" value={form.phone} error={bad.phone} onChange={type("phone")} below={below} />,
-      email: <TextField ref={emailRef} label="Email" touch={touch} type="email" inputMode="email" placeholder="Optional" value={form.email} error={bad.email} onChange={type("email")} />,
+      email: <TextField ref={emailRef} label="Email" required={needs?.email} touch={touch} type="email" inputMode="email" placeholder={needs?.email ? undefined : "Optional"} value={form.email} error={bad.email} onChange={type("email")} />,
     };
   }
 
@@ -306,11 +357,13 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
       return <>
         <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 sm:grid-cols-3">{f.name}{f.phone(null)}<div className="max-sm:col-span-2">{f.email}</div></div>
         {f.whose}
+        {f.asks && <div className="mt-2">{f.asks}</div>}
+        {f.left && <div className="mt-2">{f.left}</div>}
         {error && <p role="alert" className="mt-2 text-label text-rose-700">{error}</p>}
-        <div className="mt-3 flex items-center justify-between gap-3 text-label">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 text-label">
           <span className="text-ink-tertiary">Saved to Contacts with this {savedWith}.</span>
           <span className="flex shrink-0 items-center gap-4">
-            {offerFull && <button type="button" onClick={() => setFullForm(true)} className="hit44 rounded font-medium text-primary hover:underline">More details</button>}
+            <button ref={moreRef} type="button" disabled={!!busy} onClick={() => setFullForm(true)} className="hit44 rounded font-medium text-primary hover:underline">More details</button>
             <button type="button" disabled={!!busy} onClick={back} className="hit44 rounded font-medium text-primary hover:underline">Search instead</button>
           </span>
         </div>
@@ -330,7 +383,7 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
     );
     return <>
       <div className="relative flex gap-2.5"><div className="min-w-0 flex-1">{finder}</div>{addButton}</div>
-      {customer && <button type="button" onClick={back} className="hit44 mt-2.5 rounded text-label font-medium text-primary hover:underline">Keep {customer.name}</button>}
+      {customer && <button type="button" onClick={reset} className="hit44 mt-2.5 rounded text-label font-medium text-primary hover:underline">Keep {customer.name}</button>}
     </>;
   }
 
@@ -387,12 +440,12 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
     body = <>
       {label}
       <h4 ref={headRef} tabIndex={-1} className={`mt-1.5 ${title}`}>Add a customer</h4>
-      <form onSubmit={submitAdd} noValidate className="mt-3 flex flex-col gap-3">
-        {f.name}{f.phone(f.whose)}{f.email}
+      <form onSubmit={(e: FormEvent) => { e.preventDefault(); void add(); }} noValidate className="mt-3 flex flex-col gap-3">
+        {f.name}{f.phone(f.whose)}{f.email}{f.asks}{f.left}
         {error && <p role="alert" className="text-label text-rose-700">{error}</p>}
+        <button ref={moreRef} type="button" disabled={!!busy} onClick={() => setFullForm(true)} className="hit44 self-start rounded text-sm font-medium text-primary hover:underline">More details</button>
         <div className="mt-1 flex flex-wrap items-center gap-2.5">
           <Btn main type="submit" touch={touch} busy={busy === "create" || busy === "check" || busy === "attach"}>Add customer</Btn>
-          {offerFull && <Btn touch={touch} disabled={!!busy} onClick={() => setFullForm(true)}>More details</Btn>}
           <Btn touch={touch} disabled={!!busy} onClick={back}>Back</Btn>
         </div>
         <p className="text-label text-ink-tertiary">{!job ? "Saved to Contacts." : customer ? "Saved to Contacts. You confirm the change next." : "Saved to Contacts and added to this job."}</p>
@@ -446,11 +499,20 @@ export default forwardRef<CustomerBoxHandle, Props>(function CustomerBox({ custo
   }
 
   return (
-    <section aria-label="Customer" onKeyDown={onKeyDown} className={`min-w-0 ${frame === "none" || frame === "form" ? "" : wide ? `${cardLook} p-5 max-sm:p-4` : frame === "card" ? `${cardLook} p-4` : ""} ${className}`}>
+    <section aria-label="Customer" onKeyDown={onKeyDown}
+      onBlur={() => { if (mode === "add" && !fullForm && !typed && !lock.current) person.current = newPerson(); }}      // emptied and left: whoever comes next is someone else
+      className={`min-w-0 ${frame === "none" || frame === "form" ? "" : wide ? `${cardLook} p-5 max-sm:p-4` : frame === "card" ? `${cardLook} p-4` : ""} ${className}`}>
       {body}
+      {waiting}
       {fullForm && (
-        <NewClientDrawer prefillName={form.name.trim()} prefillPhone={form.phone.trim()} prefillEmail={form.email.trim()}
-          onClose={() => setFullForm(false)} onCreated={(c) => { setFullForm(false); void choose({ id: c.id, name: c.name || form.name.trim(), phone: c.phone ?? form.phone.trim(), email: c.email ?? (form.email.trim() || null) }, "add"); }} />
+        <NewClientDrawer prefillName={form.name.trim()} prefillPhone={form.phone.trim()} prefillEmail={form.email.trim()} draft={kept} byPhone={server.byPhone} person={person.current}
+          onClose={(typed, rest) => { setFullForm(false); setForm(typed); setKept(rest || null); setBad({}); setError(null); }}
+          onUse={(c) => { setFullForm(false); void choose(c, "add"); }}
+          onCreated={(n, v, rest) => {
+            // If the job can't take them yet, what was typed is still here, and adding again is the same contact.
+            setFullForm(false); setForm(v); setKept(rest);
+            void choose({ id: n.id, name: n.name || v.name, phone: n.phone, email: n.email }, "add");
+          }} />
       )}
     </section>
   );

@@ -7,7 +7,7 @@ import CustomFields from "./CustomFields";
 // The work order's own form fields (Passcode, Accessories…) on the job card, editable after intake.
 // Shows the fields the form puts on the job card (Settings → Forms → Customize → "Shows on"), plus
 // any marked "Before closing" — those must be fillable here or the order could never be closed.
-type LayoutItem = { ref: string; kind: string; key: string; label: string; visible: boolean; require?: string; field?: any };
+type LayoutItem = { ref: string; kind: string; key: string; label: string; visible: boolean; require?: string; field?: any; of_item?: boolean };
 
 // A role without "Edit work orders" reads the values as text (owner 24 Dec 2026: hidden, not greyed).
 const asText = (v: any) => v === true ? "Yes" : v === false ? "No" : Array.isArray(v) ? (v.length ? v.join(", ") : "—")
@@ -32,7 +32,8 @@ export default function JobCardFields({ orderId, typeId, value, onSaved, onFlash
   }, [typeId]);
   if (!typeId || !layout) return null;
 
-  const onCard = (i: LayoutItem) => i.require === "close" || i.field?.show_on_job_card !== false;
+  // A field about the item, in a shop that keeps none, shows only on a job that has an answer in it.
+  const onCard = (i: LayoutItem) => (!i.of_item || !!(value || {})[i.key]) && (i.require === "close" || i.field?.show_on_job_card !== false);
   const ids = layout.filter((i) => i.visible && (i.kind === "custom" || i.kind === "header") && onCard(i)).map((i) => i.ref.slice(3));
   // A section heading with nothing under it on the card would just be noise.
   const shown = ids.filter((id, n) => {

@@ -24,6 +24,7 @@ const rows = [
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/orders/quick-counts")) return reply({ open: 2, unassigned: 1, urgent: 1, same_day: 0, late: 0, due_today: 0, owed: 30, owed_jobs: 2, owed_on_jobs: 30, owed_finished: 10, late_week: 0, oldest_late_days: null, open_statuses: { new: 2 } });
     if (url.includes("/orders?")) return reply({ items: rows, total: 2, status_counts: { new: 2 }, assignees: [], open_jobs: 2 });
     if (url.includes("/statuses")) return reply({ items: [{ id: "s1", key: "new", name: "New" }] });
     if (url.includes("/bulk/preview")) return reply({ will_change: 0, total: 2, skipped: [], skipped_by_reason: [], summary: "", messages: { customers: 0, by_channel: {}, text: "" }, undoable: true, needs_confirm_count: false });
@@ -105,6 +106,25 @@ describe("WorkOrdersHub bulk shortcuts in the table", () => {
   });
 });
 
+it("doesn't say nothing matches while it steps back from a last page that emptied", async () => {
+  const u = userEvent.setup(), normal = (fetch as any).getMockImplementation();
+  let onTwo = false, first = (_: Response) => {};
+  (fetch as any).mockImplementation(async (url: string) => {
+    if (!url.includes("/orders?")) return normal(url);
+    const list = (items: unknown[], total: number) => reply({ items, total, status_counts: {}, assignees: [], open_jobs: total });
+    if (/[?&]offset=(?!0)|[?&]page=(?!1(&|$))|[?&]skip=(?!0)/.test(url)) { onTwo = true; return list([], 50); }
+    return onTwo ? new Promise<Response>((r) => { first = r; }) : list(rows, 51);
+  });
+  render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
+  await screen.findByRole("checkbox", { name: "Select WO-00001" });
+  await u.click(screen.getByRole("button", { name: "Next page" }));
+  await vi.waitFor(() => expect(onTwo).toBe(true));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(screen.queryByText(/No work orders/)).toBeNull();
+  first(reply({ items: rows, total: 50, status_counts: {}, assignees: [], open_jobs: 50 }));
+  expect(await screen.findByRole("checkbox", { name: "Select WO-00001" })).toBeTruthy();
+});
+
 describe("WorkOrdersHub customer filter", () => {
   it("No customer asks the server for jobs with no customer", async () => {
     const u = userEvent.setup();
@@ -126,5 +146,35 @@ describe("WorkOrdersHub customer filter", () => {
     render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
     expect((await screen.findAllByText("No customer yet")).length).toBeGreaterThan(0);
     expect(screen.queryByText("Walk-in")).toBeNull();
+  });
+});
+
+describe("WorkOrdersHub quick filters", () => {
+  const asked = () => (fetch as any).mock.calls.map((c: any[]) => String(c[0])).filter((x: string) => x.includes("/orders?"));
+  const box = (name: RegExp) => within(screen.getByRole("group", { name: "Quick filters" })).getByRole("button", { name });
+
+  it("each number filters the list, and a second click shows everything again", async () => {
+    const u = userEvent.setup();
+    render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
+    await screen.findByText(/10.* on finished jobs/);
+    for (const [name, key] of [[/Open jobs/, "open"], [/Urgent/, "urgent"], [/Late/, "late"], [/To collect/, "owed"]] as const) {
+      await u.click(box(name));
+      await vi.waitFor(() => expect(asked().at(-1)).toContain(`quick=${key}`));
+      expect(box(name).getAttribute("aria-pressed")).toBe("true");
+    }
+    await u.click(box(/To collect/));
+    await vi.waitFor(() => expect(asked().at(-1)).not.toContain("quick="));
+  });
+  it("leaves To collect out for a role that isn't told what customers owe", async () => {
+    const normal = (fetch as any).getMockImplementation();
+    (fetch as any).mockImplementation(async (url: string) => url.includes("/quick-counts")
+      ? reply({ open: 2, unassigned: 0, urgent: 0, same_day: 0, late: 0, due_today: 0, owed: null, owed_jobs: null, owed_on_jobs: null, owed_finished: null, late_week: 0, oldest_late_days: null, open_statuses: {} }) : normal(url));
+    render(<MemoryRouter><WorkOrdersHub /></MemoryRouter>);
+    await vi.waitFor(() => expect(screen.queryByText("To collect")).toBeNull());
+    expect(box(/Late/)).toBeTruthy();
+  });
+  it("Home's Late and Urgent links open the same lists", async () => {
+    render(<MemoryRouter initialEntries={["/orders?priority=urgent"]}><WorkOrdersHub /></MemoryRouter>);
+    await vi.waitFor(() => expect(asked().at(-1)).toContain("quick=urgent"));
   });
 });

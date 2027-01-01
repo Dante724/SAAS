@@ -283,6 +283,17 @@ tr.urg-soon    { box-shadow: inset 3px 0 0 0 #f59e0b; }
   .form-sheet textarea.glass-input { height: auto; min-height: 72px; }
 }
 
+/* A list in the work order's look: a plain 44px heading row, 14px words, thin lines. The heading row is
+   as tall with the bulk buttons in it as without, so ticking a row never moves the list. */
+.sheet-table table { font-size: 14px; line-height: 20px; }
+.sheet-table thead tr { height: 44px; background: transparent; border-color: rgb(var(--c-hairline)); font-size: 13px; line-height: 20px; }
+.sheet-table thead th { padding: 0 .75rem; white-space: nowrap; font-weight: 500; background: rgb(var(--c-card)); }
+.sheet-table thead th button { font-weight: 500; }
+.sheet-table tbody td { height: 62px; padding: .625rem .75rem; }
+.sheet-table tbody tr { border-color: rgb(var(--c-hairline)); }
+.sheet-table tbody tr:last-child { border-bottom: 0; }
+.sheet-table th:first-child, .sheet-table tbody td:first-child { padding-left: 1rem; }
+
 /* Task rich text editor (tiptap) */
 .task-rich-editor p { margin: 0.3em 0; }
 .task-rich-editor p.is-editor-empty:first-child::before {

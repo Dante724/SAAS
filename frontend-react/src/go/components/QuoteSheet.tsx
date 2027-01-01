@@ -10,7 +10,7 @@ import { money } from "../lib/pay";
 import { parseMoneyInput } from "../../lib/moneyInput";
 import type { QuoteLine } from "../lib/newJob";
 
-type Hit = { kind: "service" | "product" | "bundle"; ref_id: string; name: string; price?: number; available?: number | null };
+type Hit = { kind: "service" | "product" | "bundle"; ref_id: string; name: string; price?: number; available?: number | null; track_inventory?: boolean };
 const field = goField();
 
 export default function QuoteSheet({ open, onClose, onAdd, deviceId }: {
@@ -65,6 +65,7 @@ export default function QuoteSheet({ open, onClose, onAdd, deviceId }: {
                     className="w-full min-h-[3.25rem] flex items-center gap-3 px-2 text-left active:bg-slate-50">
                     <span className="min-w-0 flex-1">
                       <span className="block font-medium text-ink-primary truncate">{h.name}</span>
+                      {h.kind === "product" && h.track_inventory === false && <span className="block text-go-sub text-ink-secondary">Not tracked</span>}
                       {h.kind === "product" && h.available != null && <span className={`block text-go-sub ${h.available <= 0 ? "text-amber-700" : "text-ink-secondary"}`}>{h.available <= 0 ? "Out of stock" : `${h.available} in stock`}</span>}
                     </span>
                     <span className="tabular-nums text-ink-primary">{fmt(h.price)}</span>

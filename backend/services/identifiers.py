@@ -4,9 +4,10 @@ Staff type or scan these at the counter. Stored as typed, "1hgcm82633a004352" ne
 scan of "1HGCM82633A004352", and a phone could be on file twice. Everything that saves or looks
 up an identifier goes through here:
 
-- ``normalize`` — IMEI keeps digits only; VIN / HIN are upper-cased with spaces and dashes
-  removed (they never contain either); serials are upper-cased with spaces removed but keep
-  their dashes, which some manufacturers print as part of the serial.
+- ``normalize`` — an IMEI loses its spaces, dashes and a printed "IMEI" label, but keeps any
+  letters (an MEID has them; without them "ONFILE77" was saved as "77"); VIN / HIN are
+  upper-cased with spaces and dashes removed (they never contain either); serials are upper-cased
+  with spaces removed but keep their dashes, which some manufacturers print as part of the serial.
 - ``problem`` — a friendly warning when the value can't be right (IMEI checksum, VIN check
   digit, length). Warnings never block saving: the customer is standing at the counter.
 - ``guess_kind`` — what a scanned code most likely is, when the caller doesn't say.
@@ -17,6 +18,9 @@ from typing import Optional
 KINDS = ("imei", "vin", "hin", "serial")
 _US_HIN = re.compile(r"US[A-Z]{3}[A-Z0-9]{9}")     # "US-ABC12345D404": the same number as without US
 _STRIP = re.compile(r"[\s\-_./]+")
+# The label printed next to the number: "IMEI: 35…", "IMEI1 35…", "IMEI 2: 35…".
+_IMEI_LABEL = re.compile(r"^\s*IMEI(?:[\s\-]*[12](?=[\s:#/]))?(?:\s*(?:NUMBER|NO\.?))?[\s:#./\-]*(?=\d)", re.I)
+_MEID = re.compile(r"[0-9A-F]{14}")      # older CDMA phones: 14 characters, 0-9 and A-F
 # What people type when an item has no number. It isn't one, so it is never saved as one: two
 # items marked "N/A" are not the same item (the shop's own number is given instead).
 _NOT_A_NUMBER = frozenset("""NA NONE NIL NULL UNKNOWN UNK TBD TBC TBA NOTAVAILABLE NOTAPPLICABLE NOTKNOWN NOTVISIBLE
@@ -41,8 +45,9 @@ def normalize(kind: str, value: Optional[str]) -> Optional[str]:
     if not v or _is_placeholder(v):
         return None
     if kind == "imei":
-        digits = re.sub(r"\D", "", v)
-        return digits or None
+        v = "".join(ch for ch in _IMEI_LABEL.sub("", v).upper() if ch.isalnum())
+        # Words alone ("pending") are no number: the shop's own number is given instead.
+        return v if any(ch.isdecimal() for ch in v) else None
     if kind == "serial":
         return re.sub(r"\s+", "", v).upper() or None
     v = _STRIP.sub("", v).upper()
@@ -83,6 +88,8 @@ def problem(kind: str, value: Optional[str]) -> Optional[str]:
     if not value:
         return None
     if kind == "imei":
+        if not value.isdecimal():
+            return None if _MEID.fullmatch(value) else "An IMEI has only digits, and this has letters. Check it on the phone."
         if len(value) not in (15, 16):
             return f"An IMEI has 15 digits — this has {len(value)}."
         if len(value) == 15 and not _luhn_ok(value):

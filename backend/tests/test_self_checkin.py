@@ -374,3 +374,31 @@ async def test_every_location_gets_a_front_door(client, tenant):
     pts = (await client.get("/api/checkins/points", headers=tenant)).json()["items"]
     assert sorted(p["location"] for p in pts)[0] and len(pts) == 2
     assert len({p["path"] for p in pts}) == 2                 # unique per location
+
+
+@pytest.mark.asyncio
+async def test_no_number_or_a_long_answer_never_stops_a_check_in(client, tenant, db):
+    from backend.models import Device
+    s = await _setup(client, tenant, template="mobile_phone")
+    form = (await client.get(f"/api/public/checkin/{s['token']}")).json()["form"]
+    group = next(g["key"] for g in form["groups"] if "imei" in g["identifier"]["allowed"])
+    words = "the sticker under the battery is torn, it starts with 35 and then AB"
+    for n, (typed, lead_serial) in enumerate((("N/A", None), ("onfile-77", "ONFILE77"), (words, ...))):
+        body = _body(s, name=f"Sam {n}", phone=f"+1 555 014 229{n}", asset_group=group, identifier_kind="imei",
+                     identifier=typed, reading=None, answers={s["field_key"]: "Squeal"})
+        r = await client.post(f"/api/public/checkin/{s['token']}", json=body)
+        assert r.status_code == 201, r.text
+        q = next(i for i in (await client.get("/api/checkins", headers=tenant)).json()["waiting"] if i["name"] == f"Sam {n}")
+        lead = (await client.get(f"/api/leads/{q['lead_id']}", headers=tenant)).json()
+        assert lead_serial is ... or lead["serial"] == lead_serial
+        r = await client.post(f"/api/checkins/{q['id']}/convert", json={}, headers=tenant)
+        assert r.status_code in (200, 201), r.text
+        order = (await client.get(f"/api/orders/{r.json()['order_id']}", headers=tenant)).json()
+        if typed == "N/A":          # nothing known about the phone: staff add it on the job
+            assert order["device"] is None
+            continue
+        d = await db.get(Device, order["device"]["id"])
+        if typed == words:          # the shop's own number, and staff still read what the customer wrote
+            assert d.imei is None and d.is_generated_serial and "STARTSWITH35" in d.watch_out
+        else:
+            assert d.imei == "ONFILE77" and not d.watch_out

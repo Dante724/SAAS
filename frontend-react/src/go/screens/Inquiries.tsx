@@ -5,6 +5,7 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import { AlertTriangle, ArrowRight, Inbox, Phone, PhoneMissed, Play, RefreshCw, Search, XCircle } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { Empty, GoButton, Group, IconButton, Page, PrimaryButton, QuietRow, Sheet, SkeletonRows, goButtonClass, goField } from "../components/ui";
 import { INQUIRIES_CHANGED } from "../components/InquirySheet";
 import { goQueue } from "../lib/offlineQueue";
@@ -143,6 +144,7 @@ function Detail({ i, onClose, onChanged }: { i: Inquiry | null; onClose: () => v
 }
 
 export default function Inquiries() {
+  const assets = useAssets();
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState("");
   const [items, setItems] = useState<Inquiry[] | null>(null);
@@ -216,7 +218,7 @@ export default function Inquiries() {
       subtitle={items ? (total ? <>{total} open{late ? <span className="text-rose-700 font-semibold"> · {late} late</span> : null}</> : "Nothing open") : undefined}>
       <label className="relative mb-4 block">
         <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-tertiary" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} type="search" placeholder="Name, phone or serial" aria-label="Search inquiries"
+        <input value={q} onChange={(e) => setQ(e.target.value)} type="search" placeholder={assets ? "Name, phone or serial" : "Name or phone"} aria-label="Search inquiries"
           className={goField("pl-10")} />
       </label>
       {err && !items && <Empty icon={<AlertTriangle size={22} />} title="Couldn't load" body={err} action={<GoButton variant="link" onClick={() => load(q)}>Try again</GoButton>} />}

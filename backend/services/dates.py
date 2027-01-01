@@ -233,9 +233,11 @@ async def wall_now_for(db, org_id: str):
     from sqlalchemy import select
 
     from backend.models import Location, Organisation
-    org_tz = (await db.execute(select(Organisation.timezone).where(Organisation.id == org_id))).scalar() or "UTC"
-    tzs = {lid: tz for lid, tz in (await db.execute(select(Location.id, Location.timezone).where(
-        Location.org_id == org_id))).all() if tz and tz != "UTC"}
+    rows = (await db.execute(select(Organisation.timezone, Location.id, Location.timezone)
+                             .outerjoin(Location, Location.org_id == Organisation.id)
+                             .where(Organisation.id == org_id))).all()
+    org_tz = (rows[0][0] if rows else None) or "UTC"
+    tzs = {lid: tz for _, lid, tz in rows if tz and tz != "UTC"}
     now = now_utc()
     cache: dict = {}
 
@@ -244,6 +246,8 @@ async def wall_now_for(db, org_id: str):
         if tz not in cache:
             cache[tz] = utc_to_wall(now, tz)
         return cache[tz]
+    at.shop_tz = org_tz
+    at.branches = list(tzs)          # the branches that may keep another clock than the shop
     return at
 
 

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db import asset_numbers as _numbers
 from backend.db.database import get_db
-from backend.models import Client, Device, Employee, Order
+from backend.models import Client, Device, Employee, Order, OrderItem
 from backend.services import asset_catalog as _cat
 from backend.services import asset_merge as _merge
 from backend.services import identifiers as _ids
@@ -154,7 +154,7 @@ def _ser(d: Device, order_count: int = 0, owner_name: str = None, inline_image: 
     }
 
 
-async def _may_look_up(db, current) -> None:
+async def may_look_up(db, current) -> None:
     """Items are looked up by people who book work in or may see the shop's items."""
     if not (await has_perm(db, current, "can_view_asset_info") or await has_perm(db, current, "can_create_tickets")):
         raise HTTPException(403, "Your role can't look up items. Ask the owner to widen it.")
@@ -196,7 +196,7 @@ async def take_serial(
     """The Generate button: a number to show straight away. Each call uses one up, so two people never
     see the same number; one that isn't saved on an item is skipped."""
     if not await has_perm(db, current, "can_manage_inventory"):
-        await _may_look_up(db, current)
+        await may_look_up(db, current)
     serial = await _numbers.give_number(db, current.org_id, data.asset_type or "Device")
     await db.commit()
     return {"serial": serial}
@@ -357,7 +357,7 @@ async def identify(
     mistyped, and find it if this shop has seen it before (owner, last job, warranty) so staff
     reuse the device instead of creating a duplicate. Never blocks anything."""
     from backend.services import scoping
-    await _may_look_up(db, current)
+    await may_look_up(db, current)
     kind = data.kind if data.kind in _ids.KINDS else _ids.guess_kind(data.value)
     norm = _ids.normalize(kind, data.value)
     if not norm:
@@ -453,7 +453,7 @@ class PasscodeIn(BaseModel):
 async def _device_for_passcode(db, current, asset_id: str) -> Device:
     """The device, if this person may see its passcode: anyone whose role sees every job, or a
     restricted role (own jobs / some locations / hidden statuses) only through a job on this
-    device that they can see. The org-wide asset list would otherwise hand out every code."""
+    device (its first item or any other) that they can see. The org-wide asset list would otherwise hand out every code."""
     from backend.services import scoping
     d = (await db.execute(select(Device).where(
         Device.id == asset_id, Device.org_id == current.org_id))).scalar_one_or_none()
@@ -465,7 +465,9 @@ async def _device_for_passcode(db, current, asset_id: str) -> Device:
         and not scoping._ids(getattr(role, "hidden_status_keys", None)))
     if not unrestricted:
         jobs = (await db.execute(select(Order).where(
-            Order.device_id == d.id, Order.org_id == current.org_id))).scalars().all()
+            or_(Order.device_id == d.id, Order.id.in_(select(OrderItem.order_id).where(
+                OrderItem.org_id == current.org_id, OrderItem.asset_id == d.id))),
+            Order.org_id == current.org_id))).scalars().all()
         if not any([await scoping.can_view_order(db, current, o) for o in jobs]):
             raise HTTPException(403, "You can only see passcodes for devices on your jobs")
     return d
@@ -486,7 +488,7 @@ async def lookup(
     from sqlalchemy.orm import defer
 
     from backend.services import scoping
-    await _may_look_up(db, current)
+    await may_look_up(db, current)
     scope = await scoping.scope_for(db, current)
     text = q.strip()
     conds = [Device.org_id == current.org_id, Device.converted_to_part_id.is_(None),
@@ -608,16 +610,14 @@ async def asset_sticker(
     current: Employee = Depends(get_current_employee),
 ):
     """A small sticker (50 × 30 mm) with a QR code of one of the item's numbers. Scanning it opens the item."""
-    from html import escape
-
     from backend.models import Organisation
-    from backend.services.codes import qr_svg
-    await _may_look_up(db, current)
+    from backend.services import item_labels
+    await may_look_up(db, current)
     d = (await db.execute(select(Device).where(
         Device.id == asset_id, Device.org_id == current.org_id))).scalar_one_or_none()
     if not d:
         raise HTTPException(404, "Asset not found")
-    kind = number or next((k for k in ("serial", "vin", "hin", "imei") if getattr(d, k)), "serial")
+    kind = number or item_labels.kind_of(d)
     if number is None:
         await _numbers.ensure_number(db, d)
         await db.commit()
@@ -626,19 +626,7 @@ async def asset_sticker(
     if not value:
         raise HTTPException(422, f"This item has no {'serial' if kind == 'serial' else kind.upper()} to print")
     shop = (await db.execute(select(Organisation.name).where(Organisation.id == current.org_id))).scalar_one_or_none()
-    name = " ".join(x for x in (d.brand, d.model) if x) or d.asset_type or ""
-    label = "Item number" if kind == "serial" and d.is_generated_serial else _numbers.LABELS[kind]
-    css = ("@page{size:50mm 30mm;margin:0}html,body{margin:0;padding:0}*{box-sizing:border-box}"
-           "body{width:50mm;height:30mm;overflow:hidden;font-family:Arial,sans-serif;color:#000;display:flex;"
-           "align-items:center;gap:2mm;padding:2mm}.q{flex:0 0 21mm}.q svg{display:block;width:21mm;height:21mm}"
-           ".t{min-width:0;flex:1}.s{font-size:6.5pt;line-height:1.2;max-height:2.4em;overflow:hidden}"
-           ".l{font-size:6pt;margin-top:1.2mm}.n{font-weight:700;line-height:1.15;word-break:break-all}")
-    size = 11 if len(value) <= 12 else 9 if len(value) <= 20 else 7
-    return {"number": value, "html": (
-        f"<!doctype html><html><head><meta charset='utf-8'><style>{css}</style></head><body>"
-        f"<div class='q'>{qr_svg(value)}</div><div class='t'><div class='s'>{escape(shop or '')}</div>"
-        f"<div class='l'>{label}</div><div class='n' style='font-size:{size}pt'>{escape(value)}</div>"
-        f"<div class='s'>{escape(name)}</div></div></body></html>")}
+    return {"number": value, "html": item_labels.page([item_labels.label(shop, d, kind)])}
 
 
 @router.get("/{asset_id}/passcode")

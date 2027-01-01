@@ -1,4 +1,6 @@
 // Inquiries (leads): shared types and small helpers for the board, the drawers and Tekly Go.
+import { api } from "../../api/client";
+import { autoPrintForJob } from "../../lib/autoPrint";
 import { serverDate } from "../../lib/serverTime";
 export type Lead = {
   id: string; name?: string; phone?: string | null; email?: string | null; source?: string; inquiry?: string | null;
@@ -60,4 +62,21 @@ export function changes(before: Lead, after: Lead): Partial<Lead> {
     if (JSON.stringify(a) !== JSON.stringify(b)) (out as any)[k] = b;
   }
   return out;
+}
+
+/** Where an inquiry may go next. Won makes the work order or estimate; a lost one is reopened first, and one
+ *  that already has its job stays put (the server's rules). */
+export function nextStages(l: Lead, can: { edit: boolean; estimate: boolean }): string[] {
+  if (l.converted_order_id || l.status === "won") return [];
+  const now = l.status || "new";
+  const out = can.edit ? ["new", "in_progress", "lost"].filter((k) => k !== now) : [];
+  if (now !== "lost" && (can.edit || can.estimate)) out.splice(out.length - (can.edit ? 1 : 0), 0, "won");
+  return out;
+}
+
+/** Win an inquiry: the server makes the contact and the work order (or estimate). */
+export async function convertInquiry(id: string, estimate: boolean): Promise<{ order_id?: string; order_number?: string }> {
+  const r = await api.post<{ order_id?: string; order_number?: string }>(`/leads/${id}/convert?is_estimate=${estimate}`, {});
+  if (!estimate && r?.order_id) void autoPrintForJob(r.order_id);
+  return r;
 }

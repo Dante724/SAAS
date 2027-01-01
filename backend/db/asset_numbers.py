@@ -13,8 +13,10 @@
   into this one, stay with the item, so an old sticker still finds it;
 - a corrected number is written to the item's history.
 """
+from hashlib import sha256
+
 from fastapi import HTTPException
-from sqlalchemy import event, func, inspect, or_, select, update
+from sqlalchemy import event, func, inspect, or_, select, text, update
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -223,6 +225,26 @@ async def give_number(db, org_id: str, asset_type: str | None) -> str:
     return await db.run_sync(lambda session: _generate(session, org_id, asset_type, {}))
 
 
+async def take_turns(db, org_id: str, items: list) -> None:
+    """Two saves that bring the same numbers or items go one after the other, whichever order they list
+    them in, and whether the item was picked or one of its numbers typed. Held until the save ends. ``items``: anything with asset_serial, asset_imei… and device_id."""
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    from backend.models import AssetNumber
+    picked = {x.device_id for x in items if x.device_id}
+    typed = {k for x in items for kind in KINDS if (k := ids.number_key(ids.normalize(kind, getattr(x, f"asset_{kind}"))))}
+    if not picked | typed:
+        return
+    # An item answers to every number it has: each of them, and the item itself, is taken.
+    mine = AssetNumber.org_id == org_id
+    held = (await db.execute(select(AssetNumber.key, AssetNumber.device_id).where(mine, AssetNumber.device_id.in_(
+        select(AssetNumber.device_id).where(mine, or_(AssetNumber.key.in_(typed), AssetNumber.device_id.in_(picked))))))).all()
+    said = typed | {k for k, _ in held} | {f"item:{i}" for i in picked | {d for _, d in held}}
+    turns = {int.from_bytes(sha256(f"{org_id}:{k}".encode()).digest()[:8], "big", signed=True) for k in said}
+    for turn in sorted(turns):
+        await db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": turn})
+
+
 async def ensure_number(db, d) -> None:
     """Give an item saved before this rule its shop number when it has none."""
     if not _numbers(d) and not d.converted_to_part_id and d.asset_status != ARCHIVED:
@@ -266,11 +288,16 @@ async def holder(db, org_id: str, *values):
 
 async def set_aside_taken(db, d) -> None:
     """For items made from what a customer typed (self check-in, inquiries): a number that is
-    already on another item is never attached to this one and never refused to the customer. Staff
-    get a note on the item so they can check it and merge the two."""
+    already on another item, or too long to be one, is never attached to this one and never refused
+    to the customer. Staff get a note on the item so they can check it and merge the two."""
     ids.tidy_device(d)
     for kind in KINDS:
         value = getattr(d, kind)
+        if value and len(value) > MAX_LEN[kind]:        # a sentence, not a number: staff read it in the note
+            setattr(d, kind, None)
+            note = f"The customer wrote this as the {LABELS[kind]}: {value}"
+            d.watch_out = f"{d.watch_out}\n{note}" if d.watch_out else note
+            continue
         other = await holder(db, d.org_id, value)
         if other is not None and other.id != d.id:
             setattr(d, kind, None)

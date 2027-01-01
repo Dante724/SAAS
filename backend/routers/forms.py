@@ -10,7 +10,7 @@ from typing import Optional, List, Union
 from backend.db.database import get_db
 from backend.models import WorkOrderType, CustomField, Device, Employee, FormLayout
 from backend.services.auth import get_current_employee, require_perm
-from backend.services import locked_codes
+from backend.services import addresses, asset_tracking, locked_codes
 from backend.services.owned import get_owned_or_404
 
 router = APIRouter(prefix="/api/forms", tags=["forms-editor"])
@@ -568,6 +568,8 @@ async def _refuse_code_field(db, org_id: str, entity: str, type_id: Optional[str
         return          # one the shop already had: it can still be edited or deleted
     if entity == "device" or await locked_codes.item_is_shown(db, org_id, type_id):
         raise HTTPException(422, locked_codes.REFUSED)
+    if locked_codes.is_item_code_field(data.field_label, data.field_type) and not await asset_tracking.tracks_items(db, org_id):
+        raise HTTPException(422, "Asset tracking is off (Settings › Industry), so jobs don't ask for an unlock code.")
 
 
 @router.post("/types/{type_id}/fields", status_code=201)
@@ -824,7 +826,7 @@ _NO_REQUIRE = {"order": {"priority"}, "client": {"loyalty_tier"}, "device": {"as
                "lead": {"phone", "email", "lead_type", "device", "serial", "inquiry"}}
 # Built-in key → which create-payload attributes fill it (any non-empty one counts).
 _ENTITY_SYS_ATTRS = {
-    "client": {"phone": ("phone",), "email": ("email",), "address": ("address",), "source": ("source",),
+    "client": {"phone": ("phone",), "email": ("email",), "address": ("address", *addresses.PARTS), "source": ("source",),
                "discount_card": ("discount_card",), "notes": ("notes",)},
     "device": {"condition": ("condition",), "brand": ("brand",), "model": ("model",),
                "identifiers": ("serial", "imei", "vin", "hin", "generate_number"), "color": ("color",)},
@@ -904,9 +906,14 @@ async def customer_rule_from(db, org_id: str) -> Optional[date]:
     return day if day and await shop_today(db, org_id) < day else None
 
 
-async def build_layout(db, org_id: str, form: str, type_id: Optional[str]) -> list[dict]:
+async def build_layout(db, org_id: str, form: str, type_id: Optional[str], *, whole: bool = False) -> list[dict]:
+    """The form's fields in order. A shop that keeps no items has no item fields on its forms; `whole`
+    lists them anyway, as saved."""
     customs = (await db.execute(_layout_custom_q(org_id, form, type_id).order_by(CustomField.sort_order))).scalars().all()
     system = SYSTEM_FIELDS.get(form, [])
+    no_items = not whole and form in asset_tracking.ITEM_FIELDS and not await asset_tracking.tracks_items(db, org_id)
+    if no_items:
+        system = [s for s in system if s[0] not in asset_tracking.ITEM_FIELDS[form]]
     row = await _layout_row(db, org_id, form, type_id)
     saved = []
     for i in (row.data or []) if row else []:
@@ -941,9 +948,14 @@ async def build_layout(db, org_id: str, form: str, type_id: Optional[str]) -> li
             fld = cf_by[ref[3:]]
             lvl = "" if fld.field_type == "header" or not visible else (
                 "intake" if fld.required else _level(cfg.get("required"), form))
+            # A field for the item's unlock code is about the item too: nobody is asked for it, and
+            # only a job that already has one shows it.
+            of_item = no_items and form == "order" and locked_codes.is_item_code_field(fld.field_label, fld.field_type)
+            lvl = "" if of_item else lvl
             out.append({"ref": ref, "kind": "header" if fld.field_type == "header" else "custom", "key": fld.field_key,
                         "label": fld.field_label, "visible": visible, "requirable": fld.field_type != "header",
-                        "required": lvl == "intake", "require": lvl, "field": _ser_field(fld, locked), "_row": fld})
+                        "required": lvl == "intake", "require": lvl, "field": _ser_field(fld, locked), "_row": fld,
+                        **({"of_item": True} if of_item else {})})
         else:
             return
         seen.add(ref)
@@ -1165,8 +1177,19 @@ async def save_layout(
     # optional included. A save that doesn't say (`required` left out) decides nothing.
     undecided = data.form == "order" and await customer_rule_from(db, current.org_id) \
         and not await _saved_customer_choice(db, current.org_id, data.type_id)
+    # Item fields aren't on the screen while the shop keeps no items, nor on one opened back then: left
+    # out of the list, they stay as they were, behind the field they followed.
+    whole, no_items = [], False
+    if data.form in asset_tracking.ITEM_FIELDS:
+        whole = await build_layout(db, current.org_id, data.form, data.type_id, whole=True)
+        no_items = not await asset_tracking.tracks_items(db, current.org_id)
+    of_item = {i["ref"] for i in whole if (
+        i["key"] in asset_tracking.ITEM_FIELDS[data.form] if i["kind"] == "system" else data.form == "order"
+        and i["kind"] == "custom" and locked_codes.is_item_code_field(i["label"], i["_row"].field_type))}
     clean, order = [], 0
     for it in data.items:
+        if no_items and it.ref in of_item:
+            continue
         # A hidden field can't be required — it would block saving a form that doesn't show it.
         lvl = _level(it.required, data.form) if it.visible else ""
         if it.ref.startswith("sys:") and it.ref[4:] in sys_keys:
@@ -1183,6 +1206,12 @@ async def save_layout(
             # "At intake" stays on the field row (older readers enforce it); "Before closing" lives here.
             f.required = lvl == "intake"
             clean.append({"ref": it.ref, "visible": it.visible, **({"required": "close"} if lvl == "close" else {})})
+    sent, before = {i["ref"] for i in clean}, None
+    for it in whole:
+        if it["ref"] in of_item - sent:
+            at = next((n + 1 for n, i in enumerate(clean) if i["ref"] == before), 0)
+            clean.insert(at, {"ref": it["ref"], "visible": it["visible"], "required": it["require"]})
+        before = it["ref"]
     row = await _layout_row(db, current.org_id, data.form, data.type_id, fallback=False)
     if not row:
         row = FormLayout(org_id=current.org_id, entity=data.form, type_id=data.type_id or None)

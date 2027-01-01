@@ -7,13 +7,13 @@ import type { IntakeField } from "../lib/newJob";
 import Chip from "./Chip";
 import { IconButton, goArea, goField } from "./ui";
 
-type LayoutItem = { kind: string; key: string; label: string; visible: boolean; require?: string;
+type LayoutItem = { kind: string; key: string; label: string; visible: boolean; require?: string; of_item?: boolean;
   field?: { field_type: string; options?: string[]; locked_code?: boolean } };
 
 /** The custom fields worth asking at the counter, in the shop's order. */
 export function intakeFieldsFrom(items: LayoutItem[]): IntakeField[] {
   return items
-    .filter((i) => i.kind === "custom" && i.visible && i.field)
+    .filter((i) => i.kind === "custom" && i.visible && i.field && !i.of_item)
     .map((i) => ({ key: i.key, label: i.label, field_type: i.field!.field_type, options: i.field!.options || [], required: i.require === "intake", locked: !!i.field!.locked_code }));
 }
 

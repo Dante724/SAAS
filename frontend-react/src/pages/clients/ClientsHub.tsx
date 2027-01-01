@@ -1,4 +1,5 @@
 import { useMe, hasFeature } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { humanize } from "../../lib/humanize";
 import { useEffect, useState } from "react";
 import Shell, { M } from "../../components/Shell";
@@ -33,11 +34,12 @@ type BulkDeleteOut = { deleted: string[]; skipped: { id: string; name?: string |
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const andList = (xs: string[]) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
 // Why a contact can't be deleted: it has records the server won't orphan (see HAS_HISTORY).
-const KEPT_WHY = "jobs, invoices or devices";
+const KEPT_WHY = "jobs, invoices or devices", KEPT_WHY_NO_ITEMS = "jobs, invoices or other records";
 
 /* After a bulk delete, in plain sentences: "2 contacts deleted. Vikram Reddy was kept because they
    have jobs, invoices or devices. To remove them, merge them into another contact." */
-export function bulkDeleteReport(r: BulkDeleteOut): string {
+export function bulkDeleteReport(r: BulkDeleteOut, items = true): string {
+  const why = items ? KEPT_WHY : KEPT_WHY_NO_ITEMS;
   const kept = r.skipped || [];
   const history = kept.filter((s) => s.reason === "history");
   const other = kept.length - history.length;
@@ -47,18 +49,18 @@ export function bulkDeleteReport(r: BulkDeleteOut): string {
     const unnamed = history.length - names.length;
     if (!names.length) {
       out.push(history.length === 1
-        ? `1 contact was kept because it has ${KEPT_WHY}. To remove it, merge it into another contact.`
-        : `${history.length} contacts were kept because they have ${KEPT_WHY}. To remove them, merge them into another contact.`);
+        ? `1 contact was kept because it has ${why}. To remove it, merge it into another contact.`
+        : `${history.length} contacts were kept because they have ${why}. To remove them, merge them into another contact.`);
     } else {
       const who = andList(unnamed ? [...names, plural(unnamed, "other contact")] : names);
-      out.push(`${who} ${history.length === 1 ? "was" : "were"} kept because they have ${KEPT_WHY}. To remove them, merge them into another contact.`);
+      out.push(`${who} ${history.length === 1 ? "was" : "were"} kept because they have ${why}. To remove them, merge them into another contact.`);
     }
   }
   if (other) out.push(`${other} couldn't be deleted (already gone or not yours).`);
   return out.join(" ");
 }
 export const bulkDeleteTitle = (n: number) => `Delete ${plural(n, "contact")}?`;
-export const BULK_DELETE_BODY = `You can restore them from Recently deleted for 30 days. Contacts with ${KEPT_WHY} are kept.`;
+export const bulkDeleteBody = (items = true) => `You can restore them from Recently deleted for 30 days. Contacts with ${items ? KEPT_WHY : KEPT_WHY_NO_ITEMS} are kept.`;
 export const deleteOneTitle = (name?: string) => `Delete ${name || "this contact"}?`;
 export const deleteOneBody = (_name?: string) => "You can restore it from Recently deleted for 30 days.";
 /* The line on the delete success message (P2-15): what went, with Undo next to it. */
@@ -90,6 +92,7 @@ export function TierPill({ tier }: { tier?: string | null }) {
 
 export default function ClientsHub() {
   const term = useTerminology();
+  const assets = useAssets();
   const { can, me } = useMe();
   const tabs: Tab[] = hasFeature(me, "inventory") ? ["clients", "memberships", "suppliers"] : ["clients", "memberships"];   // suppliers: Shop plan
   const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(window.location.search).get("tab") === "memberships" ? "memberships" : "clients"));
@@ -153,14 +156,14 @@ export default function ClientsHub() {
   // F18: one server action. It deletes what it can and says what it kept and why (a contact
   // with history is merged, not deleted), instead of a DELETE per contact that stopped halfway.
   async function bulkDelete() {
-    if (!(await confirmDialog(BULK_DELETE_BODY, { title: bulkDeleteTitle(sel.size), danger: true, confirmLabel: "Delete" }))) return;
+    if (!(await confirmDialog(bulkDeleteBody(assets), { title: bulkDeleteTitle(sel.size), danger: true, confirmLabel: "Delete" }))) return;
     setBulkBusy(true);
     try {
       const r = await api.post<BulkDeleteOut>("/clients/bulk-delete", { ids: [...sel] });
       const names = Object.fromEntries(cRows.map((c) => [c.id, c.name || ""]));
       if (r.deleted?.length) { setRestored(null); setMerged(null); setDeleted({ ids: r.deleted, names: r.deleted.map((id) => names[id] || "") }); }
       clearSel(); loadClients();
-      if (r.skipped?.length) await alertDialog(bulkDeleteReport(r), "Some contacts were kept");
+      if (r.skipped?.length) await alertDialog(bulkDeleteReport(r, assets), "Some contacts were kept");
     }
     catch (e: any) { setErr(e.message || "Bulk delete failed"); }
     finally { setBulkBusy(false); }
@@ -235,7 +238,7 @@ export default function ClientsHub() {
     { key: "email", label: "Email", width: 180, render: (c) => <span className="block truncate text-ink-tertiary" title={c.email || undefined}>{c.email || "—"}</span> },
     { key: "tier", label: "Tier", width: 90, render: (c) => <TierPill tier={c.loyalty_tier} /> },
     { key: "balance", label: "Balance", sortField: "balance", num: true, width: 110, render: (c) => <span className="font-semibold text-ink-primary">{c.balance == null ? "—" : money(c.balance)}</span> },
-    { key: "assets", label: term.assets, num: true, width: 90, render: (c) => <span className="font-semibold text-ink-primary">{c.devices?.length ?? 0}</span> },
+    ...(!assets ? [] : [{ key: "assets", label: term.assets, num: true, width: 90, render: (c: Client) => <span className="font-semibold text-ink-primary">{c.devices?.length ?? 0}</span> }]),
     { key: "orders", label: "Orders", sortField: "order_count", num: true, width: 90, render: (c) => <span className="font-semibold text-ink-primary">{c.order_count ?? 0}</span> },
     { key: "actions", label: <span className="sr-only">Actions</span>, width: 56, resizable: false, draggable: false, render: (c) => <span onClick={(e) => e.stopPropagation()}><MoreMenu label={`More actions for ${c.name || "contact"}`} items={[
       { label: "Open", icon: "open_in_new", onClick: () => setOpenClient(c.id) },
@@ -398,7 +401,7 @@ export default function ClientsHub() {
       </div>
 
       {openClient && <ClientDrawer clientId={openClient} onClose={() => { setOpenClient(null); loadClients(); if (tab === "suppliers") loadSuppliers(); }} onOpenAsset={() => {}} />}
-      {newClient && <NewClientDrawer noun="contact" onClose={() => setNewClient(false)} onCreated={() => { setNewClient(false); loadClients(); }} />}
+      {newClient && <NewClientDrawer asks noun="contact" onClose={() => setNewClient(false)} onCreated={() => { setNewClient(false); loadClients(); }} />}
       {newSupplier && <NewSupplierDrawer onClose={() => setNewSupplier(false)} onCreated={() => { setNewSupplier(false); loadSuppliers(); }} />}
       {openSupplier && <SupplierDrawer supplier={openSupplier} onClose={() => setOpenSupplier(null)} onSaved={loadSuppliers} />}
       <BulkPrintDialog open={printDlg} onClose={() => { setPrintDlg(false); setPrintIds(null); }} ids={printIds ?? [...sel]} noun="contact"

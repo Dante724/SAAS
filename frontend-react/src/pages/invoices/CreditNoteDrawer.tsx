@@ -22,31 +22,58 @@ export type CreditNote = {
 
 const blank = (): Line => ({ description: "", qty: 1, unit_price: 0, tax_rate: 0 });
 
-// Mirrors services/credit_notes.line_amounts (half-up per line, then summed).
+// Mirrors services/credit_notes.line_amounts: whole cents, half-up per line, then summed. The tiny
+// nudge keeps an exact half (1181.915) from being lost to floating point.
+const cents = (v: unknown) => Math.round((Number(v) || 0) * 100);
+const halfUp = (v: number) => Math.floor(v + 0.5 + 1e-6);
+const taxCents = (net: number, rate: number) => halfUp((net * Math.round(rate * 1000)) / 100000);
 export function lineAmounts(l: Line) {
-  const net = round2((Number(l.qty) || 0) * (Number(l.unit_price) || 0));
-  const tax = round2(net * (Number(l.tax_rate) || 0) / 100);
-  return { net, tax, total: round2(net + tax) };
+  const net = halfUp((Number(l.qty) || 0) * (Number(l.unit_price) || 0) * 100);
+  const tax = taxCents(net, Number(l.tax_rate) || 0);
+  return { net: net / 100, tax: tax / 100, total: (net + tax) / 100 };
 }
 
-// A new note raised from an invoice starts as a full credit of what the invoice can still take:
-// its lines at the invoice's discount and tax, or one line for the remainder once part is credited.
+// A new note raised from an invoice starts as a full credit of what the invoice can still take, to
+// the cent: its lines at the invoice's discount and tax, or one line for the remainder once part is credited.
 export function linesFromInvoice(inv: InvoiceDetail): Line[] {
-  // Invoice.discount is a money AMOUNT off the subtotal (not a percent), so each line is scaled by
-  // the same share the discount left: (subtotal − discount) / subtotal.
+  // Invoice.discount is a money AMOUNT off the subtotal (not a percent).
   const sub = Number(inv.subtotal) || 0;
-  const disc = Math.min(Math.max(Number(inv.discount) || 0, 0), sub);
-  const base = round2(sub - disc);
-  const factor = sub > 0 ? base / sub : 1;
+  const base = round2(sub - Math.min(Math.max(Number(inv.discount) || 0, 0), sub));
   // Effective tax rate from the invoice's own numbers — Invoice.tax is an amount, never a rate.
   const tax = base > 0 ? Math.max(0, Math.round(((Number(inv.total) || 0) / base - 1) * 100000) / 1000) : 0;
-  const room = round2((inv.total || 0) - (inv.credited || 0));
-  if ((inv.credited || 0) > 0 || !inv.lines?.length) {
-    const net = round2(room / (1 + tax / 100));
-    return [{ description: `Credit for invoice ${inv.invoice_number || ""}`.trim(), qty: 1, unit_price: net, tax_rate: tax }];
+  const room = Math.max(0, cents(inv.total) - cents(inv.credited));
+  // What each line came to, after its own discount. A line's total may already hold its tax, so only
+  // its share counts: the amount before tax is split by it, whichever way kits are printed.
+  let billed = (inv.lines || []).map((l) => ({ name: l.description || "Item", qty: Number(l.qty) || 1,
+    amount: Number(l.total ?? (l.qty ?? 1) * (l.unit_price ?? 0)) || 0 })).filter((l) => l.amount > 0);
+  if ((inv.credited || 0) > 0 || !billed.length || base <= 0) billed = [{ name: `Credit for invoice ${inv.invoice_number || ""}`.trim(), qty: 1, amount: 1 }];
+  const all = billed.reduce((s, l) => s + l.amount, 0);
+  const before = room / (1 + tax / 100);
+  const nets = billed.map((l) => Math.round((before * l.amount) / all));
+  const gross = (n: number) => n + taxCents(n, tax);
+  const left = () => room - nets.reduce((s, n) => s + gross(n), 0);
+  // Every line rounds on its own, so a few cents can be left over (or too many). Move one line by a
+  // cent where that lands exactly; otherwise step under and put the odd cent on its own line.
+  const big = nets.indexOf(Math.max(...nets));
+  let off = left();
+  for (let i = 0; i < 50 && Math.abs(off) > 1; i++) { nets[big] += Math.trunc(off / (1 + tax / 100)) || Math.sign(off); off = left(); }
+  if (off) {
+    const step = Math.sign(off);
+    const fits = nets.findIndex((n) => n + step >= 0 && gross(n + step) - gross(n) === off);
+    if (fits >= 0) nets[fits] += step;
+    else while (left() < 0 && nets[big] > 0) nets[big] -= 1;
+    off = left();
   }
-  return inv.lines.map((l) => ({ description: l.description || "Item", qty: l.qty ?? 1,
-    unit_price: round2((Number(l.unit_price) || 0) * factor), tax_rate: tax }));
+  const out = billed.map((l, i): Line => {
+    // The unit price and the quantity (kept to 3 decimals) must give the amount exactly; if they
+    // can't, the line goes on as one, with the quantity in its name (500 characters at most).
+    const unit = Math.round(nets[i] / l.qty);
+    const exact = Math.abs(unit * l.qty - nets[i]) < 1e-6 && Math.abs(l.qty * 1000 - Math.round(l.qty * 1000)) < 1e-6;
+    if (exact) return { description: l.name, qty: l.qty, unit_price: unit / 100, tax_rate: tax };
+    const times = ` × ${l.qty}`;
+    return { description: l.name.slice(0, 500 - times.length) + times, qty: 1, unit_price: nets[i] / 100, tax_rate: tax };
+  });
+  return off > 0 ? [...out, { description: "Rounding", qty: 1, unit_price: off / 100, tax_rate: 0 }] : out;
 }
 
 export default function CreditNoteDrawer({ id, invoice, clientId, onClose, onChanged }: {

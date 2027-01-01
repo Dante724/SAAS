@@ -10,7 +10,7 @@ import { cameraSupported, haptic, startScanner, type Stop } from "../lib/scanner
 import { useToast } from "../lib/useGo";
 import { money } from "../lib/pay";
 
-type Hit = { kind: "service" | "product" | "bundle"; ref_id: string; name: string; price?: number; available?: number | null; sku?: string | null; fits?: boolean };
+type Hit = { kind: "service" | "product" | "bundle"; ref_id: string; name: string; price?: number; available?: number | null; track_inventory?: boolean; sku?: string | null; fits?: boolean };
 
 export default function ItemsSheet({ open, onClose, orderId, deviceId, onAdded, onRequestPart }: {
   open: boolean; onClose: () => void; orderId: string; deviceId?: string | null; onAdded: () => void;
@@ -42,9 +42,9 @@ export default function ItemsSheet({ open, onClose, orderId, deviceId, onAdded, 
       if (!alive) return;
       setScanning(false);
       try {
-        const r = await api.get<{ product: { id: string; name: string; sell_price?: number; repair_price?: number; qty_available?: number } }>(`/inventory/scan?code=${encodeURIComponent(code)}`);
+        const r = await api.get<{ product: { id: string; name: string; sell_price?: number; repair_price?: number; qty_available?: number; track_inventory?: boolean } }>(`/inventory/scan?code=${encodeURIComponent(code)}`);
         const p = r.product;
-        await add({ kind: "product", ref_id: p.id, name: p.name, price: p.repair_price || p.sell_price || 0, available: p.qty_available ?? null });
+        await add({ kind: "product", ref_id: p.id, name: p.name, price: p.repair_price || p.sell_price || 0, available: p.track_inventory === false ? null : p.qty_available ?? null });
       } catch (e: any) {
         toast(e?.status === 404 ? { title: "No part matches that code", body: code, tone: "warn" } : { title: "Couldn't look that up", body: e?.message, tone: "error" });
       }
@@ -129,7 +129,7 @@ export default function ItemsSheet({ open, onClose, orderId, deviceId, onAdded, 
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium text-ink-primary truncate">{h.name}</span>
                     <span className="block text-go-sub text-ink-secondary">
-                      {h.kind === "product" ? (out ? <span className="text-amber-700">Out of stock</span> : h.available != null ? `${h.available} in stock` : h.sku || "") : "Service"}
+                      {h.kind === "product" ? (out ? <span className="text-amber-700">Out of stock</span> : h.track_inventory === false ? "Not tracked" : h.available != null ? `${h.available} in stock` : h.sku || "") : "Service"}
                       {h.fits ? " · fits this device" : ""}
                     </span>
                   </span>

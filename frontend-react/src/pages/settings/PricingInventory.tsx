@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { money } from "../orders/types";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
@@ -229,6 +230,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
   const [patterns, setPatterns] = useState(false);
   const [failed, setFailed] = useState(false);   // same rule as Pricing: no blanks to save
   const { can } = useMe();
+  const assets = useAssets();
   const canSettings = can("can_manage_settings");   // the PO approval limit is the owner's control
   // H-37: the approval gate is on when a limit is set (>0). Local toggle so it can be switched off
   // (→ limit 0, no gate anywhere) and back on without losing the field.
@@ -272,22 +274,22 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
     <div className="space-y-5">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Inventory</h2>
-        <p className="text-xs text-ink-tertiary">Where parts and customers' items are kept, and how stock is tracked.</p>
+        <p className="text-xs text-ink-tertiary">Where parts {assets ? "and customers' items " : ""}are kept, and how stock is tracked.</p>
       </div>
       {msg && <div className={`text-xs ${msg === "Saved" ? "text-emerald-700" : "text-rose-600"}`}>{msg}</div>}
 
-      <Card title="Where things are kept" hint="Parts you sell, and the customers' items you're repairing, each have their own places."
+      <Card title="Where things are kept" hint={assets ? "Parts you sell, and the customers' items you're repairing, each have their own places." : "The places you keep the parts you sell."}
         actions={<button onClick={onAdd} className={addBtn}><M n="add" c="text-sm" />Add place</button>}>
         {warehouses == null ? <div className="text-xs text-ink-tertiary">Loading…</div> : (
-          <div className="grid md:grid-cols-2 gap-4">
+          <div className={`grid gap-4 ${assets ? "md:grid-cols-2" : ""}`}>
             <div>
-              <div className="text-xs font-semibold text-ink-tertiary mb-1 px-1">Parts and stock</div>
+              {assets && <div className="text-xs font-semibold text-ink-tertiary mb-1 px-1">Parts and stock</div>}
               {parts.length ? parts.map((w) => place(w)) : <div className="px-3 py-2 text-xs text-ink-tertiary">None yet</div>}
             </div>
-            <div>
+            {assets && <div>
               <div className="text-xs font-semibold text-ink-tertiary mb-1 px-1">Customers' items</div>
               {items.length ? items.map((w) => place(w)) : <div className="px-3 py-2 text-xs text-ink-tertiary">None yet</div>}
-            </div>
+            </div>}
           </div>
         )}
       </Card>
@@ -356,7 +358,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
           </div>
         </Card>
 
-        <Card title="Customers' items" hint="Defaults when an item is checked in without these details.">
+        {assets && <Card title="Customers' items" hint="Defaults when an item is checked in without these details.">
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Default item type"><input value={c.default_vehicle_type || "Car"} onChange={(e) => set("default_vehicle_type", e.target.value)} className={inp} /></Field>
             <Field label="Item number pattern" hint="For items with no number of their own. Never used twice. {T} = first letters of the item type.">
@@ -365,7 +367,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
               <input type="checkbox" checked={c.asset_sticker_auto !== false} onChange={(e) => set("asset_sticker_auto", e.target.checked)} className="accent-primary" />
               Print a sticker when an item gets its number</label>
           </div>
-        </Card>
+        </Card>}
 
         {canSettings && (
         <Card title="Purchasing">

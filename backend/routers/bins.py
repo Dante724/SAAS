@@ -358,10 +358,11 @@ async def transfer_stock_between_bins(
     loc_id = src.location_id if src else (data.location_id or dst.location_id)
     if dst.location_id != loc_id:
         raise HTTPException(409, "Both bins must be at the same location — use a stock transfer between locations")
-    part = (await db.execute(select(Part.id).where(
+    part = (await db.execute(select(Part).where(
         Part.id == data.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
     if not part:
         raise HTTPException(404, "Product not found")
+    await stock_rows.require_tracked(db, part, doing="there is nothing to move")
 
     if src:
         src_rows = [r for r in [await stock_rows.row_for(db, data.part_id, loc_id, src.id)] if r]

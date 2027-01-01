@@ -1,76 +1,54 @@
-import { useId } from "react";
+// The Teckli logo, drawn from the owner's artwork: three linked wrench arms, and "Teckli" with a blue dot on the i.
+// On light surfaces the symbol is blue and the name navy; on dark (html.dark) the symbol is light blue and the name white.
+// The website draws the same paths (website/src/partials/sprite.html), and /static/icons/teckli-mark.svg and the
+// PWA icons are the symbol on a navy tile, so keep them in step.
 
-// The Teckli logo: a folded-ribbon "T", then "Teckli" with blue arms on the k and a blue dot on the i.
-// On light surfaces the ribbon runs blue to navy and the letters are slate; on dark (html.dark) the
-// ribbon is silver over light blue and the letters are white.
-// The website draws the same paths (website/src/partials/sprite.html), and /static/icons/teckli-mark.svg
-// and the PWA icons are the mark on a navy tile, so keep them in step.
+const ARMS = "M942.5 723.5L1103.9 1003A52 52 0 0 1 1058.8 1081L577 1081M547 827L1093 827A52 52 0 0 0 1138 749L1132.5 739.5M492.9 932.7L170.1 932.7A52 52 0 0 1 125.1 854.7L366 437.4M601 538.4L328 1011.3A52 52 0 0 0 373 1089.3L384 1089.3M536.5 438.7L697.9 159.2A52 52 0 0 1 788 159.2L1028.9 576.5M823.9 729.5L550.9 256.6A52 52 0 0 0 460.8 256.6L455.3 266.1";
+const RINGS = [[907, 662], [564, 933], [501, 500]];
+const NAME = "M51 40H332V92H219V404H162V92H51ZM541 291H342C344 337 374 365 416 365C451 365 477 349 490 320L531 343C511 387 468 412 416 412C340 412 287 357 287 276C287 196 340 139 415 139C490 139 541 192 541 271ZM343 248H486C481 210 454 187 415 187C376 187 348 211 343 248ZM816 238L763 250C754 210 728 187 692 187C643 187 612 222 612 276C612 330 643 365 692 365C729 365 757 341 766 301L818 313C804 375 755 412 692 412C611 412 557 356 557 276C557 195 611 139 692 139C756 139 803 176 816 238ZM846 40H900V248L1008 147H1080L952 270L1083 404H1012L905 296H900V404H846ZM1099 40H1154V404H1099ZM1200 147H1255V404H1200Z";
 
-const BAR = "M221 380L288 287Q302 267 326 267H647L582 361Q568 380 546 380Z";
-const STEM = "M424 380H490V526L346 634V474C346 428 382 402 424 380Z";
-const LETTERS = "M666 352H851Q854 352 854 355V390Q854 393 851 393H782V566Q782 569 779 569H737Q734 569 734 566V393H666Q663 393 663 390V355Q663 352 666 352Z M1003 500H880C886 522 903 536 928 536C945 536 958 530 968 520Q971 517 974 520L992 541Q994 544 992 546C976 563 953 572 924 572C869 572 833 536 833 486C833 436 870 399 920 399C969 399 1005 434 1005 488Q1005 500 1003 500ZM879 472H961C958 449 943 435 921 435C898 435 882 449 879 472Z M1181 428Q1183 430 1181 433L1160 455Q1157 458 1154 455C1144 444 1131 438 1115 438C1088 438 1069 458 1069 486C1069 513 1088 532 1115 532C1131 532 1143 526 1153 515Q1156 512 1159 514L1180 537Q1182 540 1180 543C1164 562 1141 572 1112 572C1060 572 1022 536 1022 486C1022 436 1060 399 1112 399C1141 399 1165 409 1181 428Z M1203 348H1249V569H1203ZM1411 348H1457V569H1411ZM1500 416H1546V569H1500Z";
-const K_UP = "M1249 482L1323 402H1382L1306 482Z";
-const K_DOWN = "M1249 482H1306L1382 569H1323Z";
+function Symbol() {
+  return (
+    <g fill="none" className="stroke-[#174ac2] dark:stroke-[#7fa8ff]">
+      <path strokeWidth="80" d={ARMS} />
+      {RINGS.map(([x, y]) => <circle key={x} cx={x} cy={y} r="71.5" strokeWidth="63" />)}
+    </g>
+  );
+}
 
-function Ribbon({ id }: { id: string }) {
+function Name() {
   return (
     <>
-      <defs>
-        <linearGradient id={`${id}b`} gradientUnits="userSpaceOnUse" x1="235" y1="370" x2="600" y2="290">
-          <stop offset="0" stopColor="#004bff" /><stop offset=".5" stopColor="#0030b4" /><stop offset="1" stopColor="#001257" />
-        </linearGradient>
-        <linearGradient id={`${id}s`} gradientUnits="userSpaceOnUse" x1="0" y1="380" x2="0" y2="610">
-          <stop offset="0" stopColor="#003bd0" /><stop offset="1" stopColor="#004dff" />
-        </linearGradient>
-        <linearGradient id={`${id}v`} gradientUnits="userSpaceOnUse" x1="235" y1="0" x2="640" y2="0">
-          <stop offset=".25" stopColor="#fff" /><stop offset="1" stopColor="#a9b5c8" />
-        </linearGradient>
-      </defs>
-      <g className="dark:hidden"><path fill={`url(#${id}b)`} d={BAR} /><path fill={`url(#${id}s)`} d={STEM} /></g>
-      <g className="hidden dark:block"><path fill={`url(#${id}v)`} d={BAR} /><path fill="#7aa7ff" d={STEM} /></g>
+      <path className="fill-[#071633] dark:fill-white" fillRule="evenodd" d={NAME} />
+      <circle className="fill-[#174ac2] dark:fill-[#7fa8ff]" cx="1228" cy="77" r="37" />
     </>
   );
 }
 
-function Letters() {
-  return (
-    <>
-      <path className="fill-[#3d4759] dark:fill-white" fillRule="evenodd" d={LETTERS} />
-      <path className="fill-[#0047f5] dark:fill-[#7aa7ff]" d={K_UP} />
-      <path className="fill-[#0037c4] dark:fill-[#5b8df5]" d={K_DOWN} />
-      <circle className="fill-[#0043dc] dark:fill-[#7aa7ff]" cx="1521" cy="368" r="28" />
-    </>
-  );
-}
-
-const useSvgId = () => useId().replace(/:/g, "");
-
-/** The "T" alone, in a square box. */
+/** The symbol alone, in a square box. */
 export function TeckliMark({ size = 32, className = "" }: { size?: number; className?: string }) {
-  const id = useSvgId();
   return (
-    <svg width={size} height={size} viewBox="219 235.5 430 430" className={`shrink-0 ${className}`} aria-hidden="true">
-      <Ribbon id={id} />
+    <svg width={size} height={size} viewBox="75 48 1120 1120" className={`shrink-0 ${className}`} aria-hidden="true">
+      <Symbol />
     </svg>
   );
 }
 
-/** The name alone, for places that set it beside a separate mark. */
+/** The name alone, for places that set it beside a separate symbol. */
 export function TeckliWordmark({ height = 16, className = "" }: { height?: number; className?: string }) {
   return (
-    <svg width={Math.round((height * 890) / 234)} height={height} viewBox="661 339 890 234" className={`shrink-0 ${className}`} aria-hidden="true">
-      <Letters />
+    <svg width={Math.round((height * 1216) / 374)} height={height} viewBox="50 39 1216 374" className={`shrink-0 ${className}`} aria-hidden="true">
+      <Name />
     </svg>
   );
 }
 
-/** The full logo: mark and name in one drawing. */
-export function TeckliLogo({ size = 32, className = "" }: { size?: number; className?: string }) {
-  const id = useSvgId();
+/** The full logo: symbol and name in one drawing. */
+export function TeckliLogo({ size = 24, className = "" }: { size?: number; className?: string }) {
   return (
-    <svg width={Math.round((size * 1332) / 371)} height={size} viewBox="219 265 1332 371" className={`shrink-0 ${className}`} aria-hidden="true">
-      <Ribbon id={id} />
-      <Letters />
+    <svg width={Math.round((size * 4625) / 1037)} height={size} viewBox="80 90 4625 1037" className={`shrink-0 ${className}`} aria-hidden="true">
+      <Symbol />
+      <g transform="translate(1537.5 53.5) scale(2.5)"><Name /></g>
     </svg>
   );
 }

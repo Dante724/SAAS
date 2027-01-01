@@ -27,11 +27,12 @@ from backend.models import (
 )
 from backend.services.auth import assert_perm, get_current_employee, require_perm
 from backend.routers.forms import resolve_custom_data
-from backend.services import product_codes
+from backend.services import product_codes, stock_tracking
 from backend.services.money import MAX_MONEY, q2
 from backend.services.owned import get_owned_or_404, require_unique_name
 from backend.services.redact import can_see_costs, drop_cost_fields
 from backend.services import valuation
+from backend.services.stock_rows import is_tracked
 from backend.core.spreadsheet import (
     MAX_XLSX_BYTES, open_xlsx, parse_off_loop, safe_row, unguard_cell, xlsx_data_rows,
 )
@@ -251,7 +252,8 @@ def _ser_product(p: Part, qty=0.0, reserved=0.0, variant_count=0, image=_FULL, h
             # BUG-04: the cost basis and value the Stock tab and stock reports use (services/valuation),
             # so Details never multiplies a raw avg_cost of 0 for stock that has no average yet.
             "unit_cost": q2(valuation.unit_cost(p)), "stock_value": valuation.stock_value(p, qty),
-            "low_stock": qty <= (p.min_stock or 0), "active": p.active}
+            "low_stock": is_tracked(p) and qty <= (p.min_stock or 0), "active": p.active,
+            "track_inventory": is_tracked(p)}
 
 
 async def _stock_for(db, part_id, warehouse_id=None, wh_location_id=None, reach=None):
@@ -401,6 +403,7 @@ class ProductIn(BaseModel):
     min_stock: int = Field(0, ge=0)
     serialized: bool = False
     expiry_tracking: bool = False
+    track_inventory: Optional[bool] = None      # off: no quantity, sold and used freely (services/stock_tracking)
     weight: Optional[float] = Field(None, ge=0)
     dimensions: Optional[str] = None
     image_data: Optional[str] = None
@@ -539,6 +542,9 @@ async def _create_product(data: ProductIn, db: AsyncSession, current: Employee):
     # enforce required custom fields (Settings → Forms → Products) on create
     payload["custom_data"] = await resolve_custom_data(
         db, current.org_id, "product", payload.get("custom_data"), creating=True)
+    if payload["track_inventory"] is None:
+        payload.pop("track_inventory")
+    stock_tracking.check_new(data.track_inventory, data.serialized, data.expiry_tracking)
     p = Part(org_id=current.org_id, **payload)
     await _sync_part_category_name(db, current.org_id, p)
     await product_codes.fill_new_product(db, p)
@@ -624,7 +630,7 @@ async def bulk_products(data: BulkProductsIn, db: AsyncSession = Depends(get_db)
 # ── Excel export / import ────────────────────────────────────────────────────
 # MPN (opa) goes last so existing sheets keep their column positions; import matches by header.
 _COLS = ["Code", "SKU", "Barcode", "Name", "Category", "UoM", "Cost price",
-         "Sell price", "Min stock", "Customer warranty (days)", "Serialized", "MPN"]
+         "Sell price", "Min stock", "Customer warranty (days)", "Serialized", "MPN", "Track inventory"]
 
 
 # Old header -> current header, so sheets exported before a rename still import.
@@ -673,7 +679,8 @@ async def _export_products(db: AsyncSession, current: Employee, ids: Optional[li
     wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Products"; ws.append(_COLS)
     for p in rows:
         ws.append(safe_row([p.code, p.sku, p.barcode, p.name, path(p.category_id), p.uom, p.cost_price if show_cost else None,
-                            p.sell_price, p.min_stock, p.warranty_days, "yes" if p.serialized else "no", p.mpn]))
+                            p.sell_price, p.min_stock, p.warranty_days, "yes" if p.serialized else "no", p.mpn,
+                            "yes" if is_tracked(p) else "no"]))
     buf = io.BytesIO(); await asyncio.to_thread(wb.save, buf); buf.seek(0)
     await logged_export(db, current, action="product.export", entity_type="product",
                         what="selected products" if ids is not None else "products",
@@ -769,6 +776,11 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
                           min_stock=_num(g("Min stock"), "Min stock", integer=True),
                           warranty_days=_num(g("Customer warranty (days)"), "Customer warranty", integer=True),
                           serialized=str(g("Serialized") or "no").strip().lower() in ("yes", "true", "1"))
+            # blank, or a sheet without the column, leaves it as it is (on for a new product)
+            track = {"yes": True, "true": True, "1": True, "no": False, "false": False, "0": False}.get(
+                str(g("Track inventory") if g("Track inventory") is not None else "").strip().lower())
+            if track is False and fields["serialized"]:
+                raise _RowError("Serialized products need Track inventory")
             mpn = None
             if "MPN" in idx:          # an older sheet without the column leaves MPNs alone
                 raw = g("MPN")
@@ -778,7 +790,7 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
         except _RowError as e:
             errors.append({"row": rownum, "message": str(e)})
             continue
-        rows.append({"row": rownum, "name": name, "fields": fields, "bc_type": bc_type, "mpn": mpn,
+        rows.append({"row": rownum, "name": name, "fields": fields, "bc_type": bc_type, "mpn": mpn, "track": track,
                      "category": str(g("Category") or "").strip()})
 
     # Codes repeated inside the sheet: neither row can be right, so both are reported.
@@ -839,11 +851,20 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
         ok_rows = keep
 
     # Pass 3 — apply.
+    await stock_tracking.lock_changing(db, [
+        (r["existing"], r["track"], r["fields"]["serialized"] and "Serialized" in idx, None)
+        for r in ok_rows if r["existing"]])
     mpn_rows = []
     for r in ok_rows:
         name, fields, existing = r["name"], r["fields"], r["existing"]
         fields["category_id"] = await _resolve_category_path(db, current.org_id, r["category"])
         if existing:
+            try:
+                await stock_tracking.apply(db, existing, r["track"], serialized=fields["serialized"] and "Serialized" in idx,
+                                           fields=fields)
+            except HTTPException as e:
+                errors.append({"row": r["row"], "message": str(e.detail)})
+                continue
             target = existing
             existing.name = name          # matched by SKU / barcode / code: the sheet's name wins
             for k, v in fields.items():
@@ -856,7 +877,8 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
                     existing.barcode_type = r["bc_type"]
             updated += 1
         else:
-            target = Part(org_id=current.org_id, name=name, barcode_type=r["bc_type"] or "code128", **fields)
+            target = Part(org_id=current.org_id, name=name, barcode_type=r["bc_type"] or "code128",
+                          track_inventory=r["track"] is not False, **fields)
             await product_codes.fill_new_product(db, target)
             db.add(target); created += 1
         if r["mpn"] is not None:
@@ -941,6 +963,8 @@ async def update_product(pid: str, data: ProductIn, db: AsyncSession = Depends(g
         # unenforced on edits unless compatibility_json also happened to be sent.)
         payload["custom_data"] = await resolve_custom_data(
             db, current.org_id, "product", payload.get("custom_data"), existing=p.custom_data or {})
+    await stock_tracking.apply(db, p, payload.pop("track_inventory", None),
+                               serialized=payload.get("serialized"), expiry=payload.get("expiry_tracking"), fields=payload)
     for k, v in payload.items():
         setattr(p, k, v)
     if "category_id" in payload:
@@ -973,6 +997,7 @@ async def create_variant(pid: str, data: VariantIn, db: AsyncSession = Depends(g
     v = Part(org_id=current.org_id, parent_id=base.id, name=name,
              sku=data.sku, barcode=data.barcode, category_id=base.category_id,
              uom=base.uom, barcode_type=base.barcode_type, serialized=base.serialized,
+             track_inventory=base.track_inventory,
              cost_price=(data.cost_price if data.cost_price is not None and await can_see_costs(db, current)
                          else base.cost_price),
              sell_price=data.sell_price if data.sell_price is not None else base.sell_price,
@@ -992,6 +1017,7 @@ async def enable_serialization(pid: str, db: AsyncSession = Depends(get_db),
     if p.serialized:
         raise HTTPException(409, "Product is already serialized")
     await assert_perm(db, current, "can_track_serials")
+    await stock_tracking.apply(db, p, None, serialized=True)
     p.serialized = True
     await db.commit()
     return {"ok": True, "serialized": True,

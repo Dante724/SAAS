@@ -9,6 +9,7 @@ import { binsChanged, type BinPick } from "../../lib/stockBins";
 import { M } from "../../components/Shell";
 import { api, idempotencyKey } from "../../api/client";
 import { useMe } from "../../context/Me";
+import LeftOut from "./LeftOut";
 import type { Product } from "./types";
 
 // Return to supplier (POST /stock-docs/returns): stock leaves a warehouse and goes back to the
@@ -31,8 +32,8 @@ export function supplierReturnBody(f: { supplier_id: string; warehouse_id: strin
   };
 }
 
-export default function SupplierReturnModal({ products, preselected, onClose, onDone }: {
-  products: Product[]; preselected: string[]; onClose: () => void; onDone: () => void;
+export default function SupplierReturnModal({ products, preselected, leftOut = 0, onClose, onDone }: {
+  products: Product[]; preselected: string[]; leftOut?: number; onClose: () => void; onDone: () => void;
 }) {
   const { can } = useMe();
   // A cash refund lands in one of our accounts, which needs "View finance": without it that
@@ -144,6 +145,7 @@ export default function SupplierReturnModal({ products, preselected, onClose, on
       <div>
         <div className="flex items-center justify-between mb-1"><span className="text-xs font-semibold text-ink-tertiary">Products</span>
           <button type="button" onClick={() => setLines((ls) => [...ls, blankLine()])} className="text-primary text-xs font-semibold flex items-center gap-1"><M n="add" c="text-sm" />Add line</button></div>
+        <LeftOut n={leftOut} />
         <div className="space-y-2">
           {lines.map((l, i) => (
             <div key={l.key}>

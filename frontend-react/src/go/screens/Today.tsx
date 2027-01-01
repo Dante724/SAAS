@@ -7,6 +7,7 @@ import { Link, useParams } from "react-router-dom";
 import { AlertTriangle, ChevronRight, Clock3, PhoneIncoming, RefreshCw, Timer } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { Empty, GoButton, Group, IconButton, Page, QuietRow, Section, SkeletonRows, StatusDot } from "../components/ui";
 import { useOnChange, useStatuses, type StatusMeta } from "../lib/useGo";
 import { inferRole, savedRole, type GoRole } from "../lib/role";
@@ -30,6 +31,7 @@ type Board = { columns: { group: string; label: string; cards: (JobCard & { clie
 export function JobRow({ job, meta, active, overdue, showStatus }: { job: JobCard; meta?: StatusMeta; active?: boolean; overdue?: boolean; showStatus?: boolean }) {
   const when = rowWhen({ ...job, overdue: overdue || job.overdue });
   const detail = rowDetail(job);
+  const assets = useAssets();
   const pri = job.priority ? PRIORITY_LABEL[job.priority] : "";
   return (
     <Link to={`/job/${encodeURIComponent(job.id)}`} aria-current={active ? "page" : undefined}
@@ -44,7 +46,7 @@ export function JobRow({ job, meta, active, overdue, showStatus }: { job: JobCar
       <span className="flex items-baseline gap-3">
         <span className="min-w-0 flex-1 flex items-baseline gap-2 text-go-sub text-ink-secondary">
           {showStatus && <StatusDot meta={meta} statusKey={job.status} />}
-          <span className="truncate">{detail || (showStatus ? "" : "No device or problem yet")}</span>
+          <span className="truncate">{detail || (showStatus ? "" : assets ? "No device or problem yet" : "No problem written yet")}</span>
         </span>
         <span className="shrink-0 font-mono text-go-caption text-ink-tertiary">{job.order_number}</span>
       </span>

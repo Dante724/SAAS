@@ -6,6 +6,7 @@ import Dialog from "../../components/Dialog";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { money } from "../orders/types";
 import { tint, hueText } from "../../lib/tint";
 import { loadFailed } from "../../lib/notice";
@@ -161,6 +162,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
   clientId: string; deviceId?: string; devices?: { id: string; brand?: string; model?: string }[]; orderId?: string;
   presetPlanId?: string; onClose: () => void; onDone: (m: Member & { invoice_id?: string | null }) => void;
 }) {
+  const keepsAssets = useAssets();   // off: the plan is the customer's, for all their jobs
   const [plans, setPlans] = useState<Plan[] | null>(null);
   const [assets, setAssets] = useState(devices || []);
   const [planId, setPlanId] = useState(presetPlanId || "");
@@ -174,7 +176,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
       setPlans(live);
       if (!planId && live[0]) setPlanId(live[0].id);
     }).catch(() => setPlans([]));
-    if (!devices) api.get<any>(`/clients/${clientId}`).then((c) => {
+    if (!devices && keepsAssets) api.get<any>(`/clients/${clientId}`).then((c) => {
       setAssets(c.devices || []);
       if (!deviceId && c.devices?.length === 1) setDevice(c.devices[0].id);
     }).catch(loadFailed("the customer's devices"));
@@ -188,7 +190,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
     setBusy(true); setErr(null);
     try {
       const m = await api.post<Member & { invoice_id?: string | null }>("/memberships", {
-        plan_id: plan.id, client_id: clientId, device_id: device || null, billing, order_id: orderId || null });
+        plan_id: plan.id, client_id: clientId, device_id: (keepsAssets && device) || null, billing, order_id: orderId || null });
       onDone(m);
     } catch (e: any) { setErr(e?.message || "Couldn't add the plan"); setBusy(false); }
   }
@@ -226,7 +228,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
               ))}
             </div>
           ) : null}
-          {!deviceId && (
+          {!deviceId && keepsAssets && (
             <div className="mt-4">
               <label htmlFor="sell-asset" className="block text-xs font-semibold text-ink-tertiary mb-1">Covers</label>
               <TeklySelect id="sell-asset" value={device} onChange={(e) => setDevice(e.target.value)} className="glass-input h-9 w-full rounded-xl px-3 text-sm">
@@ -236,7 +238,7 @@ export function SellPlanDialog({ clientId, deviceId, devices, orderId, presetPla
             </div>
           )}
           {err && <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{err}</p>}
-          <button onClick={save} disabled={busy || !plan || (!deviceId && !device)}
+          <button onClick={save} disabled={busy || !plan || (keepsAssets && !deviceId && !device)}
             className={buttonClass("primary", "lg", "mt-5 w-full")}>
             {busy ? "Adding…" : plan && price ? `Add ${plan.name} · ${money(price)}${billing === "yearly" ? "/yr" : "/mo"}` : "Add plan"}
           </button>

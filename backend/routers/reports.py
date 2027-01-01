@@ -174,7 +174,7 @@ def _low_stock(oid: str, conds: list):
     qty = func.coalesce(on_hand.c.qty, 0)
     return (select(Part.id, Part.name, Part.min_stock, qty.label("qty"))
             .outerjoin(on_hand, on_hand.c.part_id == Part.id)
-            .where(Part.org_id == oid, Part.active == True,  # noqa: E712
+            .where(Part.org_id == oid, Part.active == True, stock_rows.TRACKED,  # noqa: E712
                    func.coalesce(Part.min_stock, 0) > 0, qty <= Part.min_stock))
 
 
@@ -962,7 +962,7 @@ async def _rep_product_turnover(db, org, df, dt, **kw):
     data = [[n, sku, q2(v)] for n, sku, v in agg.values()] if movement in ("with", "all") else []
     if movement in ("without", "all"):
         idle = (await db.execute(select(Part.name, Part.sku).where(
-            Part.org_id == org, Part.active == True,  # noqa: E712
+            Part.org_id == org, Part.active == True, stock_rows.TRACKED,  # noqa: E712
             Part.id.notin_(list(agg) or [""])).order_by(Part.name))).all()
         data += [[n, sku or "—", 0] for n, sku in idle]
     return cols, data
@@ -981,7 +981,8 @@ async def _rep_inventory_writeoffs(db, org, df, dt, **kw):
 
 
 async def _rep_stock_levels(db, org, df, dt, **kw):
-    parts = (await db.execute(select(Part).where(Part.org_id == org, Part.active == True)  # noqa: E712
+    parts = (await db.execute(select(Part).where(
+        Part.org_id == org, Part.active == True, stock_rows.TRACKED)  # noqa: E712
         .options(_NO_PHOTO))).scalars().all()
     levels = await _levels(db, org, kw)
     costs = await _value_costs(db, org, [p.id for p in parts], kw)
@@ -1332,7 +1333,7 @@ async def _rep_purchase_list(db, org, df, dt, **kw):
     twice while the first delivery is still in transit."""
 
     parts = (await db.execute(select(Part).where(
-        Part.org_id == org, Part.active == True)  # noqa: E712
+        Part.org_id == org, Part.active == True, stock_rows.TRACKED)  # noqa: E712
         .options(_NO_PHOTO))).scalars().all()
     levels = await _levels(db, org, kw)
 
@@ -1474,7 +1475,7 @@ async def _rep_dead_stock(db, org, df, dt, **kw):
     """Money sitting still. On-hand parts with no sale/use in 90+ days (or never sold) —
     the tied-up cash you could free by clearing them. The inverse of the reorder list."""
     parts = (await db.execute(select(Part).where(
-        Part.org_id == org, Part.active == True)  # noqa: E712
+        Part.org_id == org, Part.active == True, stock_rows.TRACKED)  # noqa: E712
         .options(_NO_PHOTO))).scalars().all()
     levels = await _levels(db, org, kw)
     last = {}
@@ -1520,7 +1521,7 @@ async def _rep_reorder_forecast(db, org, df, dt, **kw):
     lead = {s.id: (s.lead_days or 0) for s in (await db.execute(
         select(Supplier).where(Supplier.org_id == org))).scalars().all()}
     parts = (await db.execute(select(Part).where(
-        Part.org_id == org, Part.active == True)  # noqa: E712
+        Part.org_id == org, Part.active == True, stock_rows.TRACKED)  # noqa: E712
         .options(_NO_PHOTO))).scalars().all()
     levels = await _levels(db, org, kw)
     cols = ["Product", "SKU", "Free", "Daily use", "Days left", "Stockout ~", "Lead days",
@@ -2015,13 +2016,15 @@ async def _company_figures(db, oid: str, location_id: Optional[str], job_conds: 
     """Home's figures for the whole shop (or one branch), before any role hides money.
     `job_conds` narrows the job counts to the jobs the caller's role may see (scoping.order_conds)."""
     from backend.models import Account, OrderStatus
-    now = now_utc()
-    tz = await shop_tzname(db, oid)   # today/this month start on the shop's clock, not UTC's
+    from backend.services.dates import wall_now_for
+    from backend.services.quick_filters import is_late
+    at = await wall_now_for(db, oid)
+    tz = at.shop_tz                   # today/this month start on the shop's clock, not UTC's
     today = today_in(tz)
     today0 = day_start_utc(today, tz)
     month0 = day_start_utc(today.replace(day=1), tz)
-    # due_at is shop wall-clock; a branch can keep its own clock (no second lookup for the whole shop)
-    wall_now = utc_to_wall(now, await shop_tzname(db, oid, location_id) if location_id else tz)
+    # late on each branch's own clock, the same rule as the Late filter on the work orders
+    late = is_late(at)
 
     # Everything below is aggregated in the database, per status (a shop has a handful): Home
     # used to load every work order the shop ever had, and ten opens on a 30k-order shop took
@@ -2041,12 +2044,14 @@ async def _company_figures(db, oid: str, location_id: Optional[str], job_conds: 
 
     def n_if(cond): return func.coalesce(func.sum(case((cond, 1), else_=0)), 0)
 
+    live = Order.archived == False  # noqa: E712  (an archived job is in no list, so no open figure counts it)
     per_status = (await db.execute(select(
         Order.status, func.count(),
         n_if(Order.created_at >= today0),
-        n_if(Order.priority >= 1),
-        n_if(Order.due_at < wall_now),
+        n_if(live & (Order.priority >= 1)),
+        n_if(live & late),
         n_if(Order.created_at >= month0),
+        n_if(live),
     ).where(*scope).group_by(Order.status))).all()
     open_rows = [r for r in per_status if is_open(r[0])]
     closed_rows = [r for r in per_status if grp.get(r[0]) in closed_groups]
@@ -2059,10 +2064,10 @@ async def _company_figures(db, oid: str, location_id: Optional[str], job_conds: 
         db, oid, [(today0, None), (month0, None)], location_id)
     sales_today = (await money_rules.net_sales(db, oid, today0, None, location_id, dropped=dropped))["revenue"]
 
-    new_count = sum(r[1] for r in per_status if grp.get(r[0]) == "new")
+    new_count = sum(r[6] for r in per_status if grp.get(r[0]) == "new")
     urgent = sum(r[3] for r in open_rows)
     overdue = sum(r[4] for r in open_rows)
-    receivables = await money_rules.receivables(db, oid, location_id, dropped=dropped)
+    receivables = await money_rules.receivables(db, oid, location_id, dropped=dropped, job_conds=job_conds)
 
     # accounts (cash vs cashless), and Build 124's true A/R and A/P from the unified ledger's
     # running balances (ar = what clients owe us, the positive contact balances; ap = what we owe
@@ -2104,15 +2109,17 @@ async def _company_figures(db, oid: str, location_id: Optional[str], job_conds: 
     # status mix (open orders only, by group)
     mix = {}
     for r in open_rows:
+        if not r[6]:
+            continue
         g = grp.get(r[0], "new")
-        mix[g] = mix.get(g, 0) + r[1]
+        mix[g] = mix.get(g, 0) + r[6]
 
     # orders by assignee (open)
     by_assignee = {}
     for name, status, n in (await db.execute(
             select(Employee.name, Order.status, func.count())
             .select_from(Order).outerjoin(Employee, Employee.id == Order.assigned_to_id)
-            .where(*scope).group_by(Employee.name, Order.status))).all():
+            .where(*scope, live).group_by(Employee.name, Order.status))).all():
         if not is_open(status):
             continue
         b = by_assignee.setdefault(name or "Unassigned", {"new": 0, "in_progress": 0})
@@ -2427,7 +2434,6 @@ async def home_feed(
     shop is all caught up."""
     from backend.models import Lead
     oid = current.org_id
-    now = now_utc()
 
     # Role shapes the feed: order_scope="own" limits order/task signals to what's
     # assigned to this person; home_feed_sources (owner-set, in the roles section)
@@ -2443,12 +2449,15 @@ async def home_feed(
     at = _in_allowed(Order.location_id, allow)
 
     statuses = (await db.execute(select(OrderStatus).where(OrderStatus.org_id == oid))).scalars().all()
-    closed_keys = {s.key for s in statuses if (s.status_group or "") in ("closed", "dropped")}
+    closed_keys = {s.key for s in statuses if s.record_type == "work_order" and s.status_group in ("closed", "dropped")}
     ready_keys = {s.key for s in statuses if (s.status_group or "") == "ready"}
 
-    open_conds = [Order.org_id == oid, Order.closed_at == None, *at]  # noqa: E711
-    if closed_keys:
-        open_conds.append(Order.status.notin_(closed_keys))
+    # open as on the work orders page: no estimates, no archived jobs, no status hidden from the role
+    open_conds = [Order.org_id == oid, Order.is_estimate == False, Order.archived == False,  # noqa: E712
+                  Order.closed_at == None, *at]  # noqa: E711
+    hidden = list(role.hidden_status_keys or []) if role else []
+    if closed_keys or hidden:
+        open_conds.append(Order.status.notin_([*closed_keys, *hidden]))
     # "Only work orders assigned to them": technician or manager (scoping.own_order_cond)
     from backend.services.scoping import own_order_cond
     if own:
@@ -2458,9 +2467,9 @@ async def home_feed(
         return (await db.execute(select(func.count()).select_from(Order).where(*conds))).scalar() or 0
 
     mine = ([own_order_cond(current.id)] if own else []) + at
-    # due_at is shop wall-clock time, so "overdue" is measured on the shop's clock, not UTC
-    wall_now = utc_to_wall(now, await shop_tzname(db, oid, getattr(current, "location_id", None)))
-    overdue = await count(*open_conds, Order.due_at != None, Order.due_at < wall_now)  # noqa: E711
+    from backend.services.dates import wall_now_for
+    from backend.services.quick_filters import is_late
+    overdue = await count(*open_conds, is_late(await wall_now_for(db, oid)))
     unread = await count(Order.org_id == oid, Order.closed_at == None, Order.client_msg_unread > 0, *mine)  # noqa: E711
     urgent = await count(*open_conds, Order.priority >= 1)
     ready = await count(Order.org_id == oid, Order.closed_at == None, Order.status.in_(ready_keys), *mine) if ready_keys else 0  # noqa: E711
@@ -2507,7 +2516,7 @@ async def home_feed(
         if n and n > 0:
             items.append({"key": key, "kind": kind, "icon": icon, "count": int(n), "title": title, "to": to})
 
-    add("overdue", "danger", "warning", overdue, f"{overdue} work order{'s' if overdue != 1 else ''} overdue", "/orders")
+    add("overdue", "danger", "warning", overdue, f"{overdue} work order{'s' if overdue != 1 else ''} overdue", "/orders?quick=late")
     add("messages", "danger", "chat", unread, f"{unread} customer message{'s' if unread != 1 else ''} waiting", "/orders")
     add("ready", "success", "local_shipping", ready, f"{ready} order{'s' if ready != 1 else ''} ready for pickup", "/orders")
     add("urgent", "warning", "priority_high", urgent, f"{urgent} urgent order{'s' if urgent != 1 else ''} open", "/orders?priority=urgent")

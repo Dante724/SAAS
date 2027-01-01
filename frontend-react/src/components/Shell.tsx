@@ -11,6 +11,7 @@ import { api, getLocationScope, setLocationScope } from "../api/client";
 import { alertDialog } from "../lib/dialog";
 import { t, getLang, setLang, applyDir } from "../i18n";
 import { useMe, NAV_PERM, NAV_FEATURE, navAllowed, hasFeature, type Billing, type Me } from "../context/Me";
+import { useAssets } from "../hooks/useAssets";
 import { clearCurrencySymbol } from "../pages/orders/types";
 import {
   Wrench, Mail, MessageSquare, MessageCircle, Calendar, CalendarRange, Users, User,
@@ -37,6 +38,7 @@ import {
   LogOut, Menu as MenuIcon, PackageOpen, Info, UserCheck, KeyRound, MapPin, Crown,
   CircleDot, CloudOff, Footprints, Hand, Infinity as InfinityIcon, LayoutGrid, LogIn, MessageSquareText, MessagesSquare, MoveRight, Redo2, SquareCheck, Star, ThumbsDown, ThumbsUp, TriangleAlert, UserX,
   ListOrdered, Quote, Repeat,
+  Flame,
 } from "lucide-react";
 import { loadFailed } from "../lib/notice";
 import { supportContact } from "../lib/support";
@@ -67,7 +69,7 @@ const ICONS: Record<string, any> = {
   settings: SettingsIcon, tune: SlidersHorizontal,
   pending_actions: ClipboardList, fact_check: ClipboardCheck,
   attach_money: Banknote, currency_rupee: IndianRupee,
-  priority_high: AlertCircle, warning: AlertTriangle, flag: Flag, bolt: Zap,
+  priority_high: AlertCircle, local_fire_department: Flame, warning: AlertTriangle, flag: Flag, bolt: Zap,
   add: Plus, remove: Minus, close: X, menu: MenuIcon, check: Check, check_circle: CheckCircle2,
   delete: Trash2, delete_sweep: Trash2, undo: Undo2, assignment_return: Undo2,
   swap_horiz: ArrowLeftRight, sync_alt: RefreshCw,
@@ -722,6 +724,7 @@ function fmtHMS(sec: number) {
 /* Phase 2 — universal scan box. A USB keyboard-wedge scanner (or typed code) hits
    Enter; we resolve it and jump straight to the matched WO / product / asset. */
 function ScanBox() {
+  const assets = useAssets();
   const [open, setOpen] = useState(false);
   const [val, setVal] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -740,16 +743,16 @@ function ScanBox() {
   }
   return (
     <div className="relative">
-      <button onClick={() => setOpen((o) => !o)} title="Scan (barcode / IMEI / order)" aria-label="Scan"
+      <button onClick={() => setOpen((o) => !o)} title={assets ? "Scan (barcode / IMEI / order)" : "Scan (barcode / order)"} aria-label="Scan"
         className="hit44 w-8 h-8 rounded-full border border-slate-200 bg-white flex items-center justify-center text-ink-secondary hover:text-ink-primary shadow-xs"><M n="qr_code_scanner" c="text-sm" /></button>
       {open && (
         <div className="absolute right-0 mt-2 w-64 bg-raised rounded-xl border border-slate-200/80 shadow-clay-card z-50 p-2.5">
           <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Scan or type a code</div>
           <input ref={ref} value={val} onChange={(e) => { setVal(e.target.value); setMsg(null); }}
             onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setOpen(false); }}
-            placeholder="WO-00042, IMEI, SKU…" className="glass-input h-9 rounded-xl px-3 text-sm w-full font-mono" />
+            placeholder={assets ? "WO-00042, IMEI, SKU…" : "WO-00042, SKU…"} className="glass-input h-9 rounded-xl px-3 text-sm w-full font-mono" />
           {msg && <div className="text-xs text-rose-600 mt-1.5">{msg}</div>}
-          <div className="text-xs text-ink-tertiary mt-1.5">Jumps to the work order, product, item or bin.</div>
+          <div className="text-xs text-ink-tertiary mt-1.5">Jumps to the work order, product{assets ? ", item" : ""} or bin.</div>
         </div>
       )}
     </div>

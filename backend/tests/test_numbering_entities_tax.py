@@ -27,12 +27,14 @@ async def test_numbering_default_matches_legacy_format(client, tenant, db):
 
 @pytest.mark.asyncio
 async def test_numbering_setting_and_preview(client, tenant, db):
+    from backend.services.dates import shop_tzname, today_in
     from backend.services.numbering import next_number
     me = (await client.get("/api/auth/me", headers=tenant)).json()
+    first = f"WO-{today_in(await shop_tzname(db, me['org_id'])).year}-0005"      # {Y} is the shop's year
     prev = await client.post("/api/settings/numbering/preview",
                              json={"doc_type": "order", "template": "WO-{Y}-{C:4}", "begins_from": 5},
                              headers=tenant)
-    assert prev.json()["example"] == "WO-2026-0005"
+    assert prev.json()["example"] == first
 
     r = await client.put("/api/settings/numbering",
                          json={"doc_type": "order", "template": "WO-{Y}-{C:4}", "begins_from": 5},
@@ -40,7 +42,7 @@ async def test_numbering_setting_and_preview(client, tenant, db):
     assert r.status_code == 200
     n = await next_number(db, me["org_id"], "order")
     await db.commit()
-    assert n == "WO-2026-0005"
+    assert n == first
 
     bad = await client.put("/api/settings/numbering",
                           json={"doc_type": "order", "template": "WO-noCounter"}, headers=tenant)

@@ -34,7 +34,7 @@ export default function NameSuggestInput({ id, field, brand, group, template, va
         onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 120)}
         onKeyDown={(e) => {
-          if (e.key === "Escape") setOpen(false);
+          if (e.key === "Escape") { if (open && shown.length) e.stopPropagation(); setOpen(false); }     // closes the list, not the panel around it
           else if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setHi((h) => Math.min(h + 1, shown.length - 1)); }
           else if (e.key === "ArrowUp") { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
           else if (e.key === "Enter" && open && hi >= 0 && shown[hi]) { e.preventDefault(); pick(shown[hi]); }

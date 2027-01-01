@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { AlertTriangle, ChevronLeft, ExternalLink, Package } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
+import { useAssets } from "../../hooks/useAssets";
 import { Card, Empty, Group, Page, Section, SkeletonRows, goButtonClass } from "../components/ui";
 import { JobRow } from "./Today";
 import { useStatuses } from "../lib/useGo";
@@ -31,7 +32,7 @@ function useLoad<T>(path: string) {
 const Row = ({ k, v }: { k: string; v?: React.ReactNode }) =>
   v == null || v === "" ? null : <div className="flex justify-between gap-3 py-2.5 first:pt-0 last:pb-0"><span className="text-ink-secondary">{k}</span><span className="font-medium text-ink-primary text-right break-all">{v}</span></div>;
 
-type Product = { product: { id: string; name: string; sku?: string; barcode?: string; code?: string; brand?: string; sell_price?: number; qty_available?: number; qty_reserved?: number; min_stock?: number; low_stock?: boolean; uom?: string } };
+type Product = { product: { id: string; name: string; sku?: string; barcode?: string; code?: string; brand?: string; sell_price?: number; qty_available?: number; qty_reserved?: number; min_stock?: number; low_stock?: boolean; track_inventory?: boolean; uom?: string } };
 
 export function Part() {
   const { id = "" } = useParams();
@@ -45,17 +46,17 @@ export function Part() {
   return (
     <Page title={p.name} back={back} subtitle={p.brand}>
       <Card className="p-5">
-        <div>
+        {p.track_inventory === false ? <p className="text-go-body font-medium text-ink-secondary">Not tracked in stock</p> : <div>
           <p className="text-go-display font-semibold leading-none tabular-nums text-ink-primary">{qty}<span className="ml-1.5 text-go-body font-medium text-ink-secondary">{p.uom || "in stock"}</span></p>
           <p className={`mt-1 text-go-sub font-medium ${p.low_stock ? "text-amber-700" : "text-ink-secondary"}`}>{p.low_stock ? "Low stock" : "In stock"}{p.qty_reserved ? ` · ${p.qty_reserved} reserved` : ""}</p>
-        </div>
+        </div>}
       </Card>
       <Card className="mt-3 p-4">
         <Row k="Price" v={p.sell_price != null ? fmt(p.sell_price) : undefined} />
         <Row k="SKU" v={p.sku} />
         <Row k="Barcode" v={p.barcode} />
         <Row k="Code" v={p.code} />
-        <Row k="Reorder at" v={p.min_stock || undefined} />
+        <Row k="Reorder at" v={(p.track_inventory !== false && p.min_stock) || undefined} />
       </Card>
       <a href={`/inventory?open=${encodeURIComponent(p.id)}`} className={goButtonClass("secondary", { extra: "mt-3 w-full" })}>
         <ExternalLink size={18} />Open in Teckli
@@ -68,6 +69,13 @@ type Asset = { id: string; brand?: string; model?: string; asset_label?: string;
   history: { id: string; order_number: string; status: string; total?: number; created_at?: string }[] };
 
 export function AssetScreen() {
+  const back = useBack();
+  return useAssets() ? <AssetOnFile /> : (
+    <Page title="Not in use" back={back}><Empty icon={<AlertTriangle size={22} />} title="This page is switched off" body="Your shop doesn't keep a list of customers' items. Scan or search for the job instead." /></Page>
+  );
+}
+
+function AssetOnFile() {
   const { id = "" } = useParams();
   const back = useBack();
   const { byKey } = useStatuses();

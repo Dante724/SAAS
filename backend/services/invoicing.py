@@ -104,7 +104,33 @@ async def free_lines(db: AsyncSession, inv: "Invoice") -> list[dict]:
              "total": float(l.total or (l.qty or 0) * (l.unit_price or 0))} for l in rows]
 
 
-async def display_lines(db: AsyncSession, inv: "Invoice", *, itemised: bool = False) -> list[dict]:
+async def has_folded_kits(db: AsyncSession, inv: "Invoice") -> bool:
+    """Whether this invoice bills a kit that prints as one line (so its kit choice changes something)."""
+    from backend.models import InvoiceLine, OrderLine
+    from backend.services.kit_print import ITEMIZED
+    oids = [o.id for o in await invoice_orders(db, inv)]
+    if not oids:
+        return False
+    q = select(OrderLine.id).where(OrderLine.order_id.in_(oids), OrderLine.bundle_group_id.is_not(None),
+                                   OrderLine.bundle_print_mode.is_not(None), OrderLine.bundle_print_mode != ITEMIZED)
+    billed = select(InvoiceLine.order_line_id).where(InvoiceLine.invoice_id == inv.id,
+                                                     InvoiceLine.order_line_id.is_not(None))
+    if (await db.execute(billed.limit(1))).first():
+        q = q.where(OrderLine.id.in_(billed))
+    return (await db.execute(q.limit(1))).first() is not None
+
+
+def _imposed_tax(line) -> float:
+    """The tax added on top of one printed line. A folded kit carries the tax of every line inside it."""
+    from backend.services.tax import line_tax
+    return sum(line_tax(qty=m.qty, unit_price=m.unit_price, discount=m.discount, discount_type=m.discount_type,
+                        tax_rate=m.tax_rate, tax_mode=m.tax_mode)
+               for m in (line.members if getattr(line, "is_kit", False) else [line])
+               if (m.tax_mode or "imposed") != "included")
+
+
+async def display_lines(db: AsyncSession, inv: "Invoice", *, itemised: bool = False,
+                        with_tax: bool = False) -> list[dict]:
     """Build 144dr/144dt/144du/144ed — resolve an invoice's lines according to its
     display_mode (the Orderry "Order display" feature), fanning out across EVERY
     work order the invoice bills AND its own free-form lines. detailed = every order
@@ -113,7 +139,10 @@ async def display_lines(db: AsyncSession, inv: "Invoice", *, itemised: bool = Fa
     the mode never rewrites stored data.
 
     Detailed rows go through kit_print.customer_lines: a kit set to print as one line is folded
-    (only over the lines this invoice bills); itemised=True is the "Print itemised copy" path."""
+    (only over the lines this invoice bills), unless the invoice's own bundle_display is "ungrouped".
+    itemised=True is the "Print itemised copy" path. with_tax adds each job line's "imposed_tax"
+    (for the PDF, which shows amounts before tax) and the "job_lines" behind it (for the e-invoice).
+    Never sent to a browser."""
     from backend.models import InvoiceLine, OrderLine
     mode = "detailed" if itemised else (getattr(inv, "display_mode", "detailed") or "detailed")
     orders = await invoice_orders(db, inv)
@@ -168,9 +197,13 @@ async def display_lines(db: AsyncSession, inv: "Invoice", *, itemised: bool = Fa
             return (order_pos.get(l.order_id, 0), 0 if n else 1, n[1] if n else 0, n[0] if n else "")
         lines = sorted(lines, key=_k)
         from backend.services import kit_print
-        for l in kit_print.customer_lines(lines, itemised=itemised):
+        every_item = itemised or getattr(inv, "bundle_display", None) == "ungrouped"
+        for l in kit_print.customer_lines(lines, itemised=every_item):
             row = kit_print.row(l)
             row["order_id"] = getattr(l, "order_id", None)   # the PDF nets tax per source order
+            if with_tax:
+                row["imposed_tax"] = _imposed_tax(l)
+                row["job_lines"] = l.members if getattr(l, "is_kit", False) else [l]
             if names:
                 n = names.get(getattr(l, "order_item_id", None))
                 row["item_id"] = l.order_item_id if n else None
@@ -265,33 +298,23 @@ async def build_invoice_pdf(db: AsyncSession, inv: "Invoice", *, org_name: str, 
 
     Launch B4: a usable tax invoice — the shop's currency, who issues it (address and VAT number),
     amounts before tax, one line per tax, and dates on the shop's clock."""
-    from backend.models import Client, OrderLine
+    from backend.models import Client
     from backend.services import printing
     from backend.services.dates import shop_tzname, utc_to_wall
-    from backend.services.tax import line_tax
     org = (await db.execute(select(Organisation).where(Organisation.id == inv.org_id))).scalar_one_or_none()
     money = _pdf_money(org)
     tz = await shop_tzname(db, inv.org_id)
-    lines = await display_lines(db, inv, itemised=itemised)
+    lines = await display_lines(db, inv, itemised=itemised, with_tax=True)
     orders = await invoice_orders(db, inv)
     taxes = await tax_summary(db, inv)
 
     # Line amounts are shown before imposed tax (the tax is listed once, under the subtotal).
     # VAT-inclusive prices stay as they are: the VAT is inside them.
-    ol_tax: dict = {}
-    if orders and (inv.display_mode or "detailed") == "detailed":
-        for l in (await db.execute(select(OrderLine).where(
-                OrderLine.order_id.in_([o.id for o in orders])))).scalars().all():
-            if (l.tax_mode or "imposed") != "included":
-                ol_tax[(l.order_id, l.description, float(l.total or 0))] = line_tax(
-                    qty=l.qty, unit_price=l.unit_price, discount=l.discount, discount_type=l.discount_type,
-                    tax_rate=l.tax_rate, tax_mode=l.tax_mode)
-
     def _net(r) -> float:
         total = float(r.get("total") or 0)
-        mode = inv.display_mode or "detailed"
+        mode = "detailed" if itemised else (inv.display_mode or "detailed")
         if mode == "detailed":
-            return total - ol_tax.get((r.get("order_id"), r.get("description"), total), 0.0)
+            return total - r.get("imposed_tax", 0.0)
         if mode == "simplified" and r.get("order_id"):
             return total - taxes["imposed_by_order"].get(r["order_id"], 0.0)
         if mode == "one_line":

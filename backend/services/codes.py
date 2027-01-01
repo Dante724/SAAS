@@ -70,7 +70,15 @@ def _code128_values(data: str):
     return vals
 
 
-def code128_svg(data: str, height: int = 48, module: int = 2, quiet: int = 10) -> str:
+def code128_modules(data: str, quiet: int = 10) -> int | None:
+    """How many bar widths `data` takes as a Code128, quiet zones included. None: it can't hold it."""
+    try:
+        return 11 * len(_code128_values(str(data or "").strip() or "0")) + 2 + 2 * quiet
+    except ValueError:
+        return None
+
+
+def code128_svg(data: str, height: int = 48, module: int = 2, quiet: int = 10, caption: bool = True) -> str:
     """Render `data` as a Code128 barcode SVG (with human-readable caption). Text a line barcode
     can't hold (é, Ж, 中) is drawn as a QR code, which can: what prints always scans as itself."""
     data = str(data or "").strip() or "0"
@@ -90,11 +98,12 @@ def code128_svg(data: str, height: int = 48, module: int = 2, quiet: int = 10) -
             x += width
             bar = not bar
     total_w = x + quiet
-    caption = (f"<text x='{total_w/2}' y='{height+14}' font-size='11' font-family='monospace' "
-               f"text-anchor='middle' fill='#000'>{_xml_escape(data)}</text>")
-    return (f"<svg xmlns='http://www.w3.org/2000/svg' width='{total_w}' height='{height+18}' "
-            f"viewBox='0 0 {total_w} {height+18}' shape-rendering='crispEdges'>"
-            f"<rect width='{total_w}' height='{height+18}' fill='#fff'/>{''.join(rects)}{caption}</svg>")
+    text = (f"<text x='{total_w/2}' y='{height+14}' font-size='11' font-family='monospace' "
+            f"text-anchor='middle' fill='#000'>{_xml_escape(data)}</text>") if caption else ""
+    total_h = height + 18 if caption else height
+    return (f"<svg xmlns='http://www.w3.org/2000/svg' width='{total_w}' height='{total_h}' "
+            f"viewBox='0 0 {total_w} {total_h}' shape-rendering='crispEdges'>"
+            f"<rect width='{total_w}' height='{total_h}' fill='#fff'/>{''.join(rects)}{text}</svg>")
 
 
 # ── QR ───────────────────────────────────────────────────────────────────────

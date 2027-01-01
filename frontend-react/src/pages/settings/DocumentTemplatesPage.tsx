@@ -3,6 +3,7 @@ import { M } from "../../components/Shell";
 import { api } from "../../api/client";
 import { confirmDialog } from "../../lib/dialog";
 import PrintSetupCard from "../../components/PrintSetupCard";
+import { useAssets } from "../../hooks/useAssets";
 
 /* Settings › Document templates — a gallery of what you print, one section per kind of document,
    each template shown as a real page filled with a recent job (/documents/preview). Kinds with no
@@ -53,13 +54,15 @@ function Thumb({ t }: { t: any }) {
 export default function DocumentTemplatesPage({ templates, onOpen, onChanged, onFlash }: {
   templates: any[] | null | undefined; onOpen: (row: any) => void; onChanged: () => void; onFlash: (m: string) => void;
 }) {
+  const assets = useAssets();
   const [menu, setMenu] = useState<string | null>(null);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
     window.addEventListener("click", close); return () => window.removeEventListener("click", close);
   }, [menu]);
-  const all = templates || [];
+  // Labels for customers' items go with the items (Settings › Industry › Asset tracking).
+  const all = (templates || []).filter((t) => assets || t.doc_type !== "label" || !(t.body_html || "").includes("{Asset "));
   const blocks = all.filter((t) => t.doc_type === "component");
 
   async function makeDefault(t: any) {
@@ -123,7 +126,7 @@ export default function DocumentTemplatesPage({ templates, onOpen, onChanged, on
           <section key={k.key}>
             <div className="flex items-baseline gap-2 mb-2.5">
               <span className="text-sm font-semibold text-ink-primary">{k.label}</span>
-              <span className="text-xs text-ink-tertiary">{k.hint}</span>
+              <span className="text-xs text-ink-tertiary">{k.key === "label" && !assets ? "Stickers for products and shelves" : k.hint}</span>
             </div>
             <div className={`grid gap-3 ${k.key === "label" ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4"}`}>
               {mine.map((t) => card(t))}

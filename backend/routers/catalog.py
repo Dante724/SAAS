@@ -17,6 +17,7 @@ from backend.core import paging as _paging
 from backend.core.likes import contains as _contains
 from backend.services.redact import can_see_costs
 from backend.services.money import check_money, org_price_decimals, round_price
+from backend.services.stock_rows import is_tracked
 from backend.services.commission_input import (
     check_commission_amount, check_commission_basis, check_commission_calc_type)
 
@@ -406,7 +407,8 @@ async def catalog_search(
                 "kind": "product", "ref_id": p.id, "name": p.name,
                 "category": p.category, "price": p.sell_price, "cost_price": p.cost_price,
                 "repair_price": (p.repair_price or 0) or p.sell_price,  # 144bk: WO price
-                "available": avail, "sku": p.sku, "mpn": p.mpn,
+                # None: no quantity is kept for it (Track inventory off)
+                "available": avail if is_tracked(p) else None, "track_inventory": is_tracked(p), "sku": p.sku, "mpn": p.mpn,
             }
             if dev_brand:
                 from backend.services.compatibility import part_fits

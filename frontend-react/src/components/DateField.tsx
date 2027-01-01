@@ -32,6 +32,7 @@ const GAP = 6;
 
 function splitVal(v: string): { date: string; time: string } {
   if (!v) return { date: "", time: "" };
+  if (/^\d{1,2}:\d{2}/.test(v)) return { date: "", time: v.slice(0, 5) };   // a time on its own
   const [d, t] = v.split("T");
   return { date: d || "", time: (t || "").slice(0, 5) };
 }
@@ -114,7 +115,7 @@ export default function DateField({
       if (wrap.current?.contains(t) || pop.current?.contains(t)) return;
       setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); btn.current?.focus(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); btn.current?.focus(); } };
     document.addEventListener("mousedown", onDoc);
     document.addEventListener("keydown", onKey);
     window.addEventListener("resize", place);
@@ -248,14 +249,14 @@ export default function DateField({
       {showTime && (
         <div className={`flex items-center gap-2 ${showCal ? "mt-3 pt-3 border-t border-slate-100" : ""}`}>
           <M n="schedule" c="text-base text-ink-tertiary" />
-          <TeklySelect aria-label="Hour" value={th ?? "09"} onChange={(e) => pickTime(`${e.target.value}:${tm ?? "00"}`)} className="glass-input rounded-lg px-2 py-1.5 text-sm text-ink-primary">
+          <TeklySelect aria-label="Hour" value={th || "09"} onChange={(e) => pickTime(`${e.target.value}:${tm || "00"}`)} className="glass-input rounded-lg px-2 py-1.5 text-sm text-ink-primary">
             {Array.from({ length: 24 }, (_, h) => <option key={h} value={pad(h)}>{pad(h)}</option>)}
           </TeklySelect>
           <span className="text-ink-tertiary">:</span>
-          <TeklySelect aria-label="Minute" value={tm ?? "00"} onChange={(e) => pickTime(`${th ?? "09"}:${e.target.value}`)} className="glass-input rounded-lg px-2 py-1.5 text-sm text-ink-primary">
+          <TeklySelect aria-label="Minute" value={tm || "00"} onChange={(e) => pickTime(`${th || "09"}:${e.target.value}`)} className="glass-input rounded-lg px-2 py-1.5 text-sm text-ink-primary">
             {Array.from({ length: 12 }, (_, i) => pad(i * 5)).map((m) => <option key={m} value={m}>{m}</option>)}
           </TeklySelect>
-          <span className="text-xs text-ink-tertiary ml-auto">{fmtTime(`${th ?? "09"}:${tm ?? "00"}`)}</span>
+          <span className="text-xs text-ink-tertiary ml-auto">{fmtTime(`${th || "09"}:${tm || "00"}`)}</span>
         </div>
       )}
 

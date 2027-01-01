@@ -1,5 +1,8 @@
 from datetime import datetime
+import hashlib
+import json
 import re
+import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -57,6 +60,11 @@ class ClientIn(BaseModel):
     addr_region: Optional[str] = None
     addr_postcode: Optional[str] = None
     addr_country: Optional[str] = None
+
+class NewClientIn(ClientIn):
+    # One per person being typed in, whichever form or button sends them: see add_client.
+    add_key: Optional[str] = Field(None, max_length=80)
+
 
 class DeviceIn(BaseModel):
     brand: Optional[str] = None
@@ -279,7 +287,7 @@ async def _guard_edit(db: AsyncSession, current: Employee, client: Client, *, ph
 
 @router.post("", status_code=201)
 async def create_client(
-    data: ClientIn,
+    data: NewClientIn,
     request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_clients")),
@@ -291,7 +299,8 @@ async def create_client(
         return claim.replay
     try:
         await _guard_standing_discount(db, current, None, data.model_dump())
-        result = await _create_client(data, db, current)
+        result = await _create_client(ClientIn(**data.model_dump(exclude_unset=True, exclude={"add_key"})), db, current,
+                                      add_key=data.add_key)
     except BaseException:
         await claim.release(db)
         raise
@@ -299,10 +308,16 @@ async def create_client(
     return result
 
 
-async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
-    client = await add_client(data, db, current)
+async def _create_client(data: ClientIn, db: AsyncSession, current: Employee, add_key: Optional[str] = None):
+    client, how = await add_client(data, db, current, add_key=add_key)
     await db.commit()
     await db.refresh(client)
+    if how == "kept":         # not what was sent: say what is on the contact
+        from backend.services.auth import has_perm
+        show = await has_perm(db, current, CLIENT_INFO_PERM)
+        return {"id": client.id, "name": client.name, **({"phone": client.phone, "email": client.email} if show else {})}
+    if how == "saved":
+        return {"id": client.id, "name": client.name}
     from backend.services.audit import record as _audit
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="client.create",
                  entity_type="client", entity_id=client.id, diff={"name": client.name})
@@ -310,13 +325,95 @@ async def _create_client(data: ClientIn, db: AsyncSession, current: Employee):
     return {"id": client.id, "name": client.name}
 
 
-async def add_client(data: ClientIn, db: AsyncSession, current: Employee) -> Client:
+async def _claim_add(db: AsyncSession, current: Employee, add_key: str):
+    """The row that remembers which contact this person's key made, and whether it is ours to fill in.
+    It is saved with the contact, so a key whose add was refused or lost its connection midway is free
+    again. A second request with the key waits here for the first to finish, and holds the row."""
+    from backend.models import IdempotencyRecord
+    from backend.db.database import insert_ignore
+    key = "person:" + hashlib.sha256(f"{current.id}:{add_key}".encode()).hexdigest()
+    # One insert, not a savepoint: on SQLite a savepoint of its own would be saved before the contact is.
+    ours = await insert_ignore(db, IdempotencyRecord, id=str(uuid.uuid4()), org_id=current.org_id, key=key,
+                               endpoint="clients.person", created_at=now_utc())
+    return (await db.execute(select(IdempotencyRecord).where(
+        IdempotencyRecord.org_id == current.org_id, IdempotencyRecord.key == key)
+        .with_for_update().execution_options(populate_existing=True))).scalar_one(), ours
+
+
+async def _as_saved(db: AsyncSession, client: Client) -> str:
+    """A fingerprint of the contact as the database holds it, with the supplier a contact can be."""
+    from backend.models import Supplier
+    await db.refresh(client, [c.key for c in Client.__table__.columns])
+    mirrors = (await db.execute(select(Supplier).where(Supplier.client_id == client.id).order_by(Supplier.id)
+                                .execution_options(populate_existing=True))).scalars().all()
+    rows = [_snapshot_row(client), *(_snapshot_row(m) for m in mirrors)]
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()
+
+
+async def _in_use(db: AsyncSession, client: Client) -> bool:
+    """Whether any record points at the contact, or at the supplier it is: a job, sale, invoice, note, tag…"""
+    from backend.models import ClientPortalLink, EventFeedItem, Supplier, Taggable
+    from backend.services.job_customer import FEED_ITEM
+    uses = [getattr(cls, col) == client.id for cls, col in _client_fk_targets() if cls is not Supplier]
+    uses += [ClientPortalLink.client_id == client.id, Taggable.entity_id == client.id,
+             (EventFeedItem.org_id == client.org_id) & (EventFeedItem.item_type == FEED_ITEM)      # a job they were on once
+             & EventFeedItem.media_name.contains(client.id)]
+    mirrors = select(Supplier.id).where(Supplier.client_id == client.id).scalar_subquery()
+    uses += [getattr(cls, col).in_(mirrors) for cls, col in _client_fk_targets("suppliers")]
+    return bool((await db.execute(select(or_(*[select(1).where(u).exists() for u in uses])))).scalar())
+
+
+async def _made_before(db: AsyncSession, current: Employee, row) -> tuple[Optional[Client], bool]:
+    """The contact an add key made, held so nobody changes it meanwhile, and whether it is exactly as
+    it was made and unused. One merged away is the contact it went into; a deleted one is None. One the
+    caller can't open answers like any other they can't open."""
+    from backend.models import MergeLog
+    from backend.services import scoping
+    had = row.response or {}
+    cid, merged = had.get("client_id"), False
+    client, logs = None, None
+    while cid:
+        client = (await db.execute(select(Client).where(Client.id == cid, Client.org_id == current.org_id)
+                                   .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+        if client is not None:
+            break
+        if logs is None:
+            logs = (await db.execute(select(MergeLog).where(
+                MergeLog.org_id == current.org_id, MergeLog.entity_type.is_(None), MergeLog.undone_at.is_(None),
+                MergeLog.created_at >= row.created_at).order_by(MergeLog.created_at))).scalars().all()
+        into = next((m for m in logs if any(x.get("id") == cid for x in m.source_snapshots or [])), None)
+        logs = [m for m in logs if m is not into]
+        cid, merged = (into.target_id, True) if into else (None, merged)
+    if client is None:
+        return None, False
+    untouched = not merged and await _as_saved(db, client) == had.get("was") and not await _in_use(db, client)
+    # A role limited to its own contacts can add one it can't open (nobody manages it yet): while it is
+    # untouched, all there is to see is what they typed.
+    if not await scoping.can_view_client(db, current, client) and not (untouched and had.get("unseen")):
+        raise HTTPException(403, scoping.OUT_OF_SCOPE_CONTACT)
+    return client, untouched
+
+
+async def add_client(data: ClientIn, db: AsyncSession, current: Employee, add_key: Optional[str] = None) -> tuple[Client, str]:
     """A new contact in the caller's transaction: every rule of adding one, and no commit, so a job
-    and its new customer are saved together or not at all."""
+    and its new customer are saved together or not at all. Returns the contact and what was done.
+
+    `add_key` is one per person being typed in. Sent again (the reply was lost, and another form or
+    button sent them), it is the same contact: saved exactly as this request has it, as if it were the
+    first ("saved"), while nobody and nothing has touched it since; else left as it is ("kept")."""
     from backend.models import Organisation
+    from backend.services import scoping
     org = (await db.execute(select(Organisation).where(
         Organisation.id == current.org_id))).scalar_one()
-    await _guard_duplicates(db, org, data.client_type, phone=data.phone, email=data.email)
+    row = had = None
+    if add_key:
+        row, ours = await _claim_add(db, current, add_key)
+        if not ours:
+            had, untouched = await _made_before(db, current, row)
+            if had is not None and not untouched:
+                return had, "kept"
+    await _guard_duplicates(db, org, data.client_type, phone=data.phone, email=data.email,
+                            exclude_id=had.id if had is not None else None)
     payload = data.model_dump()
     # drop None consent so org-policy setdefault applies
     for k in ("consent_phone", "consent_email"):
@@ -333,10 +430,28 @@ async def add_client(data: ClientIn, db: AsyncSession, current: Employee) -> Cli
     addr = {k: payload.pop(k) for k in _addr.PARTS}
     client = Client(org_id=current.org_id, **payload)
     _addr.apply(client, {k: v for k, v in addr.items() if k in data.model_fields_set})
-    db.add(client)
-    await db.flush()
+    if had is None:
+        db.add(client)
+        await db.flush()
+    else:
+        changed = [k for k in ClientIn.model_fields if (getattr(had, k) or None) != (getattr(client, k) or None)]
+        await _set_source(db, current, had, client.source)
+        for k in changed:
+            if k != "source":
+                setattr(had, k, getattr(client, k))
+        client = had
+        await db.flush()
+        if changed:
+            from backend.services.audit import record as _audit
+            await _audit(db, org_id=current.org_id, actor_id=current.id, action="client.update",
+                         entity_type="client", entity_id=client.id, diff={"fields": sorted(changed)})
     await _sync_supplier(db, current.org_id, client)   # Build 114: mirror to PO-facing Supplier
-    return client
+    if row is not None:
+        await db.flush()
+        row.response = {"client_id": client.id, "was": await _as_saved(db, client),
+                        "unseen": not await scoping.can_view_client(db, current, client)}
+        await db.flush()
+    return client, "new" if had is None else "saved"
 
 
 @router.get("/by-phone")
@@ -1197,7 +1312,7 @@ def _restore_client(snap: dict) -> Client:
     return Client(**kwargs)
 
 
-def _client_fk_targets():
+def _client_fk_targets(table: str = "clients"):
     """Every (model, column) in the schema that foreign-keys to clients.id — discovered from
     the mapper so the merge can never silently miss a table as new ones are added. This is the
     COMPLETE set a merge must re-point before deleting a source (orphaning any of these would
@@ -1219,7 +1334,7 @@ def _client_fk_targets():
         except Exception:
             continue
         for col in mapper.columns:
-            if any(fk.column.table.name == "clients" for fk in col.foreign_keys):
+            if any(fk.column.table.name == table for fk in col.foreign_keys):
                 out.append((cls, col.key))
     return out
 

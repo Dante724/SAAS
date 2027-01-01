@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import (Appointment, Client, CustomField, Directory, DirectoryItem, Employee, Lead,
                             MarketingSpend, Order, Sale)
+from backend.services import asset_tracking
 from backend.services.auth import get_current_employee, require_perm
 from backend.core.spreadsheet import MAX_IMPORT_ROWS, assert_pasted_csv_size, safe_row, too_many_rows, unguard_cell
 from backend.services.owned import get_owned_or_404
@@ -151,7 +152,10 @@ async def list_directories(
             continue
         items.append({"id": d.id, "key": d.key, "name": d.name, "is_system": d.is_system,
                       "item_count": counts.get(d.id, 0), "used_in": used_in})
+    items_kept = await asset_tracking.tracks_items(db, current.org_id)
     for key, (name, where) in MANAGED_ELSEWHERE.items():
+        if key in ("asset_type", "manufacturer") and not items_kept:
+            continue        # the item catalog is put away with the items
         if not bound.get(key):
             elsewhere.append({"name": name, "where": where})
     return {"items": items, "managed_elsewhere": elsewhere}
