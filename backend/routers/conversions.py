@@ -150,4 +150,4 @@ async def delete_conversion(conversion_id: str):
     """Conversion documents are immutable. Reverse by converting the other way."""
     raise HTTPException(
         405, "Conversion documents can't be deleted. To reverse one, convert the item "
-             "back the other way — that writes a second document and links the pair.")
+             "back the other way. That writes a second document and links the pair.")

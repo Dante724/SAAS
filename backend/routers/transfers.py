@@ -475,7 +475,7 @@ async def change_status(
     if not t:
         raise HTTPException(404, "Transfer not found")
     if t.status in ("completed", "canceled"):
-        raise HTTPException(409, f"Transfer is {humanize(t.status)} — no further changes")
+        raise HTTPException(409, f"Transfer is {humanize(t.status)}. It can't change any more")
     new = data.status
     prev = t.status
     lines = await _lines(db, tid)
@@ -618,7 +618,7 @@ async def change_status(
                 if l.bins and not units:      # what really left
                     l.bins = [{"bin_id": b, "qty": q} for b, q in stock_rows.per_bin(drawn)]
             except stock_rows.NotEnoughStock:
-                raise HTTPException(409, "Stock changed while reserving — retry")
+                raise HTTPException(409, "Stock changed while reserving. Try again")
             # council M3: one movement per layer drawn, at its cost (what "completed" lands), and per bin
             chunks = (await _take_layers(db, parts[l.part_id], t.from_location_id, float(l.qty), units)
                       if l.part_id in parts else [(float(l.qty), 0.0)])
@@ -745,7 +745,7 @@ async def receive_lines(
             stock_rows.check_whole(part, r.qty_received)
         if r.qty_received > (ln.qty or 0):
             raise HTTPException(
-                409, f"Received {r.qty_received:g} but only {ln.qty:g} was shipped — "
+                409, f"Received {r.qty_received:g} but only {ln.qty:g} was shipped. "
                      f"check the line before confirming.")
         if r.to_bin_id is not None and bins_on:      # "" = back to the default bin
             if r.to_bin_id:
@@ -789,7 +789,7 @@ async def _receive_line(db, org_id: str, tid: str, r: ReceiveLine) -> StockTrans
     if not found:
         raise HTTPException(404, "That product isn't on this transfer")
     if len(found) > 1:
-        raise HTTPException(409, "That product is on more than one line — send the line_id")
+        raise HTTPException(409, "That product is on more than one line. Receive it on the line itself")
     return found[0]
 
 
@@ -833,7 +833,7 @@ async def scan_transfer_line(
         raise HTTPException(409, "Lines can only be added while the transfer is a draft")
 
     if data.qty <= 0:
-        raise HTTPException(422, "Scan a quantity above zero — remove a line by editing the transfer")
+        raise HTTPException(422, "Scan a quantity above zero. To remove a line, edit the transfer")
     code = data.code.strip()
     from backend.services import product_codes
     part = (await db.execute(select(Part).where(

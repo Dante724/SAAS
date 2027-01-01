@@ -568,7 +568,7 @@ async def reserve_po_line(
     if not order:
         raise HTTPException(404, "Work order not found")
     if po.status == "received":
-        raise HTTPException(409, "These goods have already arrived — reserve from stock instead")
+        raise HTTPException(409, "These goods have already arrived. Reserve from stock instead")
     from backend.services import stock_rows
     await stock_rows.require_tracked(db, await db.get(Part, ln.part_id), doing="there is nothing to reserve")
 

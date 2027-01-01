@@ -2720,7 +2720,7 @@ async def _load_open_stocktake(db: AsyncSession, current: Employee, st_id: str) 
         raise HTTPException(404, "Stocktake not found")
     await stock_places.require(db, current, st.location_id, st.warehouse_id)
     if st.status == "posted":
-        raise HTTPException(409, "This stocktake is posted — counts can't change now")
+        raise HTTPException(409, "This stocktake is posted, so counts can't change now")
     return st
 
 

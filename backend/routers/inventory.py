@@ -1,6 +1,6 @@
 import base64 as _base64
 from datetime import date
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field, field_validator
@@ -888,7 +888,7 @@ async def _check_posting_serials(db, current, rows: list, parts: dict, generate:
         part = parts[ln["part_id"]]
         if not part.serialized:
             if sns:
-                raise HTTPException(422, f"Line {i}: {part.name} isn't serialized — remove the serial numbers")
+                raise HTTPException(422, f"Line {i}: {part.name} isn't serialized. Remove the serial numbers")
             continue
         qty = float(ln["qty"] or 0)
         if not qty.is_integer():
@@ -1205,7 +1205,7 @@ async def bulk_adjust(
             # quantity) is refused clearly here, before it reaches the quantity field and 500s.
             if abs(delta) > MAX_STOCK_QTY:
                 raise HTTPException(422, f"“{part.name}”: a change of {delta:,g} is out of range "
-                                         f"(max {MAX_STOCK_QTY:,}). Check the amounts — a barcode or "
+                                         f"(max {MAX_STOCK_QTY:,}). Check the amounts: a barcode or "
                                          "serial number typed as a quantity does this.")
             # A count up books stock in and must have a cost; a never-priced product can't be priced
             # here (no cost box), so refuse the batch and name it rather than booking it in at 0 (B6).
@@ -1270,85 +1270,48 @@ async def parts_to_order(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
-    """144bm — job-driven procurement: every part needed across OPEN work orders, netted
-    against on-hand and already-on-order, grouped by supplier. Read-only — the FE turns a
-    supplier group into a PO via the existing /inventory/po endpoint."""
-    from collections import defaultdict
-
-    from backend.models import Order, OrderLine, OrderStatus, POLine, Supplier
-
-    closed = {"closed", "done", "delivered", "dropped", "cancelled", "completed", "picked_up"}
-    for (k,) in (await db.execute(select(OrderStatus.key).where(
-            OrderStatus.org_id == current.org_id,
-            OrderStatus.status_group.in_(["closed", "dropped"])))).all():
-        if k:
-            closed.add(k)
-
-    # ponytail: loads all open orders + their part lines into memory to aggregate; fine at SMB
-    # scale, push the aggregation into SQL (group-by) if a tenant carries thousands of open jobs.
-    orders = (await db.execute(select(Order).where(
-        Order.org_id == current.org_id, Order.archived == False,  # noqa: E712
-        ~Order.status.in_(closed)))).scalars().all()
-    if not orders:
-        return {"items": [], "summary": {"parts": 0, "jobs_waiting": 0, "shortfall_units": 0}}
-    ometa = {o.id: o for o in orders}
-    lines = (await db.execute(select(OrderLine).where(
-        OrderLine.order_id.in_(list(ometa.keys())),
-        OrderLine.line_type == "part", OrderLine.ref_id.isnot(None)))).scalars().all()
-    if not lines:
-        return {"items": [], "summary": {"parts": 0, "jobs_waiting": 0, "shortfall_units": 0}}
-
-    need: dict = defaultdict(float)
-    jobs: dict = defaultdict(set)
-    from backend.services.stock_consume import untracked_qty
-    for l in lines:
-        need[l.ref_id] += max(float(l.qty or 0) - untracked_qty(l), 0)     # those were never short
-        jobs[l.ref_id].add(l.order_id)
-    pids = list(need.keys())
-
+    """144bm — job-driven procurement: what open jobs still wait for, less what is on the shelf and
+    already on its way, by supplier. Only the units a job is short of count (a part already taken from
+    stock for a job isn't needed twice), only open purchase orders, and only this person's places.
+    Read-only: the screen turns a supplier's group into a PO via /inventory/po."""
+    places = await stock_places.places_for(db, current)
+    waiting, coming, drafts = await _reorder_context(db, current.org_id, places.sees)
+    pids = list(waiting)
     parts = {p.id: p for p in (await db.execute(select(Part).where(
-        Part.id.in_(pids), Part.org_id == current.org_id))).scalars().all()}
-    onhand: dict = defaultdict(float)
-    for pid, q in (await db.execute(select(StockLevel.part_id, func.coalesce(func.sum(StockLevel.qty_available), 0))
-                                    .where(StockLevel.part_id.in_(pids)).group_by(StockLevel.part_id))).all():
-        onhand[pid] = float(q or 0)
-    onorder: dict = defaultdict(float)
-    # part_id is org-unique, so summing PO lines by part_id is already org-scoped.
-    for pid, q in (await db.execute(
-            select(POLine.part_id, func.coalesce(func.sum(POLine.qty_ordered - POLine.qty_received), 0))
-            .where(POLine.part_id.in_(pids)).group_by(POLine.part_id))).all():
-        onorder[pid] = max(0.0, float(q or 0))
-
-    sup_ids = {p.default_supplier_id for p in parts.values() if p.default_supplier_id}
-    sup_names = {s.id: s.name for s in (await db.execute(select(Supplier).where(
-        Supplier.id.in_(sup_ids)))).scalars().all()} if sup_ids else {}
-
+        Part.id.in_(pids), Part.org_id == current.org_id))).scalars().all()} if pids else {}
+    on_hand = dict((await db.execute(
+        select(StockLevel.part_id, func.coalesce(func.sum(StockLevel.qty_available), 0))
+        .where(StockLevel.part_id.in_(pids), *places.conds(StockLevel.location_id, StockLevel.warehouse_id))
+        .group_by(StockLevel.part_id))).all()) if pids else {}
+    from backend.models import Order
+    job_ids = {oid for w in waiting.values() for oid in w["jobs"]}
+    since = {oid: entered or made for oid, entered, made in (await db.execute(select(
+        Order.id, Order.status_entered_at, Order.created_at).where(Order.id.in_(job_ids)))).all()} if job_ids else {}
+    sups = await names_by_id(db, Supplier.id, Supplier.name, [p.default_supplier_id for p in parts.values()],
+                             org_col=Supplier.org_id, org_id=current.org_id)
     now = now_utc()
-    items = []
-    for pid, qty_need in need.items():
+    items, short_jobs = [], set()
+    for pid, w in waiting.items():
         p = parts.get(pid)
-        if not p or not stock_rows.is_tracked(p):
+        if p is None or not stock_rows.is_tracked(p):
             continue
-        short = round(qty_need - onhand.get(pid, 0) - onorder.get(pid, 0), 3)
+        have, due = float(on_hand.get(pid) or 0), float(coming.get(pid) or 0)
+        short = round(w["qty"] - have - due, 3)
         if short <= 0:
             continue
-        job_orders = [ometa[oid] for oid in jobs[pid] if oid in ometa]
-        stalled = 0
-        for o in job_orders:
-            ref = o.status_entered_at or o.created_at
-            if ref:
-                stalled = max(stalled, (now - ref).days)
+        short_jobs |= set(w["jobs"])
         items.append({
             "part_id": pid, "name": p.name, "sku": p.sku,
-            "needed": round(qty_need, 3), "on_hand": onhand.get(pid, 0), "on_order": onorder.get(pid, 0),
+            "needed": round(w["qty"], 3), "on_hand": have, "on_order": due,
             "shortfall": short, "unit_cost": float(p.avg_cost or p.cost_price or 0),
-            "supplier_id": p.default_supplier_id, "supplier_name": sup_names.get(p.default_supplier_id) or "Unassigned",
-            "jobs": sorted(o.order_number for o in job_orders), "stalled_days": stalled,
+            "supplier_id": p.default_supplier_id, "supplier_name": sups.get(p.default_supplier_id) or "Unassigned",
+            "jobs": sorted(str(j["order_number"]) for j in w["jobs"].values()),
+            "open_drafts": drafts.get(pid, []),
+            "stalled_days": max([(now - since[o]).days for o in w["jobs"] if since.get(o)] or [0]),
         })
-    items.sort(key=lambda x: x["shortfall"], reverse=True)
-    waiting = len({oid for s in jobs.values() for oid in s})
+    items.sort(key=lambda x: (-x["shortfall"], x["name"]))
     return {"items": items, "summary": {
-        "parts": len(items), "jobs_waiting": waiting,
+        "parts": len(items), "jobs_waiting": len(short_jobs),
         "shortfall_units": round(sum(i["shortfall"] for i in items), 3)}}
 
 
@@ -1507,6 +1470,7 @@ from datetime import datetime, timedelta
 
 from backend.models import (
     ApprovalRequest,
+    Location,
     Organisation,
     POLine,
     PurchaseOrder,
@@ -1635,8 +1599,15 @@ async def list_reservations(
     rows = await _reachable_rows(db, current, rows)   # SEC-04
     parts = await names_by_id(db, Part.id, Part.name, [r.part_id for r in rows],
                               org_col=Part.org_id, org_id=current.org_id)
+    from backend.models import Order
+    jobs = await names_by_id(db, Order.id, Order.order_number, [r.order_id for r in rows],
+                             org_col=Order.org_id, org_id=current.org_id)
+    locs = await names_by_id(db, Location.id, Location.name, [r.location_id for r in rows],
+                             org_col=Location.org_id, org_id=current.org_id)
     return {"items": [{"id": r.id, "part_id": r.part_id, "part": parts.get(r.part_id), "qty": r.qty,
-                       "order_id": r.order_id, "expires_at": r.expires_at.isoformat() if r.expires_at else None}
+                       "order_id": r.order_id, "order_number": jobs.get(r.order_id),
+                       "location_name": locs.get(r.location_id),
+                       "expires_at": r.expires_at.isoformat() if r.expires_at else None}
                       for r in rows]}
 
 
@@ -1820,6 +1791,8 @@ def _ser_po(po: PurchaseOrder, lines, part_names, supplier=None) -> dict:
 @router.get("/po")
 async def list_pos(
     location_id: Optional[str] = None,        # build 141: scope POs to a branch
+    show: Optional[Literal["open", "late", "draft"]] = None,     # the strip's views
+    search: Optional[str] = Query(None, max_length=200),
     skip: int = _paging.skip_query(), limit: int = _paging.limit_query(100),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
@@ -1829,8 +1802,13 @@ async def list_pos(
                   *(await stock_places.places_for(db, current)).conds(PurchaseOrder.location_id)))
     if location_id:
         _pq = _pq.where(PurchaseOrder.location_id == location_id)
+    from backend.services import inventory_summary
+    if show:
+        _pq = _pq.where(*await inventory_summary.po_conds(db, current.org_id, show))
+    if search and search.strip():
+        _pq = _pq.where(*inventory_summary.po_search(search))
     total = (await db.execute(select(func.count()).select_from(_pq.subquery()))).scalar() or 0
-    pos = (await db.execute(_pq.order_by(PurchaseOrder.created_at.desc())
+    pos = (await db.execute(_pq.order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id)
                             .offset(skip).limit(_paging.clamp(limit)))).scalars().all()
     # One query for every page's lines and only the parts they name (was a query per PO plus
     # every part in the shop).
@@ -1841,7 +1819,28 @@ async def list_pos(
     part_ids = {ln.part_id for lns in lines_by_po.values() for ln in lns if ln.part_id}
     part_names = {p.id: p.name for p in (await db.execute(select(Part).where(
         Part.org_id == current.org_id, Part.id.in_(part_ids)))).scalars().all()} if part_ids else {}
-    return {"items": [_ser_po(po, lines_by_po.get(po.id, []), part_names) for po in pos], "total": total}
+    from backend.services.dates import shop_today
+    today = await shop_today(db, current.org_id)
+    places_by_id = await names_by_id(db, Location.id, Location.name, [po.location_id for po in pos],
+                                     org_col=Location.org_id, org_id=current.org_id)
+    sups = await names_by_id(db, Supplier.id, Supplier.name, [po.supplier_id for po in pos],
+                             org_col=Supplier.org_id, org_id=current.org_id)
+    return {"items": [{**_ser_po(po, lines_by_po.get(po.id, []), part_names),
+                       "supplier_name": sups.get(po.supplier_id), "location_name": places_by_id.get(po.location_id),
+                       "late": bool(po.status in ("ordered", "partial") and po.expected_at
+                                    and po.expected_at.date() < today)}
+                      for po in pos], "total": total}
+
+
+@router.get("/summary")
+async def inventory_summary_strip(
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """The strip over Inventory: running out, on its way, stock worth. `worth` only for people who
+    may see what things cost; each figure equals the list it opens."""
+    from backend.services.inventory_summary import summary
+    return await summary(db, current, purchasing=True, worth=await can_see_costs(db, current))
 
 
 @router.post("/po", status_code=201)
@@ -2146,7 +2145,7 @@ async def edit_po(
                     if ln.part_id != row.part_id:
                         raise HTTPException(409, "Can't change the product on a line that has already been received")
                     if float(ln.qty_ordered or 0) < got - 1e-9:
-                        raise HTTPException(409, f"{got:g} of this line has already been received — "
+                        raise HTTPException(409, f"{got:g} of this line has already been received. "
                                                  "the quantity can't go below that")
                     if _cost_changed(new_cost, row.unit_cost):
                         raise HTTPException(409, "Can't change the price on a line that has already been received")
@@ -3529,9 +3528,17 @@ class ForecastPOIn(BaseModel):
 @router.post("/reorder-forecast/create-pos", status_code=201)
 async def create_pos_from_forecast(
     data: ForecastPOIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    """A retry with the same Idempotency-Key gets the first answer back, not a second set of drafts."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "inventory.forecast_pos", data,
+                          lambda: _create_forecast_pos(data, db, current))
+
+
+async def _create_forecast_pos(data: ForecastPOIn, db: AsyncSession, current: Employee):
     """One click: turn the reorder forecast into draft POs, grouped by each product's
     default supplier. Parts with no default supplier are skipped and reported back.
     POs are created as 'draft' so they're reviewed before sending."""

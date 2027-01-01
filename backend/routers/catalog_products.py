@@ -25,9 +25,9 @@ from backend.models import (
     Part, StockLevel, SerializedItem,
     Category, Employee,
 )
-from backend.services.auth import assert_perm, get_current_employee, require_perm, require_perm_any
+from backend.services.auth import assert_perm, get_current_employee, permission_refused, require_perm, require_perm_any
 from backend.routers.forms import resolve_custom_data
-from backend.services import product_codes, stock_tracking
+from backend.services import inventory_summary, product_codes, stock_tracking
 from backend.services.money import MAX_MONEY, q2
 from backend.services.owned import get_owned_or_404, require_unique_name
 from backend.services.redact import assert_sees_prices, can_see_costs, can_see_prices, drop_cost_fields, hide_prices
@@ -257,7 +257,7 @@ async def _resolve_category_path(db, org_id, path: str) -> Optional[str]:
 _FULL = object()
 
 
-def _ser_product(p: Part, qty=0.0, reserved=0.0, variant_count=0, image=_FULL, has_image=None) -> dict:
+def _ser_product(p: Part, qty=0.0, reserved=0.0, variant_count=0, image=_FULL, has_image=None, costs=None) -> dict:
     """`image`: what goes in image_data — the full photo by default; lists pass a small thumbnail
     (and `has_image`) so a catalogue of photos isn't sent whole on every list."""
     img = p.image_data if image is _FULL else image
@@ -278,7 +278,9 @@ def _ser_product(p: Part, qty=0.0, reserved=0.0, variant_count=0, image=_FULL, h
             "margin_pct": margin, "qty_available": qty, "qty_reserved": reserved,
             # BUG-04: the cost basis and value the Stock tab and stock reports use (services/valuation),
             # so Details never multiplies a raw avg_cost of 0 for stock that has no average yet.
-            "unit_cost": q2(valuation.unit_cost(p)), "stock_value": valuation.stock_value(p, qty),
+            # `costs`: what the units on the shelf cost by their own layers, as Stock valuation counts.
+            "unit_cost": q2(costs[p.id] if costs and p.id in costs else valuation.unit_cost(p)),
+            "stock_value": inventory_summary.value(p, qty, costs or {}),
             "low_stock": is_tracked(p) and qty <= (p.min_stock or 0), "active": p.active,
             "track_inventory": is_tracked(p)}
 
@@ -305,15 +307,22 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
                         warehouse_id: Optional[str] = None, include_variants: bool = False,
                         bin_id: Optional[str] = None,      # only products with stock in this bin ("none" = in no bin)
                         low_stock: bool = False,           # only what Home counts as low or out of stock, variants too
+                        in_stock: bool = False,            # only what the strip's "Stock worth" adds up, variants too
                         q_: Optional[str] = Query(None, alias="q"),     # QA E6: `q` is the usual name
                         # PERF-12: an optional page (no limit = the whole catalogue, as before)
                         limit: Optional[int] = Query(None, ge=1, le=1000), skip: int = Query(0, ge=0),
                         db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
     search = search or q_
+    from backend.services import stock_places
+    places = await stock_places.places_for(db, current)
+    if not (low_stock or in_stock):        # the plain list keeps showing what every branch holds
+        places = stock_places.Places(None, places.reach)
     q = select(Part).where(Part.org_id == current.org_id, Part.active == True)  # noqa: E712
     if low_stock:
         from backend.services.home import low_stock_for
         q = q.where(Part.id.in_((await low_stock_for(db, current)).with_only_columns(Part.id)))
+    elif in_stock:
+        q = q.where(Part.id.in_(inventory_summary.in_stock_query(current.org_id, places)))
     elif not include_variants:
         q = q.where(Part.parent_id.is_(None))  # base products only
     if search and search.strip():
@@ -352,10 +361,8 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
             if wh_location_id:
                 cond = cond | ((StockLevel.warehouse_id.is_(None)) & (StockLevel.location_id == wh_location_id))
             sq = sq.where(cond)
-        from backend.services import warehouses as _whs
-        _reach = await _whs.reach(db, current)
-        if _reach is not None:     # SEC-04: on-hand only at warehouses the person can reach
-            sq = sq.where(_whs.reach_clause(_reach))
+        # SEC-04: on-hand only at warehouses the person can reach
+        sq = sq.where(*places.conds(StockLevel.location_id, StockLevel.warehouse_id))
         stock = {pid: (qty, res) for pid, qty, res in (await db.execute(sq.group_by(StockLevel.part_id))).all()}
         variants = dict((await db.execute(select(Part.parent_id, func.count()).where(
             Part.parent_id.in_(ids)).group_by(Part.parent_id))).all())
@@ -366,6 +373,7 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
             extras.setdefault(pid, []).append(code)
     thumbs = await _thumbnails(db, ids)
     from backend.services import bin_picks
+    costs = await inventory_summary.unit_costs(db, current.org_id, ids, places)
     in_bins = await bin_picks.bins_of(db, ids) if await bin_picks.enabled(db, current.org_id) else {}
     out = []
     for p in rows:
@@ -374,7 +382,7 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
         if warehouse_id and qty == 0 and res == 0:
             continue
         out.append({**_ser_product(p, qty, res, variants.get(p.id, 0), image=thumbs.get(p.id),
-                                   has_image=p.id in thumbs),
+                                   has_image=p.id in thumbs, costs=costs),
                     "extra_barcodes": extras.get(p.id, []),   # ii144a: the list's search finds them
                     "bins": in_bins.get(p.id, [])})           # where it sits, in the order it is drawn
     if total is None:
@@ -769,7 +777,19 @@ def _read_products_sheet(raw: bytes) -> list:
 async def import_products(file: UploadFile = File(...), db: AsyncSession = Depends(get_db),
                           current: Employee = Depends(require_perm("can_manage_inventory"))):
     """Create / update products from an Excel sheet. Each row is checked on its own: good rows are
-    imported, bad ones come back as {row, message} (sheet row numbers). Nothing imports → 409."""
+    imported, bad ones come back as {row, message} (sheet row numbers). Nothing imports → 409.
+    New products need the right to create them and changes the right to edit them, as everywhere else;
+    prices this person can't see are left as they are."""
+    from backend.services.auth import has_perm
+    may_create = await has_perm(db, current, "can_create_products")
+    may_edit = await has_perm(db, current, "can_edit_products")
+    if not (may_create or may_edit):
+        raise permission_refused("can_edit_products")
+    hidden = set()
+    if not await can_see_costs(db, current):
+        hidden.add("cost_price")
+    if not await can_see_prices(db, current):
+        hidden.add("sell_price")
     sheet = await parse_off_loop(_read_products_sheet, await file.read(MAX_XLSX_BYTES + 1))
     first = sheet[0][1] if sheet and sheet[0][0] == 1 else ()       # the header is row 1
     header = [str(v).strip() if v is not None else "" for v in first]
@@ -864,6 +884,10 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
         except HTTPException as e:
             errors.append({"row": rownum, "message": str(e.detail)})
             continue
+        if not (may_edit if existing else may_create):
+            errors.append({"row": rownum, "message": "Your role can't edit products" if existing
+                           else "Your role can't create products"})
+            continue
         r["existing"] = existing
         ok_rows.append(r)
 
@@ -908,11 +932,15 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
                     continue  # never un-serialize
                 if _FIELD_COL.get(k) not in idx:
                     continue  # ii144a: a column the sheet doesn't have leaves the field alone
+                if k in hidden:
+                    continue
                 setattr(existing, k, v)
                 if k == "barcode" and r["bc_type"]:
                     existing.barcode_type = r["bc_type"]
             updated += 1
         else:
+            for k in hidden:
+                fields[k] = 0
             target = Part(org_id=current.org_id, name=name, barcode_type=r["bc_type"] or "code128",
                           track_inventory=r["track"] is not False, **fields)
             await product_codes.fill_new_product(db, target)
@@ -953,7 +981,9 @@ async def get_product(pid: str, db: AsyncSession = Depends(get_db), current: Emp
             SerializedItem.part_id == pid, SerializedItem.status == "in_stock"))).scalars().all()
         serials = [{"id": s.id, "serial_number": s.serial_number, "location_id": s.location_id,
                     "bin_id": s.bin_id, "status": s.status} for s in srows]
-    product = _ser_product(p, qty, res, len(variants))
+    from backend.services import stock_places
+    product = _ser_product(p, qty, res, len(variants), costs=await inventory_summary.unit_costs(
+        db, current.org_id, [pid], stock_places.Places(None, _reach)))
     if not await can_see_prices(db, current, till=True):
         product, var_out = hide_prices(product), [hide_prices(v) for v in var_out]
     return {"product": product, "variants": var_out, "serials_in_stock": serials}

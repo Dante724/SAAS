@@ -197,7 +197,7 @@ async def _commit(db) -> None:
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise HTTPException(409, "Another bin with that name or code was just saved — refresh and try again")
+        raise HTTPException(409, "Another bin with that name or code was just saved. Refresh and try again")
 
 
 def _label_code(kind: Optional[str], code: str) -> str:
@@ -296,7 +296,7 @@ async def delete_bin(
         .join(Part, Part.id == StockLevel.part_id)
         .where(StockLevel.bin_id == b.id, Part.org_id == current.org_id))).scalar() or 0
     if qty > 0:
-        raise HTTPException(409, f"Bin still holds {qty:g} units — move them out first")
+        raise HTTPException(409, f"Bin still holds {qty:g} units. Move them out first")
     # The bin is empty, so a unit still pointing here had drifted from its stock: it becomes unbinned.
     from backend.models import SerializedItem
     from backend.services import serial_log
@@ -357,7 +357,7 @@ async def transfer_stock_between_bins(
         raise HTTPException(404, "Source or destination bin not found")
     loc_id = src.location_id if src else (data.location_id or dst.location_id)
     if dst.location_id != loc_id:
-        raise HTTPException(409, "Both bins must be at the same location — use a stock transfer between locations")
+        raise HTTPException(409, "Both bins must be at the same location. Use a stock transfer between locations")
     part = (await db.execute(select(Part).where(
         Part.id == data.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
     if not part:

@@ -154,7 +154,7 @@ async def _take_stock(db: AsyncSession, part_id: str, warehouse, qty: float, *,
     except stock_rows.NotEnoughStock as e:
         name = (await db.execute(select(Part.name).where(Part.id == part_id))).scalar_one_or_none()
         raise HTTPException(
-            409, f"Only {e.have:g} of “{name}” in this warehouse — can't {doc} {qty:g}.")
+            409, f"Only {e.have:g} of “{name}” in this warehouse. Can't {doc} {qty:g}.")
     await _deplete_batches_fefo(db, part_id, warehouse, qty, layer_cost=layer_cost, batch_id=batch_id)
     return stock_rows.per_bin(drawn)
 
@@ -319,7 +319,7 @@ async def _assert_free(db: AsyncSession, part: Part, w, qty: float, *, doc: str)
     # falls through to the normal not-enough-stock refusal downstream.
     if float(qty) > free + 1e-9 and float(qty) <= available + 1e-9:
         raise HTTPException(
-            409, f"Can't {doc} {float(qty):g} of “{part.name}” — only {max(free, 0):g} are free; "
+            409, f"Can't {doc} {float(qty):g} of “{part.name}”. Only {max(free, 0):g} are free: "
                  f"the rest are reserved for a job. Release the hold first.")
 
 
@@ -899,7 +899,7 @@ async def edit_write_off_line(
         part = (await db.execute(select(Part).where(
             Part.id == ln.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
         if ln.serialized_item_id or (part is not None and part.serialized):
-            raise HTTPException(422, "This line is one serialized unit — its quantity can't change. "
+            raise HTTPException(422, "This line is one serialized unit, so its quantity can't change. "
                                      "Add or remove a line naming each IMEI / serial instead.")
         if part is not None:
             stock_rows.check_whole(part, data.qty)
@@ -907,7 +907,7 @@ async def edit_write_off_line(
     w = await wh.guard_action(db, current, "writeoff", warehouse_id=doc.warehouse_id)
     if data.qty is not None and data.qty != ln.qty:
         if data.qty <= 0:
-            raise HTTPException(400, "Quantity must be positive — delete the document instead")
+            raise HTTPException(400, "Quantity must be above zero. To undo it, delete the document instead")
         delta = data.qty - ln.qty
         if delta > 0:
             if part is not None:
