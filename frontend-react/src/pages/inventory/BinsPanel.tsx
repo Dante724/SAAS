@@ -91,11 +91,12 @@ export default function BinsPanel({ scanned }: { scanned?: string | null } = {})
   return (
     <>
       {err && !edit && <Said err={err} />}
-      <Toolbar right={<>
-        <div className="max-sm:min-w-0 max-sm:flex-1" onKeyDown={(e) => { if (e.key === "Enter" && q.trim() && shown.length === 0) openScanned(q.trim()); }}><SearchBox value={q} onChange={(v) => { setQ(v); setPage(1); }} label="Search bins" placeholder="Search name, code, zone…" /></div>
-        <ScanButton title="Scan a bin label" onScan={openScanned} />
-      </>}>
-        {canManage && <ControlButton variant="main" className="min-w-[10.5rem] max-sm:h-11" aria-label="New bin" onClick={() => openEdit(newBin())} icon={<M n="add" c="text-base" />}>Bin</ControlButton>}
+      <Toolbar>
+        {canManage && <ControlButton variant="main" className="min-w-[10.5rem] max-sm:h-11 max-sm:min-w-0" aria-label="New bin" onClick={() => openEdit(newBin())} icon={<M n="add" c="text-base" />}>Bin</ControlButton>}
+        <div className="ml-auto flex items-center gap-2.5 max-sm:min-w-0 max-sm:flex-1">
+          <div className="max-sm:min-w-0 max-sm:flex-1" onKeyDown={(e) => { if (e.key === "Enter" && q.trim() && shown.length === 0) openScanned(q.trim()); }}><SearchBox value={q} onChange={(v) => { setQ(v); setPage(1); }} label="Search bins" placeholder="Search name, code, zone…" /></div>
+          <ScanButton title="Scan a bin label" onScan={openScanned} />
+        </div>
       </Toolbar>
 
       <SelectionMenu menu={rowMenu} count={sel.size} onClear={() => setSel(new Set())} items={[{ label: "Print labels", icon: "print", onClick: () => setLabels(true) }]} />

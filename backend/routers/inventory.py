@@ -1344,7 +1344,7 @@ async def part_movements(
     result = await db.execute(
         select(StockMovement)
         .where(StockMovement.part_id == part_id)
-        .order_by(StockMovement.created_at.desc())
+        .order_by(StockMovement.created_at.desc(), StockMovement.id.desc())
         .limit(200)
     )
     movements = await _reachable_rows(db, current, result.scalars().all())   # SEC-04
@@ -1824,7 +1824,7 @@ async def list_pos(
     if search and search.strip():
         _pq = _pq.where(*inventory_summary.po_search(search))
     total = (await db.execute(select(func.count()).select_from(_pq.subquery()))).scalar() or 0
-    pos = (await db.execute(_pq.order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id)
+    pos = (await db.execute(_pq.order_by(*stock_rows.newest(PurchaseOrder.created_at, PurchaseOrder.po_number), PurchaseOrder.id)
                             .offset(skip).limit(_paging.clamp(limit)))).scalars().all()
     # One query for every page's lines and only the parts they name (was a query per PO plus
     # every part in the shop).
@@ -2043,7 +2043,7 @@ async def po_receipts(
         raise HTTPException(404, "Purchase order not found")
     rows = (await db.execute(select(StockMovement).where(
         StockMovement.ref_type == "po", StockMovement.ref_id == po_id)
-        .order_by(StockMovement.created_at.desc()))).scalars().all()
+        .order_by(StockMovement.created_at.desc(), StockMovement.id.desc()))).scalars().all()
     part_names = await names_by_id(db, Part.id, Part.name, [m.part_id for m in rows],
                                    org_col=Part.org_id, org_id=current.org_id)
     emp_names = {e.id: e.name for e in (await db.execute(
@@ -3672,7 +3672,7 @@ async def list_movements(
         select(StockMovement)
         .join(Part, StockMovement.part_id == Part.id)
         .where(Part.org_id == current.org_id, StockMovement.movement_type.in_(types))
-        .order_by(StockMovement.created_at.desc()).limit(300))).scalars().all()
+        .order_by(StockMovement.created_at.desc(), StockMovement.id.desc()).limit(300))).scalars().all()
     rows = await _reachable_rows(db, current, rows)   # SEC-04
     parts = await names_by_id(db, Part.id, Part.name, [m.part_id for m in rows],
                               org_col=Part.org_id, org_id=current.org_id)

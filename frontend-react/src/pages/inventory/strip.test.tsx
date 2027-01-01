@@ -35,6 +35,23 @@ const hub = async () => { render(<MemoryRouter initialEntries={["/inventory"]}><
 const figure = (name: RegExp) => screen.getByRole("button", { name });
 
 describe("Inventory strip", () => {
+  it("marks the chosen number, puts nothing between it and the table, and a second click shows all again", async () => {
+    await hub();
+    expect(figure(/Running out/)).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(figure(/Running out/));
+    await waitFor(() => expect(screen.queryByText("Battery")).toBeNull());
+    expect(figure(/Running out/)).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText(/Showing only/)).toBeNull();
+    await userEvent.click(figure(/Running out/));
+    expect(await screen.findByText("Battery")).toBeInTheDocument();
+  });
+  it("keeps Scan to stock, Reorder suggestions and Cockpit in view, and a PO number is a link", async () => {
+    await hub();
+    expect(screen.getByRole("button", { name: "Scan to stock" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Purchase orders" }));
+    for (const name of ["Reorder suggestions", "Cockpit"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "PO-1" })).toBeInTheDocument();
+  });
   it("Running out lists only what is low, and a write-off still offers every product", async () => {
     await hub();
     await userEvent.click(figure(/Running out/));
@@ -48,7 +65,7 @@ describe("Inventory strip", () => {
     ownPlaces = true;
     await hub();
     await userEvent.click(figure(/Running out/));
-    expect(await screen.findByText("Low stock at your locations")).toBeInTheDocument();
+    expect(await screen.findByText(/product in your locations/)).toBeInTheDocument();
   });
   it("On its way opens purchase orders, and Late lists the late ones", async () => {
     await hub();

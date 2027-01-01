@@ -1,4 +1,7 @@
 """Purchase orders: placing over the limit, editing, retries, freight, grouping and sending."""
+import asyncio
+import os
+
 import pytest
 import pytest_asyncio
 from sqlalchemy import func, select, update
@@ -233,3 +236,17 @@ async def test_an_order_due_today_is_not_late(client, s, monkeypatch):
     got = (await client.get("/api/inventory/purchasing/cockpit", headers=s["H"])).json()["buckets"]
     assert [(r["po_id"], r["days_late"]) for r in got["overdue"]] == [(late["id"], 2)]
     assert [r["po_id"] for r in got["arriving"]] == [today["id"]]
+
+
+@pytest.mark.skipif(not (os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL", "")).startswith("postgresql"),
+                    reason="two requests only run side by side on Postgres")
+async def test_two_people_receiving_the_same_order_at_once_land_it_once(client, db, s):
+    for _ in range(5):
+        pid = await product(client, s["H"], s["loc"], qty=0)
+        po = await purchase_order(client, s["H"], s["sup"], s["loc"], pid, qty=4)
+        other, _e = await staff(client, s["H"], await limited_role(db, s["org"], ("can_manage_inventory",)))
+        body = {"lines": [{"po_line_id": po["lines"][0]["id"], "qty": 4}]}
+        got = await asyncio.gather(*(client.post(f"/api/inventory/po/{po['id']}/receive", headers=H, json=body)
+                                     for H in (s["H"], other)))
+        assert sorted(r.status_code for r in got) in ([200, 400], [200, 409], [200, 422]), [r.text for r in got]
+        assert await on_hand(db, pid, s["loc"]) == 4

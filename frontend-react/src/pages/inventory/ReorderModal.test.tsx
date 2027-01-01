@@ -34,6 +34,21 @@ describe("reorder panel", () => {
     expect(screen.queryByText(/Nothing is forecast to run out/)).toBeNull();
   });
 
+  const low = (id: string) => ({ id, name: `Cable ${id}`, available: 0, min_stock: 3, suggested_qty: 3, reasons: ["low"], waiting_qty: 0, waiting_jobs: [], on_order: 0, open_drafts: [], supplier_id: "s1", supplier_name: "Acme" });
+  const lists = (forecast: unknown[], list: unknown[]) => get.mockImplementation((url: unknown) => Promise.resolve(
+    String(url).includes("forecast") ? { items: forecast } : String(url).includes("reorder-list") ? { items: list } : { items: [] }));
+
+  it("opens on the list that has something, and an empty forecast points to what is under its minimum", async () => {
+    lists([], [low("a"), low("b")]);
+    render(<ReorderModal onClose={() => {}} />);
+    expect(await screen.findByText("Cable a")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Reorder list" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: "Forecast" }));
+    expect(screen.getByText(/2 products are at or under their minimum/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show them" }));
+    expect(screen.getByText("Cable a")).toBeTruthy();
+  });
+
   it("works as before for a buyer", async () => {
     get.mockImplementation((url: unknown) => Promise.resolve(String(url).includes("forecast")
       ? { items: [{ part_id: "p1", name: "Screen", suggest_qty: 2, supplier_id: "s1", supplier_name: "Acme", free: 1, days_left: 3 }] }

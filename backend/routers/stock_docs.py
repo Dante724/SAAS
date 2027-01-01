@@ -391,7 +391,7 @@ async def list_returns(
         q = q.where(PurchaseReturn.supplier_id == supplier_id)
     if warehouse_id:
         q = q.where(PurchaseReturn.warehouse_id == warehouse_id)
-    rows = (await db.execute(q.order_by(PurchaseReturn.created_at.desc()).limit(200))).scalars().all()
+    rows = (await db.execute(q.order_by(*stock_rows.newest(PurchaseReturn.created_at, PurchaseReturn.number)).limit(200))).scalars().all()
     rows = await _reachable_docs(db, current, rows)      # SEC-04
     lines = await rows_by(db, PurchaseReturnLine, PurchaseReturnLine.return_id, [r.id for r in rows])
     from backend.services.redact import can_see_costs
@@ -703,7 +703,7 @@ async def list_write_offs(
     q = select(WriteOff).where(WriteOff.org_id == current.org_id)
     if warehouse_id:
         q = q.where(WriteOff.warehouse_id == warehouse_id)
-    rows = (await db.execute(q.order_by(WriteOff.created_at.desc()).limit(200))).scalars().all()
+    rows = (await db.execute(q.order_by(*stock_rows.newest(WriteOff.created_at, WriteOff.number)).limit(200))).scalars().all()
     rows = await _reachable_docs(db, current, rows)      # SEC-04
     by_doc = await rows_by(db, WriteOffLine, WriteOffLine.write_off_id, [d.id for d in rows])
     first = await _first_names(db, current, by_doc)     # a readable row (part_name, qty)

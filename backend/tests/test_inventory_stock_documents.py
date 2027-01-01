@@ -244,3 +244,39 @@ async def test_expired_stock_is_listed_only_for_the_warehouses_a_person_reaches(
         got = (await s["client"].get("/api/stock-docs/write-offs/suggestions", headers=H)).json()
         assert sorted(i["qty"] for i in got["items"]) == want
         assert got["total_value"] == sum(want) * 10
+
+
+async def test_documents_made_in_the_same_moment_list_the_last_number_first(s):
+    from datetime import datetime
+
+    from sqlalchemy import update
+
+    from backend.models import PurchaseOrder, PurchaseReturn, StockTransfer, WriteOff
+    away = await branch(s["client"], s["H"], "Two")
+    pid = await product(s["client"], s["H"], s["loc"], qty=50)
+    line = {"lines": [{"part_id": pid, "qty": 1}]}
+    for _ in range(4):
+        await _post(s, "/api/stock-docs/write-offs", {"location_id": s["loc"], **line})
+        await _post(s, "/api/stock-docs/returns", {"location_id": s["loc"], "supplier_id": s["sup"], **line})
+        await _post(s, "/api/transfers", {"from_location_id": s["loc"], "to_location_id": away, **line})
+        await purchase_order(s["client"], s["H"], s["sup"], s["loc"], pid)
+    for model in (WriteOff, PurchaseReturn, StockTransfer, PurchaseOrder):
+        await s["db"].execute(update(model).values(created_at=datetime(2026, 1, 5, 9)))
+    await s["db"].commit()
+    for path, key in (("stock-docs/write-offs", "number"), ("stock-docs/returns", "number"),
+                      ("transfers", "transfer_number"), ("inventory/po", "po_number")):
+        got = [r[key] for r in (await s["client"].get(f"/api/{path}", headers=s["H"])).json()["items"]]
+        assert len(got) == 4 and got == sorted(got, reverse=True), path
+
+
+async def test_transfer_history_counts_products_in_words(s):
+    from backend.models import EventFeedItem
+    away = await branch(s["client"], s["H"], "Two")
+    pid = await product(s["client"], s["H"], s["loc"])
+    t = await _post(s, "/api/transfers", {"from_location_id": s["loc"], "to_location_id": away,
+                                          "lines": [{"part_id": pid, "qty": 1}]})
+    s["db"].add(EventFeedItem(org_id=s["org"], entity_type="transfer", entity_id=t["id"], item_type="system",
+                              body="Transfer T-1 drafted (2 line(s))"))      # as it was written before
+    await s["db"].commit()
+    got = [e["body"] for e in (await s["client"].get(f"/api/transfers/{t['id']}", headers=s["H"])).json()["events"]]
+    assert any(b.endswith("drafted (1 product)") for b in got) and "Transfer T-1 drafted (2 products)" in got

@@ -13,6 +13,7 @@ A transfer made "ready" before the count-once fix held its units as reserved too
 nothing until it shipped; those still release the hold the old way (legacy_ready below).
 Every hop writes StockMovements and a feed event. Mutations require
 can_manage_inventory."""
+import re
 from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
@@ -46,8 +47,14 @@ from backend.services.owned import require_location, require_owned_ids
 from backend.services.money import Qty  # NUMERIC input bounds (N3)
 
 
-def _count_lines(n: int) -> str:
-    return f"{n} line{'' if n == 1 else 's'}"
+def _count_products(n: int) -> str:
+    return f"{n} product{'' if n == 1 else 's'}"
+
+
+def _readable(body: str) -> str:
+    """History written before the count had its own word ("1 line(s)", "2 lines") reads like today's."""
+    return re.sub(r"\((\d+) line(?:\(s\)|s)?( not as sent)?\)",
+                  lambda m: f"({_count_products(int(m[1]))}{m[2] or ''})", body or "")
 
 
 router = APIRouter(prefix="/api/transfers", tags=["transfers"])
@@ -248,7 +255,7 @@ async def list_transfers(
     current: Employee = Depends(get_current_employee),
 ):
     rows = (await db.execute(select(StockTransfer).where(StockTransfer.org_id == current.org_id)
-        .order_by(StockTransfer.created_at.desc()).limit(100))).scalars().all()
+        .order_by(*stock_rows.newest(StockTransfer.created_at, StockTransfer.transfer_number)).limit(100))).scalars().all()
     from backend.services import warehouses as _whs
     r = await _whs.reach(db, current)          # SEC-04: transfers touching a warehouse they can reach
     rows = [t for t in rows if _visible(r, t)]
@@ -326,7 +333,7 @@ async def transfer_detail(
     events = (await db.execute(select(EventFeedItem).where(
         EventFeedItem.entity_type == "transfer", EventFeedItem.entity_id == t.id)
         .order_by(EventFeedItem.created_at))).scalars().all()
-    base["events"] = [{"body": e.body, "author": e.author_name,
+    base["events"] = [{"body": _readable(e.body), "author": e.author_name,
                        "at": e.created_at.isoformat() if e.created_at else None} for e in events]
     base["stages"] = ORDERED
     base["stage_index"] = ORDERED.index(t.status) if t.status in ORDERED else (-1 if t.status == "canceled" else 0)
@@ -389,7 +396,7 @@ async def _create_transfer(data: TransferIn, db: AsyncSession, current: Employee
     await _write_lines(db, current, t, data)
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "transfer", t.id,
-                           f"Transfer {t.transfer_number} drafted ({_count_lines(len(data.lines))})", by=current)
+                           f"Transfer {t.transfer_number} drafted ({_count_products(len(data.lines))})", by=current)
     await db.commit()
     return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
 
@@ -419,7 +426,7 @@ async def edit_draft(
     await _write_lines(db, current, t, data)
     from backend.routers.feed import log_system_event
     await log_system_event(db, current.org_id, "transfer", t.id,
-                           f"Transfer {t.transfer_number} changed ({_count_lines(len(data.lines))})", by=current)
+                           f"Transfer {t.transfer_number} changed ({_count_products(len(data.lines))})", by=current)
     await db.commit()
     return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
 
@@ -766,7 +773,7 @@ async def receive_lines(
         t.status = "received"
         t.received_at = now_utc()
         from backend.routers.feed import log_system_event
-        short = f" ({_count_lines(discrepancies)} not as sent)" if discrepancies else ""
+        short = f" ({_count_products(discrepancies)} not as sent)" if discrepancies else ""
         await log_system_event(db, current.org_id, "transfer", t.id,
                                f"Transfer {t.transfer_number}: received{short}", by=current)
     await db.commit()

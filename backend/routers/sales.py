@@ -2020,7 +2020,7 @@ async def _fit_holds_to_shelf(db, current, st: Stocktake, part_ids: list) -> lis
         who = ", ".join((f"job {nums.get(o) or '?'}" if o else "a hold with no job") + f" lost {t:g}"
                         + (f" (keeps {k:g})" if k > 1e-9 else "") for o, t, k in cut) or "no hold named them"
         out.append(f"Only {avail:g} of “{name}” counted but {held:g} were reserved, so {excess:g} "
-                   f"reserved unit(s) were released: {who}.")
+                   f"reserved {'unit was' if excess == 1 else 'units were'} released: {who}.")
     return out
 
 
@@ -2217,7 +2217,7 @@ async def list_stocktakes(
     places = await stock_places.places_for(db, current)
     rows = (await db.execute(select(Stocktake).where(
         Stocktake.org_id == current.org_id, *places.conds(Stocktake.location_id, Stocktake.warehouse_id))
-        .order_by(Stocktake.created_at.desc()).limit(100))).scalars().all()
+        .order_by(Stocktake.created_at.desc(), Stocktake.id.desc()).limit(100))).scalars().all()
     # Batch the lookups instead of 4 queries per stocktake (was up to 400 round-trips): resolve all
     # location + bin names in one query each, and both line counts in one grouped query.
     loc_ids = {s.location_id for s in rows if s.location_id}

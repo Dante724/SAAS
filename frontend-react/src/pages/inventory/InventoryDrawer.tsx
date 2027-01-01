@@ -27,7 +27,9 @@ import UnitSerials from "../../components/UnitSerials";
 import { binsChanged, byLocation, rowLabel } from "../../lib/stockBins";
 import { BinSelect, LineBins, binsProblem, type PickedLine } from "../../components/BinPicker";
 import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
-import { fmtDay, fmtServerTime } from "../../lib/serverTime";
+import { fmtDay } from "../../lib/serverTime";
+import { useShopTz } from "../../lib/shopTime";
+import { shopDay } from "./ui";
 import { loadFailed } from "../../lib/notice";
 import Switch from "../../components/Switch";
 import { fitWithin } from "../../go/lib/photos";
@@ -56,7 +58,7 @@ type Unit = { id: string; serial_number: string; status: string; status_label: s
 type StockResp = { total_available: number; total_reserved: number; total_value: number | null; unit_cost: number | null; items: StockRow[] };
 type Batch = { id: string; document?: string | null; supplier?: string | null; location?: string | null; warehouse?: string | null; unit_cost?: number; qty_received?: number; qty_remaining?: number; amount?: number; expiry_date?: string | null; received_at?: string | null; in_stock?: boolean };
 type LocLite = { id: string; name: string };
-const fmtDate = (s?: string) => (!s ? "—" : (s.length <= 10 ? fmtDay(s) : fmtServerTime(s, { month: "short", day: "numeric", year: "numeric" })) || "—");
+const fmtDate = (s?: string) => shopDay(s) || "—";
 // A raw API value ("goods_received") as sentence-case words ("Goods received").
 const sentence = (v?: string | null) => { const h = humanize(v).toLowerCase(); return h ? h[0].toUpperCase() + h.slice(1) : ""; };
 
@@ -174,6 +176,7 @@ function KitPrintChoice({ value, onChange }: { value: string; onChange: (v: stri
 }
 
 export default function InventoryDrawer({ kind, id, initial, onClose, onSaved }: Props) {
+  useShopTz();                   // its dates are the shop's days
   const { can, me } = useMe();
   const [loose, setLoose] = useState(false);        // saved with Track inventory off: no stock to show
   const stockTabs = hasFeature(me, "inventory");   // stock, batches, movements, purchasing: Shop plan

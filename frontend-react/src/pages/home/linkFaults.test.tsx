@@ -82,7 +82,7 @@ describe("LISTS", () => {
   });
   it("I1 nothing low: doesn't say the shop has no stock", async () => {
     at("/inventory?avail=low", <InventoryHub />);
-    await screen.findByText("Showing only:", { exact: false });
+    await screen.findByRole("button", { name: /Running out/, pressed: true });
     await new Promise((r) => setTimeout(r, 300));
     expect(screen.queryByText("No stock yet")).toBeNull();
   });
@@ -104,7 +104,7 @@ describe("LISTS", () => {
     const real = globalThis.fetch as any; let go!: () => void; const gate = new Promise<void>((r) => { go = r; });
     vi.stubGlobal("fetch", vi.fn(async (url: string) => { if (url.includes("low_stock")) await gate; return real(url); }));
     at("/inventory?avail=low", <InventoryHub />);
-    await u.click(await screen.findByRole("button", { name: /Clear the filter/ }));
+    await u.click(await screen.findByRole("button", { name: /Running out/, pressed: true }));
     await screen.findByText("Cable"); go(); await new Promise((r) => setTimeout(r, 200));
     expect(screen.queryByText("Cable")).not.toBeNull();
   });

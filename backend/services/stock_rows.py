@@ -459,3 +459,10 @@ async def _check_reach(db, location_id: Optional[str], warehouse_id: Optional[st
 async def _bump(db, row: StockLevel, attr: str, delta: float) -> None:
     from backend.services.money import add_to_column
     await add_to_column(db, row, attr, delta, round_to=None)
+
+
+def newest(created_at, number) -> tuple:
+    """Newest first. Documents made in the same moment follow their numbers, the last one on top
+    (the longer number first, so 100000 comes before 99999)."""
+    from sqlalchemy import func
+    return created_at.desc(), func.length(number).desc(), number.desc()

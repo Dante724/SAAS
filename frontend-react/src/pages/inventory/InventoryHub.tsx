@@ -4,7 +4,6 @@ import { buttonClass } from "../../components/Button";
 import Dialog from "../../components/Dialog";
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import LinkFilter from "../../components/LinkFilter";
 import Shell, { M } from "../../components/Shell";
 import EmptyState, { TableEmpty } from "../../components/EmptyState";
 import ScanStockPanel from "../../components/ScanStockPanel";
@@ -33,7 +32,7 @@ import StockDocForm from "./StockDocForm";
 import StockLevel from "./StockLevel";
 import History, { HISTORY, type HistoryTab } from "./history";
 import { OrderStrip, StockStrip, useSummary, type PoView } from "./strip";
-import { Lines, Said, SheetDrawer, homePlace, warehouseName } from "./ui";
+import { Lines, NumberLink, Said, SheetDrawer, homePlace, warehouseName } from "./ui";
 import { LABEL, Segments } from "../orders/jobSheet";
 import { TEXT_BTN } from "../timesheets/parts";
 import Tabs from "../../components/Tabs";
@@ -89,10 +88,11 @@ const PRIMARY: Tab[] = ["stock", "devices", "purchase-orders"];
 const menuItem = "flex min-h-[34px] w-full items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm font-medium text-ink-primary outline-none hover:bg-slate-50 focus:bg-slate-50 max-sm:min-h-[44px]";
 const toolBtn = controlClass("plain", false, "max-sm:h-11");
 // One width for every tab's main button, so the one beside it never shifts when the tab changes.
-const MAIN = "min-w-[10.5rem] max-sm:h-11";
+const MAIN = "min-w-[10.5rem] max-sm:h-11 max-sm:min-w-0";
+/** On a phone only the icon shows, so the buttons keep to one row. */
+const ICON_ON_PHONE = `${toolBtn} max-sm:w-11 max-sm:!px-0`;
 const PO_TONE: Record<string, BadgeTone> = { received: "success", partial: "warning", ordered: "info" };
 const PO_WORD: Record<string, string> = { draft: "Draft", ordered: "Ordered", partial: "Part received", received: "Received", cancelled: "Canceled", canceled: "Canceled", grouped: "Merged" };
-const PO_VIEW: Record<PoView, string> = { open: "On its way", late: "Late", draft: "Drafts" };
 const sentence = (s?: string | null) => { const h = humanize(s).toLowerCase(); return h ? h[0].toUpperCase() + h.slice(1) : ""; };
 
 // Bulk-bar buttons: compact ghost buttons; Archive reads as danger without shouting.
@@ -195,7 +195,7 @@ export default function InventoryHub() {
   const [stk, setStk] = useState<null | { id?: string }>(null);
   const [transferOpen, setTransferOpen] = useState<string | null>(null);   // a transfer's detail: Send / Receive
   const [conv, setConv] = useState(false);
-  const [menu, setMenu] = useState<"" | "stock" | "po" | "filter" | "views">("");
+  const [menu, setMenu] = useState<"" | "stock" | "filter" | "views">("");
   const closeMenu = () => setMenu("");
   const [navMore, setNavMore] = useState(false);   // Phase 2: overflow menu for secondary tabs
   const [pq, setPq] = useState("");
@@ -567,25 +567,27 @@ export default function InventoryHub() {
       <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5 max-sm:px-4">
         {/* STOCK */}
         {tab === "stock" && (<>
-          <Toolbar label="Stock" right={<>
-            <SearchBox value={pq} onChange={setPq} label="Search name, SKU, barcode" placeholder="Search name, SKU, barcode…" />
-            <TeklySelect aria-label="Availability" value={avail} onChange={(e) => setAvail(e.target.value as any)} className="glass-input w-36 max-sm:flex-1">
-              {(["in", "low", "out", "all"] as const).map((k) => <option key={k} value={k}>{AVAIL_LABEL[k]}</option>)}
-            </TeklySelect>
-            <button type="button" data-inv-menu="filter" aria-expanded={menu === "filter"} aria-label="Filter" onClick={() => setMenu((m) => (m === "filter" ? "" : "filter"))} className={`${toolBtn} ${nFilters ? "!bg-blue-50 !text-primary" : ""}`}>
-              <span className="grid h-[18px] w-[18px] place-items-center">{nFilters ? <span className="grid h-full w-full place-items-center rounded bg-primary text-xs leading-none text-white tabular-nums">{nFilters}</span> : <M n="filter_list" c="text-base text-ink-tertiary" />}</span>Filter
-            </button>
-            <button type="button" data-inv-menu="views" aria-expanded={menu === "views"} aria-label="Saved views" title="Saved views" onClick={() => setMenu((m) => (m === "views" ? "" : "views"))} className={toolBtn}><M n="bookmark" c="text-base text-ink-tertiary" /></button>
-          </>}>
+          <Toolbar label="Stock">
             {can("can_create_products") && <Plus name="New product" word="Product" run={() => setDrawer({ kind: "product" })} />}
+            {canManageInventory && <button type="button" onClick={() => setScanStock(true)} title="Scan to stock" className={ICON_ON_PHONE}><M n="qr_code_scanner" c="text-base text-ink-tertiary" /><span className="max-sm:sr-only">Scan to stock</span></button>}
             {canManageInventory && <button type="button" data-inv-menu="stock" aria-expanded={menu === "stock"} onClick={() => setMenu((m) => (m === "stock" ? "" : "stock"))} className={toolBtn}>Actions<M n="expand_more" c="text-base text-ink-tertiary" /></button>}
+            {/* On a phone the box dissolves: saved views join the buttons, the list's own filters and the search share the next row. */}
+            <div className="ml-auto flex items-center gap-2.5 max-sm:contents">
+              <div className="w-36 max-sm:order-1 max-sm:w-[124px]"><TeklySelect aria-label="Availability" value={avail} onChange={(e) => setAvail(e.target.value as any)} className="glass-input w-full">
+                {(["in", "low", "out", "all"] as const).map((k) => <option key={k} value={k}>{AVAIL_LABEL[k]}</option>)}
+              </TeklySelect></div>
+              <button type="button" data-inv-menu="filter" aria-expanded={menu === "filter"} aria-label="Filter" onClick={() => setMenu((m) => (m === "filter" ? "" : "filter"))} className={`${ICON_ON_PHONE} max-sm:order-1 ${nFilters ? "!bg-blue-50 !text-primary" : ""}`}>
+                <span className="grid h-[18px] w-[18px] place-items-center">{nFilters ? <span className="grid h-full w-full place-items-center rounded bg-primary text-xs leading-none text-white tabular-nums">{nFilters}</span> : <M n="filter_list" c="text-base text-ink-tertiary" />}</span><span className="max-sm:hidden">Filter</span>
+              </button>
+              <button type="button" data-inv-menu="views" aria-expanded={menu === "views"} aria-label="Saved views" title="Saved views" onClick={() => setMenu((m) => (m === "views" ? "" : "views"))} className={ICON_ON_PHONE}><M n="bookmark" c="text-base text-ink-tertiary" /></button>
+              <div className="max-sm:order-1 max-sm:min-w-0 max-sm:flex-1"><SearchBox value={pq} onChange={setPq} label="Search name, SKU, barcode" placeholder="Search name, SKU, barcode…" /></div>
+            </div>
           </Toolbar>
           {menu === "stock" && (
             <FloatingMenu anchorSel='[data-inv-menu="stock"]' onClose={closeMenu} width={240}>
-              {act("qr_code_scanner", "Scan to stock", () => setScanStock(true))}
-              {act("add", "Stock posting", () => setPostingOpen(true))}
-              {act("sync_alt", "Reorder list", () => setReorderOpen(true))}
               {act("assignment_late", "Products to order for jobs", () => setToOrderOpen(true))}
+              {act("sync_alt", "Reorder list", () => setReorderOpen(true))}
+              {act("add", "Stock posting", () => setPostingOpen(true))}
               <div className="my-1 border-t border-hairline" />
               {act("checklist", "Select all in this list", () => setPsel(new Set(shownProducts.map((p) => p.id))))}
               {act("barcode", "Add missing barcodes", () => pAddBarcodes(false))}
@@ -633,7 +635,6 @@ export default function InventoryHub() {
           )}
           <StockStrip sum={sum} failed={sumFailed} view={sideView} orders={canPOs} worth={canCost}
             onLow={() => openSide("low")} onWorth={() => openSide("worth")} onOrders={() => { setPoQ(""); setPoView("open"); setTab("purchase-orders"); }} />
-          {sideView && <LinkFilter label={`${linkLow ? "Low stock" : "Stock worth"}${sum?.own_places ? " at your locations" : ""}`} onClear={clearLink} />}
           {mergedMsg && (
             <div role="status" className="flex items-center gap-2 rounded-md bg-emerald-50 py-1 pl-3 pr-1 text-sm text-emerald-800">
               <span className="flex-1">{mergedMsg}</span>
@@ -649,7 +650,7 @@ export default function InventoryHub() {
             ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true) }, { label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }) }] : []),
             ...(canArchiveProducts && canManageInventory ? [{ label: "Archive", icon: "archive", onClick: pDelete, danger: true }] : []),
           ]} />
-          <TableSheet tight={density === "compact"} footer={listed && !listedFailed && shownProducts.length > 0 && <Pager sheet total={shownProducts.length} page={Math.min(pPage, pPages)} pageSize={PAGE_SIZE} onPage={setPPage} noun="products" />}>
+          <TableSheet tight={density === "compact"} footer={listed && !listedFailed && shownProducts.length > 0 && <Pager sheet total={shownProducts.length} page={Math.min(pPage, pPages)} pageSize={PAGE_SIZE} onPage={setPPage} noun={sideView && sum?.own_places ? "products in your locations" : "products"} />}>
             <DataTable<Product>
               columns={pColPrefs.columns}
               columnWidths={pColPrefs.columnWidths}
@@ -705,14 +706,16 @@ export default function InventoryHub() {
 
         {/* DEVICES */}
         {tab === "devices" && (<>
-          <Toolbar right={<>
-            <AssetStateTabs value={aState} onChange={setAState} counts={ap.extra?.counts} />
-            <TeklySelect value={aOwner} onChange={(e) => setAOwner(e.target.value as "" | "company" | "client")} aria-label="Ownership" className="glass-input w-40 max-sm:w-full">
-              <option value="">Any owner</option><option value="company">Company-owned</option><option value="client">Customer-owned</option>
-            </TeklySelect>
-            <SearchBox value={aq} onChange={setAq} label="Search serial, VIN, IMEI, plate, customer" placeholder="Search serial, IMEI, customer…" />
-          </>}>
+          <Toolbar>
             <Plus name={`New ${term.asset}`} word={term.asset} run={() => setAssetCreate(true)} />
+            {/* On a phone: the button and the search, then the two filters (the counts stay on larger screens). */}
+            <div className="ml-auto flex items-center gap-2.5 max-sm:contents">
+              <div className="max-sm:order-1 max-sm:[&_button>span]:hidden"><AssetStateTabs value={aState} onChange={setAState} counts={ap.extra?.counts} /></div>
+              <div className="w-40 max-sm:order-1 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"><TeklySelect value={aOwner} onChange={(e) => setAOwner(e.target.value as "" | "company" | "client")} aria-label="Ownership" className="glass-input w-full">
+                <option value="">Any owner</option><option value="company">Company-owned</option><option value="client">Customer-owned</option>
+              </TeklySelect></div>
+              <div className="max-sm:min-w-0 max-sm:flex-1"><SearchBox value={aq} onChange={setAq} label="Search serial, VIN, IMEI, plate, customer" placeholder="Search serial, IMEI, customer…" /></div>
+            </div>
           </Toolbar>
           <SelectionMenu menu={aMenu} count={asel.size} onClear={() => setAsel(new Set())} items={[{ label: "Print labels", icon: "print", onClick: () => openLabelDlg("asset") }]} />
           <TableSheet tight={false} footer={!ap.err && ap.total > 0 && <Pager sheet total={ap.total} page={ap.page} pageSize={ap.pageSize} onPage={ap.setPage} noun={term.assets.toLowerCase()} />}>
@@ -741,19 +744,13 @@ export default function InventoryHub() {
 
         {/* PURCHASE ORDERS */}
         {tab === "purchase-orders" && (<>
-          <Toolbar right={<SearchBox value={poQ} onChange={setPoQ} label="Search number, supplier or product" placeholder="Search number, supplier, product…" />}>
+          <Toolbar>
             {canCreatePOs && <Plus name="New purchase order" word="Purchase order" run={() => setNewPo(true)} />}
-            {canManageInventory && <button type="button" data-inv-menu="po" aria-expanded={menu === "po"} onClick={() => setMenu((m) => (m === "po" ? "" : "po"))} className={toolBtn}>Actions<M n="expand_more" c="text-base text-ink-tertiary" /></button>}
+            {canManageInventory && <button type="button" onClick={() => setReorderOpen(true)} title="Products to buy, as draft orders" className={ICON_ON_PHONE}><M n="sync_alt" c="text-base text-ink-tertiary" /><span className="max-sm:sr-only">Reorder suggestions</span></button>}
+            {canManageInventory && <button type="button" onClick={() => setCockpitOpen(true)} title="What needs attention: late, arriving, waiting for an invoice, low stock" className={ICON_ON_PHONE}><M n="target" c="text-base text-ink-tertiary" /><span className="max-sm:sr-only">Cockpit</span></button>}
+            <div className="ml-auto max-sm:w-full"><SearchBox value={poQ} onChange={setPoQ} label="Search number, supplier or product" placeholder="Number, supplier or product" /></div>
           </Toolbar>
-          {menu === "po" && (
-            <FloatingMenu anchorSel='[data-inv-menu="po"]' onClose={closeMenu} width={240}>
-              {act("sync_alt", "Reorder suggestions", () => setReorderOpen(true))}
-              {act("assignment_late", "Products to order for jobs", () => setToOrderOpen(true))}
-              {act("target", "What needs attention", () => setCockpitOpen(true))}
-            </FloatingMenu>
-          )}
           <OrderStrip sum={sum} failed={sumFailed} view={poView} onPick={(v) => { setPoQ(""); setPoView((x) => (x === v ? "" : v)); }} />
-          {poView && <LinkFilter label={PO_VIEW[poView]} onClear={() => setPoView("")} />}
           <TableSheet tight={false} footer={!poList.err && poList.total > 0 && <Pager sheet total={poList.total} page={poList.page} pageSize={PAGE_SIZE} onPage={poList.setPage} noun="purchase orders" />}>
             <table className={`${TABLE} fit-phone sm:min-w-[720px]`}>
               <thead><tr className={`${HEAD} ${posel.size ? pickingRowClass : ""}`}>
@@ -778,7 +775,7 @@ export default function InventoryHub() {
                         {isDraftPO(po) && <input type="checkbox" aria-label={`Select ${po.po_number || "PO"} to merge`} checked={posel.has(po.id)}
                           onChange={() => setPosel((s) => { const n = new Set(s); n.has(po.id) ? n.delete(po.id) : n.add(po.id); return n; })} />}
                       </td>}
-                      <td><span className="block font-medium text-ink-primary">{po.po_number || "Purchase order"}</span>
+                      <td><NumberLink onClick={() => setPoOpen(po.id)}>{po.po_number || "Purchase order"}</NumberLink>
                         <span className="block text-xs text-ink-tertiary sm:hidden">{po.supplier_name}</span>
                         {places.length > 1 && po.location_name && <span className="block text-xs text-ink-tertiary max-sm:hidden">{po.location_name}</span>}</td>
                       <td className="max-sm:hidden">{po.supplier_name || "—"}</td>
@@ -862,7 +859,7 @@ export const NO_SUPPLIER_REASON = "No default supplier. Set one on the product t
 // If the server still refuses (403), the table says there's nothing to show and no button is offered.
 export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCreated?: () => void }) {
   const { me, can } = useMe();
-  const [mode, setMode] = useState<"forecast" | "min">("forecast");
+  const [mode, setMode] = useState<"forecast" | "min" | null>(null);   // null until both lists are in: then the one that has something
   const [items, setItems] = useState<ReorderRow[] | null>(null);   // the reorder list, for one branch (P3-10)
   const [locs, setLocs] = useState<{ id: string; name: string }[] | null>(null);
   const [loc, setLoc] = useState("");
@@ -916,6 +913,9 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
       setSel(Object.fromEntries(its.map((i: any) => [i.part_id, !!i.supplier_id])));
     }).catch((e: any) => { if (e?.status === 403) setDenied(true); else setFcErr(e?.message || "Couldn't load the forecast. Try again."); setFc([]); });
   }, [fcAgain]);
+  const firstReady = !!fc && !!items;
+  useEffect(() => { if (firstReady) setMode((m) => m ?? (!fc?.length && items?.length ? "min" : "forecast")); }, [firstReady]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const under = (items || []).filter((i) => i.reasons.includes("low")).length;
   const chosen = (fc || []).filter((i) => sel[i.part_id] && i.supplier_id);
   const noSupplier = (fc || []).filter((i) => !i.supplier_id).length;
   const poCount = chosen.length;   // every chosen row has a supplier (P2-06)
@@ -962,14 +962,14 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
   );
   return (
     <SheetDrawer title="Reorder" label="Reorder" onClose={onClose}
-      tabs={<Tabs label="Reorder lists" value={mode} onChange={setMode} tabs={[{ id: "forecast", label: "Forecast" }, { id: "min", label: "Reorder list" }]} />}
+      tabs={<Tabs label="Reorder lists" value={mode ?? "forecast"} onChange={setMode} tabs={[{ id: "forecast", label: "Forecast" }, { id: "min", label: "Reorder list" }]} />}
       footer={<>
           <div className="flex gap-2">
             {mode === "min" && canPO && !denied && <button onClick={makeDrafts} disabled={busy || !loc || drafts === 0} className={controlClass("main")}>{busy ? "Making…" : makeDraftLabel(drafts)}</button>}
-            {mode === "forecast" && canPO && !denied && <button onClick={createPOs} disabled={busy || chosen.length === 0} className={controlClass("main")}>{busy ? "Creating…" : poCount ? `Create draft POs (${poCount})` : "Create draft POs"}</button>}
+            {mode !== "min" && canPO && !denied && <button onClick={createPOs} disabled={busy || chosen.length === 0} className={controlClass("main")}>{busy ? "Creating…" : poCount ? `Create draft POs (${poCount})` : "Create draft POs"}</button>}
             <button onClick={onClose} className={controlClass("plain")}>Close</button>
           </div>
-          <span data-testid="reorder-msg" className="ml-auto text-xs text-ink-tertiary text-right">{mode === "min" ? (listMsg || (canPO && !denied ? "Drafts are never sent. You send them from the purchase order." : "")) : msg || (mode === "forecast" && noSupplier ? `${noSupplier} without a default supplier, so not ticked.` : "")}</span>
+          <span data-testid="reorder-msg" className="ml-auto text-xs text-ink-tertiary text-right">{mode === "min" ? (listMsg || (canPO && !denied ? "Drafts are never sent. You send them from the purchase order." : "")) : msg || (noSupplier ? `${noSupplier} without a default supplier, so not ticked.` : "")}</span>
       </>}>
         <div data-testid="reorder-body">
           {mode === "min" ? (
@@ -1028,9 +1028,10 @@ export function ReorderModal({ onClose, onCreated }: { onClose: () => void; onCr
                 <thead><tr className={HEAD}>{canPO && <th className="w-10"></th>}<th>Product</th><th className="text-right">Free</th><th className="text-right">Days left</th><th className="text-right">Order</th><th>Supplier</th></tr></thead>
                 <tbody className={BODY}>
                   {denied && <tr data-testid="reorder-denied"><td colSpan={6} className="py-6 text-center text-ink-tertiary">Your role doesn't see reorder suggestions.</td></tr>}
-                  {fc == null && <SkeletonRows cols={6} />}
+                  {(fc == null || (!mode && !fc.length && !denied && !fcErr)) && <SkeletonRows cols={6} />}
                   {fcErr && <RowsFailed cols={6} what="the forecast" onRetry={() => setFcAgain((n) => n + 1)} />}
-                  {fc?.length === 0 && !denied && !fcErr && <tr><td colSpan={6} className="py-6 text-center text-ink-tertiary">Nothing is forecast to run out.</td></tr>}
+                  {mode && fc?.length === 0 && !denied && !fcErr && <tr><td colSpan={6} className="py-6 text-center text-ink-tertiary">Nothing is forecast to run out.
+                    {under > 0 && <span className="mt-1 block">{under === 1 ? "1 product is" : `${under} products are`} at or under {under === 1 ? "its" : "their"} minimum. <button type="button" onClick={() => setMode("min")} className={TEXT_BTN}>Show {under === 1 ? "it" : "them"}</button></span>}</td></tr>}
                   {fc?.map((p) => (
                     <tr key={p.part_id} className={p.supplier_id ? "" : "text-ink-tertiary"} data-testid={p.supplier_id ? undefined : "reorder-no-supplier"}>
                       {canPO && <td><input type="checkbox" aria-label="Select row" checked={!!sel[p.part_id] && !!p.supplier_id} disabled={!p.supplier_id} title={p.supplier_id ? undefined : NO_SUPPLIER_REASON} onChange={(e) => setSel((s) => ({ ...s, [p.part_id]: e.target.checked }))} className="disabled:cursor-not-allowed disabled:opacity-40" /></td>}

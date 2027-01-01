@@ -9,7 +9,8 @@ import { api, idempotencyKey, openAuthedDoc } from "../../api/client";
 import DateField from "../../components/DateField";
 import { Product, money } from "./types";
 import { confirmDialog } from "../../lib/dialog";
-import { fmtDay, fmtServerTime } from "../../lib/serverTime";
+import { fmtDay } from "../../lib/serverTime";
+import { useShopTz } from "../../lib/shopTime";
 import { loadFailed } from "../../lib/notice";
 import SerialEntry from "../../components/SerialEntry";
 import PasteImport, { ImportedLine } from "./PasteImport";
@@ -21,7 +22,7 @@ import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
 import { Badge, type BadgeTone } from "../../components/Card";
 import { Fact, INPUT, LABEL, SheetSection } from "../orders/jobSheet";
 import { TEXT_BTN } from "../timesheets/parts";
-import { Facts, Lines, Said, SheetDrawer } from "./ui";
+import { Facts, Lines, Said, SheetDrawer, shopDay } from "./ui";
 import { fileForUpload } from "../../lib/media";
 
 /** One purchase order: what was ordered, what has arrived, and the next step. */
@@ -48,9 +49,10 @@ type PODetail = {
 };
 
 // A bare shop date as-is; a timestamp in the viewer's clock. Always "Oct 29, 2026".
-const d = (s?: string | null) => (!s ? "" : (s.length <= 10 ? fmtDay(s) : fmtServerTime(s, { month: "short", day: "numeric", year: "numeric" })) || "");
+const d = shopDay;
 
 export default function PODrawer({ poId, onClose, onChanged }: { poId: string; onClose: () => void; onChanged: () => void }) {
+  useShopTz();                   // its dates are the shop's days
   const [po, setPo] = useState<PODetail | null>(null);
   const [recv, setRecv] = useState<Record<string, number>>({});
   // 16b: serial-tracked lines are received by scanning each unit's serial / IMEI
@@ -326,7 +328,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     </> : <>
       {canReceive && <>
         <ControlButton variant="main" onClick={() => receive(false)} busy={busy} disabled={toReceive === 0}>{busy ? "Receiving…" : `Receive ${toReceive || ""}`.trim()}</ControlButton>
-        <ControlButton onClick={() => receive(true)} disabled={busy}>Receive all</ControlButton>
+        {toReceive < outstanding && <ControlButton onClick={() => receive(true)} disabled={busy}>Receive all</ControlButton>}
       </>}
       {canManage && needsOk && po.approval?.can_approve && <>
         <ControlButton variant="main" onClick={() => setStatus("ordered")} busy={busy}>Approve and order</ControlButton>

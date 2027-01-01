@@ -7,13 +7,13 @@ import { LoadFailed } from "../../components/Sheet";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { confirmDialog } from "../../lib/dialog";
-import { fmtServerTime } from "../../lib/serverTime";
+import { useShopTz } from "../../lib/shopTime";
 import { BinSelect, LineBins, binsProblem, chosenBefore, type PickedLine } from "../../components/BinPicker";
 import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
 import { binsChanged, picksLabel, type BinPick } from "../../lib/stockBins";
 import { Fact, SheetSection } from "../orders/jobSheet";
 import StockDocForm from "./StockDocForm";
-import { Facts, Lines, Said } from "./ui";
+import { Facts, Lines, Said, shopTime } from "./ui";
 import { money, type Product } from "./types";
 
 // One stock transfer: what's in the box, where it is, and the next step. The server's steps are
@@ -44,6 +44,7 @@ export function nextTransferAction(status: string): "send" | "receive" | null {
 }
 
 export default function TransferDrawer({ id, products = [], onClose, onChanged }: { id: string; /** What a draft being corrected picks from. */ products?: Product[]; onClose: () => void; onChanged: () => void }) {
+  useShopTz();
   const { can } = useMe();
   const mayManage = can("can_manage_inventory");
   const [t, setT] = useState<TransferDetail | null>(null);
@@ -144,7 +145,7 @@ export default function TransferDrawer({ id, products = [], onClose, onChanged }
   </>;
 
   return (
-    <Drawer size="form" label={title} title={title} onClose={onClose} footer={footer} sub={t?.created_at ? fmtServerTime(t.created_at) : undefined}>
+    <Drawer size="form" label={title} title={title} onClose={onClose} footer={footer} sub={t?.created_at ? shopTime(t.created_at) : undefined}>
       <div className="form-sheet">
       {loadErr && <LoadFailed what="this transfer" onRetry={load} />}
       {!t && !loadErr && <Lines><tbody><SkeletonRows cols={3} /></tbody></Lines>}
@@ -216,7 +217,7 @@ export default function TransferDrawer({ id, products = [], onClose, onChanged }
           {!!t.events?.length && (
             <SheetSection title="History">
               <ul className="space-y-1.5 text-label text-ink-secondary">
-                {t.events.map((e, i) => <li key={i}>{e.body}<span className="text-ink-tertiary">{e.at ? ` · ${fmtServerTime(e.at)}` : ""}{e.author ? ` · ${e.author}` : ""}</span></li>)}
+                {t.events.map((e, i) => <li key={i}>{e.body}<span className="text-ink-tertiary">{e.at ? ` · ${shopTime(e.at)}` : ""}{e.author ? ` · ${e.author}` : ""}</span></li>)}
               </ul>
             </SheetSection>
           )}

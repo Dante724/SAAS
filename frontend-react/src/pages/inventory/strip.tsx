@@ -2,7 +2,7 @@
 // the stock is worth. Each one opens the list it counts, and the server counts both the same way.
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
-import { STRIP, Stat } from "../timesheets/parts";
+import { STRIP } from "../timesheets/parts";
 import { money } from "./types";
 
 export type Summary = {
@@ -28,10 +28,23 @@ export function useSummary(refresh: number, on: boolean) {
   return { sum, failed };
 }
 
-const ON = "shadow-[inset_0_-2px_0_rgb(var(--c-primary-text))]";
 const n = (v?: number | null) => (v == null ? "—" : v.toLocaleString());
 const some = (v: number | undefined, one: string, many = one) => (v ? `${v.toLocaleString()} ${v === 1 ? one : many}` : undefined);
 const GRID = ["", "grid-cols-1", "grid-cols-2", "grid-cols-3"];
+
+/** One number. Chosen, it looks as over Invoices and Recent sales: a blue line on top, a light blue tint. */
+function Figure({ label, value, note, bad, on, onClick }: { label: string; value: string; note?: string; bad?: boolean; /** this number is the list's filter; undefined = it opens another tab */ on?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick} title={on ? "Click again to show all" : undefined}
+      className={`min-w-0 px-4 pb-3.5 pt-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 max-sm:px-3 ${on ? "bg-blue-50 shadow-[inset_0_2px_0_rgb(var(--c-primary-text))]" : "bg-white hover:bg-slate-50"}`}>
+      <span className={`block truncate text-label ${on ? "font-medium text-primary" : "text-ink-tertiary"}`}>{label}</span>
+      <span className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-3">
+        <span className={`whitespace-nowrap text-lg font-semibold tabular-nums ${bad ? "text-rose-600" : "text-ink-primary"}`}>{value}</span>
+        {note && <span className="text-xs text-ink-tertiary">{note}</span>}
+      </span>
+    </button>
+  );
+}
 
 export function StockStrip({ sum, failed, view, orders, worth, onLow, onOrders, onWorth }: {
   sum: Summary | null; failed: boolean; view: "low" | "worth" | null; orders: boolean; worth: boolean;
@@ -40,9 +53,9 @@ export function StockStrip({ sum, failed, view, orders, worth, onLow, onOrders, 
   const late = failed ? "Didn't load" : undefined;
   return (
     <div className={`${STRIP} ${GRID[1 + (orders ? 1 : 0) + (worth ? 1 : 0)]}`} role="group" aria-label="Stock at a glance">
-      <Stat label="Running out" value={n(sum?.low)} bad={!!sum?.out} note={late || some(sum?.out, "out of stock")} onClick={onLow} className={view === "low" ? ON : ""} />
-      {orders && <Stat label="On its way" value={n(sum?.orders?.open)} note={late || some(sum?.orders?.late, "late")} onClick={onOrders} />}
-      {worth && <Stat label="Stock worth" value={sum?.worth ? money(sum.worth.value) : "—"} note={late || some(sum?.worth?.products, "product", "products")} onClick={onWorth} className={view === "worth" ? ON : ""} />}
+      <Figure label="Running out" value={n(sum?.low)} bad={!!sum?.out} note={late || some(sum?.out, "out of stock")} onClick={onLow} on={view === "low"} />
+      {orders && <Figure label="On its way" value={n(sum?.orders?.open)} note={late || some(sum?.orders?.late, "late")} onClick={onOrders} />}
+      {worth && <Figure label="Stock worth" value={sum?.worth ? money(sum.worth.value) : "—"} note={late || some(sum?.worth?.products, "product", "products")} onClick={onWorth} on={view === "worth"} />}
     </div>
   );
 }
@@ -51,9 +64,9 @@ export function OrderStrip({ sum, failed, view, onPick }: { sum: Summary | null;
   const o = sum?.orders, late = failed ? "Didn't load" : undefined;
   return (
     <div className={`${STRIP} grid-cols-3`} role="group" aria-label="Purchase orders at a glance">
-      <Stat label="On its way" value={n(o?.open)} note={late} onClick={() => onPick("open")} className={view === "open" ? ON : ""} />
-      <Stat label="Late" value={n(o?.late)} bad={!!o?.late} note={late} onClick={() => onPick("late")} className={view === "late" ? ON : ""} />
-      <Stat label="Drafts" value={n(o?.draft)} note={late} onClick={() => onPick("draft")} className={view === "draft" ? ON : ""} />
+      <Figure label="On its way" value={n(o?.open)} note={late} onClick={() => onPick("open")} on={view === "open"} />
+      <Figure label="Late" value={n(o?.late)} bad={!!o?.late} note={late} onClick={() => onPick("late")} on={view === "late"} />
+      <Figure label="Drafts" value={n(o?.draft)} note={late} onClick={() => onPick("draft")} on={view === "draft"} />
     </div>
   );
 }

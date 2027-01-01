@@ -9,9 +9,9 @@ import { useMe } from "../../context/Me";
 import { api } from "../../api/client";
 import { confirmDialog } from "../../lib/dialog";
 import { showDone } from "../../lib/notice";
-import { fmtServerTime } from "../../lib/serverTime";
+import { useShopTz } from "../../lib/shopTime";
 import { Fact, INPUT, LABEL } from "../orders/jobSheet";
-import { Facts, Lines, Said } from "./ui";
+import { Facts, Lines, Said, shopTime } from "./ui";
 import { money } from "./types";
 
 type DocLine = { id: string; part_id: string; part_name?: string; serial?: string | null; qty: number; unit_cost?: number };
@@ -24,6 +24,7 @@ const KIND = {
 } as const;
 
 export default function DocDrawer({ kind, id, onClose, onChanged }: { kind: keyof typeof KIND; id: string; onClose: () => void; onChanged: () => void }) {
+  useShopTz();
   const k = KIND[kind], url = `/stock-docs/${k.path}/${id}`;
   const { can } = useMe();
   const [d, setD] = useState<Doc | null>(null);
@@ -64,7 +65,7 @@ export default function DocDrawer({ kind, id, onClose, onChanged }: { kind: keyo
   const costs = !!d?.lines.some((l) => l.unit_cost != null) && can("can_view_purchase_price");
   return (
     <Drawer size="form" label={title} title={title} onClose={onClose}
-      sub={d ? [d.created_at && fmtServerTime(d.created_at), d.created_by].filter(Boolean).join(" · ") : undefined}
+      sub={d ? [d.created_at && shopTime(d.created_at), d.created_by].filter(Boolean).join(" · ") : undefined}
       footer={<>
         {may && dirty && <ControlButton variant="main" onClick={save} busy={busy} disabled={badQty}>Save changes</ControlButton>}
         {may && !d?.paid && <ControlButton onClick={undo} disabled={busy} className="!text-rose-600">{k.undo}</ControlButton>}

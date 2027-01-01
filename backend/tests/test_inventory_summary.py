@@ -73,10 +73,9 @@ async def test_worth_is_the_stock_valuation_report(s):
         "location_id": s["loc"], "qty": 5, "movement_type": "receive", "unit_cost": 20})
     await s["client"].post("/api/sales", headers=s["H"], json={"lines": [
         {"kind": "product", "ref_id": a, "description": "x", "qty": 5, "unit_price": 50}]})
-    got = await _get(s, "/api/inventory/summary")
-    assert got["worth"]["value"] == 100.0       # the 20s are left; the moving average would say 75
     one = (await _get(s, f"/api/catalog/products/{a}"))["product"]
-    assert one["stock_value"] == 100.0 and one["unit_cost"] == 20.0
+    assert (one["stock_value"], one["unit_cost"]) == (100.0, 20.0)      # the 20s are left; the moving average says 75
+    assert (await _get(s, "/api/inventory/summary"))["worth"]["value"] == 100.0
 
 
 async def test_worth_is_only_for_people_who_see_costs(s):

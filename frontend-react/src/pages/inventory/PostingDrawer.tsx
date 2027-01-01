@@ -5,8 +5,8 @@ import { BODY, HEAD } from "../../components/Sheet";
 import { Badge } from "../../components/Card";
 import { Fact } from "../orders/jobSheet";
 import { confirmDialog } from "../../lib/dialog";
-import { fmtServerTime } from "../../lib/serverTime";
-import { Facts, Lines, Said, SheetDrawer } from "./ui";
+import { useShopTz } from "../../lib/shopTime";
+import { Facts, Lines, Said, SheetDrawer, shopDay } from "./ui";
 import { money } from "./types";
 
 type Posting = { id: string; number: string; status: "posted" | "deleted"; note?: string | null; at?: string | null; supplier?: string | null;
@@ -15,6 +15,7 @@ type Posting = { id: string; number: string; status: "posted" | "deleted"; note?
 
 /** One delivery as it was typed in. A mistyped one can be undone until some of it is used. */
 export default function PostingDrawer({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
+  useShopTz();
   const [p, setP] = useState<Posting | null>(null);
   const [err, setErr] = useState("");
   const [done, setDone] = useState("");
@@ -48,7 +49,7 @@ export default function PostingDrawer({ id, onClose, onChanged }: { id: string; 
       {!p && !err && <p role="status" className="text-sm text-ink-tertiary">Loading…</p>}
       {p && (<>
         <Facts>
-          <Fact label="Posted" first>{p.at ? fmtServerTime(p.at, { month: "short", day: "numeric", year: "numeric" }) : ""}</Fact>
+          <Fact label="Posted" first>{shopDay(p.at)}</Fact>
           <Fact label="Supplier">{p.supplier || "None"}</Fact>
           <Fact label="Posted by">{p.created_by || "—"}</Fact>
         </Facts>

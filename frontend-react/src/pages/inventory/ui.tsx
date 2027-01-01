@@ -2,6 +2,8 @@
 import type { ReactNode } from "react";
 import Drawer from "../../components/Drawer";
 import { getLocationScope } from "../../api/client";
+import { fmtDay } from "../../lib/serverTime";
+import { fmtAt, knownShopTz, toShopWall } from "../../lib/shopTime";
 
 /** What went wrong, or what just happened, at the top of a drawer. */
 export function Said({ err, done }: { err?: string | null; done?: string | null }) {
@@ -37,4 +39,18 @@ export function SheetDrawer({ children, ...props }: Parameters<typeof Drawer>[0]
 /** Where a form starts: the location picked in the header, else the person's own, else the first. */
 export function homePlace(list: { id: string }[], own?: string | null): string {
   return [getLocationScope(), own].find((id) => id && list.some((l) => l.id === id)) || list[0]?.id || "";
+}
+
+/** The day something happened, as the shop's calendar has it, in the form the whole app uses. A bare date
+ *  stays the day it says. The component that shows it calls useShopTz(), so it draws again once the zone is known. */
+export function shopDay(iso?: string | null): string {
+  const tz = knownShopTz();
+  return fmtDay(tz && iso && iso.length > 10 ? toShopWall(iso, tz)?.slice(0, 10) : iso);
+}
+/** The moment something happened, on the shop's clock. */
+export const shopTime = (iso?: string | null): string => fmtAt(iso, knownShopTz());
+
+/** A document's number in a list: blue, and it opens the document. */
+export function NumberLink({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return <button type="button" onClick={(e) => { e.stopPropagation(); onClick(); }} className="whitespace-nowrap font-medium tabular-nums text-primary hover:underline">{children}</button>;
 }

@@ -45,7 +45,7 @@ async def list_conversions(
         q = q.where(AssetProductConversion.created_at <= datetime.combine(
             parse_date(date_to, "date_to"), datetime.max.time()))
     rows = (await db.execute(
-        q.order_by(AssetProductConversion.created_at.desc()).limit(300))).scalars().all()
+        q.order_by(AssetProductConversion.created_at.desc(), AssetProductConversion.id.desc()).limit(300))).scalars().all()
 
     # decorate with display names so the list is clickable without N+1 on the client
     part_ids = {r.part_id for r in rows if r.part_id}

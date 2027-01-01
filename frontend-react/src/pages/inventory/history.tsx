@@ -10,18 +10,18 @@ import { BODY, HEAD, RowsFailed, SearchBox, TABLE, TableSheet, Toolbar } from ".
 import { api } from "../../api/client";
 import { clickableRow } from "../../lib/clickable";
 import { humanize } from "../../lib/humanize";
-import { fmtDay, fmtServerTime } from "../../lib/serverTime";
+import { useShopTz } from "../../lib/shopTime";
 import { TRANSFER_STATUS } from "./TransferDrawer";
 import { money } from "./types";
+import { NumberLink, shopDay as day } from "./ui";
 
 export type HistoryTab = "postings" | "reservations" | "conversions" | "transfers" | "stock-takes" | "write-offs" | "returns";
 type Row = Record<string, any>;
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
-type Col = { h: string; cell: (r: Row) => ReactNode; /** what the search looks at */ text?: (r: Row) => string; num?: boolean; /** left out on a phone */ wide?: boolean };
+type Col = { h: string; cell: (r: Row) => ReactNode; /** what the search looks at */ text?: (r: Row) => string; num?: boolean; /** left out on a phone */ wide?: boolean; /** a document's number: a link to the document */ link?: boolean };
 
 // A raw API value ("partially_received") as sentence-case words ("Partially received").
 const sentence = (s?: string | null) => { const h = humanize(s).toLowerCase(); return h ? h[0].toUpperCase() + h.slice(1) : ""; };
-const day = (v?: string | null) => (!v ? "" : v.length <= 10 ? fmtDay(v) : fmtServerTime(v, { month: "short", day: "numeric", year: "numeric" }));
 const date = (key: string): Col => ({ h: "Date", cell: (r) => day(r[key]) });
 const words = (h: string, get: (r: Row) => any, more: Partial<Col> = {}): Col => ({ h, cell: (r) => get(r) ?? "", text: (r) => String(get(r) ?? ""), ...more });
 const num = (h: string, get: (r: Row) => any, more: Partial<Col> = {}): Col => ({ h, cell: get, num: true, ...more });
@@ -35,7 +35,7 @@ export const HISTORY: Record<HistoryTab, Spec> = {
   transfers: {
     title: "Transfers", sub: "Stock moved between locations.", url: "/transfers", noun: "transfers",
     why: "Move stock between locations to keep each branch supplied. Every move is listed here.",
-    cols: () => [words("Number", (r) => r.transfer_number), date("created_at"), words("From", (r) => r.from_location), words("To", (r) => r.to_location),
+    cols: () => [words("Number", (r) => r.transfer_number, { link: true }), date("created_at"), words("From", (r) => r.from_location), words("To", (r) => r.to_location),
       words("Products", (r) => { const l: Row[] = r.lines || []; return l.length ? `${l[0].part_name || "Product"}${l.length > 1 ? ` +${l.length - 1} more` : ""}` : ""; }, { wide: true }),
       status((r) => [TRANSFER_STATUS[r.status] || sentence(r.status), MOVED[r.status] || "neutral"])],
   },
@@ -50,14 +50,14 @@ export const HISTORY: Record<HistoryTab, Spec> = {
   "write-offs": {
     title: "Write-offs", sub: "Damaged, lost or expired stock removed from inventory.", url: "/stock-docs/write-offs", noun: "write-offs",
     why: "Record damaged, lost or expired products so your stock and costs stay accurate.",
-    cols: ({ costs }) => [words("Number", (r) => r.number), date("created_at"), words("Product", (r) => r.part_name), words("Location", (r) => r.location_name, { wide: true }),
+    cols: ({ costs }) => [words("Number", (r) => r.number, { link: true }), date("created_at"), words("Product", (r) => r.part_name), words("Location", (r) => r.location_name, { wide: true }),
       words("Reason", (r) => r.reason || r.note, { wide: true }), num("Qty", (r) => r.qty), ...(costs ? [num("Cost", (r) => money(r.total_cost), { wide: true })] : []),
       status((r) => (r.status === "reverted" ? ["Undone", "neutral"] : ["Written off", "success"]))],
   },
   returns: {
     title: "Return to supplier", sub: "Stock sent back to suppliers, and how each was settled.", url: "/stock-docs/returns", noun: "returns",
     why: "Send faulty or unwanted stock back to a supplier: it leaves the shelf and the supplier credits you or refunds you. Customer returns are made on the sale.",
-    cols: ({ costs }) => [words("Number", (r) => r.number), date("created_at"), words("Supplier", (r) => r.supplier_name), words("Product", (r) => r.part_name, { wide: true }),
+    cols: ({ costs }) => [words("Number", (r) => r.number, { link: true }), date("created_at"), words("Supplier", (r) => r.supplier_name), words("Product", (r) => r.part_name, { wide: true }),
       num("Qty", (r) => r.qty), words("Settled", (r) => (r.settlement === "cash" ? "Refunded" : "Credited to balance"), { wide: true }),
       ...(costs ? [num("Amount", (r) => money(r.total))] : [])],
   },
@@ -65,7 +65,7 @@ export const HISTORY: Record<HistoryTab, Spec> = {
     title: "Stock postings", sub: "Every delivery received, count and stock correction, newest first.", url: "/inventory/movements", noun: "movements",
     why: "Paste or type a supplier delivery to bring stock in. Every receipt, count and correction is listed here.",
     cols: () => [words("Product", (r) => r.part_name), date("at"), words("What", (r) => MOVE[r.type] || sentence(r.type)), words("Location", (r) => r.location, { wide: true }),
-      words("Posting", (r) => r.posting_number, { wide: true }), num("Qty", (r) => (r.qty > 0 ? `+${r.qty}` : r.qty))],
+      words("Posting", (r) => r.posting_number, { wide: true, link: true }), num("Qty", (r) => (r.qty > 0 ? `+${r.qty}` : r.qty))],
   },
   reservations: {
     title: "Reservations", sub: "Products set aside for open jobs and booked appointments.", url: "/inventory/reservations", noun: "reservations",
@@ -88,6 +88,7 @@ export default function History({ tab, add, refresh, bins, costs, onOpen }: {
   tab: HistoryTab; add?: { word: string; name: string; run: () => void }; refresh: number; bins: boolean; costs: boolean; onOpen?: (r: Row) => (() => void) | undefined;
 }) {
   const spec = HISTORY[tab];
+  useShopTz();                   // the dates below are the shop's days
   const [got, setGot] = useState<{ tab: HistoryTab; rows: Row[] } | null>(null);
   const [err, setErr] = useState(false);
   const [again, setAgain] = useState(0);
@@ -105,11 +106,11 @@ export default function History({ tab, add, refresh, bins, costs, onOpen }: {
   const needle = q.trim().toLowerCase();
   const rows = (all || []).filter((r) => !needle || cols.some((c) => c.text?.(r).toLowerCase().includes(needle)));
   const pages = Math.max(1, Math.ceil(rows.length / PAGE)), at = Math.min(page, pages);
-  const start = add && <ControlButton variant="main" className="min-w-[10.5rem] max-sm:h-11" aria-label={add.name} onClick={add.run} icon={<M n="add" c="text-base" />}>{add.word}</ControlButton>;
+  const start = add && <ControlButton variant="main" className="min-w-[10.5rem] max-sm:h-11 max-sm:min-w-0" aria-label={add.name} onClick={add.run} icon={<M n="add" c="text-base" />}>{add.word}</ControlButton>;
   const cls = (c: Col) => `${c.num ? "text-right tabular-nums" : ""} ${c.wide ? "max-sm:hidden" : ""}`;
   return (
     <>
-      <Toolbar right={<SearchBox value={q} onChange={(v) => { setQ(v); setPage(1); }} label={`Search ${spec.noun}`} placeholder={`Search ${spec.noun}…`} />}>{start}</Toolbar>
+      <Toolbar>{start}<div className="ml-auto max-sm:min-w-0 max-sm:flex-1"><SearchBox value={q} onChange={(v) => { setQ(v); setPage(1); }} label={`Search ${spec.noun}`} placeholder={`Search ${spec.noun}…`} /></div></Toolbar>
       <TableSheet footer={!err && rows.length > 0 && <Pager total={rows.length} page={at} pageSize={PAGE} onPage={setPage} noun={spec.noun} sheet />}>
         <table className={`${TABLE} fit-phone sm:min-w-[640px]`}>
           <thead><tr className={HEAD}>{cols.map((c) => <th key={c.h} className={cls(c)}>{c.h}</th>)}</tr></thead>
@@ -122,7 +123,7 @@ export default function History({ tab, add, refresh, bins, costs, onOpen }: {
               const open = onOpen?.(r);
               return (
                 <tr key={r.id || i} {...clickableRow(open)} className={open ? "cursor-pointer hover:bg-slate-50" : ""}>
-                  {cols.map((c, j) => <td key={c.h} className={`${cls(c)} ${j === 0 ? "font-medium text-ink-primary" : ""}`}>{c.cell(r)}</td>)}
+                  {cols.map((c, j) => <td key={c.h} className={`${cls(c)} ${j === 0 ? "font-medium text-ink-primary" : ""}`}>{c.link && open && c.cell(r) ? <NumberLink onClick={open}>{c.cell(r)}</NumberLink> : c.cell(r)}</td>)}
                 </tr>
               );
             })}

@@ -83,6 +83,18 @@ describe("purchase orders", () => {
   });
 });
 
+describe("receiving", () => {
+  it("offers Receive all only while less than everything is typed", async () => {
+    render(<MemoryRouter><PODrawer poId="po1" onClose={() => {}} onChanged={() => {}} {...({} as any)} /></MemoryRouter>);
+    const qty = await screen.findByLabelText("Receive now: Screen");
+    expect(await screen.findByRole("button", { name: "Receive 2" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Receive all" })).toBeNull();
+    fireEvent.change(qty, { target: { value: "1" } });
+    expect(screen.getByRole("button", { name: "Receive 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Receive all" })).toBeInTheDocument();
+  });
+});
+
 describe("write-offs and returns", () => {
   it("corrects a write-off's quantity and reason", async () => {
     render(<DocDrawer kind="write-off" id="w1" onClose={() => {}} onChanged={() => {}} />);
