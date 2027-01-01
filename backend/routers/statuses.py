@@ -383,6 +383,18 @@ async def reorder_statuses(
     return {"ok": True}
 
 
+def _would_reopen(s: OrderStatus, target: OrderStatus, n: int) -> str:
+    """Why finished (or dropped) jobs can't leave that stage with their status: reopening one puts
+    back commissions, the customer's balance, plan use, a write-off and the locks, and asks for the
+    right to edit a closed job. That is done job by job (orders._apply_status_change), never here."""
+    kind = "finished" if s.status_group == "closed" else "dropped"
+    what = "estimate" if s.record_type == "estimate" else "job"
+    jobs, them = (f"1 {kind} {what} is", "it") if n == 1 else (f"{n} {kind} {what}s are", "them")
+    change = "reopen" if target.status_group not in ("closed", "dropped") else "change the outcome of"
+    return (f"{jobs} in '{s.name}'. Moving {them} to '{target.name}' would {change} {them}. "
+            f"Pick another {kind} status for {them}, or move {them} one by one first.")
+
+
 @router.delete("/{status_id}")
 async def delete_status(
     status_id: str,
@@ -391,7 +403,8 @@ async def delete_status(
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
     """Retire a status. With ``move_to`` (another status key of the same type), jobs currently
-    in it move there first — a plain status change: it's logged, but no automations run."""
+    in it move there first — a plain status change: it's logged, but no automations run.
+    Finished and dropped jobs only move to a status of the same stage (_would_reopen)."""
     s = (await db.execute(select(OrderStatus).where(OrderStatus.id == status_id, OrderStatus.org_id == current.org_id))).scalar_one_or_none()
     if not s:
         raise HTTPException(404, "Status not found")
@@ -411,13 +424,13 @@ async def delete_status(
         orders = (await db.execute(select(Order).where(
             Order.org_id == current.org_id, Order.status == s.key,
             Order.is_estimate == (s.record_type == "estimate")))).scalars().all()
+        if orders and s.status_group in ("closed", "dropped") and target.status_group != s.status_group:
+            raise HTTPException(409, _would_reopen(s, target, len(orders)))
         for o in orders:
             o.status = target.key
             o.status_entered_at = now
             if target.is_terminal and not o.closed_at:
                 o.closed_at = now
-            elif target.status_group not in ("closed", "dropped"):
-                o.closed_at = None          # open again, as on any other status change
             db.add(OrderStatusLog(order_id=o.id, from_status=s.key, to_status=target.key,
                                   changed_by_id=current.id, note=f"Status \"{s.name}\" was removed"))
     s.active = False
