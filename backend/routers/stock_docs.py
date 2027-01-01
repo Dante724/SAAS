@@ -738,6 +738,8 @@ async def write_off_suggestions(
     if warehouse_id:
         q = q.where(StockItemBatch.warehouse_id == warehouse_id)
     rows = (await db.execute(q.order_by(StockItemBatch.expiry_date))).all()
+    r = await wh.reach(db, current)
+    rows = [(b, p) for b, p in rows if wh.reachable(r, b.location_id, b.warehouse_id)]
 
     wh_names = {w.id: w.name for w in (await db.execute(select(Warehouse).where(
         Warehouse.org_id == current.org_id))).scalars().all()}

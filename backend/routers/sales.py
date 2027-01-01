@@ -2383,7 +2383,7 @@ async def scan_count(
         if b.location_id != st.location_id:
             raise HTTPException(409, f"Bin '{b.name}' is at another location")
         if st.bin_id and b.id != st.bin_id:
-            raise HTTPException(409, f"This count is for one bin only — '{b.name}' isn't it")
+            raise HTTPException(409, f"This count is for one bin only, and '{b.name}' is another")
         if not st.by_bin and not st.bin_id and await _can_go_by_bin(db, st):
             st.by_bin = True
             await db.commit()

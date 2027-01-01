@@ -223,3 +223,24 @@ async def test_a_movement_names_the_document_behind_it(s):
     by = {r["ref_type"]: r["document"] for r in rows}
     assert by["write_off"] == w["number"]
     assert by["po"] == po["po_number"]
+
+
+async def test_expired_stock_is_listed_only_for_the_warehouses_a_person_reaches(s):
+    from datetime import datetime
+
+    from backend.models import Warehouse
+    away = await branch(s["client"], s["H"], "Two")
+    pid = await product(s["client"], s["H"], s["loc"])
+    await _receive(s, pid, 1, 10, away)
+    places = dict((await s["db"].execute(select(Warehouse.location_id, Warehouse.id).where(
+        Warehouse.org_id == s["org"]))).all())
+    for loc, qty in ((s["loc"], 3), (away, 2)):
+        s["db"].add(StockItemBatch(org_id=s["org"], part_id=pid, location_id=loc, warehouse_id=places[loc],
+                                   qty_received=qty, qty_remaining=qty, unit_cost=10, expiry_date=datetime(2020, 1, 1)))
+    await s["db"].commit()
+    other, _ = await staff(s["client"], s["H"], await limited_role(
+        s["db"], s["org"], STOCK, warehouse_scope="selected", warehouse_ids=[places[away]]))
+    for H, want in ((s["H"], [2, 3]), (other, [2])):
+        got = (await s["client"].get("/api/stock-docs/write-offs/suggestions", headers=H)).json()
+        assert sorted(i["qty"] for i in got["items"]) == want
+        assert got["total_value"] == sum(want) * 10
