@@ -221,6 +221,8 @@ export default function WorkOrdersHub() {
   // The board's endpoint takes no customer filter, so its cards are narrowed here (the list asks the server).
   const all = (orders || []).filter((o) => view !== "board" || fCustomer !== "__none" || !o.client?.id && !o.client?.name);
   // Rows are already filtered by the server; the board's status chip narrows its cards locally.
+  // The last page just emptied: the page before it is on its way, so "no matches" would be wrong.
+  const pageBack = view === "table" && total > 0 && all.length === 0 && woPage > Math.ceil(total / WO_PAGE_SIZE);
   const rows = view === "board" && filter ? all.filter((o) => norm(o.status) === filter) : all;
   // The calendar reads only dates, so a number clicked there opens the list it counts.
   const pickQuick = (k: Quick | "") => { setQuick(k); if (view === "scheduler") setView("table"); };
@@ -461,8 +463,8 @@ export default function WorkOrdersHub() {
           {/* Phones: one card per order instead of the wide table. */}
           <ul className="sm:hidden divide-y divide-hairline" aria-label="Work orders">
             {err && <li className="p-4 text-sm text-status-overdue-ink">Couldn't load the work orders. {err}</li>}
-            {!orders && !err && <li className="p-4 text-sm text-ink-tertiary">Loading orders…</li>}
-            {orders && rows.length === 0 && <li>{emptyState}</li>}
+            {(!orders || pageBack) && !err && <li className="p-4 text-sm text-ink-tertiary">Loading orders…</li>}
+            {orders && !pageBack && rows.length === 0 && <li>{emptyState}</li>}
             {pageRows.map((o) => (
               <li key={o.id}>
                 <button onClick={() => setOpen(o)} className={`w-full text-left px-4 py-3.5 flex flex-col gap-0.5 hover:bg-slate-50 ${sel.has(o.id) ? "bg-primary/5" : ""}`}>
@@ -492,7 +494,7 @@ export default function WorkOrdersHub() {
               rowKey={(o) => o.id}
               sort={woSort.sort}
               onSort={woSort.onSort}
-              loading={!orders}
+              loading={!orders || pageBack}
               error={err ? <div className="py-6 px-4 text-status-overdue-ink">Couldn't load the work orders. {err}</div> : undefined}
               onRowClick={(o) => setOpen(o)}
               selection={{ count: sel.size, onClear: () => setSel(new Set()), label: "Selected work orders", actions: <>
