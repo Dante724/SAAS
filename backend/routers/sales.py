@@ -24,7 +24,7 @@ from backend.models import (
 )
 from backend.services import bin_picks
 from backend.services.auth import assert_perm, get_current_employee, require_perm
-from backend.services import product_codes, stock_rows, valuation
+from backend.services import product_codes, stock_places, stock_rows, valuation
 from backend.services.currency import group_amount
 from backend.services.numbering import next_number
 from backend.services.money import MAX_MONEY, add_to_column, d2, dec, q2, q4
@@ -1687,7 +1687,8 @@ async def start_stocktake(
     w = await _wh.guard_action(db, current, "stocktake",
                                warehouse_id=data.warehouse_id, location_id=data.location_id)
     if not w:
-        raise HTTPException(400, "No warehouse resolved — pass warehouse_id")
+        raise HTTPException(422, "Pick a location to count")
+    await stock_places.require(db, current, w.location_id, w.id)
     if data.kind not in ("full", "partial"):
         raise HTTPException(422, "kind must be full|partial")
     if data.bin_id:      # ii144a: this shop's bin, at this warehouse's location
@@ -1762,6 +1763,7 @@ async def get_stocktake(
         Stocktake.id == st_id, Stocktake.org_id == current.org_id))).scalar_one_or_none()
     if not st:
         raise HTTPException(404, "Stocktake not found")
+    await stock_places.require(db, current, st.location_id, st.warehouse_id)
     lines = (await db.execute(select(StocktakeLine, Part.name)
         .join(Part, StocktakeLine.part_id == Part.id)
         .where(StocktakeLine.stocktake_id == st_id))).all()
@@ -1820,6 +1822,7 @@ async def post_stocktake(
         Stocktake.id == st_id, Stocktake.org_id == current.org_id).with_for_update())).scalar_one_or_none()
     if not st:
         raise HTTPException(404, "Stocktake not found")
+    await stock_places.require(db, current, st.location_id, st.warehouse_id)
     if st.status == "posted":
         raise HTTPException(409, "Stocktake is already posted")
     # Claim the post first: a second click sent while the first is in flight applies nothing.
@@ -2207,7 +2210,9 @@ async def list_stocktakes(
     current: Employee = Depends(get_current_employee),
 ):
     from backend.models import Category, Location, StorageBin
-    rows = (await db.execute(select(Stocktake).where(Stocktake.org_id == current.org_id)
+    places = await stock_places.places_for(db, current)
+    rows = (await db.execute(select(Stocktake).where(
+        Stocktake.org_id == current.org_id, *places.conds(Stocktake.location_id, Stocktake.warehouse_id))
         .order_by(Stocktake.created_at.desc()).limit(100))).scalars().all()
     # Batch the lookups instead of 4 queries per stocktake (was up to 400 round-trips): resolve all
     # location + bin names in one query each, and both line counts in one grouped query.
@@ -2449,6 +2454,7 @@ async def stocktake_lines(
         Stocktake.id == st_id, Stocktake.org_id == current.org_id))).scalar_one_or_none()
     if not st:
         raise HTTPException(404, "Stocktake not found")
+    await stock_places.require(db, current, st.location_id, st.warehouse_id)
     hide = _hide_book(st, await _may_reveal(db, current, reveal))
     rows = (await db.execute(select(StocktakeLine, Part.name, Part.sku)
         .join(Part, StocktakeLine.part_id == Part.id)
@@ -2623,6 +2629,7 @@ async def export_count_sheet(
         Stocktake.id == st_id, Stocktake.org_id == current.org_id))).scalar_one_or_none()
     if not st:
         raise HTTPException(404, "Stocktake not found")
+    await stock_places.require(db, current, st.location_id, st.warehouse_id)
     rows = (await db.execute(select(StocktakeLine, Part)
         .join(Part, StocktakeLine.part_id == Part.id)
         .where(StocktakeLine.stocktake_id == st_id).order_by(Part.name))).all()
@@ -2659,6 +2666,7 @@ async def settlement_act(
         Stocktake.id == st_id, Stocktake.org_id == current.org_id))).scalar_one_or_none()
     if not st:
         raise HTTPException(404, "Stocktake not found")
+    await stock_places.require(db, current, st.location_id, st.warehouse_id)
     rows = (await db.execute(select(StocktakeLine, Part)
         .join(Part, StocktakeLine.part_id == Part.id)
         .where(StocktakeLine.stocktake_id == st_id,
@@ -2710,6 +2718,7 @@ async def _load_open_stocktake(db: AsyncSession, current: Employee, st_id: str) 
         Stocktake.id == st_id, Stocktake.org_id == current.org_id).with_for_update())).scalar_one_or_none()
     if not st:
         raise HTTPException(404, "Stocktake not found")
+    await stock_places.require(db, current, st.location_id, st.warehouse_id)
     if st.status == "posted":
         raise HTTPException(409, "This stocktake is posted — counts can't change now")
     return st

@@ -91,6 +91,9 @@ async def resolve(db: AsyncSession, org_id: str, *, warehouse_id: Optional[str] 
         if not w:
             raise HTTPException(404, "Warehouse not found")
         return w
+    if location_id:      # a made-up or another shop's location must never get a warehouse of its own
+        from backend.services.owned import require_location
+        await require_location(db, org_id, location_id)
     return await default_for_location(db, org_id, location_id)
 
 

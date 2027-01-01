@@ -31,7 +31,7 @@ from backend.models import (
     WriteOff,
     WriteOffLine,
 )
-from backend.services import printing
+from backend.services import printing, stock_places
 from backend.services.codes import (
     validate_barcode_options,
 )
@@ -172,6 +172,7 @@ async def print_purchase_order(
           .where(PurchaseOrder.id == po_id, Supplier.org_id == current.org_id))).scalar_one_or_none()
     if not po:
         raise HTTPException(404, "Purchase order not found")
+    await stock_places.require(db, current, po.location_id)
     sup = (await db.execute(select(Supplier).where(Supplier.id == po.supplier_id))).scalar_one_or_none()
     lines = (await db.execute(select(POLine, Part.name, Part.sku)
         .join(Part, POLine.part_id == Part.id)
@@ -390,6 +391,7 @@ async def print_settlement_act(
         Stocktake.id == st_id, Stocktake.org_id == current.org_id))).scalar_one_or_none()
     if not st:
         raise HTTPException(404, "Stocktake not found")
+    await stock_places.require(db, current, st.location_id, st.warehouse_id)
     rows_db = (await db.execute(select(StocktakeLine, Part)
         .join(Part, StocktakeLine.part_id == Part.id)
         .where(StocktakeLine.stocktake_id == st_id,
