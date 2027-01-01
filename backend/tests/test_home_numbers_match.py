@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 import pytest_asyncio
 
-from backend.models import Account, Appointment, Feedback, Lead, Part, Sale, StockLevel, Task
+from backend.models import Account, Appointment, Lead, Part, Sale, StockLevel, Task
 from backend.tests.home_shop import NOW, Shop, freeze
 
 TODAY, MONTH0 = "2026-06-10", "2026-06-01"
@@ -80,6 +80,26 @@ async def test_job_counts_equal_the_work_order_list(shop, which):
     assert jobs["open"] == await n("group=new,in_progress,pending,ready")
 
 
+@pytest.mark.parametrize("q", [
+    "group=ready", "group=new,in_progress", "quick=late", "quick=open", "quick=stuck", "quick=quotes",
+    "assigned_to_id=__none&quick=open", "assigned_to_id=ANA&quick=open", "group=closed", "group=dropped",
+    f"created_from={MONTH0}&created_to={TODAY}", f"closed_from={MONTH0}&closed_to={TODAY}"])
+async def test_a_link_opens_the_same_jobs_on_the_board(shop, q):
+    for loc in ("", f"&location_id={shop.b}"):
+        q = q.replace("ANA", shop.ana)
+        kind = "" if "quotes" in q else "&is_estimate=false"
+        rows = await shop.get(f"/api/orders?{q}{kind}{loc}&limit=200")
+        board = await shop.get(f"/api/orders/board?{q}{loc}")
+        assert sum(c["count"] for c in board["columns"]) == rows["total"] > 0
+        cards = {x["id"] for c in board["columns"] for x in c["cards"]}
+        ended = ("closed", "dropped")
+        want = {o["id"] for o in rows["items"]} if "closed" in q or "dropped" in q else {
+            x["id"] for c in board["columns"] if c["group"] not in ended for x in c["cards"]}
+        assert cards == want
+        if "created" not in q:
+            assert cards == {o["id"] for o in rows["items"]}
+
+
 async def test_workload_equals_each_persons_list(shop):
     home = await shop.home()
     assert sum(w["open"] for w in home["workload"]) == home["jobs"]["open"]
@@ -122,57 +142,72 @@ async def test_overdue_invoices_in_the_brief_equal_the_invoice_list(shop, which)
 
 
 @pytest.mark.parametrize("which", ["all", "main", "b"])
-@pytest.mark.parametrize("period,start", [("today", TODAY), ("7d", "2026-06-04"), ("month", MONTH0)])
+@pytest.mark.parametrize("period,start", [("today", TODAY), ("7d", "2026-06-04"), ("30d", "2026-05-12"),
+                                          ("month", MONTH0)])
 async def test_period_figures_equal_the_reports(shop, which, period, start):
+    """Sales and profit: the tile = the line = sales by type = the report. Jobs: the report and the list."""
     at = _branch(shop, which)
     loc = f"&location_id={at}" if at else ""
-    got = await shop.get(f"/api/home/period?period={period}{loc}")
-    assert (got["from"], got["to"]) == (start, TODAY)
     rng = f"date_from={start}&date_to={TODAY}{loc}"
 
-    async def rep(key):
-        return await shop.get(f"/api/reports/run/{key}?{rng}")
-    made, done, paid = await rep("wo_created"), await rep("wo_closed"), await rep("payments_received")
-    assert got["jobs_created"]["value"] == made["row_count"] == (await shop.get(
-        f"/api/orders?is_estimate=false&created_from={start}&created_to={TODAY}{loc}"))["total"]
-    assert got["jobs_finished"]["value"] == done["row_count"] == (await shop.get(
+    async def line(measure):
+        got = await shop.get(f"/api/home/series?measure={measure}&period={period}{loc}")
+        assert (got["from"], got["to"]) == (start, TODAY)
+        assert round(sum(p["value"] for p in got["points"]), 2) == got["total"], measure
+        assert round(sum(p["value"] for p in got["previous_points"]), 2) == got["previous_total"], measure
+        return got
+    sales, profit, jobs = [await line(m) for m in ("sales", "profit", "jobs_finished")]
+    total = (await shop.get(f"/api/reports/total-profit?{rng}"))["totals"]
+    assert sales["total"] == total["revenue"] > 0
+    done = await shop.get(f"/api/reports/run/wo_closed?{rng}")
+    assert jobs["total"] == done["row_count"] == (await shop.get(
         f"/api/orders?closed_from={start}&closed_to={TODAY}{loc}"))["total"] > 0
-    assert got["paid"]["value"] == paid["total"] > 0
-    assert sum(r[-1] for r in paid["rows"]) == pytest.approx(paid["total"])
-    total = await shop.get(f"/api/reports/total-profit?{rng}")
-    assert got["sales"]["value"] == total["totals"]["revenue"] > 0
+
+    page = await shop.get(f"/api/home/business?period={period}{loc}")
+    assert page["sales_types"]["total"] == sales["total"]
+    assert round(sum(r["amount"] for r in page["sales_types"]["rows"]), 2) == sales["total"]
+    assert (page["profit"]["value"], page["profit"]["previous"]) == (profit["total"], profit["previous_to_date"])
+    pnl = await shop.get(f"/api/finance/pnl?{rng}")
+    assert pnl["net_profit"] == profit["total"]
+    team = await shop.get(f"/api/home/team?period={period}{loc}")
+    rep = await shop.get(f"/api/reports/run/technicians?{rng}&basis=earned")
+    assert {p["name"]: p["finished"] for p in team["people"] if p["finished"]} | (
+        {"Unassigned": team["unassigned"]["finished"]}) == {r[0]: r[1] for r in rep["rows"]}
 
     home = await shop.home(q=f"?{loc[1:]}")
     if period == "today":
-        assert home["today"]["revenue"] == got["sales"]["value"] and home["today"]["paid"] == got["paid"]["value"]
-        assert home["today"]["work_orders"] == got["jobs_created"]["value"]
+        assert home["today"]["revenue"] == sales["total"]
     if period == "month":
-        assert home["monthly"]["revenue"] == got["sales"]["value"] and home["monthly"]["paid"] == got["paid"]["value"]
-        assert home["monthly"]["work_orders_won"] == got["jobs_finished"]["value"]
-        assert home["monthly"]["avg_work_order"] == got["average_job"]["value"]
+        assert home["monthly"]["revenue"] == sales["total"] and home["monthly"]["work_orders_won"] == jobs["total"]
 
 
-async def test_the_period_before_is_the_same_length_to_the_same_hour(shop):
-    yesterday = NOW - timedelta(days=1)
-    await shop.pay(7, order_id=await shop.job(), when=yesterday - timedelta(minutes=5))
-    await shop.pay(1000, order_id=await shop.job(), when=yesterday + timedelta(minutes=5))      # later than now, yesterday
-    got = await shop.get("/api/home/period?period=today")
-    assert got["previous"] == {"from": "2026-06-09", "to": "2026-06-09"} and got["paid"]["previous"] == 7
-    week = await shop.get("/api/home/period?period=7d")
-    assert week["previous"] == {"from": "2026-05-28", "to": "2026-06-03"}
-    month = await shop.get("/api/home/period?period=month")
-    assert month["previous"] == {"from": "2026-05-01", "to": "2026-05-10"}
+@pytest.mark.parametrize("which", ["all", "main", "b"])
+async def test_what_is_open_and_owed_equals_home_and_the_lists(shop, which):
+    at = _branch(shop, which)
+    loc = f"&location_id={at}" if at else ""
+    got = await shop.get(f"/api/home/overview?period=month{loc}")
+    home = await shop.home(q=f"?{loc[1:]}")
+    assert {k: got["jobs"][k] for k in ("open", "urgent", "in_progress", "ready")} == {
+        k: home["jobs"][k] for k in ("open", "urgent", "in_progress", "ready")}
+    for stage in got["jobs"]["stages"]:
+        assert stage["count"] == (await shop.get(f"/api/orders?group={stage['group']}{loc}"))["total"] > 0
+    assert got["to_collect"]["amount"] == home["kpis"]["receivables"] > 0
+    for key, n in (("unpaid", "invoices"), ("overdue", "overdue_invoices")):
+        assert got["to_collect"][n] == (await shop.get(f"/api/finance/invoices?status={key}{loc}"))["total"] > 0
+    owed = (await shop.get(f"/api/home/business?period=month{loc}"))["owed"]
+    assert owed["total"] == got["to_collect"]["amount"]
+    assert round(sum(b["amount"] for b in owed["buckets"]) + owed["not_invoiced"]["amount"], 2) == owed["total"]
+    assert owed["not_invoiced"]["amount"] >= 0
 
 
 async def test_turnaround_equals_business_insights(shop):
     for when in (1, 3):
-        await shop.finished(NOW - timedelta(days=when), created_at=NOW - timedelta(days=when, hours=10 * when))
-    from backend.services import home
-    w = home.period_windows("7d", "America/Los_Angeles")
-    got = await shop.get("/api/home/period?period=7d")
-    rep = await shop.get("/api/analytics/business-insights?days=7")
-    assert str(w["from"]) == got["from"]
-    assert got["turnaround_hours"]["value"] == rep["avg_turnaround_hours"]
+        await shop.finished(NOW - timedelta(days=when), created_at=NOW - timedelta(days=when, hours=10 * when),
+                            assigned_to_id=shop.ana)
+    got = {p["id"]: p for p in (await shop.get("/api/home/team?period=7d"))["people"]}[shop.ana]
+    assert got["turnaround_hours"] == 20
+    page = (await shop.get("/api/analytics/technician-productivity?days=7"))["technicians"]
+    assert got["finished"] == next(t["jobs_closed"] for t in page if t["technician"] == "Ana") == 2
 
 
 async def test_appointments_today_equal_the_day_list(shop):
@@ -182,31 +217,6 @@ async def test_appointments_today_equal_the_day_list(shop):
         rows = day["items"] if isinstance(day, dict) else day
         assert (await shop.home(q=f"?{loc[1:]}"))["appointments"]["today"] == len(
             [a for a in rows if a["status"] != "canceled"]) > 0
-
-
-async def test_rating_equals_the_feedback_page(shop):
-    assert (await shop.get("/api/home/period?period=month"))["rating"] is None        # nobody has rated
-    o = await shop.finished()
-    await shop.add(*[Feedback(org_id=shop.org_id, order_id=o, system="five_point", rating=r, token=f"t{r}",
-                              submitted_at=NOW - timedelta(days=3)) for r in (5, 4)],
-                   Feedback(org_id=shop.org_id, order_id=o, system="five_point", rating=1, token="old",
-                            submitted_at=NOW - timedelta(days=200)))
-    got = (await shop.get("/api/home/period?period=month"))["rating"]
-    page = await shop.get(f"/api/feedback/list?date_from={got['from']}&date_to={got['to']}")
-    assert got["average"] == page["avg_five_point"] == 4.5 and got["count"] == 2
-
-
-async def test_period_hides_what_the_role_may_not_see(shop):
-    got = await shop.get("/api/home/period?period=month", shop.hand)
-    assert got["jobs_finished"]["value"] > 0
-    for key in ("sales", "paid", "refunds", "average_job", "turnaround_hours", "rating"):
-        assert got[key] is None, key
-    money, _ = await shop.person(permissions={"can_view_finance": True})
-    got = await shop.get("/api/home/period?period=month", money)
-    assert got["paid"]["value"] > 0 and got["sales"] is None             # sales opens Reports
-    own, _ = await shop.person(permissions={"can_view_finance": True, "can_view_reports": True}, order_scope="own")
-    got = await shop.get("/api/home/period?period=month", own)
-    assert got["paid"] is None and got["jobs_finished"]["value"] == 0
 
 
 async def test_payments_received_needs_the_money_right_and_the_whole_shop(shop):
@@ -222,4 +232,4 @@ async def test_payments_received_needs_the_money_right_and_the_whole_shop(shop):
 
 async def test_unknown_filters_are_refused(shop):
     await shop.get("/api/orders?group=nonsense", status=422)
-    await shop.get("/api/home/period?period=year", status=422)
+    await shop.get("/api/home/overview?period=year", status=422)

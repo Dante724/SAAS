@@ -1,5 +1,5 @@
-"""What Home shares with the pages it opens: which branches a caller's numbers add up, and figures
-for a period beside the same length of time before it (GET /api/home/period).
+"""What Home shares with the pages it opens: which branches a caller's numbers add up, the open
+jobs by stage and person, and what the cashboxes hold. The tabs themselves are in services/home_tabs.
 
 A number here is worked out by the same rule as the list or report it links to (services/revenue,
 services/quick_filters), so the two are equal; test_home_numbers_match pins each pair.
@@ -9,14 +9,12 @@ from typing import Optional
 
 from sqlalchemy import case, func, select
 
-from backend.models import Feedback, Order, StockLevel
+from backend.models import Account, Employee, Feedback, Order, OrderStatus, StockLevel
 from backend.services import revenue as money_rules
-from backend.services.dates import day_start_utc, now_utc, shop_tzname, today_in, utc_to_wall, wall_to_utc
+from backend.services.dates import day_start_utc, shop_tzname
 from backend.services.money import q2
 
 NO_LOCATIONS = "Your role has no locations. Ask the owner to give it at least one."
-PERIODS = ("today", "7d", "month")
-RATING_DAYS = 90
 
 
 async def places_for(db, current, location_id: Optional[str]):
@@ -98,75 +96,85 @@ def feedback_conds(scope, org_id: str, places=None) -> list:
     return [Feedback.order_id.in_(select(Order.id).where(Order.org_id == org_id, *mine))] if mine else []
 
 
-# ── a period and the one before it ─────────────────────────────────────────────
-def _month_before(d: date) -> date:
-    """The same day of the month before (its last day when that month is shorter)."""
-    first = d.replace(day=1)
-    last = first - timedelta(days=1)
-    return last.replace(day=min(d.day, last.day))
+async def open_work(db, org_id: str, places, job_conds: list, at, also: Optional[dict] = None) -> tuple:
+    """The open jobs by stage and by person, as the work-order list counts them: (rows, {status key:
+    group}, jobs, workload). `at`: dates.wall_now_for's answer. `also`: {label: condition} of more
+    counts to read in the same pass, one column each on `rows` (per person and status).
 
-
-def period_windows(period: str, tz) -> dict:
-    """The shop days of `period` up to today, and the days before it to compare with: yesterday, the
-    7 days before, or last month to the same day. Both stop at the same time of day, so a morning
-    isn't compared with a whole day."""
-    today = today_in(tz)
-    start = {"today": today, "7d": today - timedelta(days=6), "month": today.replace(day=1)}[period]
-    if period == "month":
-        prev_start, prev_end = _month_before(start), _month_before(today)
-    else:
-        prev_end = start - timedelta(days=1)
-        prev_start = prev_end - (today - start)
-    clock_now = utc_to_wall(now_utc(), tz).time()
-    return {"from": start, "to": today, "prev_from": prev_start, "prev_to": prev_end,
-            "now": (day_start_utc(start, tz), last_moment(today, tz)),
-            "before": (day_start_utc(prev_start, tz), wall_to_utc(datetime.combine(prev_end, clock_now), tz))}
-
-
-async def period_figures(db, org_id: str, period: str, places, job_conds: list, *, money: bool) -> dict:
-    """The figures of the period and of the one before, before any right hides them. `money` False
-    (a role without finance, or limited to its own work) leaves the shop's money unread."""
-    tz = await clock(db, org_id, places)
-    w = period_windows(period, tz)
-    windows = [w["now"], w["before"]]
-    dropped = await money_rules.dropped_keys(db, org_id)
-    mine = [*at_places(Order.location_id, places), *job_conds]
-
-    def inside(col, win): return (col >= win[0]) & (col <= win[1])
+    Aggregated in the database, per person and status (a shop has a handful): Home used to load every
+    work order the shop ever had, and ten opens on a 30k-order shop took both workers to 4.8 GB. An
+    archived job is in no list, so no figure counts it."""
+    from backend.services.quick_filters import OPEN_GROUPS, is_due_today, is_late
+    statuses = (await db.execute(select(OrderStatus.key, OrderStatus.status_group, OrderStatus.name).where(
+        OrderStatus.org_id == org_id, OrderStatus.record_type == "work_order"))).all()
+    grp = {s.key: s.status_group for s in statuses}
 
     def n_if(cond): return func.coalesce(func.sum(case((cond, 1), else_=0)), 0)
-    live = Order.status.notin_(sorted(dropped) or [""])
-    made, made_b, done, done_b = (await db.execute(select(
-        *(n_if(inside(Order.created_at, x)) for x in windows),
-        *(n_if(live & inside(Order.closed_at, x)) for x in windows)).where(
-        Order.org_id == org_id, Order.is_estimate == False, Order.archived == False,  # noqa: E712
-        (Order.created_at >= windows[1][0]) | (Order.closed_at >= windows[1][0]), *mine))).one()
+    # open = as on the work orders page (quick_filters): an open stage and no closing day
+    live = Order.closed_at.is_(None)
+    rows = (await db.execute(select(
+        Order.assigned_to_id, Employee.name.label("who"), Order.status,
+        n_if(live).label("open"),
+        n_if(live & (Order.priority >= 1)).label("urgent"),
+        n_if(live & is_late(at)).label("late"),      # late on each branch's own clock, as the Late filter
+        n_if(live & is_due_today(at)).label("due"),
+        *(n_if(cond).label(name) for name, cond in (also or {}).items()),
+    ).select_from(Order).outerjoin(Employee, Employee.id == Order.assigned_to_id)
+        .where(Order.org_id == org_id, Order.is_estimate == False, Order.archived == False,  # noqa: E712
+               *([] if also else [live]), *at_places(Order.location_id, places), *job_conds)
+        .group_by(Order.assigned_to_id, Employee.name, Order.status))).all()
 
-    # how long the jobs earned in each window took, door to door (Business & analytics, same jobs)
-    earned = (await money_rules.earned_jobs_query(
-        db, org_id, windows[1][0], windows[0][1], places, cols=(Order.created_at, Order.closed_at),
-        dropped=dropped, with_date=True)).where(*job_conds)
-    hours: list = [[], []]
-    for created, closed, at in (await db.execute(earned)).all():
-        for i, (df, dt) in enumerate(windows):
-            if created and closed and df <= at <= dt:
-                hours[i].append((closed - created).total_seconds() / 3600.0)
+    blank = {"open": 0, **dict.fromkeys(OPEN_GROUPS, 0), "overdue": 0, "due_today": 0}
+    jobs = {**blank, "urgent": 0, "unassigned": 0}
+    load: dict = {}
+    for r in rows:
+        g = grp.get(r.status, "new")           # a status the shop no longer has shows in New
+        if g not in OPEN_GROUPS or not r.open:
+            continue
+        mine = load.setdefault(r.assigned_to_id, {
+            "employee_id": r.assigned_to_id, "name": r.who or "Unassigned", **blank})
+        for box in (jobs, mine):
+            box["open"] += r.open
+            box[g] += r.open
+            box["overdue"] += r.late
+            box["due_today"] += r.due
+        jobs["urgent"] += r.urgent
+        if r.assigned_to_id is None:
+            jobs["unassigned"] += r.open
+    workload = sorted(load.values(), key=lambda w: (-w["open"], w["employee_id"] is None, w["name"]))
+    for box in (jobs, *workload):
+        box["waiting"] = box.pop("pending")
+    waiting = [s.name for s in statuses if s.status_group == "pending"]
+    jobs["waiting_label"] = waiting[0] if len(waiting) == 1 else "Waiting"
+    return rows, grp, jobs, workload
 
-    def mean(vals): return round(sum(vals) / len(vals), 1) if vals else None
-    out = {"period": period, "from": w["from"].isoformat(), "to": w["to"].isoformat(),
-           "previous": {"from": w["prev_from"].isoformat(), "to": w["prev_to"].isoformat()},
-           "sales": None, "paid": None, "refunds": None, "average_job": None,
-           "jobs_created": {"value": int(made), "previous": int(made_b)},
-           "jobs_finished": {"value": int(done), "previous": int(done_b)},
-           "turnaround_hours": {"value": mean(hours[0]), "previous": mean(hours[1]), "jobs": len(hours[0])}}
-    if money:
-        cash = await money_rules.cash_collected_windows(db, org_id, windows, places)
-        jobs: list = [{}, {}]
-        sales = await money_rules.net_sales_windows(db, org_id, windows, places, dropped=dropped, jobs=jobs)
-        kept = [[f["revenue"] for f in j.values() if not f["dropped"]] for j in jobs]
-        avg = [q2(sum(k) / len(k)) if k else None for k in kept]
-        out.update(sales={"value": sales[0]["revenue"], "previous": sales[1]["revenue"]},
-                   paid={"value": cash[0]["in"], "previous": cash[1]["in"]},
-                   refunds={"value": cash[0]["refunds"], "previous": cash[1]["refunds"]},
-                   average_job={"value": avg[0], "previous": avg[1], "jobs": len(kept[0])})
-    return out
+
+async def account_balances(db, org_id: str, beside: tuple = ()) -> tuple:
+    """(cash, cashless, unconverted, `beside`) of the cashboxes this person may use. `beside`: scalar
+    subqueries read in the same statement (None when the shop has no cashbox).
+
+    QA 12-13 bug 22: tills summed per currency in the database, then each foreign currency converted
+    with its stored rate; one with no rate is listed apart (`unconverted`), never added 1:1. The
+    registry is read only if a till has a currency of its own."""
+    from backend.services.currency import home_rates, to_home
+    from backend.services.scoping import session_allowed_accounts
+    acct = [Account.org_id == org_id, Account.active == True]  # noqa: E712
+    allowed = session_allowed_accounts(db)   # SEC-02 (re-review N3): only this role's cashboxes
+    if allowed is not None:
+        acct.append(Account.id.in_(sorted(allowed)))
+    groups = (await db.execute(
+        select(Account.payment_option, Account.currency_code, func.coalesce(func.sum(Account.balance), 0), *beside)
+        .where(*acct).group_by(Account.payment_option, Account.currency_code))).all()
+    base, rates = (await home_rates(db, org_id)) if any(g[1] for g in groups) else ("", {})
+    cash = cashless = 0.0
+    apart: dict = {}
+    for option, code, total, *_ in groups:
+        home = to_home(total, code, base, rates)
+        if home is None:
+            apart[code.upper()] = apart.get(code.upper(), 0.0) + float(total or 0)
+        elif option == "cash":
+            cash += float(home)
+        else:
+            cashless += float(home)
+    return cash, cashless, [{"code": c, "amount": q2(v)} for c, v in sorted(apart.items())], (
+        tuple(groups[0][3:]) if groups else None)

@@ -856,8 +856,11 @@ async def watchdog(db: AsyncSession, org_id: str, now: Optional[datetime] = None
 
 async def scorecard(db: AsyncSession, org_id: str, people: dict, events: dict, now: datetime, tz) -> list[dict]:
     """Per active person, last 30 days: jobs closed and what they earned (the jobs, days and net
-    sales of the technician report, services/revenue), comebacks (the same item back within 30 days
-    of the job closing), big discounts and refunds."""
+    sales of the technician report, services/revenue), comebacks (services/home_quality: back within
+    30 days of the job closing, as on Home), big discounts and refunds."""
+    from types import SimpleNamespace
+
+    from backend.services import home_quality
     from backend.services import revenue as money_rules
     start = day_start_utc(utc_to_wall(now, tz).date() - timedelta(days=WATCH_DAYS - 1), tz)
     earned = (await money_rules.earned_jobs_query(
@@ -865,22 +868,16 @@ async def scorecard(db: AsyncSession, org_id: str, people: dict, events: dict, n
         with_date=True)).where(Order.assigned_to_id.isnot(None))
     closed = (await db.execute(earned)).all()
     figs = await money_rules.job_figures(db, [o.id for o in closed]) if closed else {}
-    dev_ids = {o.device_id for o in closed if o.device_id}
-    later = defaultdict(list)
-    if dev_ids:
-        for oid, dev, created in (await db.execute(select(Order.id, Order.device_id, Order.created_at).where(
-                Order.org_id == org_id, Order.device_id.in_(dev_ids), Order.created_at >= start - timedelta(days=WATCH_DAYS),
-                Order.is_estimate == False, Order.archived == False))).all():  # noqa: E712
-            later[dev].append((oid, created))
+    groups = await home_quality.status_groups(db, org_id) if closed else {}
+    _, back = await home_quality.came_back(
+        db, org_id, [SimpleNamespace(id=o.id, closed_at=o.closed_at or o.earned_at, device_id=o.device_id) for o in closed],
+        await home_quality.history(db, org_id, [o.id for o in closed]), lambda k: groups.get(k, (None,))[0])
     rows = {}
     for o in closed:
         r = rows.setdefault(o.assigned_to_id, {"jobs_closed": 0, "value": 0.0, "comebacks": 0})
         r["jobs_closed"] += 1
         r["value"] += float(figs.get(o.id, {}).get("revenue", 0.0))
-        done = o.closed_at or o.earned_at
-        if o.device_id and any(oid != o.id and done < c <= done + timedelta(days=30)
-                               for oid, c in later[o.device_id]):
-            r["comebacks"] += 1
+        r["comebacks"] += o.id in back
     out = []
     for eid, e in people.items():
         if not e.active:

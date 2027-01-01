@@ -158,26 +158,28 @@ async def item_rows(db, org_id: str, df, dt, kind: str, places=None, job_conds: 
 
 
 async def by_technician(db, org_id: str, windows: list, places=None, job_conds: list = (), *,
-                        dropped: Optional[set] = None) -> list:
-    """Per window, {employee id (None = nobody): {"jobs", "revenue", "cost", "hours"}} of the jobs
+                        dropped: Optional[set] = None, money: bool = True) -> list:
+    """Per window, {employee id (None = nobody): {"jobs", "revenue", "cost", "hours", "at"}} of the jobs
     earned in it, each under the person it is assigned to: how many, what they earned ex tax, their
-    parts' cost, and how long each took door to door. The Team tab, Business and analytics and the
-    Technician performance report with dates "earned" all read this."""
+    parts' cost (both 0 without `money`), how long each took door to door and when it was earned. The
+    Team tab, Business and analytics and the Technician performance report with dates "earned" all read this."""
     lo, hi = revenue._span(windows)
     earned = (await revenue.earned_jobs_query(
         db, org_id, lo, hi, places, cols=(Order.id, Order.assigned_to_id, Order.created_at, Order.closed_at),
         with_date=True, dropped=dropped)).where(*job_conds)
     rows = (await db.execute(earned)).all()
-    figs = await revenue.job_figures(db, earned.with_only_columns(Order.id), dropped) if rows else {}
+    figs = await revenue.job_figures(db, earned.with_only_columns(Order.id), dropped) if rows and money else {}
     out: list = [{} for _ in windows]
     for oid, who, created, closed, at in rows:
         for i, (df, dt) in enumerate(windows):
             if (df is not None and at < df) or (dt is not None and at > dt):
                 continue
-            a = out[i].setdefault(who, {"jobs": 0, "revenue": 0.0, "cost": 0.0, "hours": []})
+            a = out[i].setdefault(who, {"jobs": 0, "revenue": 0.0, "cost": 0.0, "hours": [], "at": []})
             a["jobs"] += 1
-            a["revenue"] += figs[oid]["revenue"]
-            a["cost"] += figs[oid]["parts_cost"]
+            a["at"].append(at)
+            if money:
+                a["revenue"] += figs[oid]["revenue"]
+                a["cost"] += figs[oid]["parts_cost"]
             if created and closed:
                 a["hours"].append((closed - created).total_seconds() / 3600.0)
     return out
