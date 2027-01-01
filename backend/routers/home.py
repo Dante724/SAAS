@@ -67,6 +67,8 @@ async def series(measure: str = Query("jobs_finished", pattern=f"^({'|'.join(tre
         out = await trend.series(db, r.org_id, measure, p, r.places, r.job_conds, dropped=r.dropped)
         if measure == "sales":
             out["target"] = await trend.get_target(db, r.org_id) if r.whole_shop else None
+        if measure == "jobs_finished":
+            out["list_to"] = tabs.finished_link(p)
         return out
     return await _tab(db, "series", r, scope, p, build, measure)
 

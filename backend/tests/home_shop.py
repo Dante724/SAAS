@@ -63,8 +63,8 @@ class Shop:
         if kw.get("is_estimate") and status in ("est_sent", "est_pending"):
             kw.setdefault("estimate_shared_revision", 1)      # as moving it there by hand records
         o = Order(org_id=self.org_id, order_number=f"H-{uuid.uuid4().hex[:6]}", location_id=at or self.main,
-                  complaint="x", status=status, created_at=made, total=price, client_id=client_id,
-                  **{"is_estimate": False, "archived": False, "status_entered_at": made, **kw})
+                  status=status, created_at=made, total=price, client_id=client_id,
+                  **{"complaint": "x", "is_estimate": False, "archived": False, "status_entered_at": made, **kw})
         self.db.add(o)
         await self.db.flush()
         if price:

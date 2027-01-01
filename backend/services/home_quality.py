@@ -8,14 +8,17 @@ doesn't make the job late.
 
 **On time**: of the finished jobs that had a due time, the ones done by it, on their branch's clock.
 
-**Came back**: after the job closed, and within COMEBACK_DAYS, the same item came in on another job, a
-job was started as carrying on from it, or the job itself was reopened a day or more later. Nothing is
-guessed from what anybody typed. Splitting an item off into its own job isn't coming back. A job with no
-item and no such link can't be followed, so it isn't counted.
+**Came back**: after the job closed, and within COMEBACK_DAYS, a job was started as carrying on from it,
+the job itself was reopened a day or more later, or the same item came in for the same thing: at least
+one of the same services, or the same problem word for word. The same item in for something else isn't
+a failed repair, and nothing is guessed from similar words. Splitting an item off into its own job isn't
+coming back. A job with no item and no such link can't be followed, so it isn't counted. It counts for
+the person who did the first job: when a reopened job was given to somebody else, the one before them.
 
 **Held up**: each late job once, under where it spent the most time between coming in and being done.
 The shop names its own statuses, so a waiting status is its own reason under the shop's name, the other
 stages are one reason each, and time the history can't place is "Other"."""
+import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 from statistics import median, quantiles
@@ -23,10 +26,11 @@ from typing import Optional
 
 from sqlalchemy import case, func, select
 
-from backend.models import Order, OrderItem, OrderStatus, OrderStatusLog, TimeEntry
+from backend.models import AuditLog, Order, OrderItem, OrderLine, OrderStatus, OrderStatusLog, TimeEntry
 from backend.services.dates import utc_to_wall
 from backend.services.home import at_places
 from backend.services.revenue import chunks
+from backend.services.sales_mix import is_discount, is_service
 
 COMEBACK_DAYS = 30
 REOPENED_AFTER = timedelta(days=1)     # reopened sooner is a slip of the finger, not a come-back
@@ -36,8 +40,8 @@ DONE_GROUPS = ("ready", "closed")
 
 
 async def status_groups(db, org_id: str) -> dict:
-    """{key: (group, name)} of the shop's work-order statuses. One the shop has removed isn't in it:
-    time spent there counts as "Other"."""
+    """{key: (group, name)} of the shop's work-order statuses, the ones it has since removed
+    too (they are only switched off), so old history still says where the time went."""
     return {k: (g, n) for k, g, n in (await db.execute(select(
         OrderStatus.key, OrderStatus.status_group, OrderStatus.name).where(
         OrderStatus.org_id == org_id, OrderStatus.record_type == "work_order"))).all()}
@@ -110,11 +114,74 @@ def on_time(jobs: Finished, windows: list, who: Optional[str] = None) -> dict:
 
 
 # ── came back ──────────────────────────────────────────────────────────────────
-async def came_back(db, org_id: str, jobs: list, logs: dict, group) -> tuple:
-    """(ids of `jobs` that can be followed, {id: when it came back}). `jobs` are (id, closed_at,
-    device_id) rows, `logs` their status history in order, `group(key)` a status's stage."""
+_PLACEHOLDER = re.compile(r"booked appointment|from \w+ chat")      # written by Tekly, not by anybody
+
+
+def _same(text: Optional[str]) -> Optional[str]:
+    """A typed service or problem, ready to compare: case, spacing and punctuation don't matter."""
+    words = " ".join(re.findall(r"\w+", (text or "").casefold()))
+    return None if not words or _PLACEHOLDER.fullmatch(words) else words
+
+
+async def _work_done(db, org_id: str, ids: set) -> dict:
+    """{(job id, item id): what was done to the item there and what was wrong with it}. A line or a
+    problem that names no item is the whole job's: its services are every item's, its problem the
+    job's own item's."""
+    out: dict = defaultdict(set)
+    for part in chunks(sorted(ids)):
+        items: dict = defaultdict(set)
+        for oid, item, mine, its, whole in (await db.execute(
+                select(Order.id, Order.device_id, OrderItem.asset_id, OrderItem.complaint, Order.complaint)
+                .outerjoin(OrderItem, OrderItem.order_id == Order.id)
+                .where(Order.org_id == org_id, Order.id.in_(part)))).all():
+            items[oid] |= {item, mine} - {None}
+            for thing, text in ((mine, its), (item, whole)):
+                if thing and _same(text):
+                    out[(oid, thing)].add(("problem", _same(text)))
+        for oid, item, ref, name in (await db.execute(
+                select(OrderLine.order_id, OrderItem.asset_id, OrderLine.ref_id, OrderLine.description)
+                .outerjoin(OrderItem, OrderItem.id == OrderLine.order_item_id)
+                .where(OrderLine.org_id == org_id, OrderLine.order_id.in_(part), is_service, ~is_discount))).all():
+            for thing in ({item} if item else items[oid]):
+                out[(oid, thing)] |= {("service", x) for x in (ref, _same(name)) if x}
+    return out
+
+
+async def _before_reopening(db, org_id: str, reopened: dict) -> dict:
+    """{job id: who it was assigned to when it was first closed}, for reopened jobs ({id: closed at})
+    that were given to somebody else since, from the activity log."""
+    out: dict = {}
+    for part in chunks(sorted(reopened)):
+        for oid, at, diff, before in (await db.execute(select(
+                AuditLog.entity_id, AuditLog.created_at, AuditLog.diff, AuditLog.before).where(
+                AuditLog.org_id == org_id, AuditLog.entity_type.in_(("orders", "order")), AuditLog.entity_id.in_(part),
+                AuditLog.created_at > min(reopened[i] for i in part)).order_by(AuditLog.created_at))).all():
+            if oid in out or at <= reopened[oid]:
+                continue
+            moved = (diff or {}).get("assigned_to_id")          # handed over on the job (orders._audit_assignment)
+            if isinstance(moved, dict) and "from" in moved:
+                out[oid] = moved["from"]
+            elif "assigned_to_id" in (before or {}):            # or by anything else (db/activity)
+                out[oid] = before["assigned_to_id"]
+    return out
+
+
+class Returns:
+    """Which jobs can be `followed`, `when` the ones that came back did, and `whose` they were."""
+
+    def __init__(self):
+        self.followed, self.when, self.whose = set(), {}, {}
+
+    def who(self, o) -> Optional[str]:
+        return self.whose.get(o.id, o.assigned_to_id)
+
+
+async def came_back(db, org_id: str, jobs: list, logs: dict, group) -> Returns:
+    """`jobs` are (id, closed_at, device_id, assigned_to_id) rows, `logs` their status history in order,
+    `group(key)` a status's stage."""
+    out = Returns()
     if not jobs:
-        return set(), {}
+        return out
     items = defaultdict(set)
     for j in jobs:
         if j.device_id:
@@ -134,11 +201,18 @@ async def came_back(db, org_id: str, jobs: list, logs: dict, group) -> tuple:
             by_item[item].append(r)
         if r.continued_from_order_id:
             linked[r.continued_from_order_id].append(r)
-    followed, back = set(), {}
+
+    def after(j, r): return r.id != j.id and j.closed_at < r.created_at <= j.closed_at + timedelta(days=COMEBACK_DAYS)
+    again = {j.id: [r.created_at for r in linked[j.id] if after(j, r)] for j in jobs}
+    met = [(j, r, item) for j in jobs for item in items[j.id] for r in by_item[item]
+           if after(j, r) and r.split_from_order_id != j.id]
+    work = await _work_done(db, org_id, {x.id for j, r, _ in met for x in (j, r)}) if met else {}
+    for j, r, item in met:
+        if work.get((j.id, item), set()) & work.get((r.id, item), set()):
+            again[j.id].append(r.created_at)
+
+    reopened = {}
     for j in jobs:
-        end = j.closed_at + timedelta(days=COMEBACK_DAYS)
-        again = [r.created_at for r in [*linked[j.id], *(r for i in items[j.id] for r in by_item[i])]
-                 if r.id != j.id and r.split_from_order_id != j.id and j.closed_at < r.created_at <= end]
         closed = None
         for log in logs.get(j.id, ()):       # closed, then open again days later
             g = group(log.to_status)
@@ -146,28 +220,38 @@ async def came_back(db, org_id: str, jobs: list, logs: dict, group) -> tuple:
                 closed = closed or log.changed_at
             elif closed is not None:
                 if g not in (None, "dropped") and REOPENED_AFTER <= log.changed_at - closed <= timedelta(days=COMEBACK_DAYS):
-                    again.append(log.changed_at)
+                    again[j.id].append(log.changed_at)
+                    reopened.setdefault(j.id, closed)
                 closed = None
-        if items[j.id] or again:
-            followed.add(j.id)
-        if again:
-            back[j.id] = min(again)
-    return followed, back
+        if items[j.id] or again[j.id]:
+            out.followed.add(j.id)
+        if again[j.id]:
+            out.when[j.id] = min(again[j.id])
+    if reopened:
+        out.whose = await _before_reopening(db, org_id, reopened)
+    return out
 
 
-async def comebacks(db, org_id: str, jobs: Finished) -> tuple:
+async def comebacks(db, org_id: str, jobs: Finished) -> Returns:
     return await came_back(db, org_id, jobs.rows, jobs.logs, jobs.group)
 
 
-def first_time(jobs: Finished, seen: tuple, windows: list, now: datetime, who: Optional[str] = None) -> dict:
+def ever_reopened(org_id: str, groups: dict):
+    """Ids of jobs that left a closed status for an open one."""
+    closed = sorted(k for k, (g, _) in groups.items() if g == "closed") or [""]
+    ended = sorted(k for k, (g, _) in groups.items() if g in ("closed", "dropped")) or [""]
+    return select(OrderStatusLog.order_id).where(
+        OrderStatusLog.org_id == org_id, OrderStatusLog.from_status.in_(closed), OrderStatusLog.to_status.notin_(ended))
+
+
+def first_time(jobs: Finished, seen: Returns, windows: list, now: datetime, who: Optional[str] = None) -> dict:
     """{"value", "previous", "came_back", "finished", "watching"}: the share of followed jobs that did
     not come back. Jobs just finished haven't had the time to: `watching` says how many are still inside
     their days, and the period before is taken as it stood the same time after it ended, so the two
     have had equally long."""
-    followed, back = seen
-    out = []
+    back, out = seen.when, []
     for w, until in zip(windows, (now, now - (windows[0][0] - windows[1][0]))):
-        mine = [o for o in jobs.within(w) if o.id in followed and (who is None or o.assigned_to_id == who)]
+        mine = [o for o in jobs.within(w) if o.id in seen.followed and (who is None or seen.who(o) == who)]
         out.append((mine, sum(1 for o in mine if o.id in back and back[o.id] <= until)))
     (mine, n), (before, n_before) = out
     watching = sum(1 for o in mine if o.id not in back and o.closed_at > now - timedelta(days=COMEBACK_DAYS))

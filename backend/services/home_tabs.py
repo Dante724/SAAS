@@ -305,6 +305,10 @@ async def overview(db, r: Reader, p: trend.Period) -> dict:
     want_target = r.sales and r.whole_shop
 
     async def work(): return (await open_work(db, r.org_id, r.places, r.job_conds, r.at))[2]
+
+    async def jobs_finished():
+        done = await b.once("finished", finished)
+        return {"value": len(done.within(p.now)), "previous": len(done.within(p.before)), "to": finished_link(p)}
     async def finished(): return await _finished(db, r, windows)
     async def owed(): return await owed_now(db, r)
     async def target_amount(): return await trend.get_target(db, r.org_id)
@@ -394,6 +398,7 @@ async def overview(db, r: Reader, p: trend.Period) -> dict:
     b.out["measures"] = [*(["sales"] if r.sales else []), *(["profit"] if r.profit else []), "jobs_finished"]
     b.out["tabs"] = r.tabs()
     await b.add("jobs", jobs)
+    await b.add("jobs_finished", jobs_finished)
     if r.owed:
         await b.add("to_collect", to_collect)
     if r.balances:
@@ -438,6 +443,11 @@ async def my_jobs(db, r: Reader) -> list:
     return out
 
 
+def finished_link(p: trend.Period, who: Optional[str] = None) -> str:
+    """The jobs a "finished" count on Home is made of: closed on these days, dropped ones left out."""
+    return f"/orders?closed_from={p.start}&closed_to={p.end}" + (f"&assignee={who}" if who else "")
+
+
 def _report(r: Reader, key: str, p: trend.Period) -> dict:
     """{"to"} of the report a figure opens, when it is on this person's list."""
     if r.reports is not None and key not in r.reports:
@@ -448,10 +458,16 @@ def _report(r: Reader, key: str, p: trend.Period) -> dict:
 async def business(db, r: Reader, p: trend.Period, extras: set) -> dict:
     b, windows = Blocks(db), [p.now, p.before]
 
-    async def mix(): return (await sales_mix(db, r.org_id, [p.now], r.places, dropped=r.dropped))[0]
+    async def sales():
+        """The period's sales by type, then net sales for each step of the profit line, in one pass."""
+        return await sales_mix(db, r.org_id, [p.now], r.places, dropped=r.dropped,
+                               extra=trend.line_windows(p) if r.profit else [])
+
+    async def mix(): return (await b.once("sales", sales))[0]
 
     async def profit():
-        s = await trend.series(db, r.org_id, "profit", p, r.places, r.job_conds, dropped=r.dropped)
+        nets = [x["net"] for x in (await b.once("sales", sales))[1:]]
+        s = await trend.series(db, r.org_id, "profit", p, r.places, r.job_conds, dropped=r.dropped, nets=nets)
         return {"value": s["total"], "previous": s["previous_to_date"], "unit": s["unit"], "points": s["points"],
                 "previous_points": s["previous_points"]}
 
@@ -466,7 +482,7 @@ async def business(db, r: Reader, p: trend.Period, extras: set) -> dict:
         return total
 
     async def types():
-        m = await b.once("mix", mix)
+        m = await mix()
         total = m["net"]["revenue"]
         cost = {k: float(v) for k, v in m["cost"].items()}
         if r.hours and r.payroll_ids is None and r.profit:
@@ -488,7 +504,7 @@ async def business(db, r: Reader, p: trend.Period, extras: set) -> dict:
         return {"total": total, "rows": rows}
 
     async def services():
-        rows = (await b.once("mix", mix))["items"]["labour"]
+        rows = (await mix())["items"]["labour"]
         top = sorted(rows.items(), key=lambda x: (-x[1]["amount"], x[0]))[:5]
         return [{"name": n, "amount": q2(x["amount"]), "jobs": len(x["jobs"])} for n, x in top]
 
@@ -508,8 +524,10 @@ async def business(db, r: Reader, p: trend.Period, extras: set) -> dict:
     return b.out
 
 
-def _mean(hours: list) -> Optional[float]:
-    return round(sum(hours) / len(hours), 1) if hours else None
+def _turnaround(jobs: list) -> Optional[float]:
+    """Hours from taken in to closed, on average."""
+    took = [(o.closed_at - o.created_at).total_seconds() / 3600 for o in jobs]
+    return round(sum(took) / len(took), 1) if took else None
 
 
 async def team(db, r: Reader, p: trend.Period, extras: set = frozenset()) -> dict:
@@ -521,33 +539,36 @@ async def team(db, r: Reader, p: trend.Period, extras: set = frozenset()) -> dic
         load = {w["employee_id"]: w for w in (await open_work(db, r.org_id, r.places, r.job_conds, r.at))[3]}
         earned = (await by_technician(db, r.org_id, [p.now], r.places, r.job_conds, dropped=r.dropped))[0]
         done = await b.once("finished", finished)
-        _, back = await quality.comebacks(db, r.org_id, done)
-        returned: dict = defaultdict(int)
+        back = await quality.comebacks(db, r.org_id, done)
+        returned, closed = defaultdict(int), defaultdict(list)
         for o in done.within(p.now):
-            returned[o.assigned_to_id] += o.id in back
+            closed[o.assigned_to_id].append(o)
+            if o.id in back.when:
+                returned[back.who(o)] += 1
         ids = r.payroll_ids if r.hours else {r.me}
         clocked = (await quality.hours(db, r.org_id, [p.now], r.places, ids))[0]
+        who = {*load, *earned, *closed, *returned, *clocked} - {None}
         if r.own:
-            clocked = {k: v for k, v in clocked.items() if k == r.me}
-        who = {*load, *earned, *clocked} - {None}
+            who &= {r.me}
         names = dict((await db.execute(select(Employee.id, Employee.name).where(
             Employee.org_id == r.org_id, Employee.id.in_(sorted(who))))).all()) if who else {}
         rows = []
         for i in who:
-            e, w = earned.get(i, {"jobs": 0, "revenue": 0.0, "hours": []}), load.get(i, {"open": 0, "overdue": 0})
-            row = {"id": i, "name": names.get(i, "—"), "open": w["open"], "late": w["overdue"], "finished": e["jobs"],
-                   "turnaround_hours": _mean(e["hours"]), "came_back": returned.get(i, 0),
-                   "to": f"/orders?assignee={i}&quick=open"}
+            w = load.get(i, {"open": 0, "overdue": 0})
+            row = {"id": i, "name": names.get(i, "—"), "open": w["open"], "late": w["overdue"], "finished": len(closed[i]),
+                   "turnaround_hours": _turnaround(closed[i]), "came_back": returned.get(i, 0),
+                   "to": f"/orders?assignee={i}&quick=open", "finished_to": finished_link(p, i)}
             if ids is None or i in ids:
                 billed, all_ = clocked.get(i, (0, 0))
                 row.update(billed_hours=round(billed / 3600, 2), clocked_hours=round(all_ / 3600, 2))
             if r.sales:
-                row["sales"] = q2(e["revenue"])
+                row["sales"] = q2(earned[i]["revenue"] if i in earned else 0)
             rows.append(row)
         rows.sort(key=lambda x: (-x["finished"], -x["open"], x["name"]))
-        nobody, e = load.get(None, {"open": 0, "overdue": 0}), earned.get(None, {"jobs": 0, "revenue": 0.0})
-        rest = {"open": nobody["open"], "late": nobody["overdue"], "finished": e["jobs"],
-                **({"sales": q2(e["revenue"])} if r.sales else {}), "to": "/orders?assignee=__none&quick=open"}
+        nobody = load.get(None, {"open": 0, "overdue": 0})
+        rest = {"open": nobody["open"], "late": nobody["overdue"], "finished": len(closed[None]),
+                **({"sales": q2(earned[None]["revenue"] if None in earned else 0)} if r.sales else {}),
+                "to": "/orders?assignee=__none&quick=open", "finished_to": finished_link(p, "__none")}
         return rows, rest
 
     def most(rows: list, key: str, least: int) -> Optional[dict]:
@@ -582,7 +603,8 @@ async def team(db, r: Reader, p: trend.Period, extras: set = frozenset()) -> dic
     await b.add("held_up", held_up)
     if "hours_weeks" in extras and r.hours:
         await b.add("hours_weeks", hours_weeks)
-    b.out["to"] = _report(r, "technicians", p).get("to")
+    if report := _report(r, "technicians", p):
+        b.out["report_to"] = report["to"]
     return b.out
 
 
@@ -590,28 +612,31 @@ async def mine(db, org_id: str, me: str, p: trend.Period, at) -> dict:
     """One person's own work in every branch: the jobs assigned to them, and their own hours. What is
     finished is their row on the Team tab."""
     b, windows = Blocks(db), [p.now, p.before]
-    conds = [Order.assigned_to_id == me]
 
-    async def jobs(): return await quality.finished_jobs(db, org_id, windows, conds, at)
+    async def jobs():
+        # a reopened job can be somebody else's by now and still have come back to them
+        groups = await quality.status_groups(db, org_id)
+        return await quality.finished_jobs(db, org_id, [*windows, p.before_full], [
+            (Order.assigned_to_id == me) | Order.id.in_(quality.ever_reopened(org_id, groups))], at, groups=groups)
 
-    async def days() -> dict:
-        unit, now, before = trend.buckets(p)
-        got = await by_technician(db, org_id, [p.now, p.before, p.before_full], None, conds, money=False)
-        rows = [x.get(me, {"jobs": 0, "hours": [], "at": []}) for x in got]
+    async def closed(window) -> list:
+        return [o for o in (await b.once("jobs", jobs)).within(window) if o.assigned_to_id == me]
 
-        def per(parts, moments):
-            return [{**label, "value": sum(a <= m <= z for m in moments)} for label, a, z in parts]
-        return {"finished": {"value": rows[0]["jobs"], "previous": rows[1]["jobs"]}, "unit": unit,
-                "points": per(now, rows[0]["at"]), "previous_points": per(before, rows[2]["at"]),
-                "turnaround_hours": {"value": _mean(rows[0]["hours"]), "previous": _mean(rows[1]["hours"])}}
+    async def finished():
+        return {"value": len(await closed(p.now)), "previous": len(await closed(p.before)), "to": finished_link(p, me)}
 
-    def part(name):
-        async def work(): return (await b.once("days", days))[name]
+    async def turnaround():
+        return {"value": _turnaround(await closed(p.now)), "previous": _turnaround(await closed(p.before))}
+
+    def line(parts, window):
+        async def work():
+            days = [o.closed_at for o in await closed(window)]
+            return [{**label, "value": sum(a <= d <= z for d in days)} for label, a, z in parts]
         return work
 
     async def first():
         done = await b.once("jobs", jobs)
-        return quality.first_time(done, await quality.comebacks(db, org_id, done), windows, now_utc())
+        return quality.first_time(done, await quality.comebacks(db, org_id, done), windows, now_utc(), me)
 
     async def first_time(): return await b.once("first", first)
 
@@ -619,14 +644,16 @@ async def mine(db, org_id: str, me: str, p: trend.Period, at) -> dict:
         f = await b.once("first", first)
         return {"value": f["came_back"], "previous": f["previous_came_back"]}
 
-    for name in ("finished", "unit", "points", "previous_points", "turnaround_hours"):
-        await b.add(name, part(name))
-
-    async def on_time(): return quality.on_time(await b.once("jobs", jobs), windows)
+    async def on_time(): return quality.on_time(await b.once("jobs", jobs), windows, me)
     async def hours(): return quality.hours_billed(await quality.hours(db, org_id, windows, None, {me}))
+
+    b.out["unit"], now, before = trend.buckets(p)
+    await b.add("finished", finished)
+    await b.add("points", line(now, p.now))
+    await b.add("previous_points", line(before, p.before_full))
+    await b.add("turnaround_hours", turnaround)
     await b.add("on_time", on_time)
     await b.add("hours_billed", hours)
     await b.add("came_back", came_back)
     await b.add("first_time", first_time)
     return b.out
-

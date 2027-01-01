@@ -123,8 +123,9 @@ def finished_conds(org_id: str, dropped: set) -> list:
 
 
 async def totals(db, org_id: str, measure: str, windows: list, places, job_conds: list, tz: str,
-                 dropped: Optional[set] = None) -> list:
-    """The measure's figure for each (from, to) window, by its report's own rule."""
+                 dropped: Optional[set] = None, nets: Optional[list] = None) -> list:
+    """The measure's figure for each (from, to) window, by its report's own rule. `nets`:
+    net sales' figures for the same windows when the caller has them."""
     if dropped is None:
         dropped = await revenue.dropped_keys(db, org_id)
     if measure == "jobs_finished":
@@ -133,7 +134,8 @@ async def totals(db, org_id: str, measure: str, windows: list, places, job_conds
             *finished_conds(org_id, dropped), Order.closed_at >= lo, Order.closed_at <= hi,
             *at_places(Order.location_id, places), *job_conds))).scalars())
         return [bisect_right(at, dt) - bisect_right(at, df - timedelta(microseconds=1)) for df, dt in windows]
-    nets = await revenue.net_sales_windows(db, org_id, windows, places, dropped=dropped)
+    if nets is None:
+        nets = await revenue.net_sales_windows(db, org_id, windows, places, dropped=dropped)
     if measure == "sales":
         return [n["revenue"] for n in nets]
     where = None if places is None else [places] if isinstance(places, str) else list(places)
@@ -151,9 +153,16 @@ def _points(parts: list, running: list) -> list:
             enumerate(zip(parts, running))]
 
 
+def line_windows(p: Period) -> list:
+    """The windows `series` reads for a line with no forecast, in its order."""
+    _, now, before = buckets(p)
+    return [*_running(now), *_running(before), p.before]
+
+
 async def series(db, org_id: str, measure: str, p: Period, places, job_conds: list = (), *,
-                 dropped: Optional[set] = None) -> dict:
-    """points and previous_points (per hour, day or week), the totals, and the month's forecast."""
+                 dropped: Optional[set] = None, nets: Optional[list] = None) -> dict:
+    """points and previous_points (per hour, day or week), the totals, and the month's forecast. `nets`:
+    net sales' figures for `line_windows` when the caller has them (profit)."""
     unit, now, before = buckets(p)
     earlier = []
     reason = ("not_this_month" if p.key != "month" else "not_for_profit" if measure == "profit"
@@ -163,7 +172,7 @@ async def series(db, org_id: str, measure: str, p: Period, places, job_conds: li
         earlier = _days(first, p.prev_start - timedelta(days=1), p.tz)
     groups = [now, before, *([earlier] if earlier else [])]
     windows = [w for g in groups for w in _running(g)]
-    got = await totals(db, org_id, measure, [*windows, p.before], places, job_conds, p.tz, dropped)
+    got = await totals(db, org_id, measure, [*windows, p.before], places, job_conds, p.tz, dropped, nets)
     runs, i = [], 0
     for g in groups:
         runs.append(got[i:i + len(g)])
