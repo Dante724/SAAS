@@ -129,8 +129,9 @@ export function aheadWords(total: number, before: number | null, period: Period,
 export const pct = (n: number) => `${Math.round(n)}%`;
 export { plural, first };
 
-/** With one location picked: the shop's costs that belong to no location are not in its profit. */
-export const shopCostsLeftOut = (n: number | null | undefined): string | null => (n && n > 0 ? `Costs that belong to no location are left out: ${wholeMoney(n)}.` : null);
+/** With one location picked: the shop's costs that belong to no location are not in its profit. Short: it
+ *  shares one line with the forecast note on Overview, which must not grow at 1280 wide. */
+export const shopCostsLeftOut = (n: number | null | undefined): string | null => (n && n > 0 ? `Shop-wide costs are left out: ${wholeMoney(n)}.` : null);
 /** Money the figure leaves out because its currency has no exchange rate: said beside the figure. */
 export function leftOut(u: Unconverted[] | null | undefined): string | null {
   if (!u?.length) return null;
