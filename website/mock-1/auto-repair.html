@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en" data-assets="../assets/">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Auto repair shop software for cars, trucks, RVs and bikes · Teckli</title>
+<meta name="description" content="From a family hatchback to a fleet truck or an RV. Check vehicles in by VIN or plate, send the estimate, and let customers approve each line from their phone.">
+<link rel="icon" href="../assets/icon-32.png">
+<link rel="preload" href="../assets/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body class="p-trade">
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- Teckli symbol and full logo. mark + logo are for navy backgrounds, logo-ink is for white. -->
+  <symbol id="mark" viewBox="75 48 1120 1120"><g fill="none" stroke="#7fa8ff"><path stroke-width="80" d="M942.5 723.5L1103.9 1003A52 52 0 0 1 1058.8 1081L577 1081M547 827L1093 827A52 52 0 0 0 1138 749L1132.5 739.5M492.9 932.7L170.1 932.7A52 52 0 0 1 125.1 854.7L366 437.4M601 538.4L328 1011.3A52 52 0 0 0 373 1089.3L384 1089.3M536.5 438.7L697.9 159.2A52 52 0 0 1 788 159.2L1028.9 576.5M823.9 729.5L550.9 256.6A52 52 0 0 0 460.8 256.6L455.3 266.1"/><g stroke-width="63"><circle cx="907" cy="662" r="71.5"/><circle cx="564" cy="933" r="71.5"/><circle cx="501" cy="500" r="71.5"/></g></g></symbol>
+  <symbol id="logo" viewBox="78 90 3640 1040"><g fill="none" stroke="#7fa8ff"><path stroke-width="80" d="M942.5 723.5L1103.9 1003A52 52 0 0 1 1058.8 1081L577 1081M547 827L1093 827A52 52 0 0 0 1138 749L1132.5 739.5M492.9 932.7L170.1 932.7A52 52 0 0 1 125.1 854.7L366 437.4M601 538.4L328 1011.3A52 52 0 0 0 373 1089.3L384 1089.3M536.5 438.7L697.9 159.2A52 52 0 0 1 788 159.2L1028.9 576.5M823.9 729.5L550.9 256.6A52 52 0 0 0 460.8 256.6L455.3 266.1"/><g stroke-width="63"><circle cx="907" cy="662" r="71.5"/><circle cx="564" cy="933" r="71.5"/><circle cx="501" cy="500" r="71.5"/></g></g><path fill="#fff" d="M1443 382.5L1930.5 382.5L1930.5 285L1443 285ZM1638 935L1735.5 935L1735.5 376L1638 376ZM2304.5 744.9A235.6 235.6 0 1 0 2277.3 822.9L2155.8 822.9A136.5 146.3 0 0 1 1939.9 744.9ZM2200 657.1L1943.7 657.1A136.5 146.3 0 0 1 2200 657.1ZM2811.5 618.1A235.6 235.6 0 1 0 2811.5 796.9L2701.5 796.9A136.5 146.3 0 1 1 2701.5 618.1ZM2873 935L2970.5 935L2970.5 285L2873 285ZM2967.3 800.3L3063.5 702.5L3193.1 935L3302 935L3133 631.9L3282.5 480L3155.8 480L2967.3 671.5ZM3360.5 935L3458 935L3458 285L3360.5 285ZM3588 935L3685.5 935L3685.5 480L3588 480Z"/><circle fill="#7fa8ff" cx="3636.8" cy="351.6" r="68.3"/></symbol>
+  <symbol id="logo-ink" viewBox="78 90 3640 1040"><g fill="none" stroke="#174ac2"><path stroke-width="80" d="M942.5 723.5L1103.9 1003A52 52 0 0 1 1058.8 1081L577 1081M547 827L1093 827A52 52 0 0 0 1138 749L1132.5 739.5M492.9 932.7L170.1 932.7A52 52 0 0 1 125.1 854.7L366 437.4M601 538.4L328 1011.3A52 52 0 0 0 373 1089.3L384 1089.3M536.5 438.7L697.9 159.2A52 52 0 0 1 788 159.2L1028.9 576.5M823.9 729.5L550.9 256.6A52 52 0 0 0 460.8 256.6L455.3 266.1"/><g stroke-width="63"><circle cx="907" cy="662" r="71.5"/><circle cx="564" cy="933" r="71.5"/><circle cx="501" cy="500" r="71.5"/></g></g><path fill="#071633" d="M1443 382.5L1930.5 382.5L1930.5 285L1443 285ZM1638 935L1735.5 935L1735.5 376L1638 376ZM2304.5 744.9A235.6 235.6 0 1 0 2277.3 822.9L2155.8 822.9A136.5 146.3 0 0 1 1939.9 744.9ZM2200 657.1L1943.7 657.1A136.5 146.3 0 0 1 2200 657.1ZM2811.5 618.1A235.6 235.6 0 1 0 2811.5 796.9L2701.5 796.9A136.5 146.3 0 1 1 2701.5 618.1ZM2873 935L2970.5 935L2970.5 285L2873 285ZM2967.3 800.3L3063.5 702.5L3193.1 935L3302 935L3133 631.9L3282.5 480L3155.8 480L2967.3 671.5ZM3360.5 935L3458 935L3458 285L3360.5 285ZM3588 935L3685.5 935L3685.5 480L3588 480Z"/><circle fill="#174ac2" cx="3636.8" cy="351.6" r="68.3"/></symbol>
+  <symbol id="arr" viewBox="0 0 12 12"><path d="M2 6h8M6.5 2.5L10 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="arl" viewBox="0 0 12 12"><path d="M10 6H2M5.5 2.5L2 6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="check" viewBox="0 0 16 16"><path d="M3.5 8.4l2.8 2.8L12.5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="minus" viewBox="0 0 16 16"><path d="M3 8h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="x" viewBox="0 0 16 16"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+</svg>
+
+<header class="hdr" id="top">
+  <div class="hdr-in">
+    <a href="index.html" class="wordmark" aria-label="Teckli home"><svg viewBox="0 0 3640 1040" aria-hidden="true"><use href="#logo-ink"/></svg></a>
+    <nav class="nav" id="nav" aria-label="Primary">
+      <ul>
+        <li><a href="product.html">Product</a></li>
+        <li class="has"><button type="button" class="sub-b" aria-expanded="false" aria-controls="indMenu" data-on>Industries <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.500 4.500L6 8l3.500-3.500"/></svg></button>
+          <div class="mega" id="indMenu"><ul><li><a href="phone-repair.html"><img src="../assets/photos/repair-lab-2-600.webp" alt="" width="600" height="400" loading="lazy"><span><b>Phones &amp; computers</b><em>IMEI, passcode, storage</em></span></a></li><li><a href="auto-repair.html" aria-current="page"><img src="../assets/photos/mechanic-stool-600.webp" alt="" width="600" height="400" loading="lazy"><span><b>Vehicles</b><em>VIN, plate, mileage</em></span></a></li><li><a href="appliance-repair.html"><img src="photos/washer-600.webp" alt="" width="600" height="400" loading="lazy"><span><b>Appliances</b><em>Brand, model, serial</em></span></a></li><li><a href="small-engine-repair.html"><img src="../assets/photos/generator-red-600.webp" alt="" width="600" height="400" loading="lazy"><span><b>Small engines &amp; tools</b><em>Serial, hours, warranty</em></span></a></li><li><a href="marine-repair.html"><img src="../assets/photos/boat-engine-600.webp" alt="" width="600" height="400" loading="lazy"><span><b>Marine</b><em>Hull ID, engine serial</em></span></a></li><li><a href="general-repair.html"><img src="../assets/photos/tailor-fitting-1280.webp" alt="" width="1280" height="1920" loading="lazy"><span><b>Tailoring, watches &amp; more</b><em>A general template</em></span></a></li></ul><p><a class="link" href="industries.html">All industries <svg class=arr aria-hidden="true"><use href="#arr"/></svg></a></p></div></li>
+        <li><a href="switching.html">Switching</a></li>
+        <li><a href="about.html">About</a></li>
+        <li class="m-only"><a href="pricing.html">Pricing</a></li>
+        <li class="m-only"><button type="button" data-live="sign-in">Sign in</button></li>
+        <li class="m-only"><button type="button" data-demo>Book a demo</button></li>
+      </ul>
+    </nav>
+    <div class="hdr-right">
+      <a class="plain" href="pricing.html">Pricing</a>
+      <button class="plain" type="button" data-live="sign-in">Sign in</button>
+      <button class="btn btn-line btn-sm d-only" type="button" data-demo>Book a demo</button>
+      <button class="btn btn-solid btn-sm" type="button" data-live="sign-up">Start free trial <svg class=arr aria-hidden="true"><use href="#arr"/></svg></button>
+      <button class="menu" id="menuBtn" type="button" aria-label="Menu" aria-controls="nav" aria-expanded="false"><i></i><i></i></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+<section class="phead t" aria-labelledby="pTitle">
+  <div class="wrap phead-in">
+    <div class="phead-c"><p class="eyebrow"><a href="industries.html">Industries</a></p><h1 class="title" id="pTitle">Auto repair shop software for cars, trucks, RVs and bikes</h1><p class="lede">From a family hatchback to a fleet truck or an RV. Check vehicles in by VIN or plate, send the estimate, and let customers approve each line from their phone.</p><div class="ctas"><button class="btn btn-solid btn-lg" type="button" data-live="sign-up">Start free trial <svg class=arr aria-hidden="true"><use href="#arr"/></svg></button><button class="btn btn-line btn-lg" type="button" data-demo>Book a demo</button></div><p class="fine"><span>No card needed</span><i class="sep" aria-hidden="true"></i><span>From $29 a month</span></p></div>
+    <div class="phead-pic"><img src="../assets/photos/mechanic-stool-960.webp" alt="A mechanic working on a pickup&#x27;s front brake" width="960" height="640" style="object-position:62% 50%"><div class="th-job"><div><b>2019 Honda CR-V</b><em data-id="WO-1047">WO-1047, ready for pickup</em></div><i class="st" data-s="ready">Ready</i></div><span class="tag">Sample job</span></div>
+  </div>
+</section>
+<section class="sec grey" aria-labelledby="inTitle">
+  <div class="wrap two-col">
+    <div class="copy"><h2 class="title" id="inTitle">It asks for exactly what your trade needs.</h2><p class="lede">Check-in starts from the Vehicles template. Nothing is missing when the job reaches the bench.</p><ul class="who ticks"><li><svg aria-hidden="true"><use href="#check"/></svg>Independent auto repair shops</li><li><svg aria-hidden="true"><use href="#check"/></svg>Truck and fleet service shops</li><li><svg aria-hidden="true"><use href="#check"/></svg>RV service centers</li><li><svg aria-hidden="true"><use href="#check"/></svg>Motorcycle and e-bike workshops</li><li><svg aria-hidden="true"><use href="#check"/></svg>Tire, brake and quick-service shops</li><li><svg aria-hidden="true"><use href="#check"/></svg>Multi-bay and multi-location garages</li></ul></div>
+    <div class="win intakew"><div class="win-top"><b>New job</b><span class="tag">Sample data</span></div><dl class="kv intake"><div><dt>Vehicle</dt><dd>2019 Honda CR-V</dd></div><div><dt>VIN</dt><dd>Kept on its history</dd></div><div><dt>Plate</dt><dd>Finds the vehicle again</dd></div><div><dt>Mileage</dt><dd>61,240 miles</dd></div><div class=full><dt>Customer says</dt><dd>Grinding when I brake, and it pulls left.</dd></div><div><dt>Photos</dt><dd>4 taken at check-in</dd></div></dl><p class="intake-f"><span class="ubtn">Create job</span></p></div>
+  </div>
+</section>
+<section class="sec" aria-labelledby="fiveTitle">
+  <div class="wrap"><div class="head"><h2 class="title" id="fiveTitle">From check-in to paid.</h2></div><ol class="five"><li><i class="st" data-s="new">New</i><h3>Check in</h3><p>Find the vehicle by VIN or plate, log the mileage and take photos.</p></li><li><i class="st" data-s="diag">Estimate</i><h3>Estimate</h3><p>On Pro, AI turns “grinding when braking” into an inspection, pads and rotors. You check the prices.</p></li><li><i class="st" data-s="done">Approved</i><h3>Approval</h3><p>The customer approves each line on their phone and signs.</p></li><li><i class="st" data-s="parts">Waiting parts</i><h3>Parts</h3><p>Received parts are charged to the right vehicle.</p></li><li><i class="st" data-s="ready">Ready</i><h3>Pickup and pay</h3><p>Record the payment at the counter. Hours post when the job closes.</p></li></ol></div>
+</section>
+<section class="sec tight" aria-labelledby="fTitle">
+  <div class="wrap two-col top"><div><h2 class="title stick" id="fTitle">What you get at the bench.</h2></div><ul class="feats"><li><h3>Declined work is saved</h3><p>What they turn down today is there for the next visit.</p></li><li><h3>Parts booked to the job <span class=tag>Pro</span></h3><p>Order from the repair order. Received parts are costed into the margin.</p></li><li><h3>Fleet-ready</h3><p>Unit numbers and account billing, with every service on the vehicle's history.</p></li><li><h3>Bays that keep moving</h3><p>A job board shows what's waiting on parts, approval or a technician.</p></li><li><h3>Payroll from closed jobs <span class=tag>Pro</span></h3><p>Commission and hours post when the job closes, ready for the pay run.</p></li><li><h3>One history per vehicle</h3><p>Every visit stays on the vehicle, found by VIN or plate.</p></li></ul></div>
+</section>
+<section class="sec" id="faq" aria-labelledby="faqTitle">
+  <div class="wrap qa">
+    <div><h2 class="title" id="faqTitle">Vehicles, answered.</h2><p class="lede">Something else? Book a demo and ask us anything, or <a class="inl" href="pricing.html#faq">read every question</a>.</p><button class="btn btn-line" type="button" data-demo>Book a demo</button></div>
+    <div class="faq"><details open><summary>Does Teckli work for truck, fleet and RV repair?<svg aria-hidden="true"><use href="#plus"/></svg></summary><p>Yes. The vehicle template covers cars, trucks, RVs and bikes, with unit numbers and account billing for fleets.</p></details><details><summary>Can customers approve repairs by text?<svg aria-hidden="true"><use href="#plus"/></svg></summary><p>Yes. They get a link by SMS or WhatsApp, approve each line and sign on their phone.</p></details><details><summary>Does it keep each vehicle's service history?<svg aria-hidden="true"><use href="#plus"/></svg></summary><p>Every job stays on the vehicle's record, found by VIN or plate.</p></details><details><summary>What does it cost?<svg aria-hidden="true"><use href="#plus"/></svg></summary><p>Teckli starts at $29 a month for up to 2 people. Shop is $69 a month for 4 people and adds inventory, barcode scanning and reports. Pro is $129 and adds purchase orders, payroll and AI estimate drafting. Every trial includes all Pro features for 14 days, no card.</p></details><details><summary>Can I bring my existing records?<svg aria-hidden="true"><use href="#plus"/></svg></summary><p>Yes. Send an export from your current system or spreadsheets and we bring customers, devices and stock across, free on every plan. You can take your first job the day you sign up.</p></details></div>
+  </div>
+</section>
+<section class="sec" aria-labelledby="otherTitle"><div class="wrap"><div class="head"><h2 class="title" id="otherTitle">We cover other benches too.</h2></div><ul class="trades five-up"><li><a href="phone-repair.html"><img src="../assets/photos/repair-lab-2-960.webp" alt="A technician repairing a phone at a bench" width="960" height="640" style="object-position:28% 50%" loading="lazy"><h3>Phones &amp; computers</h3><p class="asks"><b>Asks for</b> IMEI, passcode, storage</p></a></li><li><a href="appliance-repair.html"><img src="photos/washer-960.webp" alt="A front-loading washing machine with its drum turning" width="960" height="640" loading="lazy"><h3>Appliances</h3><p class="asks"><b>Asks for</b> brand, model, serial</p></a></li><li><a href="small-engine-repair.html"><img src="../assets/photos/generator-red-960.webp" alt="A red portable generator on grass" width="960" height="640" style="object-position:52% 50%" loading="lazy"><h3>Small engines &amp; tools</h3><p class="asks"><b>Asks for</b> serial, hours, warranty</p></a></li><li><a href="marine-repair.html"><img src="../assets/photos/boat-engine-960.webp" alt="A mechanic working on an outboard engine on the water" width="960" height="640" style="object-position:50% 35%" loading="lazy"><h3>Marine</h3><p class="asks"><b>Asks for</b> hull ID, engine serial</p></a></li><li><a href="general-repair.html"><img src="../assets/photos/tailor-fitting-1280.webp" alt="A tailor measuring a customer in a suit shop" width="1280" height="1920" style="object-position:50% 62%" loading="lazy"><h3>Tailoring, watches &amp; more</h3><p class="asks"><b>Starts from</b> a general template</p></a></li></ul></div></section>
+<section class="end" id="start" aria-labelledby="startTitle">
+  <div class="wrap end-in">
+    <div>
+      <h2 class="big" id="startTitle">See your own business on Teckli.</h2>
+      <p class="lede">14 days of every Pro feature, AI included. No credit card. Or book a 30-minute demo and we'll set your business up live.</p>
+      <div class="ctas"><button class="btn btn-solid btn-lg" type="button" data-live="sign-up">Start free trial <svg class=arr aria-hidden="true"><use href="#arr"/></svg></button><button class="btn btn-line btn-lg" type="button" data-demo>Book a demo</button></div>
+    </div>
+    <div class="win tr" id="tracker" data-item="2019 Honda CR-V">
+      <div class="win-top"><b>What your customer sees</b><span class="tag">Sample data</span></div>
+      <div class="scr-b">
+        <p class="tr-h">Your 2019 Honda CR-V is ready for pickup.</p>
+        <ol class="tl"><li class="ok"><b>Checked in</b><span>Mon 9:12 am, with photos</span></li><li class="ok"><b>You approved the estimate</b><span>Mon 12:05 pm, signed</span></li><li class="ok"><b>Parts arrived</b><span>Tue 2:14 pm</span></li><li class="now"><b>Ready for pickup</b><span>Open until 6:00 pm today</span></li></ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot-g">
+      <div class="foot-b"><a href="index.html" class="wordmark" aria-label="Teckli home"><svg viewBox="0 0 3640 1040" aria-hidden="true"><use href="#logo-ink"/></svg></a><p>Jobs, customers, stock, staff and payments in one place.</p></div>
+      <div><p class="foot-h">Product</p><ul><li><a href="product.html">Product tour</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="switching.html">Switching to Teckli</a></li><li><a href="../changelog/">What's new</a></li></ul></div>
+      <div><p class="foot-h">Industries</p><ul><li><a href="phone-repair.html">Phones &amp; computers</a></li><li><a href="auto-repair.html">Vehicles</a></li><li><a href="appliance-repair.html">Appliances</a></li><li><a href="small-engine-repair.html">Small engines &amp; tools</a></li><li><a href="marine-repair.html">Marine</a></li><li><a href="general-repair.html">Tailoring, watches &amp; more</a></li></ul></div>
+      <div><p class="foot-h">Resources</p><ul><li><a href="../compare/">Compare Teckli</a></li><li><a href="../guides/choose-repair-shop-software/">How to choose</a></li><li><a href="pricing.html#faq">Questions</a></li></ul></div>
+      <div><p class="foot-h">Company</p><ul><li><a href="about.html">About us</a></li><li><button type="button" data-demo>Book a demo</button></li><li><button type="button" data-live="sign-in">Sign in</button></li></ul></div>
+    </div>
+    <div class="legal"><span>© <span id="yr">2026</span> Teckli</span><span><a href="../privacy/">Privacy</a> <a href="../terms/">Terms</a></span><span>Product screens show sample data.</span></div>
+    <details class="credits"><summary>Photo credits</summary><ul><li>Repair lab 1: <a href="https://commons.wikimedia.org/wiki/File:Repair_Lab_(48115787881).jpg" rel="noopener">Redaktion NdW</a>, CC BY 2.0 (<a href="https://creativecommons.org/licenses/by/2.0" rel="noopener license">license</a>)</li><li>Repair lab 2: <a href="https://commons.wikimedia.org/wiki/File:Repair_Lab_(48115819418).jpg" rel="noopener">Redaktion NdW</a>, CC BY 2.0 (<a href="https://creativecommons.org/licenses/by/2.0" rel="noopener license">license</a>)</li><li>Mechanic stool: <a href="https://commons.wikimedia.org/wiki/File:DSC_6745_A_mechanic_sitting_on_a_small_wooden_stool_working_on_the_front_suspension_of_a_raised_pickup_truck_in_a_garage.jpg" rel="noopener">PattayaPatrol</a>, CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0" rel="noopener license">license</a>)</li><li>Generator red: <a href="https://commons.wikimedia.org/wiki/File:Portable_electrical_generator_side.jpg" rel="noopener">Wikimedia Commons</a>, CC BY-SA 3.0 (<a href="http://creativecommons.org/licenses/by-sa/3.0/" rel="noopener license">license</a>)</li><li>Generator yard: <a href="https://commons.wikimedia.org/wiki/File:Let%27s_Generate!_(29004208321).jpg" rel="noopener">Alan Levine from Strawberry, United States</a>, CC BY 2.0 (<a href="https://creativecommons.org/licenses/by/2.0" rel="noopener license">license</a>)</li><li>Outboard students: <a href="https://commons.wikimedia.org/wiki/File:Students_work_on_an_outboard_motor._(21258483309).jpg" rel="noopener">Official U.S. Navy Page from United States of America</a>, Public domain</li><li>Boat engine: <a href="https://commons.wikimedia.org/wiki/File:Engineer_person_working_on_boat_engine.jpg" rel="noopener">Hillebrand Steve, U.S. Fish and Wildlife Service</a>, Public domain</li><li>Hero, phone teardown, motorcycle, workshop, tool wall and screwdriver photos: Unsplash, <a href="https://unsplash.com/license" rel="noopener license">Unsplash License</a></li><li>Watch movement: <a href="https://commons.wikimedia.org/wiki/File:Fertigung_Bruno_S%C3%B6hnle_03.jpg" rel="noopener">Bruno Söhnle GmbH</a>, CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0" rel="noopener license">license</a>), cropped</li><li>Gem setting: <a href="https://commons.wikimedia.org/wiki/File:Adjusting_gems.JPG" rel="noopener">Mauro Cateb</a>, CC BY-SA 3.0 (<a href="https://creativecommons.org/licenses/by-sa/3.0" rel="noopener license">license</a>), cropped</li><li>Tailor fitting: <a href="https://commons.wikimedia.org/wiki/File:A82I5066.jpg" rel="noopener">Semwalbespoke</a>, CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0" rel="noopener license">license</a>), cropped</li><li>Bowling balls: <a href="https://commons.wikimedia.org/wiki/File:Balls_in_bowling.jpg" rel="noopener">Daniil Ryzhkov</a>, CC BY 3.0 (<a href="https://creativecommons.org/licenses/by/3.0" rel="noopener license">license</a>), cropped</li></ul></details>
+  </div>
+</footer>
+
+<dialog id="demo" aria-labelledby="demoTitle">
+  <button type="button" class="dx" aria-label="Close" data-close><svg aria-hidden="true"><use href="#x"/></svg></button>
+  <h2 class="sub" id="demoTitle">See your shop on Teckli in 30 minutes.</h2>
+  <p>Tell us a little about your shop and we'll email you to find a time.</p>
+  <form id="demoForm">
+    <label>Full name<input name="name" autocomplete="name" required></label>
+    <label>Work email<input name="email" type="email" autocomplete="email" required></label>
+    <label>Shop name<input name="shop" autocomplete="organization" required></label>
+    <button class="btn btn-solid" type="submit">Request a demo</button>
+  </form>
+  <p class="demo-ok" id="demoOk" hidden>This is a design mock, so nothing was sent.</p>
+</dialog>
+<div class="note" id="note" role="status" aria-live="polite"></div>
+
+<script src="mock.js"></script>
+</body>
+</html>

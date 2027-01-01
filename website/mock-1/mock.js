@@ -1,4 +1,6 @@
-/* Teckli Mock 1. No libraries, no requests. The page is complete without this file. */
+/* Teckli Mock 1. No libraries, no requests. Every page is complete without this file.
+   Each part() belongs to one section and runs only on pages that have it. It sets up the
+   controls, then returns the motion for that section, which starts when motion is on. */
 (() => {
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
   let still = matchMedia("(prefers-reduced-motion: reduce)").matches, moving = !still;
@@ -24,193 +26,12 @@
   nav.addEventListener("click", e => e.target.closest("a") && setMenu(false));
   addEventListener("keydown", e => { if (e.key === "Escape" && nav.classList.contains("on")) { setMenu(false); menu.focus(); } });
 
-  /* ── Hero: one sample job per trade ── */
-  const P = "../assets/photos/";
-  const JOBS = {
-    phone: { pic: "iphone-mat-960", alt: "An iPhone taken apart on a blue repair mat", name: "Apple iPhone\u00a014\u00a0Pro", id: "WO-1042", who: ["Alex", "a"], st: ["diag", "Estimate"], q: "Dropped it in the pool. Won't charge, screen flickers.", lines: [["Liquid-damage diagnostic", 49], ["Ultrasonic board clean", 65], ["Charging port flex", 89], ["Display assembly, OEM grade", 279]] },
-    car: { pic: "mechanic-stool-960", alt: "A mechanic working on the front brake of a pickup", pos: "50% 45%", name: "2019 Honda CR-V", id: "WO-1047", who: ["Jordan", "j"], st: ["parts", "Waiting parts"], q: "Grinding when I brake, and it pulls left.", lines: [["Brake inspection", 45], ["Front pads and rotors", 289], ["Caliper service", 95]] },
-    boat: { pic: "boat-engine-960", alt: "A mechanic working on an outboard engine on the water", pos: "50% 35%", name: "19 ft center console", id: "WO-1056", who: ["Alex", "a"], st: ["ready", "Ready"], q: "Won't idle, and it stalls in gear.", lines: [["Engine diagnostic", 120], ["Fuel system service", 185], ["Fuel filter and water separator", 64], ["Spark plugs", 48]] },
-    engine: { pic: "generator-yard-960", alt: "A portable generator with its engine exposed", name: "Portable generator", id: "WO-1051", who: ["Sam", "m"], st: ["repair", "In repair"], q: "Won't start after winter.", lines: [["Engine diagnostic", 45], ["Carburetor clean", 75], ["Spark plug and fuel filter", 28], ["Oil change", 36]] },
-    suit: { pic: "tailor-fitting-1280", alt: "A tailor measuring a customer in a suit shop", pos: "50% 54%", name: "Two-piece suit", id: "WO-1060", who: ["Jordan", "j"], st: ["new", "New"], q: "The jacket is loose, and the sleeves and pants are long.", lines: [["Take in jacket sides", 45], ["Shorten sleeves", 40], ["Hem pants", 18]] },
-    watch: { pic: "watch-bench-1280", alt: "A watch movement on the bench beside fine tweezers", name: "Automatic wristwatch", id: "WO-1058", who: ["Sam", "m"], st: ["repair", "In repair"], q: "Loses ten minutes a day, and the glass is scratched.", lines: [["Movement service", 180], ["New crystal", 45], ["Gaskets and pressure test", 35]] },
-  };
-  const stage = $("#heroStage"), job = $("#heroJob"), send = $("#hjSend"), toast = $("#heroToast"), cur = $("#heroCur");
-  const pickers = $$("[data-job]"); let now = "phone", timers = [], decoded = {};
-  const wait = (ms, f) => timers.push(setTimeout(f, ms));
-  const total = j => j.lines.reduce((s, l) => s + l[1], 0);
-  const cell = k => $(`.bl-r[data-job=${k}] .st`);
-  const place = (x, y) => { cur.style.transform = `translate(${x}px,${y}px)`; };
+  const A = document.documentElement.dataset.assets, photo = n => (n.startsWith("washer") ? "photos/" : A + "photos/") + n + ".webp";
+  const parts = [], part = (sel, set) => { const el = $(sel); if (!el) return; const play = set(el); if (play) parts.push(play); };
+  const seenOnce = (el, at = .3) => { if (still || !("IntersectionObserver" in window)) return el.classList.add("play"); new IntersectionObserver((es, o) => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("play"); o.disconnect(); } }), { threshold: at }).observe(el); };
+  const onceEls = [];
 
-  const sent = () => {
-    if (send.classList.contains("is-done")) return;
-    send.textContent = "Sent"; send.classList.add("is-done");
-    status(cell(now), "diag", "Sent");
-    wait(still ? 0 : 1100, () => { toast.classList.add("on"); status(cell(now), "done", "Approved"); send.textContent = "Approved"; });
-    wait(still ? 0 : 1500, () => { cur.style.opacity = 0; });
-  };
-  const perform = () => {
-    if (still) return sent();
-    const s = stage.getBoundingClientRect(), b = send.getBoundingClientRect();
-    cur.classList.remove("move"); cur.style.opacity = 0; place(s.width * .62, s.height * .38); cur.getBoundingClientRect();
-    cur.classList.add("move");
-    wait(700, () => { cur.style.opacity = 1; place(b.left - s.left + b.width * .78, b.top - s.top + b.height * .72); });
-    wait(1750, () => send.classList.add("press"));
-    wait(1900, () => { send.classList.remove("press"); sent(); });
-  };
-  /* The chip's photo flies across into the work order */
-  const fly = (k, to) => {
-    const from = $(`.chip[data-job=${k}] img`), home = $("#door"); job.classList.remove("fly"); if (!moving || !from) return;
-    const h = home.getBoundingClientRect(), a = from.getBoundingClientRect(), b = to.getBoundingClientRect(), g = from.cloneNode();
-    g.className = "flyer"; Object.assign(g.style, { left: b.left - h.left + "px", top: b.top - h.top + "px", width: b.width + "px", height: b.height + "px", objectPosition: JOBS[k].pos || "50% 50%" });
-    home.append(g); job.classList.add("fly");
-    g.animate([{ transform: `translate(${a.left - b.left}px,${a.top - b.top}px) scale(${a.width / b.width},${a.height / b.height})`, opacity: .9 }, { transform: "none", opacity: 1, offset: .8 }, { transform: "none", opacity: 0 }], { duration: 900, easing: "cubic-bezier(.6,0,.2,1)" }).finished.finally(() => g.remove());
-  };
-  const show = async k => {
-    const j = JOBS[k]; timers.forEach(clearTimeout); timers = [];
-    Object.keys(JOBS).forEach(x => status(cell(x), ...JOBS[x].st));
-    now = k; status(cell(k), "diag", "Estimate"); pickers.forEach(b => pressed(b, b.dataset.job === k));
-    toast.classList.remove("on"); cur.classList.remove("move"); cur.style.opacity = 0;
-    const pic = $("#hjPic"), src = P + j.pic + ".webp";
-    if (!decoded[k]) { const i = new Image(); i.src = src; try { await i.decode(); } catch {} decoded[k] = 1; if (now !== k) return; }
-    fly(k, pic.parentElement);
-    pic.src = src; pic.alt = j.alt; pic.style.objectPosition = j.pos || "";
-    $("#hjName").textContent = j.name; $("#hjId").textContent = j.id + " · Chris"; $("#hjQ").textContent = `“${j.q}”`;
-    $("#hjWho").innerHTML = `<i class="av ${j.who[1]}">${j.who[0][0]}</i><span>${j.who[0]}</span>`; $("#curName").textContent = j.who[0];
-    $("#hjLines").innerHTML = j.lines.map((l, n) => `<li style="--n:${n}"><span>${l[0]}</span><b>${usd(l[1])}</b></li>`).join("");
-    $("#toastSum").textContent = $("#hjSum").textContent = usd(total(j));
-    send.textContent = "Send to Chris"; send.classList.remove("is-done", "press");
-    job.classList.remove("swap"); void job.offsetWidth; job.classList.add("swap");
-    wait(500, perform);
-  };
-  pickers.forEach(b => b.addEventListener("click", () => show(b.dataset.job)));
-  send.addEventListener("click", () => { if (send.classList.contains("is-done")) return; timers.forEach(clearTimeout); timers = []; cur.style.opacity = 0; sent(); });
-  if (still) wait(0, perform);
-
-  /* ── Home screen views ── */
-  const dtabs = $$(".dtabs button"), views = $$(".dv");
-  const openView = (i, focus) => {
-    dtabs.forEach((t, n) => { t.setAttribute("aria-selected", n === i); t.tabIndex = n === i ? 0 : -1; views[n].hidden = n !== i; views[n].classList.toggle("play", n === i); });
-    if (focus) dtabs[i].focus({ preventScroll: true });
-    if (moving) $$(".ring b", views[i]).forEach(b => { const n = +b.dataset.n, pc = b.textContent.includes("%") ? "%" : "", t0 = performance.now(), id = b.run = {}; const step = t => { if (b.run !== id) return; const k = Math.min(1, Math.max(0, (t - t0) / 1300)); b.textContent = Math.round(n * (1 - Math.pow(1 - k, 3))) + pc; if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); });
-  };
-  dtabs.forEach((t, i) => {
-    t.addEventListener("click", () => openView(i));
-    t.addEventListener("keydown", e => { const k = { ArrowRight: i + 1, ArrowLeft: i + 2, Home: 0, End: 2 }[e.key]; if (k !== undefined) { e.preventDefault(); openView(k % 3, true); } });
-  });
-  openView(0);
-
-  /* ── Job flow tabs ── */
-  const tabs = $$("[data-tabs] [role=tab]"), panels = tabs.map(t => $("#" + t.getAttribute("aria-controls")));
-  const thumb = document.createElement("i"); thumb.className = "thumb"; $("[data-tabs]").prepend(thumb);
-  const setThumb = i => { thumb.style.width = tabs[i].offsetWidth + "px"; thumb.style.transform = `translateX(${tabs[i].offsetLeft}px)`; };
-  const openTab = (i, focus) => {
-    const was = tabs.find(t => t.getAttribute("aria-selected") === "true"), dx = was ? was.offsetLeft - tabs[i].offsetLeft : 0;
-    tabs.forEach((t, n) => { t.setAttribute("aria-selected", n === i); t.tabIndex = n === i ? 0 : -1; panels[n].hidden = n !== i; panels[n].classList.toggle("play", n === i); });
-    if (focus) tabs[i].focus({ preventScroll: true });
-    if (dx && moving) thumb.animate([{ transform: `translateX(${tabs[i].offsetLeft + dx}px)` }, { transform: `translateX(${tabs[i].offsetLeft}px)` }], { duration: 480, easing: "cubic-bezier(.16,1,.3,1)" });
-    setThumb(i);
-  };
-  tabs.forEach((t, i) => {
-    t.addEventListener("click", () => openTab(i));
-    t.addEventListener("keydown", e => { const k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key]; if (k !== undefined) { e.preventDefault(); openTab((k + tabs.length) % tabs.length, true); } });
-  });
-  $$("[data-go]").forEach(b => b.addEventListener("click", () => {
-    openTab(+b.dataset.go, true);
-    const bar = $("[data-tabs]"); if (bar.getBoundingClientRect().top < 64) bar.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
-  }));
-  openTab(0); const reThumb = () => setThumb(tabs.findIndex(t => t.tabIndex === 0)); addEventListener("resize", reThumb); document.fonts && document.fonts.ready.then(reThumb);
-  $$(".chk").forEach(b => b.addEventListener("click", () => pressed(b, !isOn(b))));
-  const sums = (box, out, f) => { const bs = $$("button", box); bs.forEach(b => b.addEventListener("click", () => { pressed(b, !isOn(b)); out.textContent = f(bs.filter(isOn).reduce((s, x) => s + +x.dataset.amt, 0)); })); };
-  sums($("#est"), $("#estSum"), usd); 
-  const aBtn = $("#apprBtn"), aEnd = $("#apprEnd");
-  const unsign = () => { aBtn.classList.remove("is-done"); aBtn.innerHTML = `Approve <span id="apprSum">$${$$("#appr button").filter(isOn).reduce((s, x) => s + +x.dataset.amt, 0)}</span>`; aEnd.className = ""; aEnd.innerHTML = "<b>Waiting for a signature</b><span>Press Approve on the phone</span>"; };
-  $$("#appr button").forEach(b => b.addEventListener("click", () => { pressed(b, !isOn(b)); unsign(); }));
-  aBtn.addEventListener("click", () => { const a = aBtn.textContent.match(/\$\d+/); if (!a || a[0] === "$0") return; aBtn.classList.add("is-done"); aBtn.textContent = "Approved and signed"; aEnd.className = "ok"; aEnd.innerHTML = `<b>Chris approved ${a[0]}</b><span>12:05 pm, signed</span>`; });
-  const scan = $("#poScan"); let scanned = false;
-  scan.addEventListener("click", () => {
-    const box = $("#poBox"); scanned = !scanned; box.classList.remove("scan");
-    const end = $("#poEnd");
-    if (!scanned) { status($("#poSt"), "parts", "In transit"); end.className = ""; end.lastChild.textContent = "Not yet"; $("#poJob").textContent = "Waiting for this part"; $("#poHint").textContent = "Scan the label when it arrives."; scan.textContent = "Scan box"; scan.classList.remove("is-done"); return; }
-    void box.offsetWidth; box.classList.add("scan"); scan.disabled = true;
-    setTimeout(() => { scan.disabled = false; status($("#poSt"), "done", "Received"); end.className = "ok"; end.lastChild.textContent = "Today, 2:14 pm"; $("#poJob").textContent = "Ready to repair"; $("#poHint").textContent = "Alex has an alert."; scan.textContent = "Scan again"; }, still ? 0 : 950);
-  });
-  $$("#methods button").forEach(b => b.addEventListener("click", () => $$("#methods button").forEach(x => pressed(x, x === b))));
-  const pay = $("#payBtn"); let paid = false;
-  pay.addEventListener("click", () => {
-    paid = !paid; $("#posts").classList.toggle("on", paid); status($("#paySt"), paid ? "done" : "ready", paid ? "Paid" : "Ready");
-    $("#dueK").textContent = paid ? "Paid in full" : "Balance due"; $("#payHint").textContent = paid ? "Posted when the job closed." : "Posts to the books when you record it."; pay.textContent = paid ? "Undo" : "Record payment"; pay.classList.toggle("line", paid);
-  });
-
-  /* ── Everyday problems ── */
-  const qs = $$("#pq button"), cards = $$(".pcard"), track = $("#pcarT"); let pi = 0;
-  const openQ = i => {
-    pi = (i + qs.length) % qs.length;
-    qs.forEach((b, n) => { b.setAttribute("aria-expanded", n === pi); $("#" + b.getAttribute("aria-controls")).hidden = n !== pi; });
-    cards.forEach((c, n) => { c.classList.toggle("on", n === pi); c.setAttribute("aria-hidden", n !== pi); });
-    track.style.transform = `translateX(${-(cards[pi].offsetLeft - cards[0].offsetLeft)}px)`;
-  };
-  qs.forEach((b, i) => b.addEventListener("click", () => openQ(i)));
-  cards.forEach((c, i) => c.addEventListener("click", () => i !== pi && openQ(i)));
-  $("#pPrev").addEventListener("click", () => openQ(pi - 1)); $("#pNext").addEventListener("click", () => openQ(pi + 1));
-  const steady = () => { const box = $("#pq"), keep = pi; box.style.minHeight = ""; let h = 0; qs.forEach((b, i) => { openQ(i); h = Math.max(h, [...box.children].reduce((s, e) => s + e.offsetHeight + 10, -10)); }); box.style.minHeight = h + "px"; openQ(keep); };
-  steady(); document.fonts && document.fonts.ready.then(steady);
-
-  /* ── Time clock ── */
-  const pad = n => String(n).padStart(2, "0");
-  let shift = 2 * 3600 + 14 * 60 + 2, jt = 38 * 60 + 1, inS = true, inJ = true;
-  const paint = () => { $("#ckT").textContent = `${Math.floor(shift / 3600)}:${pad(Math.floor(shift / 60) % 60)}:${pad(shift % 60)}`; $("#jtT").textContent = `${pad(Math.floor(jt / 60))}:${pad(jt % 60)}`; };
-  const state = () => { $("#ckBtn").textContent = inS ? "Clock out" : "Clock in"; $("#ckNote").textContent = inS ? "Clocked in at 8:28 am" : "Clocked out"; $("#jtBtn").textContent = inJ ? "Pause" : "Resume"; $("#jtS").textContent = inJ ? "Running" : "Paused"; };
-  setInterval(() => { if (document.hidden) return; if (inS) shift++; if (inJ) jt++; if (inS || inJ) paint(); }, 1000);
-  $("#ckBtn").addEventListener("click", () => { inS = !inS; if (!inS) inJ = false; state(); });
-  $("#jtBtn").addEventListener("click", () => { inJ = !inJ; if (inJ) inS = true; state(); });
-
-  /* ── Pricing ── */
-  $$("#bill button").forEach(b => b.addEventListener("click", () => {
-    const y = b.dataset.y === "1", f = n => { const v = y ? n * 10 / 12 : n; return "$" + (Number.isInteger(v) ? v : v.toFixed(2)); };
-    $$("#bill button").forEach(x => pressed(x, x === b));
-    $$("#plans article").forEach((a, i) => { if (moving) $(".price b", a).animate([{ transform: `translateY(${y ? "" : "-"}1.25rem)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 500, delay: i * 70, easing: "cubic-bezier(.16,1,.3,1)", fill: "backwards" }); const m = +a.dataset.m; $(".price b", a).textContent = f(m); $(".bn", a).textContent = y ? `Billed $${(m * 10).toLocaleString("en-US")} a year, you save $${m * 2}` : "Month to month, no contract"; });
-    $$("#plans [data-x]").forEach(x => { x.textContent = f(+x.dataset.x); });
-  }));
-
-  /* ── Play a scene once, when it comes into view ── */
-  const scenes = [$("#checkin"), $("#schedule"), $("#tracker"), $(".faces")];
-  if (still || !("IntersectionObserver" in window)) scenes.forEach(s => s.classList.add("play"));
-  else { const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("play"); io.unobserve(e.target); } }), { threshold: .3 }); scenes.forEach(s => io.observe(s)); }
-
-  /* ── Pieces come together, tied to the scroll ── */
   let mbHook = () => {};
-  const asm = $("#pieces"), sheet = $("#sheet"), head = $("#asmHead"), bg = $(".sheet-bg"), pcs = $$(".pc");
-  const big = matchMedia("(min-width:1000px) and (min-height:640px)");
-  let st, sw = innerWidth; addEventListener("resize", () => { if (innerWidth === sw) return; sw = innerWidth; clearTimeout(st); st = setTimeout(steady, 150); });
-  const initPieces = () => {
-    let m = [], hy = 0, hs = 1, p = -1, goal = 0, raf = 0;
-    const clamp = n => Math.min(1, Math.max(0, n)), ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-    const measure = () => {
-      asm.classList.toggle("live", big.matches);
-      [...pcs, head, bg].forEach(e => { e.style.transform = ""; e.style.opacity = ""; });
-      const pin = $(".asm-pin").getBoundingClientRect();
-      m = pcs.map((e, i) => {
-        const r = e.getBoundingClientRect();
-        if (!big.matches) return { dx: (i % 2 ? 1 : -1) * 48, dy: 24, r: (i % 2 ? 2.500 : -2.500), s: 1 };
-        return { dx: pin.width * e.dataset.x - (r.left - pin.left + r.width / 2), dy: pin.height * e.dataset.y - (r.top - pin.top + r.height / 2), r: +e.dataset.r, s: i ? .82 : .62 };
-      });
-      const h = head.getBoundingClientRect(), t = $("#asmTitle"), rng = document.createRange(); rng.selectNodeContents(t);
-      hs = big.matches ? Math.min(pin.width * .6 / rng.getBoundingClientRect().width, 1.9) : 1;
-      hy = big.matches ? pin.height * .5 - (h.top - pin.top + h.height / 2) : 0; p = -1; read(); p = goal; draw();
-    };
-    const read = () => { const r = asm.getBoundingClientRect(), vh = innerHeight; goal = big.matches ? clamp((64 - r.top) / (r.height - vh + 64)) : clamp((vh * .98 - sheet.getBoundingClientRect().top) / (vh * .6)); if (!raf) raf = requestAnimationFrame(tick); };
-    const draw = () => {
-      pcs.forEach((e, i) => { const t = clamp((p - .16 - i * .03) / .5), k = 1 - ease(big.matches ? t : p), ky = big.matches ? 1 - ease(clamp(t * 1.5)) : k, a = m[i], f = moving ? performance.now() / 1000 + i * 1.7 : 0, sway = Math.sin(f * 1.1) * 12, tilt = Math.sin(f * .8) * 1.6; e.style.transform = k ? `translate(${a.dx * k}px,${(a.dy + sway) * ky}px) rotate(${(a.r + tilt) * k}deg) scale(${1 - (1 - a.s) * k})` : ""; });
-      const whole = p > (big.matches ? .8 : .97); if (whole !== sheet.classList.contains("whole")) sheet.classList.toggle("whole", whole);
-      if (big.matches) { const h = 1 - ease(clamp((p - .02) / .28)); head.style.transform = `translateY(${hy * h}px) scale(${1 + (hs - 1) * h})`; bg.style.opacity = clamp((p - .5) / .2); bg.style.transform = `scale(${.96 + .04 * clamp((p - .5) / .2)})`; }
-    };
-    const tick = () => { raf = 0; const d = goal - p; p = Math.abs(d) < .0005 ? goal : p + d * .16; draw(); if (p !== goal || (near && moving && p < .9)) raf = requestAnimationFrame(tick); };
-    let near = false; new IntersectionObserver(es => { near = es[es.length - 1].isIntersecting; if (near) read(); }).observe(asm); mbHook = read;
-    addEventListener("scroll", read, { passive: true });
-    let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(measure, 120); });
-    measure(); if (document.fonts) document.fonts.ready.then(measure);
-    addEventListener("load", measure);
-  };
   /* ══ Motion ══════════════════════════════════════════════════════════════
      Scenes run on their own while they are on screen, and loop.
      A click or key press inside a scene hands it to the visitor for good.
@@ -248,89 +69,211 @@
   };
   const bar = host => { const i = document.createElement("i"); i.className = "pb"; host.append(i); return ms => { i.getAnimations().forEach(a => a.cancel()); if (ms) i.animate([{ transform: "scaleX(0)", opacity: 1 }, { transform: "scaleX(1)", opacity: 1 }], { duration: ms }); }; };
 
-  const startMotion = () => {
-    document.documentElement.classList.add("mo", "opening"); setTimeout(() => document.documentElement.classList.remove("opening"), 2600); toast.style.transition = "none"; setTimeout(() => { toast.style.transition = ""; }, 400);
+  /* ── Home hero: pick a trade, the home screen becomes that shop ── */
+  part(".hero.lux", () => {
+    const T = {
+      phone: { shop: "phone shop", pic: "iphone-mat-600", item: "iPhone\u00a014\u00a0Pro", pay: 482, ok: "Screen and charging port", done: "MacBook battery", a: "Parts", b: "Labor" },
+      car: { shop: "garage", pic: "mechanic-stool-600", item: "2019 Honda CR-V", pay: 429, ok: "Front pads and rotors", done: "Ford F-150 service", a: "Parts", b: "Labor" },
+      washer: { shop: "appliance shop", pic: "washer-600", item: "Front-load washer", pay: 220, ok: "Drain pump and shocks", done: "Dryer belt", a: "Parts", b: "Labor" },
+      engine: { shop: "small engine shop", pic: "generator-yard-600", item: "Portable generator", pay: 184, ok: "Carburetor clean", done: "Push mower tune-up", a: "Labor", b: "Parts" },
+      boat: { shop: "boatyard", pic: "boat-engine-600", item: "19 ft center console", pay: 417, ok: "Fuel system service", done: "Outboard impeller", a: "Labor", b: "Parts" },
+      suit: { shop: "tailor", pic: "tailor-fitting-1280", pos: "50% 54%", item: "Two-piece suit", pay: 103, ok: "Sleeves and jacket sides", done: "Wedding dress hem", a: "Alterations", b: "Fabric" },
+      watch: { shop: "watch bench", pic: "watch-bench-1280", item: "Automatic wristwatch", pay: 260, ok: "Movement service", done: "Crystal and gaskets", a: "Labor", b: "Parts" },
+    };
+    const keys = Object.keys(T); let k = "phone", picked = false, story = null;
+    const dtabs = $$(".dtabs button"), views = $$(".dv"), chips = $$(".tchip"), box = $("#dash"), dash = $(".dash"), spot = $("#spot"), badge = $("#badge img");
+    const money = n => "$" + Math.round(n).toLocaleString("en-US");
+    const openView = (i, focus) => {
+      dtabs.forEach((t, n) => { t.setAttribute("aria-selected", n === i); t.tabIndex = n === i ? 0 : -1; views[n].hidden = n !== i; views[n].classList.toggle("play", n === i); });
+      if (focus) dtabs[i].focus({ preventScroll: true });
+      if (moving) $$(".ring b", views[i]).forEach(b => { const n = +b.dataset.n, pc = b.textContent.includes("%") ? "%" : "", t0 = performance.now(), id = b.run = {}; const step = t => { if (b.run !== id) return; const q = Math.min(1, Math.max(0, (t - t0) / 1300)); b.textContent = Math.round(n * (1 - Math.pow(1 - q, 3))) + pc; if (q < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); });
+    };
+    dtabs.forEach((t, i) => {
+      t.addEventListener("click", () => openView(i));
+      t.addEventListener("keydown", e => { const n = { ArrowRight: i + 1, ArrowLeft: i + 2, Home: 0, End: 2 }[e.key]; if (n !== undefined) { e.preventDefault(); openView(n % 3, true); } });
+    });
 
-    /* Headlines rise word by word, blocks follow */
-    const words = el => { [...el.childNodes].forEach(n => { if (n.nodeType !== 3 || !n.data.trim()) return; const f = document.createDocumentFragment(); n.data.split(/([ \n]+)/).forEach(t => { if (!t) return; if (/^[ \n]+$/.test(t)) return f.append(" "); const s = document.createElement("span"); s.className = "wd"; s.textContent = t; f.append(s); }); n.replaceWith(f); }); $$(".wd", el).forEach((s, i) => s.style.setProperty("--i", i)); };
-    $$(".title,#indTitle,#startTitle").forEach(t => { words(t); t.classList.add("rw"); });
-    const groups = [".head .lede", "#industries>.wrap>.lede", ".pills", ".panels", ".bill", ".app-copy>*", ".pq-i", ".pcar", ".slab", ".icons li", ".trades li", ".plans article", ".proms li", ".end .lede", ".end .ctas", "#tracker"];
-    groups.forEach(g => $$(g).forEach((e, i) => { e.classList.add("rv"); e.style.setProperty("--i", g.includes(">*") || / (li|article)$/.test(g) || g === ".pq-i" ? i % 8 : 0); }));
-    const ro = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting && e.boundingClientRect.top > 0) return; e.target.classList.add("in"); ro.unobserve(e.target); setTimeout(() => e.target.classList.remove("rv", "rw"), 2200); }), { rootMargin: "0px 0px -12% 0px" });
-    $$(".rv,.rw").forEach(e => ro.observe(e));
+    const setTrade = n => {
+      k = n; const t = T[n];
+      chips.forEach(c => pressed(c, c.dataset.trade === n));
+      $$("[data-w=a]").forEach(e => { e.textContent = t.a; }); $$("[data-w=b]").forEach(e => { e.textContent = t.b; });
+      $("#dHead").textContent = `Sales are up 23% this month, mostly from ${t.a.toLowerCase()}.`; $("#dShop").textContent = `Sample ${t.shop}`;
+      const src = photo(t.pic);
+      if (badge.getAttribute("src") !== src) { badge.src = src; badge.style.objectPosition = t.pos || ""; if (moving) badge.parentElement.animate([{ transform: "scale(.5) rotate(-25deg)", opacity: 0 }, {}], { duration: 700, easing: "cubic-bezier(.16,1,.3,1)" }); }
+    };
+    chips.forEach(c => c.addEventListener("click", () => { picked = true; setTrade(c.dataset.trade); if (story && !story.held) { story.stop(); openView(0); story.go(); } }));
+    openView(0);
 
-    /* Hero: cards fly into the home screen, its numbers change, and the team clears the list */
-    {
-      const dme = actor($(".dash"), "Alex"), money = n => "$" + Math.round(n).toLocaleString("en-US"), big = matchMedia("(min-width:1100px)"), shown = e => e && e.getClientRects().length > 0;
-      const ov = $("#v0"), nums = { ahead: $(".num em", ov), goal: $(".gs>div", ov), due: $(".st4 p:last-child b", ov) }, todo = $$(".need li", ov), est = $$("#v1 .c2")[3], alex = $$(".tb li")[1].children;
+    return () => {
+      const me = actor(box, "Alex"), shown = e => e && e.getClientRects().length > 0, tb = {}; chips.forEach(c => { tb[c.dataset.trade] = bar(c); });
+      const ov = $("#v0"), ahead = $(".num em", ov), todo = $$(".need li", ov), est = $("#estCard"), alex = $$(".tb li")[1].children;
       const keep = [...todo, $(".donut", est), $(".key", est)].map(e => [e, e.innerHTML, e.className]);
-      const arc = (c, r, from, pc) => {
-        const len = 2 * Math.PI * r, gap = r === 40 ? 1.2 : 0;
-        c.setAttribute("stroke-dasharray", (len * pc / 100 - gap).toFixed(2) + " " + len.toFixed(2));
-        if (gap) c.setAttribute("stroke-dashoffset", (-len * from / 100).toFixed(2));
-      };
-      const setSales = v => {
-        const up = v - 51262, b = $(".ring b", nums.goal), p = up ? 69 : 68;
-        $("#dSales").tw = 0; $("#dSales").textContent = money(v);
-        nums.ahead.textContent = money(9423 + up) + " ahead of last month"; nums.due.textContent = money(48414 - up);
-        $(".ring+div em", nums.goal).textContent = money(23738 - up) + " to go";
-        b.run = 0; b.dataset.n = p; b.textContent = p + "%"; arc($(".v", nums.goal), 26, 0, p);
-      };
-      const pop = e => e.animate([{}, { transform: "scale(1.14)" }, {}], { duration: 520, easing: OUT });
-      const cards = $$(".fc"), rests = c => big.matches && !c.matches(".f2");
-      const back = c => { if (!c.fly) return; c.fly.cancel(); c.fly = 0; if (rests(c)) an(c, { opacity: 0, transform: "translateY(2.5rem) scale(.8)" }, 0, 900); };
-      const fly = async (w, c, to) => {
-        if (!shown(to)) return false;
-        if (!rests(c)) { c.fly = c.animate([{ opacity: 0, transform: "translateY(3rem) scale(.8)" }, { opacity: 1, transform: "none" }], { duration: 600, easing: OUT, fill: "forwards" }); await w(1500); }
-        const a = c.getBoundingClientRect(), b = to.getBoundingClientRect(), x = b.left + b.width / 2 - a.left - a.width / 2, y = b.top + b.height / 2 - a.top - a.height / 2;
-        const at = (k, s) => "translate(" + x * k + "px," + y * k + "px) scale(" + s + ")";
-        if (c.fly) c.fly.cancel();
-        c.fly = c.animate([{ opacity: 1, transform: "none", easing: OUT }, { opacity: 1, transform: "translateY(-1.25rem) scale(1.05)", offset: .3, easing: IO }, { opacity: 1, transform: at(.92, .38), offset: .9 }, { opacity: 0, transform: at(1, .2) }], { duration: 1250, fill: "forwards" });
-        await w(1130); return true;
-      };
-      const tick = async (w, li, text, label) => {
-        if (!shown($("span", li))) return;
-        await dme.press(w, $("span", li)); li.className = "grn"; $("b", li).textContent = text; $("span", li).textContent = label; pop($("span", li)); await w(1100);
-      };
-      const reset = () => { dme.hide(); keep.forEach(([e, h, c]) => { e.innerHTML = h; e.className = c; }); alex[1].textContent = "4"; alex[3].textContent = "16"; setSales(51262); };
-      let fresh = true;
-      scene($("#dash"), [$("#dash")], async w => {
-        openView(0);
-        if (fresh) { fresh = false; tween($("#dSales"), 0, 51262, 2000, money); }
-        for (;;) {
-          await w(2900);
-          if (await fly(w, cards[0], $("#dSales"))) { setSales(51744); tween($("#dSales"), 51262, 51744, 700, money); pop($("#dSales")); pop(nums.due); }
-          await w(1100); dme.name("Sam"); await tick(w, todo[0], "8 work orders reassigned", "Done"); await tick(w, todo[2], "7 customers told", "Sent");
-          dme.name("Alex"); await dme.press(w, dtabs[1], .55); openView(1); back(cards[0]); await w(500); dme.hide(); await w(1900);
-          if (await fly(w, cards[1], $(".donut", est))) {
-            const c = $$("circle", est), k = $$(".key b", est);
-            arc(c[0], 40, 0, 63); arc(c[1], 40, 63, 22.2); arc(c[2], 40, 85.2, 14.8);
-            $(".donut b", est).textContent = "63%"; k[0].textContent = "17"; k[1].textContent = "6"; pop($(".donut", est)); pop(k[0]);
-          }
-          await w(2000); await dme.press(w, dtabs[2], .55); openView(2); back(cards[1]); await w(500); dme.hide(); await w(1700);
-          if (await fly(w, cards[2], alex[3])) { alex[3].textContent = "17"; alex[1].textContent = "3"; pop(alex[3]); pop(alex[1]); }
-          await w(2400); await dme.press(w, dtabs[0], .55); reset(); openView(0); back(cards[2]); await w(500);
-        }
-      }, () => { reset(); cards.forEach(back); }, .2);
-      $(".hero").addEventListener("pointermove", e => {
-        if (!moving || e.pointerType !== "mouse") return;
-        const f = $(".flo"); f.style.setProperty("--mx", (e.clientX / innerWidth - .5) * 2); f.style.setProperty("--my", (e.clientY / innerHeight - .5) * 2);
-      });
-    }
+      const arc = (c, from, pc) => { const len = 2 * Math.PI * 40; c.setAttribute("stroke-dasharray", (len * pc / 100 - 1.2).toFixed(2) + " " + len.toFixed(2)); c.setAttribute("stroke-dashoffset", (-len * from / 100).toFixed(2)); };
+      const setSales = up => { $("#dSales").tw = 0; $("#dSales").textContent = money(51262 + up); ahead.textContent = money(9423 + up) + " ahead of last month"; };
+      const pop = e => e.animate([{}, { transform: "scale(1.16)" }, {}], { duration: 520, easing: OUT });
+      const reset = () => { me.hide(); dash.classList.remove("dim"); spot.getAnimations().forEach(a => a.cancel()); spot.classList.remove("on"); keep.forEach(([e, h, c]) => { e.innerHTML = h; e.className = c; }); $$("[data-w=a]").forEach(e => { e.textContent = T[k].a; }); $$("[data-w=b]").forEach(e => { e.textContent = T[k].b; }); alex[1].textContent = "4"; alex[3].textContent = "16"; setSales(0); };
 
+      /* The screen steps back and one card comes forward, fills itself in, then drops into the number it changes */
+      const spotlight = async (w, title, sub, wait, end, to, who) => {
+        if (!shown(to)) return false;
+        const t = T[k], [im, ti, su, pi] = [$("img", spot), $("b", spot), $("em", spot), $(".spill", spot)];
+        im.src = photo(t.pic); im.style.objectPosition = t.pos || ""; ti.textContent = ""; su.textContent = sub; pi.textContent = wait; pi.className = "spill";
+        dash.classList.add("dim"); spot.classList.add("on");
+        an(spot, { opacity: 0, transform: "translateY(2.5rem) scale(.72)" }, 0, 700); an(im, { transform: "scale(1.5)" }, 0, 900); await w(420);
+        for (let i = 1; i <= title.length; i++) { ti.textContent = title.slice(0, i); await w(24); }
+        me.name(who); await me.press(w, pi, .55); pi.textContent = end; pi.classList.add("ok"); pop(pi); await w(850); me.hide(); dash.classList.remove("dim");
+        const a = spot.getBoundingClientRect(), b = to.getBoundingClientRect(), x = b.left + b.width / 2 - a.left - a.width / 2, y = b.top + b.height / 2 - a.top - a.height / 2;
+        spot.animate([{ transform: "none", opacity: 1 }, { transform: "translateY(-.75rem) scale(1.03)", opacity: 1, offset: .25, easing: IO }, { transform: `translate(${x * .94}px,${y * .94}px) scale(.24)`, opacity: 1, offset: .9 }, { transform: `translate(${x}px,${y}px) scale(.12)`, opacity: 0 }], { duration: 950, fill: "forwards" });
+        await w(880); pop(to); await w(90); spot.classList.remove("on"); spot.getAnimations().forEach(z => z.cancel()); return true;
+      };
+      const tick = async (w, li, text, label) => { if (!shown($("span", li))) return; await me.press(w, $("span", li)); li.className = "grn"; $("b", li).textContent = text; $("span", li).textContent = label; pop($("span", li)); await w(700); };
+
+      let fresh = true;
+      story = scene(box, [box], async w => {
+        reset(); openView(0);
+        if (fresh) { fresh = false; tween($("#dSales"), 0, 51262, 1900, money); await w(900); }
+        for (;;) {
+          const t = T[k]; if (!picked) tb[k](shown(todo[0]) ? 21500 : 17500);
+          await w(1700);
+          if (await spotlight(w, "Payment received", t.item, "Record", usd(t.pay), $("#dSales"), "Sam")) { setSales(t.pay); tween($("#dSales"), 51262, 51262 + t.pay, 700, money); }
+          await w(800); me.name("Sam"); await tick(w, todo[0], "8 work orders reassigned", "Done"); await tick(w, todo[2], "7 customers told", "Sent");
+          me.name("Alex"); await me.press(w, dtabs[1], .55); openView(1); await w(400); me.hide(); await w(1300);
+          if (await spotlight(w, t.ok, "Waiting for the customer", "Waiting", "Approved", $(".donut", est), "Chris")) {
+            const c = $$("circle", est), n = $$(".key b", est); arc(c[0], 0, 63); arc(c[1], 63, 22.2); arc(c[2], 85.2, 14.8); $(".donut b", est).textContent = "63%"; n[0].textContent = "17"; n[1].textContent = "6"; pop(n[0]);
+          }
+          await w(900); me.name("Alex"); await me.press(w, dtabs[2], .55); openView(2); await w(400); me.hide(); await w(1000);
+          if (await spotlight(w, t.done, "On Alex's bench", "In repair", "Finished", alex[3], "Alex")) { alex[3].textContent = "17"; alex[1].textContent = "3"; pop(alex[1]); }
+          await w(1500); tb[k](0);
+          if (!picked) setTrade(keys[(keys.indexOf(k) + 1) % keys.length]);
+          reset(); openView(0); await w(300);
+        }
+      }, () => { Object.values(tb).forEach(b => b(0)); reset(); }, .25);
+      const hero = $(".hero"), bd = $("#badge");
+      hero.addEventListener("pointermove", e => { if (!moving || e.pointerType !== "mouse") return; bd.style.translate = `${(e.clientX / innerWidth - .5) * -18}px ${(e.clientY / innerHeight - .5) * -14}px`; });
+    };
+  });
+
+  part("#door", () => {
+    /* ── Hero: one sample job per trade ── */
+    const JOBS = {
+      phone: { pic: "iphone-mat-960", alt: "An iPhone taken apart on a blue repair mat", name: "Apple iPhone\u00a014\u00a0Pro", id: "WO-1042", who: ["Alex", "a"], st: ["diag", "Estimate"], q: "Dropped it in the pool. Won't charge, screen flickers.", lines: [["Liquid-damage diagnostic", 49], ["Ultrasonic board clean", 65], ["Charging port flex", 89], ["Display assembly, OEM grade", 279]] },
+      car: { pic: "mechanic-stool-960", alt: "A mechanic working on the front brake of a pickup", pos: "50% 45%", name: "2019 Honda CR-V", id: "WO-1047", who: ["Jordan", "j"], st: ["parts", "Waiting parts"], q: "Grinding when I brake, and it pulls left.", lines: [["Brake inspection", 45], ["Front pads and rotors", 289], ["Caliper service", 95]] },
+      boat: { pic: "boat-engine-960", alt: "A mechanic working on an outboard engine on the water", pos: "50% 35%", name: "19 ft center console", id: "WO-1056", who: ["Alex", "a"], st: ["ready", "Ready"], q: "Won't idle, and it stalls in gear.", lines: [["Engine diagnostic", 120], ["Fuel system service", 185], ["Fuel filter and water separator", 64], ["Spark plugs", 48]] },
+      engine: { pic: "generator-yard-960", alt: "A portable generator with its engine exposed", name: "Portable generator", id: "WO-1051", who: ["Sam", "m"], st: ["repair", "In repair"], q: "Won't start after winter.", lines: [["Engine diagnostic", 45], ["Carburetor clean", 75], ["Spark plug and fuel filter", 28], ["Oil change", 36]] },
+      suit: { pic: "tailor-fitting-1280", alt: "A tailor measuring a customer in a suit shop", pos: "50% 54%", name: "Two-piece suit", id: "WO-1060", who: ["Jordan", "j"], st: ["new", "New"], q: "The jacket is loose, and the sleeves and pants are long.", lines: [["Take in jacket sides", 45], ["Shorten sleeves", 40], ["Hem pants", 18]] },
+      watch: { pic: "watch-bench-1280", alt: "A watch movement on the bench beside fine tweezers", name: "Automatic wristwatch", id: "WO-1058", who: ["Sam", "m"], st: ["repair", "In repair"], q: "Loses ten minutes a day, and the glass is scratched.", lines: [["Movement service", 180], ["New crystal", 45], ["Gaskets and pressure test", 35]] },
+      washer: { pic: "washer-960", alt: "A front-loading washing machine", name: "Front-load washer", id: "WO-1063", who: ["Alex", "a"], st: ["new", "New"], q: "Won't drain, and it bangs on the spin cycle.", lines: [["Washer diagnostic", 60], ["Drain pump", 92], ["Shock absorbers, pair", 68]] },
+    };
+    const stage = $("#heroStage"), job = $("#heroJob"), send = $("#hjSend"), toast = $("#heroToast"), cur = $("#heroCur");
+    const pickers = $$("[data-job]"); let now = $(".chip[aria-pressed=true]").dataset.job, timers = [], decoded = {};
+    const wait = (ms, f) => timers.push(setTimeout(f, ms));
+    const total = j => j.lines.reduce((s, l) => s + l[1], 0);
+    const cell = k => $(`.bl-r[data-job=${k}] .st`);
+    const place = (x, y) => { cur.style.transform = `translate(${x}px,${y}px)`; };
+
+    const sent = () => {
+      if (send.classList.contains("is-done")) return;
+      send.textContent = "Sent"; send.classList.add("is-done");
+      status(cell(now), "diag", "Sent");
+      wait(still ? 0 : 1100, () => { toast.classList.add("on"); status(cell(now), "done", "Approved"); send.textContent = "Approved"; });
+      wait(still ? 0 : 1500, () => { cur.style.opacity = 0; });
+    };
+    const perform = () => {
+      if (still) return sent();
+      const s = stage.getBoundingClientRect(), b = send.getBoundingClientRect();
+      cur.classList.remove("move"); cur.style.opacity = 0; place(s.width * .62, s.height * .38); cur.getBoundingClientRect();
+      cur.classList.add("move");
+      wait(700, () => { cur.style.opacity = 1; place(b.left - s.left + b.width * .78, b.top - s.top + b.height * .72); });
+      wait(1750, () => send.classList.add("press"));
+      wait(1900, () => { send.classList.remove("press"); sent(); });
+    };
+    /* The chip's photo flies across into the work order */
+    const fly = (k, to) => {
+      const from = $(`.chip[data-job=${k}] img`), home = $("#door"); job.classList.remove("fly"); if (!moving || !from) return;
+      const h = home.getBoundingClientRect(), a = from.getBoundingClientRect(), b = to.getBoundingClientRect(), g = from.cloneNode();
+      g.className = "flyer"; Object.assign(g.style, { left: b.left - h.left + "px", top: b.top - h.top + "px", width: b.width + "px", height: b.height + "px", objectPosition: JOBS[k].pos || "50% 50%" });
+      home.append(g); job.classList.add("fly");
+      g.animate([{ transform: `translate(${a.left - b.left}px,${a.top - b.top}px) scale(${a.width / b.width},${a.height / b.height})`, opacity: .9 }, { transform: "none", opacity: 1, offset: .8 }, { transform: "none", opacity: 0 }], { duration: 900, easing: "cubic-bezier(.6,0,.2,1)" }).finished.finally(() => g.remove());
+    };
+    const show = async k => {
+      const j = JOBS[k]; timers.forEach(clearTimeout); timers = [];
+      Object.keys(JOBS).forEach(x => status(cell(x), ...JOBS[x].st));
+      now = k; status(cell(k), "diag", "Estimate"); pickers.forEach(b => pressed(b, b.dataset.job === k));
+      toast.classList.remove("on"); cur.classList.remove("move"); cur.style.opacity = 0;
+      const pic = $("#hjPic"), src = photo(j.pic);
+      if (!decoded[k]) { const i = new Image(); i.src = src; try { await i.decode(); } catch {} decoded[k] = 1; if (now !== k) return; }
+      fly(k, pic.parentElement);
+      pic.src = src; pic.alt = j.alt; pic.style.objectPosition = j.pos || "";
+      $("#hjName").textContent = j.name; $("#hjId").textContent = j.id + " · Chris"; $("#hjQ").textContent = `“${j.q}”`;
+      $("#hjWho").innerHTML = `<i class="av ${j.who[1]}">${j.who[0][0]}</i><span>${j.who[0]}</span>`; $("#curName").textContent = j.who[0];
+      $("#hjLines").innerHTML = j.lines.map((l, n) => `<li style="--n:${n}"><span>${l[0]}</span><b>${usd(l[1])}</b></li>`).join("");
+      $("#toastSum").textContent = $("#hjSum").textContent = usd(total(j));
+      send.textContent = "Send to Chris"; send.classList.remove("is-done", "press");
+      job.classList.remove("swap"); void job.offsetWidth; job.classList.add("swap");
+      wait(500, perform);
+    };
+    pickers.forEach(b => b.addEventListener("click", () => show(b.dataset.job)));
+    send.addEventListener("click", () => { if (send.classList.contains("is-done")) return; timers.forEach(clearTimeout); timers = []; cur.style.opacity = 0; sent(); });
+    if (still) wait(0, perform);
+    return () => {
     /* Every trade takes a turn */
-    const order = ["phone", "car", "boat", "engine", "suit", "watch"], bars = {}; $$(".chip").forEach(c => bars[c.dataset.job] = bar(c));
+    const order = ["phone", "car", "boat", "washer", "engine", "suit", "watch"], bars = {}; $$(".chip").forEach(c => bars[c.dataset.job] = bar(c));
     let first = true; const rows = () => $$(".bl-r");
     scene($("#door"), [$("#chips"), $("#heroList"), send], async w => {
       job.setAttribute("aria-live", "off");
-      if (first) { first = false; bars.phone(6600); await w(1500); timers.forEach(clearTimeout); timers = []; perform(); await w(5100); }
+      if (first) { first = false; bars[now](6600); await w(1500); timers.forEach(clearTimeout); timers = []; perform(); await w(5100); }
       for (;;) {
         bars[now](0); const k = order[(order.indexOf(now) + 1) % order.length]; show(k); bars[k](6400);
         await w(4400); const o = rows().find(r => r.dataset.job !== k && $(".st", r).textContent === "In repair"); if (o) status($(".st", o), "ready", "Ready");
         await w(2000);
       }
     }, () => { Object.values(bars).forEach(b => b(0)); job.setAttribute("aria-live", "polite"); }, .25);
+    };
+  });
 
+  part("#flow", () => {
+    /* ── Job flow tabs ── */
+    const tabs = $$("[data-tabs] [role=tab]"), panels = tabs.map(t => $("#" + t.getAttribute("aria-controls")));
+    const thumb = document.createElement("i"); thumb.className = "thumb"; $("[data-tabs]").prepend(thumb);
+    const setThumb = i => { thumb.style.width = tabs[i].offsetWidth + "px"; thumb.style.transform = `translateX(${tabs[i].offsetLeft}px)`; };
+    const openTab = (i, focus) => {
+      const was = tabs.find(t => t.getAttribute("aria-selected") === "true"), dx = was ? was.offsetLeft - tabs[i].offsetLeft : 0;
+      tabs.forEach((t, n) => { t.setAttribute("aria-selected", n === i); t.tabIndex = n === i ? 0 : -1; panels[n].hidden = n !== i; panels[n].classList.toggle("play", n === i); });
+      if (focus) tabs[i].focus({ preventScroll: true });
+      if (dx && moving) thumb.animate([{ transform: `translateX(${tabs[i].offsetLeft + dx}px)` }, { transform: `translateX(${tabs[i].offsetLeft}px)` }], { duration: 480, easing: "cubic-bezier(.16,1,.3,1)" });
+      setThumb(i);
+    };
+    tabs.forEach((t, i) => {
+      t.addEventListener("click", () => openTab(i));
+      t.addEventListener("keydown", e => { const k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key]; if (k !== undefined) { e.preventDefault(); openTab((k + tabs.length) % tabs.length, true); } });
+    });
+    $$("[data-go]").forEach(b => b.addEventListener("click", () => {
+      openTab(+b.dataset.go, true);
+      const bar = $("[data-tabs]"); if (bar.getBoundingClientRect().top < 64) bar.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+    }));
+    openTab(0); const reThumb = () => setThumb(tabs.findIndex(t => t.tabIndex === 0)); addEventListener("resize", reThumb); document.fonts && document.fonts.ready.then(reThumb);
+    $$(".chk").forEach(b => b.addEventListener("click", () => pressed(b, !isOn(b))));
+    const sums = (box, out, f) => { const bs = $$("button", box); bs.forEach(b => b.addEventListener("click", () => { pressed(b, !isOn(b)); out.textContent = f(bs.filter(isOn).reduce((s, x) => s + +x.dataset.amt, 0)); })); };
+    sums($("#est"), $("#estSum"), usd); 
+    const aBtn = $("#apprBtn"), aEnd = $("#apprEnd");
+    const unsign = () => { aBtn.classList.remove("is-done"); aBtn.innerHTML = `Approve <span id="apprSum">$${$$("#appr button").filter(isOn).reduce((s, x) => s + +x.dataset.amt, 0)}</span>`; aEnd.className = ""; aEnd.innerHTML = "<b>Waiting for a signature</b><span>Press Approve on the phone</span>"; };
+    $$("#appr button").forEach(b => b.addEventListener("click", () => { pressed(b, !isOn(b)); unsign(); }));
+    aBtn.addEventListener("click", () => { const a = aBtn.textContent.match(/\$\d+/); if (!a || a[0] === "$0") return; aBtn.classList.add("is-done"); aBtn.textContent = "Approved and signed"; aEnd.className = "ok"; aEnd.innerHTML = `<b>Chris approved ${a[0]}</b><span>12:05 pm, signed</span>`; });
+    const scan = $("#poScan"); let scanned = false;
+    scan.addEventListener("click", () => {
+      const box = $("#poBox"); scanned = !scanned; box.classList.remove("scan");
+      const end = $("#poEnd");
+      if (!scanned) { status($("#poSt"), "parts", "In transit"); end.className = ""; end.lastChild.textContent = "Not yet"; $("#poJob").textContent = "Waiting for this part"; $("#poHint").textContent = "Scan the label when it arrives."; scan.textContent = "Scan box"; scan.classList.remove("is-done"); return; }
+      void box.offsetWidth; box.classList.add("scan"); scan.disabled = true;
+      setTimeout(() => { scan.disabled = false; status($("#poSt"), "done", "Received"); end.className = "ok"; end.lastChild.textContent = "Today, 2:14 pm"; $("#poJob").textContent = "Ready to repair"; $("#poHint").textContent = "Alex has an alert."; scan.textContent = "Scan again"; }, still ? 0 : 950);
+    });
+    $$("#methods button").forEach(b => b.addEventListener("click", () => $$("#methods button").forEach(x => pressed(x, x === b))));
+    const pay = $("#payBtn"); let paid = false;
+    pay.addEventListener("click", () => {
+      paid = !paid; $("#posts").classList.toggle("on", paid); status($("#paySt"), paid ? "done" : "ready", paid ? "Paid" : "Ready");
+      $("#dueK").textContent = paid ? "Paid in full" : "Balance due"; $("#payHint").textContent = paid ? "Posted when the job closed." : "Posts to the books when you record it."; pay.textContent = paid ? "Undo" : "Record payment"; pay.classList.toggle("line", paid);
+    });
+    return () => {
     /* Job flow: the demo plays itself, tab after tab */
     const box = $(".panels"), me = actor(box, ""), tb = tabs.map(bar); let cleanup = [];
     const q = (s, p) => $$(s, $("#p" + p));
@@ -343,7 +286,25 @@
     ], span = [7700, 5900, 7600, 6600, 6000];
     const tidy = () => { me.hide(); tb.forEach(b => b(0)); box.getAnimations({ subtree: true }).forEach(a => { if (!(a instanceof CSSTransition)) a.finish(); }); $("#estSum").tw = $("#p4 .due b").tw = 0; $("#estSum").textContent = usd($$("#est button").filter(isOn).reduce((s, x) => s + +x.dataset.amt, 0)); $("#p4 .due b").textContent = "$482.00"; };
     scene(box, [box, $("[data-tabs]")], async w => { for (let i = Math.max(0, tabs.findIndex(t => t.tabIndex === 0)); ; i = (i + 1) % 5) { openTab(i); tb[i](span[i]); await plays[i](w); me.hide(); tb[i](0); } }, tidy, .3);
+    };
+  });
 
+  part("#problems", () => {
+    /* ── Everyday problems ── */
+    const qs = $$("#pq button"), cards = $$(".pcard"), track = $("#pcarT"); let pi = 0;
+    const openQ = i => {
+      pi = (i + qs.length) % qs.length;
+      qs.forEach((b, n) => { b.setAttribute("aria-expanded", n === pi); $("#" + b.getAttribute("aria-controls")).hidden = n !== pi; });
+      cards.forEach((c, n) => { c.classList.toggle("on", n === pi); c.setAttribute("aria-hidden", n !== pi); });
+      track.style.transform = `translateX(${-(cards[pi].offsetLeft - cards[0].offsetLeft)}px)`;
+    };
+    qs.forEach((b, i) => b.addEventListener("click", () => openQ(i)));
+    cards.forEach((c, i) => c.addEventListener("click", () => i !== pi && openQ(i)));
+    $("#pPrev").addEventListener("click", () => openQ(pi - 1)); $("#pNext").addEventListener("click", () => openQ(pi + 1));
+    const steady = () => { const box = $("#pq"), keep = pi; box.style.minHeight = ""; let h = 0; qs.forEach((b, i) => { openQ(i); h = Math.max(h, [...box.children].reduce((s, e) => s + e.offsetHeight + 10, -10)); }); box.style.minHeight = h + "px"; openQ(keep); };
+    steady(); document.fonts && document.fonts.ready.then(steady);
+    let st, sw = innerWidth; addEventListener("resize", () => { if (innerWidth === sw) return; sw = innerWidth; clearTimeout(st); st = setTimeout(steady, 150); });
+    return () => {
     /* Everyday problems: each one gets solved in front of you */
     const pb = qs.map(b => bar(b.closest(".pq-i"))), t1 = $(".lr li", cards[0]), st1 = $(".st", t1), tk = $(".tick", t1), q1 = $$(".qty", cards[1])[2], sp = $(".spent b"), pa = actor($("#pcar"), "");
     const check = on => { tk.classList.toggle("on", on); tk.innerHTML = on ? `<svg aria-hidden="true"><use href="#check"/></svg>` : ""; status(st1, on ? "done" : "late", on ? "Done" : "Overdue"); };
@@ -354,7 +315,37 @@
       async w => { tween(sp, 0, 284, 1500, usd); await w(4600); },
     ], need = [4700, 4700, 4900, 4700];
     scene($("#pcar"), [$("#pq"), $("#pcar")], async w => { for (let i = pi; ; i = (i + 1) % 4) { openQ(i); $$(".lr li", cards[i]).forEach((e, n) => an(e, { opacity: 0, transform: "translateX(2rem)" }, 150 + n * 110)); pb[i](need[i]); await solve[i](w); pa.hide(); pb[i](0); } }, () => { pa.hide(); pb.forEach(b => b(0)); q1.textContent = 8; sp.tw = 0; sp.textContent = "$284.00"; }, .3);
+    };
+  });
 
+  part("#clock", () => {
+    /* ── Time clock ── */
+    const pad = n => String(n).padStart(2, "0");
+    let shift = 2 * 3600 + 14 * 60 + 2, jt = 38 * 60 + 1, inS = true, inJ = true;
+    const paint = () => { $("#ckT").textContent = `${Math.floor(shift / 3600)}:${pad(Math.floor(shift / 60) % 60)}:${pad(shift % 60)}`; $("#jtT").textContent = `${pad(Math.floor(jt / 60))}:${pad(jt % 60)}`; };
+    const state = () => { $("#ckBtn").textContent = inS ? "Clock out" : "Clock in"; $("#ckNote").textContent = inS ? "Clocked in at 8:28 am" : "Clocked out"; $("#jtBtn").textContent = inJ ? "Pause" : "Resume"; $("#jtS").textContent = inJ ? "Running" : "Paused"; };
+    setInterval(() => { if (document.hidden) return; if (inS) shift++; if (inJ) jt++; if (inS || inJ) paint(); }, 1000);
+    $("#ckBtn").addEventListener("click", () => { inS = !inS; if (!inS) inJ = false; state(); });
+    $("#jtBtn").addEventListener("click", () => { inJ = !inJ; if (inJ) inS = true; state(); });
+  });
+
+  part("#plans", () => {
+    /* ── Pricing ── */
+    $$("#bill button").forEach(b => b.addEventListener("click", () => {
+      const y = b.dataset.y === "1", f = n => { const v = y ? n * 10 / 12 : n; return "$" + (Number.isInteger(v) ? v : v.toFixed(2)); };
+      $$("#bill button").forEach(x => pressed(x, x === b));
+      $$("#plans article").forEach((a, i) => { if (moving) $(".price b", a).animate([{ transform: `translateY(${y ? "" : "-"}1.25rem)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 500, delay: i * 70, easing: "cubic-bezier(.16,1,.3,1)", fill: "backwards" }); const m = +a.dataset.m; $(".price b", a).textContent = f(m); $(".bn", a).textContent = y ? `Billed $${(m * 10).toLocaleString("en-US")} a year, you save $${m * 2}` : "Month to month, no contract"; });
+      $$("#plans [data-x]").forEach(x => { x.textContent = f(+x.dataset.x); });
+    }));
+  });
+
+  part("#checkin", () => {
+    const c = $("#checkin"); onceEls.push(c); seenOnce(c);
+  });
+
+  part("#schedule", () => {
+    const c = $("#schedule"); onceEls.push(c); seenOnce(c);
+    return () => {
     /* Scheduler: a new job is dropped into the free slot */
     const cal = $(".cal"), nj = $$(".ev", cal).pop(), sam = $$(".cal-h>div", cal).pop(), ca = actor(cal, ""), samT = $("em", sam), samL = $(".load i", sam);
     const load = on => { samT.textContent = on ? "4h 30m of 8h" : "3h of 8h"; samL.style.setProperty("--l", on ? .5625 : .375); };
@@ -367,41 +358,204 @@
       c.classList.remove("move"); c.style.opacity = 1; c.animate([{ transform: `translate(${x + far}px,${y - 112}px)`, opacity: 0 }, { transform: `translate(${x + far}px,${y - 112}px)`, opacity: 1, offset: .2 }, { transform: `translate(${x}px,${y}px)`, opacity: 1, offset: .88 }, { transform: `translate(${x}px,${y}px)`, opacity: 1 }], { duration: 2200, easing: IO, fill: "forwards" });
       await w(2200); nj.classList.remove("held"); load(true); await w(900); c.getAnimations().forEach(z => z.cancel()); ca.hide(); await w(2800);
     } }, () => { nj.classList.remove("off", "held"); if (drag) drag.cancel(); $(".cur", cal).getAnimations().forEach(z => z.cancel()); ca.hide(); load(true); }, .45);
+    };
+  });
 
+  part("#tracker", () => {
+    const c = $("#tracker"); onceEls.push(c); seenOnce(c);
+    return () => {
     /* Closing: the customer watches the job move */
-    const tr = $("#tracker"), th = $(".tr-h", tr), li = $$(".tl li", tr), say4 = ["checked in.", "approved.", "being repaired.", "ready for pickup."];
-    const at = n => { li.forEach((e, i) => { e.className = i < n ? "ok" : i === n ? "now" : "todo"; }); th.textContent = `Your iPhone\u00a014\u00a0Pro is ${say4[n]}`; th.animate([{ opacity: 0, transform: "translateY(.75rem)" }, {}], { duration: 450, easing: OUT }); li[n].animate([{ transform: "translateX(-.5rem)", opacity: .3 }, {}], { duration: 450, easing: OUT }); };
-    const done = () => { li.forEach((e, i) => { e.className = i < 3 ? "ok" : "now"; }); th.textContent = "Your iPhone\u00a014\u00a0Pro is ready for pickup."; };
+    const tr = $("#tracker"), item = tr.dataset.item, th = $(".tr-h", tr), li = $$(".tl li", tr), say4 = ["checked in.", "approved.", "being repaired.", "ready for pickup."];
+    const at = n => { li.forEach((e, i) => { e.className = i < n ? "ok" : i === n ? "now" : "todo"; }); th.textContent = `Your ${item} is ${say4[n]}`; th.animate([{ opacity: 0, transform: "translateY(.75rem)" }, {}], { duration: 450, easing: OUT }); li[n].animate([{ transform: "translateX(-.5rem)", opacity: .3 }, {}], { duration: 450, easing: OUT }); };
+    const done = () => { li.forEach((e, i) => { e.className = i < 3 ? "ok" : "now"; }); th.textContent = `Your ${item} is ready for pickup.`; };
     scene(tr, [], async w => { await w(700); for (;;) { for (let n = 0; n < 4; n++) { at(n); await w(1500); } await w(3200); } }, done, .4);
+    };
+  });
 
+  part(".icons", () => {
+
+    return () => {
     /* Small loops: tour icons take turns, the round photos change */
     const ic = $$(".icons svg");
     scene($(".icons"), [], async w => { await w(1200); for (let i = 0; ; i = (i + 1) % ic.length) { ic[i].animate([{ transform: "none" }, { transform: "translateY(-.375rem) scale(1.18) rotate(-7deg)", offset: .35 }, { transform: "none" }], { duration: 900, easing: IO }); await w(650); } }, () => {}, .2);
-    const fs = $$(".faces img"), pool = $$(".chip img").map(i => i.src), base = fs.map(i => i.src);
-    scene($("#indTitle"), [], async w => { await w(2000); for (let n = 0; ; n++) { const f = fs[n % 3], a = f.animate([{}, { transform: "scale(0)" }], { duration: 260, easing: IO, fill: "forwards" }); await w(270); f.src = pool[(n * 2 + 1) % 6]; f.style.objectPosition = "50% 50%"; a.cancel(); f.animate([{ transform: "scale(0)" }, {}], { duration: 420, easing: OUT }); await w(900); } }, () => fs.forEach((f, i) => { f.src = base[i]; f.style.objectPosition = ""; }), .5);
+    };
+  });
+
+  part(".faces", () => {
+    const c = $(".faces"); onceEls.push(c); seenOnce(c);
+    return () => {
+    const fs = $$(".faces img"), pool = ["repair-lab-2-600", "washer-600", "watch-bench-1280", "mechanic-stool-600", "gem-setting-1280", "generator-red-600"].map(photo), base = fs.map(i => i.src);
+    scene($("#indTitle"), [], async w => { await w(2000); for (let n = 0; ; n++) { const f = fs[n % 3], a = f.animate([{}, { transform: "scale(0)" }], { duration: 260, easing: IO, fill: "forwards" }); await w(270); f.src = pool[(n * 2 + 1) % pool.length]; f.style.objectPosition = "50% 50%"; a.cancel(); f.animate([{ transform: "scale(0)" }, {}], { duration: 420, easing: OUT }); await w(900); } }, () => fs.forEach((f, i) => { f.src = base[i]; f.style.objectPosition = ""; }), .5);
+    };
+  });
+
+  part("#pieces", () => {
+    /* ── Pieces come together, tied to the scroll ── */
+    const asm = $("#pieces"), sheet = $("#sheet"), head = $("#asmHead"), bg = $(".sheet-bg"), pcs = $$(".pc");
+    const big = matchMedia("(min-width:1000px) and (min-height:640px)");
+    const initPieces = () => {
+      let m = [], hy = 0, hs = 1, p = -1, goal = 0, raf = 0;
+      const clamp = n => Math.min(1, Math.max(0, n)), ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const measure = () => {
+        asm.classList.toggle("live", big.matches);
+        [...pcs, head, bg].forEach(e => { e.style.transform = ""; e.style.opacity = ""; });
+        const pin = $(".asm-pin").getBoundingClientRect();
+        m = pcs.map((e, i) => {
+          const r = e.getBoundingClientRect();
+          if (!big.matches) return { dx: (i % 2 ? 1 : -1) * 48, dy: 24, r: (i % 2 ? 2.500 : -2.500), s: 1 };
+          return { dx: pin.width * e.dataset.x - (r.left - pin.left + r.width / 2), dy: pin.height * e.dataset.y - (r.top - pin.top + r.height / 2), r: +e.dataset.r, s: i ? .82 : .62 };
+        });
+        const h = head.getBoundingClientRect(), t = $("#asmTitle"), rng = document.createRange(); rng.selectNodeContents(t);
+        hs = big.matches ? Math.min(pin.width * .6 / rng.getBoundingClientRect().width, 1.9) : 1;
+        hy = big.matches ? pin.height * .5 - (h.top - pin.top + h.height / 2) : 0; p = -1; read(); p = goal; draw();
+      };
+      const read = () => { const r = asm.getBoundingClientRect(), vh = innerHeight; goal = big.matches ? clamp((64 - r.top) / (r.height - vh + 64)) : clamp((vh * .98 - sheet.getBoundingClientRect().top) / (vh * .6)); if (!raf) raf = requestAnimationFrame(tick); };
+      const draw = () => {
+        pcs.forEach((e, i) => { const t = clamp((p - .16 - i * .03) / .5), k = 1 - ease(big.matches ? t : p), ky = big.matches ? 1 - ease(clamp(t * 1.5)) : k, a = m[i], f = moving ? performance.now() / 1000 + i * 1.7 : 0, sway = Math.sin(f * 1.1) * 12, tilt = Math.sin(f * .8) * 1.6; e.style.transform = k ? `translate(${a.dx * k}px,${(a.dy + sway) * ky}px) rotate(${(a.r + tilt) * k}deg) scale(${1 - (1 - a.s) * k})` : ""; });
+        const whole = p > (big.matches ? .8 : .97); if (whole !== sheet.classList.contains("whole")) sheet.classList.toggle("whole", whole);
+        if (big.matches) { const h = 1 - ease(clamp((p - .02) / .28)); head.style.transform = `translateY(${hy * h}px) scale(${1 + (hs - 1) * h})`; bg.style.opacity = clamp((p - .5) / .2); bg.style.transform = `scale(${.96 + .04 * clamp((p - .5) / .2)})`; }
+      };
+      const tick = () => { raf = 0; const d = goal - p; p = Math.abs(d) < .0005 ? goal : p + d * .16; draw(); if (p !== goal || (near && moving && p < .9)) raf = requestAnimationFrame(tick); };
+      let near = false; new IntersectionObserver(es => { near = es[es.length - 1].isIntersecting; if (near) read(); }).observe(asm); mbHook = read;
+      addEventListener("scroll", read, { passive: true });
+      let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(measure, 120); });
+      measure(); if (document.fonts) document.fonts.ready.then(measure);
+      addEventListener("load", measure);
+    };
+    return () => {
+    initPieces();
+    };
+  });
+
+  /* ── The strip of trades slides by; it stops under the pointer or focus ── */
+  part(".strip", () => {
+    const t = $(".strip-t"), c = t.cloneNode(true); c.setAttribute("aria-hidden", "true"); $$("a", c).forEach(a => { a.tabIndex = -1; });
+    return () => { t.after(c); $(".strip").classList.add("go"); };
+  });
+
+  /* ── One job, seen from both sides of the counter ── */
+  part("#both", sec => {
+    const btns = $$(".bs button", sec), screens = $$(".cs", sec), log = $$(".blog li", sec), st = $("#bothSt"); let now = 0;
+    const S = [["new", "New"], ["diag", "Estimate sent"], ["repair", "In repair"], ["ready", "Ready"], ["done", "Paid"]];
+    const open = i => {
+      now = i; btns.forEach((b, n) => { b.setAttribute("aria-pressed", n === i); });
+      screens.forEach((s, n) => { s.hidden = n !== i; s.classList.toggle("play", n === i); }); log.forEach((l, n) => { l.className = n < i ? "ok" : n === i ? "ok now" : ""; }); status(st, ...S[i]);
+      if (moving) log[i].animate([{ transform: "translateX(-1rem)", opacity: 0 }, {}], { duration: 500, delay: 250, easing: "cubic-bezier(.16,1,.3,1)", fill: "backwards" });
+    };
+    btns.forEach((b, i) => b.addEventListener("click", () => open(i))); open(0);
+    return () => {
+      const bars = btns.map(bar), ph = $(".bothp", sec), me = actor(ph, "Chris");
+      scene($(".both", sec), [$(".both", sec)], async w => { for (let i = now; ; i = (i + 1) % 5) {
+        open(i); bars[i](i === 1 ? 5200 : 3600);
+        if (i === 1) { const ls = $$(".cs-l li", screens[1]), b = $(".cs-b", screens[1]); ls.forEach(l => l.classList.remove("on")); b.textContent = "Approve"; await w(900); for (const l of ls) { await me.press(w, l, .2); l.classList.add("on"); } await me.press(w, b, .6); b.textContent = "Approved and signed"; await w(700); me.hide(); } else await w(3600);
+        bars[i](0);
+      } }, () => { me.hide(); bars.forEach(b => b(0)); $$(".cs-l li", sec).forEach(l => l.classList.add("on")); }, .35);
+    };
+  });
+
+  /* ── Switching: files fly in and become records ── */
+  part(".movein", box => () => {
+    const files = $$(".mv-f", box), rows = $$(".mv-r", box), dest = $(".mv-to", box), pct = $(".mv-p i", box);
+    const n = rows.map(r => +$("b", r).dataset.n), fmt = v => Math.round(v).toLocaleString("en-US");
+    const rest = () => { files.forEach(f => f.getAnimations().forEach(a => a.cancel())); rows.forEach((r, i) => { const b = $("b", r); b.tw = 0; b.textContent = fmt(n[i]); r.classList.add("on"); }); pct.style.transform = ""; };
+    scene(box, [], async w => { for (;;) {
+      rest(); rows.forEach(r => { $("b", r).textContent = "0"; r.classList.remove("on"); }); pct.style.transform = "scaleX(0)";
+      files.forEach((f, i) => an(f, { opacity: 0, transform: `translateY(2rem) rotate(${[-9, 6, -4][i]}deg)` }, i * 130)); await w(1400);
+      for (let i = 0; i < files.length; i++) {
+        const a = files[i].getBoundingClientRect(), b = rows[i].getBoundingClientRect(), x = b.left + b.width * .3 - a.left - a.width / 2, y = b.top + b.height / 2 - a.top - a.height / 2;
+        files[i].animate([{ transform: "none", opacity: 1 }, { transform: `translate(${x * .5}px,${y * .5 - 46}px) rotate(7deg) scale(.86)`, opacity: 1, offset: .5 }, { transform: `translate(${x}px,${y}px) scale(.25)`, opacity: 0 }], { duration: 950, easing: IO, fill: "forwards" });
+        await w(820); rows[i].classList.add("on"); tween($("b", rows[i]), 0, n[i], 1100, fmt); pct.style.transform = `scaleX(${(i + 1) / files.length})`; dest.animate([{}, { transform: "scale(1.012)" }, {}], { duration: 320 }); await w(520);
+      }
+      await w(4200);
+    } }, rest, .4);
+  });
+
+  /* ── Trade pages: the check-in form fills itself, the job changes status ── */
+  part(".intake", form => () => {
+    const v = $$("dd", form), full = v.map(e => e.textContent);
+    const rest = () => v.forEach((e, i) => { e.textContent = full[i]; e.parentElement.classList.remove("at"); });
+    scene(form, [], async w => { for (;;) {
+      v.forEach(e => { e.textContent = "\u00a0"; }); await w(500);
+      for (let i = 0; i < v.length; i++) { const r = v[i].parentElement; r.classList.add("at"); for (let c = 1; c <= full[i].length; c++) { v[i].textContent = full[i].slice(0, c); await w(26); } await w(170); r.classList.remove("at"); }
+      await w(5200);
+    } }, rest, .4);
+  });
+  part(".th-job", card => {
+    const st = $(".st", card), note = $("em", card), S = [["new", "New", "Checked in"], ["diag", "Estimate", "Waiting for a yes"], ["done", "Approved", "Signed on a phone"], ["repair", "In repair", "On the bench"], ["ready", "Ready", "Ready for pickup"]], who = note.dataset.id;
+    return () => scene(card, [], async w => { await w(1500); for (let i = 0; ; i = (i + 1) % S.length) { status(st, S[i][0], S[i][1]); note.textContent = who + ", " + S[i][2].toLowerCase(); await w(1900); } }, () => { status(st, "ready", "Ready"); note.textContent = who + ", ready for pickup"; }, .6);
+  });
+  part(".five", el => { onceEls.push(el); seenOnce(el, .4); });
+
+  /* ── AI draft: the complaint is typed, the lines appear ── */
+  part(".draft", box => () => {
+    const q = $("q", box), full = q.textContent, ls = $$("li", box), sum = $(".dr-t b", box);
+    const rest = () => { q.textContent = full; ls.forEach(l => { l.style.opacity = ""; }); sum.tw = 0; sum.textContent = "$429.00"; };
+    scene(box, [], async w => { for (;;) {
+      q.textContent = ""; ls.forEach(l => { l.style.opacity = 0; }); sum.textContent = "$0.00"; await w(500);
+      for (let c = 1; c <= full.length; c++) { q.textContent = full.slice(0, c); await w(34); }
+      await w(500); let t = 0; for (const l of ls) { l.style.opacity = ""; an(l, { opacity: 0, transform: "translateX(2rem)" }); const v = +l.dataset.v; tween(sum, t, t + v, 420, usd); t += v; await w(560); }
+      await w(4800);
+    } }, rest, .4);
+  });
+
+  /* ── Pricing calculator ── */
+  part("#calc", box => {
+    const N = { p: 4, l: 1 }, cap = { p: 60, l: 20 };
+    const paint = () => {
+      const { p, l } = N, cost = [p <= 2 && l === 1 ? 29 : 0, 69 + 49 * (l - 1) + 6 * Math.max(0, p - 4), 129 + 79 * (l - 1) + 6 * Math.max(0, p - 8)];
+      $("#cP").textContent = p; $("#cL").textContent = l; $("#cPn").textContent = p === 1 ? "person" : "people"; $("#cLn").textContent = l === 1 ? "location" : "locations";
+      $$("[data-step]", box).forEach(b => { const [k, d] = [b.dataset.step[0], +b.dataset.step.slice(1)]; b.disabled = N[k] + d < 1 || N[k] + d > cap[k]; });
+      $$(".cr", box).forEach((r, i) => { const b = $("b", r); r.classList.toggle("off", !cost[i]); const was = +b.dataset.v || 0; b.dataset.v = cost[i]; b.tw = 0; if (!cost[i]) b.textContent = "Too small"; else if (moving && typeof tween === "function") tween(b, was, cost[i], 450, v => "$" + Math.round(v)); else b.textContent = "$" + cost[i]; });
+    };
+    $$("[data-step]", box).forEach(b => b.addEventListener("click", () => { N[b.dataset.step[0]] += +b.dataset.step.slice(1); paint(); })); paint();
+  });
+
+  /* ── Menu panel ── */
+  part(".sub-b", b => {
+    const p = $("#indMenu"), li = b.parentElement, desk = matchMedia("(min-width:1000px)"); let t;
+    const set = on => { clearTimeout(t); b.setAttribute("aria-expanded", on); p.classList.toggle("on", on); };
+    b.addEventListener("click", e => set(e.detail && desk.matches && li.matches(":hover") && p.classList.contains("on") && li.dataset.h ? true : b.getAttribute("aria-expanded") !== "true"));
+    li.addEventListener("pointerenter", e => { if (e.pointerType === "mouse" && desk.matches) { li.dataset.h = 1; set(true); } });
+    li.addEventListener("pointerleave", e => { if (e.pointerType === "mouse" && desk.matches) { clearTimeout(t); t = setTimeout(() => { delete li.dataset.h; set(false); }, 160); } });
+    addEventListener("keydown", e => { if (e.key === "Escape" && p.classList.contains("on")) { set(false); b.focus(); } });
+    document.addEventListener("pointerdown", e => { if (!li.contains(e.target)) set(false); });
+    li.addEventListener("focusout", e => { if (e.relatedTarget && !li.contains(e.relatedTarget)) set(false); });
+  });
+
+  const startMotion = () => {
+    document.documentElement.classList.add("mo", "opening"); setTimeout(() => document.documentElement.classList.remove("opening"), 2600);
+
+    /* Headlines rise word by word, blocks follow */
+    const words = el => { [...el.childNodes].forEach(n => { if (n.nodeType !== 3 || !n.data.trim()) return; const f = document.createDocumentFragment(); n.data.split(/([ \n]+)/).forEach(t => { if (!t) return; if (/^[ \n]+$/.test(t)) return f.append(" "); const s = document.createElement("span"); s.className = "wd"; s.textContent = t; f.append(s); }); n.replaceWith(f); }); $$(".wd", el).forEach((s, i) => s.style.setProperty("--i", i)); };
+    $$(".title,#indTitle,#startTitle").forEach(t => { words(t); t.classList.add("rw"); });
+    const groups = [".head .lede", "#industries>.wrap>.lede", ".pills", ".panels", ".bill", ".app-copy>*", ".pq-i", ".pcar", ".slab", ".icons li", ".trades li", ".plans article", ".proms li", ".end .lede", ".end .ctas", "#tracker", ".phead .lede", ".phead .ctas", ".phead-pic", ".intake", ".who li", ".feats li", ".five li", ".faq details", ".movein", ".both", ".draft", ".safe li", ".calc", ".wt"];
+    groups.forEach(g => $$(g).forEach((e, i) => { e.classList.add("rv"); e.style.setProperty("--i", g.includes(">*") || / (li|article)$/.test(g) || g === ".pq-i" ? i % 8 : 0); }));
+    const ro = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting && e.boundingClientRect.top > 0) return; e.target.classList.add("in"); ro.unobserve(e.target); setTimeout(() => e.target.classList.remove("rv", "rw"), 2200); }), { rootMargin: "0px 0px -12% 0px" });
+    $$(".rv,.rw").forEach(e => ro.observe(e));
+
+    parts.forEach(play => play());
 
     /* Tied to the scroll: the app screen stands up, phones and photos drift */
     const app = $(".shot-d"), ph = $(".app-b .ph"), ph1 = $(".phs .ph"), even = $$(".trades li:nth-child(even)"), odd = $$(".trades li:nth-child(odd)");
     const wide = matchMedia("(min-width:1100px)"), cl = n => Math.min(1, Math.max(0, n));
     const scrub = [
-      [app, .95, .25, k => { app.style.transform = k < 1 ? `perspective(90rem) rotateX(${18 * (1 - k)}deg) scale(${.84 + .16 * k}) translateY(${4 * (1 - k)}rem)` : ""; }],
-      [$(".app-b"), 1.1, .35, k => { ph.style.transform = k < 1 ? `translateY(${9 * (1 - k)}rem) rotate(${5 * (1 - k)}deg)` : ""; }],
-      [$(".phs"), 1.05, .45, k => { ph1.style.transform = k < 1 ? `translateY(${5 * (1 - k)}rem)` : ""; }],
-      [$(".trades"), 1, .1, k => { const v = wide.matches ? 3.5 * (1 - k) : 0; even.forEach(e => e.style.translate = v ? `0 ${v * 1.6}rem` : ""); odd.forEach(e => e.style.translate = v ? `0 ${v * .3}rem` : ""); }],
-    ].map(([ref, a, b, f]) => ({ ref, a, b, f, p: -1, g: 0 }));
+      app && [app, .95, .25, k => { app.style.transform = k < 1 ? `perspective(90rem) rotateX(${18 * (1 - k)}deg) scale(${.84 + .16 * k}) translateY(${4 * (1 - k)}rem)` : ""; }],
+      ph && [$(".app-b"), 1.1, .35, k => { ph.style.transform = k < 1 ? `translateY(${9 * (1 - k)}rem) rotate(${5 * (1 - k)}deg)` : ""; }],
+      ph1 && [$(".phs"), 1.05, .45, k => { ph1.style.transform = k < 1 ? `translateY(${5 * (1 - k)}rem)` : ""; }],
+      $(".trades") && [$(".trades"), 1, .1, k => { const v = wide.matches ? 3.5 * (1 - k) : 0; even.forEach(e => e.style.translate = v ? `0 ${v * 1.6}rem` : ""); odd.forEach(e => e.style.translate = v ? `0 ${v * .3}rem` : ""); }],
+    ].filter(Boolean).map(([ref, a, b, f]) => ({ ref, a, b, f, p: -1, g: 0 }));
     let sraf = 0;
     const sgoal = () => { const vh = innerHeight; scrub.forEach(s => { const t = top(s.ref) / vh; s.g = cl((s.a - t) / (s.a - s.b)); if (s.p < 0) { s.p = s.g; s.f(s.p); } }); if (!sraf) sraf = requestAnimationFrame(stick); };
     const top = e => { let y = -scrollY; for (; e; e = e.offsetParent) y += e.offsetTop; return y; };
     const stick = () => { sraf = 0; let more = false; scrub.forEach(s => { const d = s.g - s.p; if (!d) return; s.p = Math.abs(d) < .001 ? s.g : s.p + d * .14; s.f(s.p); more = more || s.p !== s.g; }); if (more) sraf = requestAnimationFrame(stick); };
     addEventListener("scroll", sgoal, { passive: true }); addEventListener("resize", sgoal); sgoal();
-    initPieces();
   };
 
   /* Play and pause */
   const mb = document.createElement("button"); mb.type = "button"; mb.className = "mbtn"; mb.id = "motionBtn"; $(".hdr-right").prepend(mb);
   const paintMb = () => { const big = still; mb.classList.toggle("wide", big); mb.setAttribute("aria-label", moving ? "Pause animations" : "Play animations"); mb.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${moving ? "M4 2.500h3v11H4zM9 2.500h3v11H9z" : "M4.500 2.300v11.400L13.500 8z"}"/></svg>${big ? "<span>Play animations</span>" : ""}`; };
   mb.addEventListener("click", () => {
-    if (still) { still = false; moving = true; startMotion(); scenes.forEach(s => s.classList.add("play")); }
+    if (still) { still = false; moving = true; startMotion(); onceEls.forEach(s => s.classList.add("play")); }
     else { moving = !moving; scenesOn.forEach(s => moving ? s.go() : s.stop()); }
     document.documentElement.classList.toggle("paused", !moving); paintMb(); mbHook();
   });

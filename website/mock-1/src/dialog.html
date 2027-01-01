@@ -1,0 +1,13 @@
+<dialog id="demo" aria-labelledby="demoTitle">
+  <button type="button" class="dx" aria-label="Close" data-close><svg aria-hidden="true"><use href="#x"/></svg></button>
+  <h2 class="sub" id="demoTitle">See your shop on Teckli in 30 minutes.</h2>
+  <p>Tell us a little about your shop and we'll email you to find a time.</p>
+  <form id="demoForm">
+    <label>Full name<input name="name" autocomplete="name" required></label>
+    <label>Work email<input name="email" type="email" autocomplete="email" required></label>
+    <label>Shop name<input name="shop" autocomplete="organization" required></label>
+    <button class="btn btn-solid" type="submit">Request a demo</button>
+  </form>
+  <p class="demo-ok" id="demoOk" hidden>This is a design mock, so nothing was sent.</p>
+</dialog>
+<div class="note" id="note" role="status" aria-live="polite"></div>

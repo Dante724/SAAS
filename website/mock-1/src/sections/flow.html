@@ -1,0 +1,142 @@
+<section class="sec" id="flow" aria-labelledby="flowTitle">
+  <div class="wrap">
+    <div class="head mid">
+      <h2 class="title" id="flowTitle">One screen, from first complaint to final payout.</h2>
+      <p class="lede">Repairs tend to stall in five places. Pick one to see how Teckli keeps the job moving.</p>
+    </div>
+    <div class="pills" role="tablist" aria-label="Stages of a job" data-tabs>
+      <button type="button" role="tab" id="t0" aria-controls="p0" aria-selected="true">Intake</button>
+      <button type="button" role="tab" id="t1" aria-controls="p1" aria-selected="false">Estimate</button>
+      <button type="button" role="tab" id="t2" aria-controls="p2" aria-selected="false">Approval</button>
+      <button type="button" role="tab" id="t3" aria-controls="p3" aria-selected="false">Parts</button>
+      <button type="button" role="tab" id="t4" aria-controls="p4" aria-selected="false">Paid</button>
+    </div>
+
+    <div class="panels">
+      <div class="panel split" role="tabpanel" id="p0" aria-labelledby="t0">
+        <div class="copy">
+          <h3 class="sub">It asks for exactly what your trade needs.</h3>
+          <p>IMEI, VIN or hull ID, with condition photos on the job. Passcodes are stored encrypted.</p>
+          <p class="plan-n">On every plan</p>
+          <div class="ctas"><button class="btn btn-solid" type="button" data-live="sign-up">Start free trial</button><button class="next" type="button" data-go="1">Next: Estimate <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></button></div>
+        </div>
+        <div class="win scr">
+          <div class="win-top"><b>New job</b><span class="tag">Sample data</span></div>
+          <div class="scr-b">
+            <div class="jh"><i class="av c">C</i><div><b>Chris</b><em>WO-1042</em></div><i class="st" data-s="new">New</i></div>
+            <dl class="kv">
+              <div><dt>Device</dt><dd>Apple iPhone&nbsp;14&nbsp;Pro</dd></div>
+              <div><dt>IMEI</dt><dd class="mono">35 291811 402177 3</dd></div>
+              <div><dt>Passcode</dt><dd>•••••• <span class="tag ok">Encrypted</span></dd></div>
+              <div><dt>Assigned to</dt><dd><i class="av a s">A</i> Alex</dd></div>
+              <div class="full"><dt>Customer says</dt><dd>“Dropped it in the pool. Won't charge, screen flickers.”</dd></div>
+            </dl>
+            <div class="shots"><img src="{{A}}photos/repair-lab-1-600.webp" alt="Technician opening the phone" width="600" height="400" loading="lazy"><img src="{{A}}photos/screwdriver-1000.webp" alt="Phone held in a stand while a screw is removed" width="1000" height="1250" loading="lazy"><img src="{{A}}photos/repair-lab-2-600.webp" alt="Technician checking the phone at the bench" width="600" height="400" loading="lazy"></div>
+            <div class="chks" role="group" aria-label="Intake checklist, try it">
+              <button type="button" class="chk" aria-pressed="true"><i><svg aria-hidden="true"><use href="#check"/></svg></i>Cracked back glass noted</button>
+              <button type="button" class="chk" aria-pressed="true"><i><svg aria-hidden="true"><use href="#check"/></svg></i>Liquid indicator triggered</button>
+              <button type="button" class="chk" aria-pressed="false"><i><svg aria-hidden="true"><use href="#check"/></svg></i>Face ID tested</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel split" role="tabpanel" id="p1" aria-labelledby="t1">
+        <div class="copy">
+          <h3 class="sub">A draft from the customer's own words.</h3>
+          <p>Teckli AI drafts the labor and parts lines. You check the prices, then send. Nothing leaves without you.</p>
+          <p class="plan-n">Estimates on every plan, AI drafting on Pro</p>
+          <div class="ctas"><button class="btn btn-solid" type="button" data-live="sign-up">Start free trial</button><button class="next" type="button" data-go="2">Next: Approval <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></button></div>
+        </div>
+        <div class="win scr">
+          <div class="win-top"><b>Estimate</b><span class="tag">Sample data</span></div>
+          <div class="scr-b">
+            <div class="jh"><i class="av c">C</i><div><b>Chris</b><em>WO-1042</em></div><i class="st" data-s="diag">Estimate</i></div>
+            <p class="said"><span>Customer's words</span>“Dropped it in the pool. Won't charge, screen flickers.”</p>
+            <p class="hint">Drafted for you. Tap a line to change it.</p>
+            <div class="elines" id="est">
+              <button type="button" aria-pressed="true" data-amt="49"><i><svg aria-hidden="true"><use href="#check"/></svg></i><span>Liquid-damage diagnostic<em>Labor, 0.5 h</em></span><b>$49.00</b></button>
+              <button type="button" aria-pressed="true" data-amt="65"><i><svg aria-hidden="true"><use href="#check"/></svg></i><span>Ultrasonic board clean<em>Labor, 0.75 h</em></span><b>$65.00</b></button>
+              <button type="button" aria-pressed="true" data-amt="89"><i><svg aria-hidden="true"><use href="#check"/></svg></i><span>Charging port flex<em>Part, 8 in stock</em></span><b>$89.00</b></button>
+              <button type="button" aria-pressed="true" data-amt="279"><i><svg aria-hidden="true"><use href="#check"/></svg></i><span>Display assembly, OEM grade<em>Part, order from supplier</em></span><b>$279.00</b></button>
+              <button type="button" aria-pressed="false" class="opt" data-amt="69"><i><svg aria-hidden="true"><use href="#check"/></svg></i><span>New battery<em>Optional, Chris decides</em></span><b>$69.00</b></button>
+            </div>
+            <div class="act"><div><span>Total</span><b id="estSum">$482.00</b></div><button type="button" class="ubtn" data-go="2">Send to Chris</button></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel split" role="tabpanel" id="p2" aria-labelledby="t2">
+        <div class="copy">
+          <h3 class="sub">Customers say yes on their phone, one line at a time.</h3>
+          <p>They tick what they want and sign. Declined work is saved for the next visit.</p>
+          <p class="plan-n">On every plan</p>
+          <div class="ctas"><button class="btn btn-solid" type="button" data-live="sign-up">Start free trial</button><button class="next" type="button" data-go="3">Next: Parts <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></button></div>
+        </div>
+        <div class="duo">
+          <div class="ph"><div class="ph-s">
+            <p class="ph-shop">Main Street Co.</p>
+            <p class="ph-t">Approve your repair</p>
+            <div class="ph-lines" id="appr">
+              <button type="button" aria-pressed="true" data-amt="114"><i><svg aria-hidden="true"><use href="#check"/></svg></i>Diagnostic &amp; clean<b>$114</b></button>
+              <button type="button" aria-pressed="true" data-amt="89"><i><svg aria-hidden="true"><use href="#check"/></svg></i>Charging port<b>$89</b></button>
+              <button type="button" aria-pressed="true" data-amt="279"><i><svg aria-hidden="true"><use href="#check"/></svg></i>Display assembly<b>$279</b></button>
+              <button type="button" aria-pressed="false" data-amt="69"><i><svg aria-hidden="true"><use href="#check"/></svg></i>New battery, optional<b>$69</b></button>
+            </div>
+            <p class="hint">Nothing is added unless you choose it.</p>
+            <button type="button" class="ubtn wide" id="apprBtn">Approve <span id="apprSum">$482</span></button>
+          </div></div>
+          <div class="win mini">
+            <div class="win-top"><b>What you see</b><span class="tag">Sample data</span></div>
+            <ol class="tl" id="apprTl">
+              <li class="ok"><b>Estimate sent</b><span>12:02 pm, text and email</span></li>
+              <li class="ok"><b>Opened by Chris</b><span>12:04 pm</span></li>
+              <li id="apprEnd"><b>Waiting for a signature</b><span>Press Approve on the phone</span></li>
+            </ol>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel split" role="tabpanel" id="p3" aria-labelledby="t3">
+        <div class="copy">
+          <h3 class="sub">Parts that know which job they're for.</h3>
+          <p>Scan the box when it arrives. The part is charged to the right job and the technician gets an alert.</p>
+          <p class="plan-n">Inventory and scanning on Shop, purchase orders on Pro</p>
+          <div class="ctas"><button class="btn btn-solid" type="button" data-live="sign-up">Start free trial</button><button class="next" type="button" data-go="4">Next: Paid <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></button></div>
+        </div>
+        <div class="win scr">
+          <div class="win-top"><b>Purchase order PO-2208</b><span class="tag">Sample data</span></div>
+          <div class="scr-b">
+            <div class="jh"><div><b>Display assembly, iPhone&nbsp;14&nbsp;Pro</b><em>1 on order for WO-1042</em></div><i class="st" data-s="parts" id="poSt">In transit</i></div>
+            <ol class="track" id="poTrack"><li class="ok"><b>Ordered</b><span>Mon</span></li><li class="ok"><b>Shipped</b><span>Tue</span></li><li id="poEnd"><b>Received</b><span>Not yet</span></li></ol>
+            <div class="box" id="poBox">
+              <svg class="bar" viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true"><path d="M2 0v60M8 0v60M11 0v60M19 0v60M26 0v60M30 0v60M34 0v60M44 0v60M48 0v60M57 0v60M61 0v60M69 0v60M73 0v60M82 0v60M90 0v60M94 0v60M98 0v60M108 0v60M113 0v60M121 0v60M125 0v60M134 0v60M138 0v60M142 0v60M152 0v60M157 0v60M165 0v60M169 0v60M178 0v60M183 0v60M190 0v60M197 0v60"/></svg>
+              <span class="beam"></span>
+            </div>
+            <dl class="rows"><div><dt>Charged to</dt><dd>WO-1042, Chris</dd></div><div><dt>Part cost</dt><dd>$118.40</dd></div><div><dt>Job status</dt><dd id="poJob">Waiting for this part</dd></div></dl>
+            <div class="act"><div><span id="poHint">Scan the label when it arrives.</span></div><button type="button" class="ubtn" id="poScan">Scan box</button></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel split" role="tabpanel" id="p4" aria-labelledby="t4">
+        <div class="copy">
+          <h3 class="sub">Take the payment. The numbers follow.</h3>
+          <p>Record it at the counter. Revenue, margin and the technician's commission post the moment the job closes.</p>
+          <p class="plan-n">Payments on every plan, reports on Shop, commissions on Pro</p>
+          <div class="ctas"><button class="btn btn-solid" type="button" data-live="sign-up">Start free trial</button><a class="next" href="#pricing">See plans <svg class="arr" aria-hidden="true"><use href="#arr"/></svg></a></div>
+        </div>
+        <div class="win scr">
+          <div class="win-top"><b>Checkout</b><span class="tag">Sample data</span></div>
+          <div class="scr-b">
+            <div class="jh"><i class="av c">C</i><div><b>Chris</b><em>WO-1042</em></div><i class="st" data-s="ready" id="paySt">Ready</i></div>
+            <div class="due"><span id="dueK">Balance due</span><b>$482.00</b></div>
+            <div class="methods" role="group" aria-label="How they paid" id="methods"><button type="button" aria-pressed="true">Card</button><button type="button" aria-pressed="false">Cash</button><button type="button" aria-pressed="false">Split</button></div>
+            <dl class="rows posts" id="posts"><div><dt>Revenue</dt><dd>$482.00</dd></div><div><dt>Commission, Alex (10%)</dt><dd>$48.20</dd></div><div><dt>Added to pay run</dt><dd>Oct 31</dd></div></dl>
+            <div class="act"><div><span id="payHint">Posts to the books when you record it.</span></div><button type="button" class="ubtn" id="payBtn">Record payment</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
