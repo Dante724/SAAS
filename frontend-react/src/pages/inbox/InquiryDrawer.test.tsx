@@ -110,7 +110,7 @@ describe("InquiryDrawer", () => {
     const u = userEvent.setup();
     render(<InquiryDrawer lead={lead()} types={types} onClose={() => {}} onChanged={() => {}} onOpenOrder={() => {}} />);
     await u.type(screen.getByLabelText("Add a note"), "Called back");
-    await u.click(screen.getByRole("button", { name: "Add" }));
+    await u.click(screen.getByRole("button", { name: "Add note" }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/feed/lead/l1")).toBe(true));
     expect(calls.find((c) => c.method === "POST")!.body).toEqual({ item_type: "comment", body: "Called back", visibility: "private" });
   });

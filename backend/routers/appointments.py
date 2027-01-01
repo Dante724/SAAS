@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.services.dates import parse_dt, parse_wall_dt
 from backend.models import Appointment, Client, Service, Employee
+from backend.services.leads import own
 from backend.services.auth import get_current_employee, require_perm
 
 router = APIRouter(prefix="/api/appointments", tags=["appointments"])
@@ -127,7 +128,7 @@ class AppointmentStatusIn(BaseModel):
     status: Optional[str] = None            # booked|done|canceled|no_show
     # Build 144bq: drag-reschedule on the scheduler timeline
     scheduled_for: Optional[str] = None     # new ISO start
-    employee_id: Optional[str] = None       # move to another technician
+    employee_id: Optional[str] = None       # move to another technician ("" = nobody)
     duration_min: Optional[int] = None
 
 
@@ -149,23 +150,33 @@ async def update_appointment(
                          if data.scheduled_for else b.scheduled_for)
         except ValueError:
             raise HTTPException(400, "Bad scheduled_for")
-        new_emp = data.employee_id or b.employee_id
+        # left out: whoever has it keeps it; "" takes it off them
+        new_emp = b.employee_id if data.employee_id is None else (data.employee_id or None)
+        if new_emp and new_emp != b.employee_id:
+            await own(db, Employee, new_emp, current.org_id, "Employee")
         new_dur = data.duration_min or b.duration_min or 60
         new_end = new_start + timedelta(minutes=new_dur)
-        # the target technician can't be double-booked (ignore this same appointment)
-        others = (await db.execute(select(Appointment).where(
-            Appointment.org_id == current.org_id, Appointment.employee_id == new_emp,
-            Appointment.status == "booked", Appointment.id != b.id))).scalars().all()
-        for o in others:
-            o_end = o.scheduled_for + timedelta(minutes=o.duration_min or 60)
-            if new_start < o_end and o.scheduled_for < new_end:
-                raise HTTPException(409,
-                    f"That slot clashes with an appointment {o.scheduled_for.strftime('%H:%M')}-{o_end.strftime('%H:%M')}")
+        # the target technician can't be double-booked (ignore this same appointment); with nobody
+        # assigned there is no one to double-book, as on create
+        if new_emp:
+            others = (await db.execute(select(Appointment).where(
+                Appointment.org_id == current.org_id, Appointment.employee_id == new_emp,
+                Appointment.status == "booked", Appointment.id != b.id))).scalars().all()
+            for o in others:
+                o_end = o.scheduled_for + timedelta(minutes=o.duration_min or 60)
+                if new_start < o_end and o.scheduled_for < new_end:
+                    raise HTTPException(409,
+                        f"That slot clashes with an appointment {o.scheduled_for.strftime('%H:%M')}-{o_end.strftime('%H:%M')}")
         b.scheduled_for = new_start
         b.employee_id = new_emp
         if data.duration_min:
             b.duration_min = new_dur
-        await db.commit()
+        from sqlalchemy.exc import IntegrityError
+        try:
+            await db.commit()
+        except IntegrityError:   # someone took that slot a moment ago (uq_appointment_emp_slot), as on create
+            await db.rollback()
+            raise HTTPException(409, "That time slot was just taken. Please pick another")
         # Build 144bs: tell the client their appointment moved (module="appointment", event="changed")
         try:
             from backend.services import notification_rules as _nr

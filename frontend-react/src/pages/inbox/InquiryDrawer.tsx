@@ -3,14 +3,17 @@
 import { useEffect, useState } from "react";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
-import { autoPrintForJob } from "../../lib/autoPrint";
+import { useMe } from "../../context/Me";
 import InquiryFields from "./InquiryFields";
 import SourceField from "../../components/SourceField";
-import { callsLabel, changes, channelLabel, fmt, sla, type FeedItem, type Lead, type LeadType } from "./inquiries";
-import { buttonClass } from "../../components/Button";
+import { callsLabel, changes, convertInquiry, channelLabel, fmt, sla, type FeedItem, type Lead, type LeadType } from "./inquiries";
+import ControlButton, { controlClass } from "../../components/ControlButton";
+import { useMedia } from "../../hooks/useMedia";
+import FloatingMenu from "../../components/FloatingMenu";
+import { stagePill } from "./PipelineBoard";
 import Drawer from "../../components/Drawer";
 
-export function Timeline({ leadId }: { leadId: string }) {
+export function Timeline({ leadId, className = "" }: { leadId: string; className?: string }) {
   const [items, setItems] = useState<FeedItem[] | null>(null);
   const [text, setText] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -22,24 +25,23 @@ export function Timeline({ leadId }: { leadId: string }) {
     catch (e: any) { setErr(e.message); }
   }
   return (
-    <section aria-label="Activity" className="space-y-3">
-      <h4 className="text-xs font-semibold text-ink-primary">Activity</h4>
-      <div className="flex gap-2">
+    <section aria-label="Activity" className={className}>
+      <h3 className="text-base font-semibold leading-8 text-ink-primary">Activity</h3>
+      <form className="mt-3" onSubmit={(e) => { e.preventDefault(); add(); }}>
         <label htmlFor="inq-comment" className="sr-only">Add a note</label>
-        <input id="inq-comment" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }}
-          placeholder="Add a note, e.g. called back, no answer" className="glass-input h-9 flex-1 px-3 rounded-xl text-xs" />
-        <button onClick={add} disabled={!text.trim()} className={buttonClass("primary", "md")}>Add</button>
-      </div>
-      {err && <p role="alert" className="text-xs text-rose-600">{err}</p>}
-      {!items && <p className="text-xs text-ink-tertiary">Loading…</p>}
-      {items?.length === 0 && !err && <p className="text-xs text-ink-tertiary">Nothing yet.</p>}
-      <ol className="space-y-2">
+        <textarea id="inq-comment" value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Called back, no answer"
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); add(); } }}
+          className="block w-full resize-none rounded-lg border-0 bg-white px-3.5 py-2.5 text-sm text-ink-primary shadow-control outline-none focus:ring-2 focus:ring-primary" />
+        <ControlButton type="submit" className="mt-2.5 max-sm:h-11" disabled={!text.trim()}>Add note</ControlButton>
+      </form>
+      {err && <p role="alert" className="mt-3 text-label text-rose-700">{err}</p>}
+      {!items && <p className="mt-5 text-label text-ink-tertiary">Loading…</p>}
+      {items?.length === 0 && !err && <p className="mt-5 text-sm text-ink-secondary">Nothing has happened on this inquiry yet.</p>}
+      <ol className="mt-6 flex flex-col gap-5">
         {items?.map((i) => (
           <li key={i.id}>
-            <div className="min-w-0">
-              <p className="text-xs text-ink-primary whitespace-pre-line break-words">{i.body}</p>
-              <p className="text-xs text-ink-tertiary">{i.item_type === "system" ? "Automatic" : i.author_name || "Staff"} · {fmt(i.created_at)}</p>
-            </div>
+            <p className={`whitespace-pre-line break-words ${i.item_type === "system" ? "text-label text-ink-secondary" : "text-md text-ink-primary"}`}>{i.body}</p>
+            <p className="mt-0.5 text-xs text-ink-tertiary">{i.item_type === "system" ? "Automatic" : i.author_name || "Staff"}, {fmt(i.created_at)}</p>
           </li>
         ))}
       </ol>
@@ -47,9 +49,16 @@ export function Timeline({ leadId }: { leadId: string }) {
   );
 }
 
+const STAGE: Record<string, string> = { new: "New", in_progress: "In progress", won: "Won", lost: "Lost" };
+const MENU = "flex h-[34px] w-full items-center rounded-md px-2.5 text-left text-sm font-medium text-ink-primary outline-none hover:bg-slate-50 focus:bg-slate-50 max-sm:h-11";
+
 export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenOrder }: {
   lead: Lead; types: LeadType[]; onClose: () => void; onChanged: (l: Lead | null, msg: string) => void; onOpenOrder: (id: string) => void;
 }) {
+  const wide = useMedia("(min-width: 1024px)");   // room for the Activity beside the form; below it, it follows the form
+  // Changing an inquiry needs "Create work orders", making an estimate from it "Create estimates" (the server's rules).
+  const { can } = useMe();
+  const edit = can("can_create_tickets"), estimate = can("can_create_estimates");
   const [form, setForm] = useState<Lead>(lead);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -72,56 +81,59 @@ export default function InquiryDrawer({ lead, types, onClose, onChanged, onOpenO
   const move = (status: string, msg: string) => run(() => api.patch<Lead>(`/leads/${lead.id}`, { status }), msg);
   const convert = (estimate: boolean) => run(async () => {
     if (dirty) await api.patch(`/leads/${lead.id}`, diff);
-    const r = await api.post<any>(`/leads/${lead.id}/convert?is_estimate=${estimate}`, {});
-    if (!estimate && r?.order_id) void autoPrintForJob(r.order_id);
-    return r;
+    return convertInquiry(lead.id, estimate);
   }, (r) => `${estimate ? "Estimate" : "Work order"} ${r.order_number} created`);
 
+  const big = "max-sm:h-11";
+  const facts = [channelLabel(lead.source), lead.lead_type, `logged ${fmt(lead.created_at)}`].filter(Boolean).join(", ");
   return (
-    <Drawer title={lead.name || "Inquiry"} label={`Inquiry from ${lead.name || "a customer"}`} onClose={onClose} size="md" z={50}
-      sub={<>{channelLabel(lead.source)}{lead.lead_type ? ` · ${lead.lead_type}` : ""} · logged {fmt(lead.created_at)}</>}
-      footer={closed ? undefined : <>
-            {lead.status === "lost" ? (
-              <button onClick={() => move("new", "Reopened")} disabled={busy} className="hit44 px-4 min-h-9 py-1 rounded-xl border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs flex items-center gap-1.5"><M n="undo" c="text-sm" />Reopen</button>
-            ) : (
-              <>
-                <div className="relative flex">
-                  <button onClick={() => convert(false)} disabled={busy} className="hit44 px-4 min-h-9 py-1 rounded-l-xl bg-primary text-white font-semibold text-xs shadow-clay-sm hover:brightness-110 disabled:opacity-50 flex items-center gap-1.5"><M n="check" c="text-sm" />Create work order</button>
-                  <button aria-label="More ways to create" onClick={() => setMenu((v) => !v)} disabled={busy} className="hit44 px-2 py-2 rounded-r-lg bg-primary-container text-white border-l border-white/25 hover:brightness-110 disabled:opacity-50"><M n="expand_more" c="text-sm" /></button>
-                  {menu && (
-                    <div className="absolute bottom-full left-0 mb-1.5 bg-white border border-slate-200 rounded-xl shadow-clay-drawer p-1.5 w-48">
-                      <button onClick={() => convert(false)} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-xs font-semibold text-ink-primary"><M n="handyman" c="text-sm text-primary" />Create work order</button>
-                      <button onClick={() => convert(true)} className="flex items-center gap-2 w-full text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/60 text-xs font-semibold text-ink-primary"><M n="request_quote" c="text-sm text-primary" />Create estimate</button>
-                    </div>
-                  )}
-                </div>
-                {lead.status === "new" && <button onClick={() => move("in_progress", "Moved to In progress")} disabled={busy} className="hit44 px-4 min-h-9 py-1 rounded-xl border border-slate-200 text-ink-secondary hover:bg-white font-semibold text-xs flex items-center gap-1.5"><M n="play_arrow" c="text-sm" />Start</button>}
-                <button onClick={() => move("lost", "Marked lost")} disabled={busy} className="ml-auto px-4 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-semibold text-xs">Mark lost</button>
-              </>
+    <Drawer title={lead.name || "Inquiry"} label={`Inquiry from ${lead.name || "a customer"}`} onClose={onClose} size="form" z={50}
+      sub={<span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">{stagePill(lead.status || "new", STAGE[lead.status || "new"] || "New")}<span>{facts}</span></span>}
+      aside={wide ? <aside className="side-panel w-[340px] shrink-0 overflow-y-auto border-l border-hairline px-6 pb-6 pt-[23px]"><Timeline key={tick} leadId={lead.id} /></aside> : undefined}
+      footer={closed || !(edit || (estimate && lead.status !== "lost")) ? undefined : <>
+        {err && <p role="alert" className="w-full text-sm text-rose-700">{err}</p>}
+        {lead.status === "lost" ? (
+          <ControlButton variant="main" className={big} onClick={() => move("new", "Reopened")} disabled={busy}>Reopen</ControlButton>
+        ) : !edit ? (
+          <ControlButton variant="main" className={big} onClick={() => convert(true)} disabled={busy}>Create estimate</ControlButton>
+        ) : (
+          <>
+            <div className="flex">
+              <ControlButton variant="main" className={`${big} ${estimate ? "rounded-r-none" : ""}`} onClick={() => convert(false)} disabled={busy}>Create work order</ControlButton>
+              {estimate && <button type="button" data-inquiry-create aria-label="More ways to create" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)} disabled={busy}
+                className={controlClass("main", false, `${big} rounded-l-none border-l border-white/25 !px-2`)}><M n="expand_more" c="text-base" /></button>}
+            </div>
+            {menu && (
+              <FloatingMenu anchorSel="[data-inquiry-create]" onClose={() => setMenu(false)} width={192} align="end" label="More ways to create">
+                <button type="button" onClick={() => convert(false)} className={MENU}>Create work order</button>
+                <button type="button" onClick={() => convert(true)} className={MENU}>Create estimate</button>
+              </FloatingMenu>
             )}
+            {lead.status === "new" && <ControlButton className={big} onClick={() => move("in_progress", "Moved to In progress")} disabled={busy}>Start</ControlButton>}
+            <ControlButton className={`${big} ml-auto !text-rose-700`} onClick={() => move("lost", "Marked lost")} disabled={busy}>Mark lost</ControlButton>
+          </>
+        )}
       </>}>
-        <div className="space-y-5 text-xs">
-          <div className="flex flex-wrap gap-2">
-            {s && <span className={`px-2.5 py-1 rounded-full border text-xs font-semibold flex items-center gap-1 ${s.cls}`}><M n="timer" c="text-sm" />Respond by {fmt(lead.sla_due_at)} · {s.label}</span>}
-            {calls && <span className="px-2.5 py-1 rounded-full border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold flex items-center gap-1"><M n="phone_missed" c="text-sm" />{calls}{lead.last_call_at ? ` · last ${fmt(lead.last_call_at)}` : ""}</span>}
-          </div>
-          {closed && (
-            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
-              <span className="text-xs font-semibold text-emerald-800 flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Converted to {lead.converted_order_number}</span>
-              <button onClick={() => onOpenOrder(lead.converted_order_id!)} className="text-xs font-semibold text-primary hover:underline">Open work order</button>
-            </div>
-          )}
-          <InquiryFields value={form} onChange={setForm} types={types} creating={false} />
-          <SourceField entity="lead" id={lead.id} value={lead.marketing} onSaved={(m) => { if (!dirty) onChanged({ ...lead, marketing: m }, "Source updated"); }} />
-          {dirty && !closed && (
-            <div className="flex items-center justify-end gap-2">
-              <button onClick={() => setForm(lead)} className="hit44 px-3 min-h-8 py-1 rounded-xl border border-slate-200 text-ink-secondary font-semibold">Undo changes</button>
-              <button onClick={save} disabled={busy} className={buttonClass("primary", "sm")}>Save changes</button>
-            </div>
-          )}
-          {err && <p role="alert" className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{err}</p>}
-          <Timeline key={tick} leadId={lead.id} />
+      {(s || calls) && (
+        <p className="mb-4 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+          {s && <span className={`font-medium ${s.label === "Overdue" ? "text-rose-700" : "text-amber-800"}`}>{s.label === "Overdue" ? "Reply overdue" : `Reply within ${s.label.replace(" left", "")}`}<span className="font-normal text-ink-tertiary"> by {fmt(lead.sla_due_at)}</span></span>}
+          {calls && <span className="font-medium text-rose-700">{calls}{lead.last_call_at && <span className="font-normal text-ink-tertiary"> last {fmt(lead.last_call_at)}</span>}</span>}
+        </p>
+      )}
+      {closed && (
+        <p className="mb-4 flex flex-wrap items-center gap-3 text-sm text-ink-primary">Converted to {lead.converted_order_number}
+          <button type="button" onClick={() => onOpenOrder(lead.converted_order_id!)} className="hit44 font-medium text-primary hover:underline">Open work order</button></p>
+      )}
+      <fieldset disabled={!edit} className="contents"><InquiryFields value={form} onChange={setForm} types={types} creating={false} /></fieldset>
+      <div className="border-t border-hairline py-4"><SourceField entity="lead" id={lead.id} value={lead.marketing} onSaved={(m) => { if (!dirty) onChanged({ ...lead, marketing: m }, "Source updated"); }} /></div>
+      {dirty && !closed && (
+        <div className="flex items-center gap-2.5 pb-4">
+          <ControlButton variant="main" className={big} onClick={save} disabled={busy}>Save changes</ControlButton>
+          <ControlButton className={big} onClick={() => setForm(lead)}>Undo changes</ControlButton>
         </div>
+      )}
+      {err && closed && <p role="alert" className="pb-4 text-sm text-rose-700">{err}</p>}
+      {!wide && <div className="side-panel -mx-7 -mb-6 border-t border-hairline px-7 py-5 max-sm:-mx-4 max-sm:px-4"><Timeline key={tick} leadId={lead.id} /></div>}
     </Drawer>
   );
 }

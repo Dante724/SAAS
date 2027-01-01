@@ -8,15 +8,17 @@ import DataTable, { useColumnPrefs, type ColumnDef } from "../../components/Data
 import InquiryDrawer from "./InquiryDrawer";
 import InquiryFields from "./InquiryFields";
 import WalkinsView from "./WalkinsView";
-import { callsLabel, channelLabel, deviceLine, fmt, newIdempotencyKey, sla, SRC_ICON, type Column, type Lead, type LeadType } from "./inquiries";
-import { buttonClass } from "../../components/Button";
+import { callsLabel, channelLabel, convertInquiry, deviceLine, newIdempotencyKey, nextStages, sla, SRC_ICON, type Column, type Lead, type LeadType } from "./inquiries";
+import ControlButton, { controlClass } from "../../components/ControlButton";
+import ViewSwitch from "../../components/ViewSwitch";
+import PipelineBoard, { stagePill } from "./PipelineBoard";
+import { useMe } from "../../context/Me";
 import Drawer from "../../components/Drawer";
 import Dialog from "../../components/Dialog";
 import { Badge } from "../../components/Card";
 import { TableCount, useClientSort } from "../../components/Table";
 import { useAssets } from "../../hooks/useAssets";
 
-const COL_ACCENT: Record<string, string> = { new: "bg-blue-500", in_progress: "bg-amber-500", won: "bg-emerald-500", lost: "bg-slate-400" };
 const STATUS_LABEL: Record<string, string> = { new: "New", in_progress: "In progress", won: "Won", lost: "Lost" };
 const blank = (): Lead & { sla_minutes?: number } => ({ id: "", name: "", phone: "", email: "", source: "phone", inquiry: "", sla_minutes: 60, custom_data: {} });
 
@@ -55,6 +57,8 @@ export function TypesManager({ types, onClose, onChanged }: { types: LeadType[];
 
 export default function InquiriesHub() {
   const assets = useAssets();
+  const { can } = useMe();
+  const rights = { edit: can("can_create_tickets"), estimate: can("can_create_estimates") };
   const navigate = useNavigate();
   const [cols, setCols] = useState<Column[] | null>(null);
   const [types, setTypes] = useState<LeadType[]>([]);
@@ -79,6 +83,36 @@ export default function InquiriesHub() {
     if (id) api.get<Lead>(`/leads/${id}`).then(setSel).catch(() => flash("That inquiry isn't available"));
   }, []);
 
+  // Moving an inquiry to another stage: drag its card, or pick the stage from the card's menu.
+  const [winning, setWinning] = useState<Lead | null>(null);     // dropped on Won: work order or estimate?
+  const [winBusy, setWinBusy] = useState(false);
+  const [winErr, setWinErr] = useState<string | null>(null);
+  const place = (l: Lead) => setCols((cur) => cur && cur.map((c) => {
+    const rest = c.cards.filter((x) => x.id !== l.id);
+    if (c.key !== l.status) return { ...c, cards: rest };
+    return { ...c, cards: [...rest, l].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "")) };
+  }));
+  async function moveTo(l: Lead, key: string) {
+    if (key === (l.status || "new")) return;
+    if (!nextStages(l, rights).includes(key)) {
+      flash(l.converted_order_id ? "This inquiry already has its work order" : key === "won" && l.status === "lost" ? "Reopen it first: move it to New or In progress" : "You can't move this inquiry there");
+      return;
+    }
+    if (key === "won") { setWinErr(null); setWinning(l); return; }
+    place({ ...l, status: key });
+    try { place(await api.patch<Lead>(`/leads/${l.id}`, { status: key })); flash(`Moved to ${STATUS_LABEL[key]}`); }
+    catch (e: any) { place(l); flash(`Couldn't move it: ${e.message}`); load(); }
+  }
+  async function win(estimate: boolean) {
+    if (!winning) return;
+    setWinBusy(true); setWinErr(null);
+    try {
+      const r = await convertInquiry(winning.id, estimate);
+      setWinning(null); flash(`${estimate ? "Estimate" : "Work order"} ${r.order_number || ""} created`); load();
+    } catch (e: any) { setWinErr(e.message); }
+    finally { setWinBusy(false); }
+  }
+
   async function createLead() {
     if (!(cf.name || "").trim()) { setCreateErr("Enter the customer's name"); return; }
     setSaving(true); setCreateErr(null);
@@ -91,6 +125,7 @@ export default function InquiriesHub() {
     } catch (e: any) { setCreateErr(e.message); }    // keep the key: a retry can't create a second one
     finally { setSaving(false); }
   }
+  const openNew = () => { setCreate(true); setCreateErr(null); };
   const openOrder = (id: string) => navigate(`/orders?open=${encodeURIComponent(id)}`);
   const LEAD_PAGE = 50;
   const [leadPage, setLeadPage] = useState(1);
@@ -101,7 +136,7 @@ export default function InquiriesHub() {
   const EmptyLeads = () => (
     <EmptyState size="section" icon={<M n="inbox" c="text-lg" />} title="No inquiries yet"
       body="Missed calls show up here on their own. Create a work order from one to start the job."
-      action={<button aria-label="New inquiry" onClick={() => { setCreate(true); setCreateErr(null); }} className="hit44 h-9 px-4 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 inline-flex items-center gap-1.5"><M n="add" c="text-sm" />Inquiry</button>} />
+      action={rights.edit && <ControlButton variant="main" aria-label="New inquiry" onClick={openNew} icon={<M n="add" c="text-base" />}>Inquiry</ControlButton>} />
   );
   const Chips = ({ l }: { l: Lead }) => {
     const s = sla(l); const calls = callsLabel(l);
@@ -115,7 +150,7 @@ export default function InquiriesHub() {
     { key: "channel", label: "Channel", width: 110, render: (l) => <span className="inline-flex items-center gap-1.5"><M n={SRC_ICON[l.source || "other"] || "help"} c="text-xs text-primary" />{channelLabel(l.source)}</span> },
     ...(!assets ? [] : [{ key: "device", label: "Device", width: 150, render: (l: Lead) => deviceLine(l) || "—" }]),
     { key: "message", label: "Message", width: 240, render: (l) => <span className="text-ink-tertiary truncate block">{l.inquiry || "—"}</span> },
-    { key: "status", label: "Status", width: 110, render: (l) => <Badge tone={l.status === "won" ? "success" : l.status === "lost" ? "neutral" : l.status === "in_progress" ? "warning" : "info"} size="sm">{STATUS_LABEL[l.status || "new"] || "New"}</Badge> },
+    { key: "status", label: "Status", width: 110, render: (l) => stagePill(l.status || "new", STATUS_LABEL[l.status || "new"] || "New") },
     { key: "sla", label: "Respond by", width: 120, render: (l) => <span className="flex items-center gap-1"><Chips l={l} />{!sla(l) && !callsLabel(l) && "—"}</span> },
     { key: "result", label: "Result", width: 110, render: (l) => l.converted_order_number ? <span className="text-primary font-semibold">{l.converted_order_number}</span> : "—" },
   ];
@@ -127,21 +162,17 @@ export default function InquiriesHub() {
   return (
     <Shell title="Inquiries">
       <div className="flex-1 overflow-hidden flex flex-col">
-        <div className="px-6 pt-4 pb-2 flex flex-wrap items-center gap-2 flex-shrink-0">
-          <button aria-label="New inquiry" onClick={() => { setCreate(true); setCreateErr(null); }} className="hit44 h-9 px-4 rounded-xl bg-primary text-white text-xs font-semibold shadow-clay-sm hover:brightness-110 flex items-center gap-1.5"><M n="add" c="text-sm" />Inquiry</button>
-          <div className="h-9 flex items-center bg-slate-100/90 p-0.5 rounded-xl border border-slate-200/60 text-xs">
-            <button onClick={() => setView("board")} aria-pressed={view === "board"} className={`hit44 h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${view === "board" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="view_kanban" c="text-xs" />Pipeline</button>
-            <button onClick={() => setView("list")} aria-pressed={view === "list"} className={`hit44 h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${view === "list" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="table_rows" c="text-xs" />List</button>
-            <button onClick={() => setView("walkins")} aria-pressed={view === "walkins"} className={`hit44 h-full px-2.5 rounded-lg font-semibold flex items-center gap-1.5 ${view === "walkins" ? "bg-white text-ink-primary shadow-xs" : "text-ink-tertiary hover:text-ink-primary"}`}><M n="how_to_reg" c="text-xs" />Walk-ins</button>
-          </div>
-          <button onClick={() => setShowTypes(true)} className="h-9 px-3 rounded-xl text-xs font-semibold text-ink-secondary hover:bg-slate-100 flex items-center gap-1"><M n="label" c="text-sm" />Types</button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5 px-6 pb-3.5 pt-4 max-sm:px-4">
+          {rights.edit && <ControlButton variant="main" aria-label="New inquiry" onClick={openNew} icon={<M n="add" c="text-base" />} className="max-sm:h-11">Inquiry</ControlButton>}
+          <div className="max-sm:order-last max-sm:w-full"><ViewSwitch label="View" value={view} onChange={setView} views={[{ id: "board", label: "Pipeline", icon: "view_kanban" }, { id: "list", label: "List", icon: "table_rows" }, { id: "walkins", label: "Walk-ins", icon: "how_to_reg" }]} /></div>
+          {can("can_manage_settings") && <button type="button" onClick={() => setShowTypes(true)} className={controlClass("plain", false, "max-sm:ml-auto max-sm:h-11")}><M n="label" c="text-base text-ink-tertiary" />Types</button>}
         </div>
 
         {view === "walkins" && <WalkinsView />}
 
         {view === "list" && (
-          <div className="flex-1 overflow-y-auto px-6 pb-6">
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
+          <div className="flex-1 overflow-y-auto px-6 pb-6 pt-0.5 max-sm:px-4">
+            <div className="overflow-hidden rounded-lg bg-white shadow-control">
               <DataTable<Lead>
                 columns={leadColPrefs.columns}
                 columnWidths={leadColPrefs.columnWidths}
@@ -164,54 +195,41 @@ export default function InquiriesHub() {
           </div>
         )}
 
-        {view === "board" && <div className="flex-1 overflow-x-auto overflow-y-hidden px-6 pb-6">
-          <div className="flex gap-4 h-full min-w-max">
-            {!cols && <div className="text-xs text-ink-tertiary p-4">Loading…</div>}
-            {cols && allLeads.length === 0 && <div className="w-[80vw] sm:w-96"><EmptyLeads /></div>}
-            {allLeads.length > 0 && cols?.map((c) => (
-              <div key={c.key} className="w-[80vw] sm:w-72 flex-shrink-0 flex flex-col">
-                <div className="flex items-center gap-2 px-1 pb-2">
-                  <span className={`w-2 h-2 rounded-full ${COL_ACCENT[c.key] || "bg-slate-400"}`} />
-                  <span className="text-xs font-semibold text-ink-primary ">{c.label}</span>
-                  <Badge size="sm">{c.cards.length}</Badge>
-                </div>
-                <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
-                  {c.cards.length === 0 && <div className="text-xs text-ink-tertiary px-1 py-3">Nothing here.</div>}
-                  {c.cards.map((l) => (
-                    <button key={l.id} onClick={() => setSel(l)} className="w-full text-left bg-white rounded-xl border border-slate-200/90 shadow-clay-sm p-3 hover:border-primary/50 hover:-translate-y-0.5 transition-all">
-                      <div className="flex items-center gap-2 mb-1.5">
-                        <span className="text-xs font-semibold text-ink-primary truncate flex-1">{l.name || "Inquiry"}</span>
-                        <Chips l={l} />
-                      </div>
-                      {(l.lead_type || deviceLine(l)) && <p className="text-xs font-semibold text-ink-secondary truncate">{[l.lead_type, deviceLine(l)].filter(Boolean).join(" · ")}</p>}
-                      {l.inquiry && <p className="text-xs text-ink-secondary line-clamp-2">{l.inquiry}</p>}
-                      <div className="flex items-center justify-between mt-2 text-xs text-ink-tertiary">
-                        <span>{channelLabel(l.source)}</span>
-                        {l.converted_order_number ? <span className="text-primary font-semibold">{l.converted_order_number}</span> : <span>{fmt(l.created_at)}</span>}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
+        {view === "board" && (
+          <div className="flex-1 overflow-x-auto overflow-y-hidden px-6 pb-6 pt-0.5 max-sm:px-4">
+            {!cols && <p className="text-label text-ink-tertiary">Loading…</p>}
+            {cols && allLeads.length === 0 && <EmptyLeads />}
+            {cols && allLeads.length > 0 && <PipelineBoard cols={cols} rights={rights} onOpen={setSel} onMove={moveTo} />}
           </div>
-        </div>}
+        )}
       </div>
+
+      {winning && (
+        <Dialog title={`Win ${winning.name || "this inquiry"}`} sub="Winning an inquiry creates its job. What should it be?" size="form" onClose={() => setWinning(null)} closeDisabled={winBusy}
+          footer={<>
+            {rights.edit && <button onClick={() => win(false)} disabled={winBusy} className={controlClass("main")}>Create work order</button>}
+            {rights.estimate && <button onClick={() => win(true)} disabled={winBusy} className={controlClass(rights.edit ? "plain" : "main")}>Create estimate</button>}
+            <button onClick={() => setWinning(null)} disabled={winBusy} className={controlClass("plain")}>Cancel</button>
+          </>}>
+          {winErr && <p role="alert" className="text-xs font-semibold text-rose-700">{winErr}</p>}
+        </Dialog>
+      )}
 
       {sel && <InquiryDrawer lead={sel} types={types} onClose={() => setSel(null)} onOpenOrder={openOrder}
         onChanged={(l, msg) => { flash(msg); if (l) setSel(l); else setSel(null); load(); }} />}
 
       {create && (
-        <Drawer title="New inquiry" label="New inquiry" onClose={() => setCreate(false)} size="sm" z={55}
+        <Drawer title="New inquiry" label="New inquiry" onClose={() => setCreate(false)} size="form" z={55}
           footer={<>
-            {createErr && <p role="alert" className="w-full p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{createErr}</p>}
-            <button onClick={createLead} disabled={saving} className={buttonClass("primary", "md")}>Log inquiry</button><button onClick={() => setCreate(false)} className={buttonClass("secondary", "md")}>Cancel</button>
+            {createErr && <p role="alert" className="w-full text-sm text-rose-700">{createErr}</p>}
+            <ControlButton variant="main" className="max-sm:h-11" onClick={createLead} busy={saving}>Log inquiry</ControlButton>
+            <ControlButton className="max-sm:h-11" onClick={() => setCreate(false)}>Cancel</ControlButton>
           </>}>
           <InquiryFields value={cf} onChange={setCf} types={types} creating showSla />
         </Drawer>
       )}
       {showTypes && <TypesManager types={types} onClose={() => setShowTypes(false)} onChanged={loadTypes} />}
-      {toast && <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-clay-drawer z-[70]">{toast}</div>}
+      {toast && <div role="status" className="fixed bottom-20 left-1/2 -translate-x-1/2 bg-ink-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-clay-drawer z-[70]">{toast}</div>}
     </Shell>
   );
 }

@@ -32,6 +32,7 @@ const GAP = 6;
 
 function splitVal(v: string): { date: string; time: string } {
   if (!v) return { date: "", time: "" };
+  if (/^\d{1,2}:\d{2}/.test(v)) return { date: "", time: v.slice(0, 5) };   // a time on its own
   const [d, t] = v.split("T");
   return { date: d || "", time: (t || "").slice(0, 5) };
 }

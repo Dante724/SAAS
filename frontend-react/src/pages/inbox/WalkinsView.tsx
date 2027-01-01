@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { buttonClass } from "../../components/Button";
+import { controlClass } from "../../components/ControlButton";
 import { useNavigate } from "react-router-dom";
 import { M } from "../../components/Shell";
 import { api } from "../../api/client";
@@ -24,16 +24,16 @@ const READING: Record<string, string> = { mileage: "mi", hours: "hrs", odometer_
 function Row({ w, children }: { w: Walkin; children: React.ReactNode }) {
   const reading = w.reading != null ? `${Number(w.reading).toLocaleString()} ${READING[w.reading_kind || ""] || ""}`.trim() : "";
   return (
-    <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-t border-slate-100 first:border-t-0">
+    <div className="flex flex-wrap items-center gap-3 border-t border-hairline px-4 py-3 first:border-t-0">
       <span className="w-9 text-sm font-semibold text-ink-primary tabular-nums">{w.kind === "key_drop" ? <M n="key" c="text-base text-ink-tertiary" /> : `#${w.queue_no}`}</span>
       <div className="min-w-0 flex-1">
-        <div className="text-xs font-semibold text-ink-primary flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-ink-primary">
           {w.name}
-          {w.seen_before && <span className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-blue-50 text-primary">Seen before</span>}
-          {w.point && <span className="text-xs font-normal text-ink-tertiary">· {w.point}</span>}
+          {w.seen_before && <span className="rounded bg-blue-50 px-1.5 text-xs font-medium leading-5 text-primary">Seen before</span>}
+          {w.point && <span className="text-xs font-normal text-ink-tertiary">{w.point}</span>}
         </div>
-        <div className="text-xs text-ink-tertiary truncate">
-          {[w.asset, reading, w.key_tag ? `key tag ${w.key_tag}` : "", w.photos ? `${w.photos} photo${w.photos > 1 ? "s" : ""}` : "", w.issue].filter(Boolean).join(" · ")}
+        <div className="truncate text-label text-ink-tertiary">
+          {[w.asset, reading, w.key_tag ? `key tag ${w.key_tag}` : "", w.photos ? `${w.photos} photo${w.photos > 1 ? "s" : ""}` : "", w.issue].filter(Boolean).join(", ")}
         </div>
       </div>
       <span className="text-xs text-ink-tertiary tabular-nums">{w.kind === "key_drop" ? "overnight" : `waiting ${w.waited_min}m`}</span>
@@ -83,27 +83,27 @@ export default function WalkinsView() {
   }
 
   const canConvert = can("can_create_tickets");
-  const btn = buttonClass("secondary", "md");
-  const primary = "h-9 px-3 rounded-xl text-xs font-semibold bg-primary text-white hover:brightness-110 disabled:opacity-50";
+  const btn = controlClass("plain", false, "max-sm:h-11");
+  const primary = controlClass("main", false, "max-sm:h-11");
 
   return (
     <div className="flex-1 overflow-y-auto px-6 pb-6 space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <form onSubmit={openByCode} className="flex items-center gap-2">
+        <form onSubmit={openByCode} className="form-sheet flex items-center gap-2">
           <label htmlFor="walkin-code" className="sr-only">Customer's check-in code</label>
           <input id="walkin-code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan the customer's code"
-            className="glass-input h-9 w-56 rounded-xl px-3 text-sm" />
+            className="glass-input w-56" />
           <button type="submit" className={btn}>Open</button>
         </form>
-        <a href="/settings?section=public" className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"><M n="qr_code_2" c="text-sm" />Check-in QR codes</a>
+        <a href="/settings?section=public" className="hit44 flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"><M n="qr_code_2" c="text-sm" />Check-in QR codes</a>
         {msg && <p role="status" className="text-xs text-ink-secondary">{msg}</p>}
       </div>
 
       {!q && <div className="text-xs text-ink-tertiary">Loading…</div>}
       {q && (<>
-        <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-          <div className="px-4 py-2.5 text-xs font-semibold text-ink-primary border-b border-slate-100">Waiting <span className="font-normal text-ink-tertiary">· {q.waiting.length}</span></div>
-          {q.waiting.length === 0 && <p className="px-4 py-4 text-xs text-ink-tertiary">Nobody waiting. Customers check in by scanning the QR at the door.</p>}
+        <section className="overflow-hidden rounded-lg bg-white shadow-control">
+          <div className="border-b border-hairline px-4 py-3 text-base font-semibold text-ink-primary">Waiting <span className="text-label font-normal tabular-nums text-ink-tertiary">{q.waiting.length}</span></div>
+          {q.waiting.length === 0 && <p className="px-4 py-4 text-sm text-ink-tertiary">Nobody waiting. Customers check in by scanning the QR at the door.</p>}
           {q.waiting.map((w, i) => (
             <Row key={w.id} w={w}>
               <button className={btn} disabled={busy === w.id} onClick={() => noShow(w)}>No-show</button>
@@ -113,8 +113,8 @@ export default function WalkinsView() {
         </section>
 
         {q.called.length > 0 && (
-          <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-            <div className="px-4 py-2.5 text-xs font-semibold text-ink-primary border-b border-slate-100">Being served</div>
+          <section className="overflow-hidden rounded-lg bg-white shadow-control">
+            <div className="border-b border-hairline px-4 py-3 text-base font-semibold text-ink-primary">Being served</div>
             {q.called.map((w) => (
               <Row key={w.id} w={w}>
                 <button className={btn} disabled={busy === w.id} onClick={() => noShow(w)}>No-show</button>
@@ -125,8 +125,8 @@ export default function WalkinsView() {
         )}
 
         {q.key_drops.length > 0 && (
-          <section className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
-            <div className="px-4 py-2.5 text-xs font-semibold text-ink-primary border-b border-slate-100">Overnight drop-offs <span className="font-normal text-ink-tertiary">· {q.key_drops.length}</span></div>
+          <section className="overflow-hidden rounded-lg bg-white shadow-control">
+            <div className="border-b border-hairline px-4 py-3 text-base font-semibold text-ink-primary">Overnight drop-offs <span className="text-label font-normal tabular-nums text-ink-tertiary">{q.key_drops.length}</span></div>
             {q.key_drops.map((w) => (
               <Row key={w.id} w={w}>
                 {canConvert && <button className={primary} disabled={busy === w.id} onClick={() => convert(w)}>Create work order</button>}

@@ -64,3 +64,40 @@ async def test_empty_patch_rejected(client):
     b = await _mk(client, H, me["id"], "12:00")
     r = await client.patch(f"/api/appointments/{b['id']}", json={}, headers=H)
     assert r.status_code == 400, r.text
+
+
+async def test_unassigned_appointments_can_share_a_time(client):
+    """Nobody is assigned, so nobody is double-booked: a move is allowed as it is on create."""
+    H = await _tenant(client)
+    a = await _mk(client, H, None, "10:00")
+    await _mk(client, H, None, "14:00")
+    day = now_utc().date().isoformat()
+    r = await client.patch(f"/api/appointments/{a['id']}", json={"scheduled_for": f"{day}T14:00:00"}, headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()["scheduled_for"].endswith("14:00:00")
+
+
+async def test_move_to_a_person_and_back_to_nobody(client):
+    H = await _tenant(client)
+    me = (await client.get("/api/auth/me", headers=H)).json()
+    a = await _mk(client, H, None, "10:00")
+    await _mk(client, H, me["id"], "10:30")
+    url = f"/api/appointments/{a['id']}"
+    # that person is busy from 10:30
+    assert (await client.patch(url, json={"employee_id": me["id"]}, headers=H)).status_code == 409
+    day = now_utc().date().isoformat()
+    r = await client.patch(url, json={"employee_id": me["id"], "scheduled_for": f"{day}T15:00:00"}, headers=H)
+    assert r.status_code == 200 and r.json()["employee_id"] == me["id"], r.text
+    # a time-only move keeps the person; "" takes the visit off them
+    r = await client.patch(url, json={"scheduled_for": f"{day}T16:00:00"}, headers=H)
+    assert r.json()["employee_id"] == me["id"]
+    r = await client.patch(url, json={"employee_id": ""}, headers=H)
+    assert r.status_code == 200 and r.json()["employee_id"] is None, r.text
+
+
+async def test_cannot_move_to_another_shops_person(client):
+    H, other = await _tenant(client), await _tenant(client)
+    them = (await client.get("/api/auth/me", headers=other)).json()
+    a = await _mk(client, H, None, "10:00")
+    r = await client.patch(f"/api/appointments/{a['id']}", json={"employee_id": them["id"]}, headers=H)
+    assert r.status_code == 404, r.text
