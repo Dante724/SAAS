@@ -136,6 +136,13 @@
   $("#ckBtn").addEventListener("click", () => { inS = !inS; if (!inS) inJ = false; state(); });
   $("#jtBtn").addEventListener("click", () => { inJ = !inJ; if (inJ) inS = true; state(); });
 
+  /* ── Reports ── */
+  $$("#repPick button").forEach(b => b.addEventListener("click", () => {
+    if (isOn(b)) return;
+    $$("#repPick button").forEach(x => pressed(x, x === b));
+    $$("[data-rep]").forEach(f => { const on = f.dataset.rep === b.dataset.k; f.hidden = !on; f.classList.toggle("in", on); });
+  }));
+
   /* ── Pricing ── */
   $$("#bill button").forEach(b => b.addEventListener("click", () => {
     const y = b.dataset.y === "1", f = n => { const v = y ? n * 10 / 12 : n; return "$" + (Number.isInteger(v) ? v : v.toFixed(2)); };

@@ -321,6 +321,13 @@ dialog .sub{padding-right:2.5rem}dialog>p{color:var(--muted);margin:.75rem 0 1.5
 .note{position:fixed;left:50%;bottom:1.5rem;z-index:60;transform:translate(-50%,1rem);opacity:0;pointer-events:none;background:var(--ink);color:#fff;padding:.75rem 1.125rem;border-radius:.625rem;font-size:var(--t-small);width:max-content;max-width:calc(100vw - 2rem);transition:opacity .25s,transform .35s var(--out)}.note.on{opacity:1;transform:translate(-50%,0)}
 
 /* ── Smaller desktops ── */
+/* Reports */
+#reports{padding-top:0}.rep .bill{width:max-content;margin-top:1.25rem}
+.rep-s{border-radius:var(--r);overflow:hidden;box-shadow:var(--win)}.rep-s img{width:100%;height:auto}.rep-s.in{animation:repin .45s var(--out) both}
+@keyframes repin{from{opacity:0;transform:translateY(14px)}}
+.rep .cap{color:var(--faint);margin-top:1.25rem}
+@media(max-width:639px){.rep .bill{width:100%}.rep-s{max-width:22rem;margin-inline:auto}}
+
 @media(max-width:1340px){.hero-in{gap:2.5rem}.board-body{grid-template-columns:minmax(0,15rem) minmax(0,1fr)}.bl-r .st{width:5.75rem}.split{padding:3.5rem;gap:3rem}.toast{left:-2.25rem}}
 /* ── Tablet ── */
 @media(max-width:1099px){
