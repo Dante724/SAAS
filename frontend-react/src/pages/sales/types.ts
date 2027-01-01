@@ -95,3 +95,6 @@ export function lineProblem(l: CartLine, binsOn: boolean, place: string): string
   if (binsOn && l.held) return binsBlock(l.held, l.picks, l.qty) || null;
   return null;
 }
+
+/** "GST 18%": the rate is added only when the tax's own name doesn't say it. */
+export const taxLabel = (name: string, rate: number, included: boolean) => `${name.includes(`${qtyText(rate)}%`) ? name : `${name} ${qtyText(rate)}%`}${included ? ", in the price" : ""}`;

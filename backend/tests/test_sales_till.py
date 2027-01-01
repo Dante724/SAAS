@@ -362,3 +362,30 @@ async def test_a_cart_kept_on_the_device_is_read_again_by_its_items(client, db):
     r = (await client.get(f"/api/sales/items?ids={b}", headers=H)).json()
     assert [x["id"] for x in r["items"]] == [b] and a != b
     assert (await client.get("/api/sales/items?ids=", headers=H)).json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_two_tills_taking_one_payment_take_it_once(client, db):
+    H, org, loc = await C.shop(client)
+    pid = await C.product(client, H, loc)
+    acc = await C.account(client, H, "Till")
+    for n in range(1, 4):
+        made = await sell(client, H, None, [line(pid)])
+        rs = await asyncio.gather(*[client.post(f"/api/sales/{made['id']}/pay", json={"account_id": acc},
+                                                headers={**H, **key()}) for _ in range(3)])
+        assert sorted(r.status_code for r in rs) == [200, 409, 409], [r.text for r in rs]
+        assert await C.balance(client, H, acc) == 30 * n
+
+
+@pytest.mark.asyncio
+async def test_the_list_of_all_sales_is_as_long_as_its_count(client, db):
+    H, org, loc = await C.shop(client)
+    pid = await C.product(client, H, loc)
+    a, b = await sell(client, H, None, [line(pid)]), await sell(client, H, None, [line(pid)])
+    assert (await client.delete(f"/api/sales/{a['id']}?reason=x", headers=H)).status_code == 200
+    r = (await client.get("/api/sales?status=live", headers=H)).json()
+    assert [x["id"] for x in r["items"]] == [b["id"]] and r["total"] == r["summary"]["count"] == 1
+    # the figure follows the branch the page's lists are on, not the one the till sells from
+    other = await branch(db, org, "Airport")
+    t = (await client.get(f"/api/sales/till?location_id={other}&today_at=", headers=H)).json()
+    assert t["location"]["id"] == other and t["today"]["count"] == 1

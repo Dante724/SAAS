@@ -37,7 +37,7 @@ export default function RecentSales({ onNew, onFlash, readerOk }: { onNew: () =>
   useEffect(() => { if (words !== at("q")) put({ q: words }); }, [words]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [custom, setCustom] = useState(false);
   const period = custom ? "custom" : !from && !to ? "" : Object.keys(periods).find((k) => periods[k][0] === from && periods[k][1] === to) || "custom";
-  const list = useServerPage<SaleRow, { summary?: Summary; sellers?: { id: string; name: string }[] }>("/sales", { q: words, status, date_from: from, date_to: to, seller_id: seller });
+  const list = useServerPage<SaleRow, { summary?: Summary; sellers?: { id: string; name: string }[] }>("/sales", { q: words, status: status || "live", date_from: from, date_to: to, seller_id: seller });
   const [tick, setTick] = useState(0);
   const sum = list.extra?.summary, sellers = list.extra?.sellers || [];
   const filtered = !!(words || status || from || to || seller);

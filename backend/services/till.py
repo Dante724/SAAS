@@ -241,6 +241,8 @@ def _money_went_back():
 def status_cond(status: str):
     if status == "deleted":
         return Sale.voided_at.is_not(None)
+    if status == "live":                # every sale that still counts
+        return Sale.voided_at.is_(None)
     if status == "refunded":
         return and_(Sale.voided_at.is_(None), _money_went_back())
     return and_(Sale.voided_at.is_(None), Sale.paid == (status == "paid"))

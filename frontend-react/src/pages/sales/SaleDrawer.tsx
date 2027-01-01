@@ -15,7 +15,7 @@ import PaymentBox from "./PaymentBox";
 import { usePayment } from "./usePayment";
 import ReturnSheet from "./ReturnSheet";
 import { ReceiptDialog } from "./Receipt";
-import { cash, qtyText, saleState, type Account, type SaleDetail, type Till } from "./types";
+import { cash, qtyText, saleState, taxLabel, type Account, type SaleDetail, type Till } from "./types";
 
 const H = "text-base font-semibold text-ink-primary";
 const Row = ({ label, value, strong = false }: { label: React.ReactNode; value: React.ReactNode; strong?: boolean }) => (
@@ -106,9 +106,9 @@ export default function SaleDrawer({ id, onClose, onChanged, onFlash }: { id: st
             <div className="ml-auto mt-3 max-w-xs space-y-1.5">
               {(discounted || !!sale.tax) && <Row label="Items" value={cash(sale.subtotal)} />}
               {discounted && <Row label="Discount" value={`−${cash(sale.discount)}`} />}
-              {(sale.tax_lines || []).map((t) => <Row key={`${t.name}${t.rate}${t.included}`} label={`${t.name} ${qtyText(t.rate)}%${t.included ? ", in the price" : ""}`} value={cash(t.amount)} />)}
+              {(sale.tax_lines || []).map((t) => <Row key={`${t.name}${t.rate}${t.included}`} label={taxLabel(t.name, t.rate, t.included)} value={cash(t.amount)} />)}
               <Row label="Total" value={cash(sale.total)} strong />
-              {sale.profit != null && live && <Row label="Profit on this sale" value={cash(sale.profit)} />}
+              {sale.profit != null && live && <Row label={came ? "Profit before returns" : "Profit on this sale"} value={cash(sale.profit)} />}
             </div>
           </section>
 

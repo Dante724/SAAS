@@ -18,7 +18,7 @@ import ReaderCharge from "../../components/ReaderCharge";
 import { SetUpCashbox } from "../../components/AccountPicker";
 import { Avatar } from "../orders/look";
 import { currencySymbol } from "../orders/types";
-import { api, idempotencyKey } from "../../api/client";
+import { api, getLocationScope, idempotencyKey } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { useClientSearch } from "../../hooks/useClientSearch";
 import { useCategories } from "../../hooks/useCategories";
@@ -33,7 +33,7 @@ import { usePayment } from "./usePayment";
 import { ReceiptActions } from "./Receipt";
 import { heldCarts, keepCart, loadCart, saveHeld, type HeldCart } from "./carts";
 import { useNumberFieldScan } from "./fieldScan";
-import { cash, lineProblem, lineTotal, newLine, qtyText, stockChip, withQty, type CartLine, type ClientLite, type Item, type Quote, type Till } from "./types";
+import { cash, lineProblem, lineTotal, newLine, qtyText, stockChip, taxLabel, withQty, type CartLine, type ClientLite, type Item, type Quote, type Till } from "./types";
 
 // Payment goes into the cashbox used last on this device, else the branch's own cash drawer.
 const LAST_ACCT = "pos_last_account";
@@ -62,7 +62,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const [tillFailed, setTillFailed] = useState(false);
   const loadTill = useCallback(() => {
     setTillFailed(false);
-    return api.get<Till>(`/sales/till${place ? `?location_id=${place}` : ""}`).then((t) => { setTill(t); onTill(t); }).catch(() => setTillFailed(true));
+    return api.get<Till>(`/sales/till?today_at=${getLocationScope() || ""}${place ? `&location_id=${place}` : ""}`).then((t) => { setTill(t); onTill(t); }).catch(() => setTillFailed(true));
   }, [place, onTill]);
   useEffect(() => { void loadTill(); }, [loadTill]);
   const here = till?.location.id || "", hereName = (till?.branches.length || 0) > 1 ? till!.location.name : "";
@@ -99,7 +99,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const [heldOpen, setHeldOpen] = useState(false);
   const locked = !!pending;
   const lockedRef = useRef(false); lockedRef.current = locked;
-  const snapshot = { lines: cart, client, discount, coupon, giftCard, points, place };
+  const snapshot = { lines: cart, client: client && { id: client.id, name: client.name }, discount, coupon, giftCard, points, place };
   const shot = JSON.stringify(snapshot);
   useEffect(() => { keepCart(who, locked ? null : JSON.parse(shot)); }, [who, shot, locked]);
 
@@ -150,21 +150,24 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const scan = useCallback(async (raw: string, fromSearch = false) => {
     const code = raw.trim();
     if (!code) return;
+    // the box is emptied at once, so the next scan doesn't land behind this one; words come back below
+    const back = () => { if (fromSearch) setQ((now) => now || raw); };
+    if (fromSearch) setQ("");
     try {
       const r = await api.get<{ items: Item[]; sale?: { id: string; sale_number: string } | null }>(`/sales/lookup?code=${encodeURIComponent(code)}${here ? `&location_id=${here}` : ""}`);
       const items = r.items || [];
-      if (items.length === 1) { add(items[0]); scanBeep(true); flash(`Added ${items[0].name}`); if (fromSearch) setQ(""); return; }
+      if (items.length === 1) { add(items[0]); scanBeep(true); flash(`Added ${items[0].name}`); return; }
       if (items.length > 1) { setMatches({ code, items }); return; }
       if (r.sale) { scanBeep(true); onOpenSale(r.sale.id); return; }         // the code on a receipt
       if (fromSearch) {
         // words, not a code: the one thing they find is what Enter means
         const found = await api.get<{ items: Item[]; total: number }>(`/sales/items?limit=2&q=${encodeURIComponent(code)}${kind ? `&kind=${kind}` : ""}${here ? `&location_id=${here}` : ""}`);
-        if (found.total === 1) { add(found.items[0]); flash(`Added ${found.items[0].name}`); setQ(""); return; }
-        if (found.total > 1) return;
+        if (found.total === 1) { add(found.items[0]); flash(`Added ${found.items[0].name}`); return; }
+        if (found.total > 1) { back(); return; }
       }
-      scanBeep(false); setMiss(true); setTimeout(() => setMiss(false), 900);
+      scanBeep(false); back(); setMiss(true); setTimeout(() => setMiss(false), 900);
       flash(`Nothing here has the code "${code}"`);
-    } catch (e: any) { scanBeep(false); flash(e.message || "Couldn't look up that code"); }
+    } catch (e: any) { scanBeep(false); back(); flash(e.message || "Couldn't look up that code"); }
   }, [add, flash, here, kind, onOpenSale]);
   const inNumber = useNumberFieldScan((c) => void scan(c));
 
@@ -481,7 +484,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
               {quote && (quote.discount_total > 0 || quote.taxes.length > 0) && figure("Items", cash(quote.subtotal))}
               {!!quote?.coupon && figure("Coupon", `−${cash(quote.coupon)}`)}
               {!!quote?.loyalty && figure("Loyalty points", `−${cash(quote.loyalty)}`)}
-              {quote?.taxes.map((t) => <div key={`${t.name}-${t.rate}-${t.mode}`}>{figure(`${t.name} ${qtyText(t.rate)}%${t.mode === "included" ? ", in the price" : ""}`, cash(t.amount))}</div>)}
+              {quote?.taxes.map((t) => <div key={`${t.name}-${t.rate}-${t.mode}`}>{figure(taxLabel(t.name, t.rate, t.mode === "included"), cash(t.amount))}</div>)}
               {mayDiscount && showDiscount && (
                 <div className="form-sheet flex items-center justify-between gap-3"><label htmlFor="pos-discount" className="text-label text-ink-secondary">Discount ({currencySymbol()})</label>
                   <input id="pos-discount" type="number" min={0} step="any" inputMode="decimal" value={discount || ""} placeholder="0" onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))} className="glass-input w-28 text-right tabular-nums" /></div>)}

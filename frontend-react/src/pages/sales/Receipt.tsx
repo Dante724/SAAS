@@ -8,7 +8,7 @@ import { api } from "../../api/client";
 import { escapeHtml, printHtmlInFrame } from "../../lib/safeHtml";
 import { fmtServerTime } from "../../lib/serverTime";
 import { money } from "../orders/types";
-import { cash, saleState } from "./types";
+import { cash, saleState, taxLabel } from "./types";
 
 type Receipt = {
   refunded?: number;   // what went back to the customer
@@ -30,7 +30,7 @@ export async function printReceipt(saleId: string, known?: Receipt | null) {
   const rc = known || await api.get<Receipt>(`/sales/${saleId}/receipt`);
   const rows = rc.lines.map((l) => `<tr><td>${l.qty !== 1 ? `${l.qty} × ` : ""}${escapeHtml(l.description)}${(l.serials || []).map((sn) => `<br><small>IMEI / SN ${escapeHtml(sn)}</small>`).join("")}</td><td class="r">${escapeHtml(money(l.total))}</td></tr>`).join("");
   const css = "body{font-family:Inter,system-ui,sans-serif;margin:0;padding:18px;color:#14213f;font-size:13px}h1{font-size:15px;margin:0}p{margin:2px 0 12px;color:#5b6b8c}table{width:100%;border-collapse:collapse}td{padding:4px 0}.r{text-align:right}.t td{border-top:1px dashed #c9d3ea;padding-top:8px;font-weight:700;font-size:15px}";
-  const included = (rc.tax_lines || []).filter((t) => t.included).map((t) => `<tr><td><small>Includes ${escapeHtml(t.name)} ${t.rate}%</small></td><td class="r"><small>${escapeHtml(money(t.amount))}</small></td></tr>`).join("");
+  const included = (rc.tax_lines || []).filter((t) => t.included).map((t) => `<tr><td><small>Includes ${escapeHtml(taxLabel(t.name, t.rate, false))}</small></td><td class="r"><small>${escapeHtml(money(t.amount))}</small></td></tr>`).join("");
   const state = rc.paid ? `${saleState(rc).label}${rc.refunded ? ` ${cash(rc.refunded)}` : ""}` : "Not paid yet";
   printHtmlInFrame(`<html><head><title>${escapeHtml(rc.sale_number)}</title><style>${css}</style></head><body><h1>${escapeHtml(rc.shop_name)}</h1>`
     + (rc.shop_tax_id ? `<p style="margin:2px 0">${escapeHtml(rc.shop_tax_id.label)} ${escapeHtml(rc.shop_tax_id.value)}</p>` : "")

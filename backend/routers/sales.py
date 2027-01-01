@@ -428,6 +428,7 @@ async def _check_sold(db, org_id: str, data: SaleIn) -> None:
 @router.get("/till")
 async def open_till(
     location_id: Optional[str] = None,
+    today_at: Optional[str] = Query(None, max_length=64),   # the branch the page's lists are on; "" = all
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_create_sales")),
 ):
@@ -443,7 +444,7 @@ async def open_till(
             "branches": [{"id": x.id, "name": x.name} for x in places],
             "accounts": boxes, "account_id": boxes[0]["id"] if boxes else None, "take_payments": pay,
             "services": await has_perm(db, current, "can_sell_services"),
-            "today": await till.today(db, current, location_id)}
+            "today": await till.today(db, current, (today_at or None) if today_at is not None else location_id)}
 
 
 @router.get("/items")
@@ -572,7 +573,7 @@ async def list_sales(
     q: str = Query("", max_length=200),
     date_from: Optional[str] = None,          # YYYY-MM-DD on the shop's clock
     date_to: Optional[str] = None,
-    status: Optional[Literal["paid", "unpaid", "refunded", "deleted"]] = None,
+    status: Optional[Literal["live", "paid", "unpaid", "refunded", "deleted"]] = None,
     seller_id: Optional[str] = None,
     account_id: Optional[str] = None,
     client_id: Optional[str] = None,
@@ -656,7 +657,6 @@ async def delete_sale(
         raise HTTPException(409, "This sale was paid on a card reader. Refund the card payment first "
                                  "(Recent sales › Card reader payments), then delete the sale.")
     reason = (reason or "Deleted").strip()[:300]
-    takings = await _sale_takings(db, current, sale)
     # QA F2: claim the void before anything moves. A double click read the sale as not voided in
     # both requests (FOR UPDATE is a no-op on SQLite; the session's copy can be stale on Postgres)
     # and put the stock and the takings back twice.
@@ -664,6 +664,7 @@ async def delete_sale(
                            .values(voided_at=now_utc()).execution_options(synchronize_session=False))
     if won.rowcount != 1:
         raise HTTPException(409, "This sale was already deleted")
+    takings = await _sale_takings(db, current, sale)      # read after the claim: a payment taken just before counts
 
     lines = (await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id))).scalars().all()
     if any(_returned(ln) > 0 for ln in lines):   # B5: the return already put stock and money back
@@ -1153,6 +1154,12 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
     from backend.services.terminal import open_sale_charge
     if await open_sale_charge(db, sale.id):
         raise HTTPException(409, "A card reader is still waiting for this sale's payment. Cancel that charge first.")
+    # Two tills taking the same payment at once: the second waits here, then finds it paid.
+    claimed = await db.execute(sa_update(Sale).where(Sale.id == sale.id, Sale.paid == False,  # noqa: E712
+                                                     Sale.voided_at.is_(None))
+                               .values(paid=True).execution_options(synchronize_session=False))
+    if claimed.rowcount != 1:
+        raise HTTPException(409, "This sale is already paid")
     if data.payments:
         if data.account_id or data.cash_tendered is not None:
             raise HTTPException(422, "Send one account or a list of payments, not both.")
