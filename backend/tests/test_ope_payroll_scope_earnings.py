@@ -16,8 +16,14 @@ from sqlalchemy import select
 from backend.models import CommissionRule, EmployeeBalanceLedger, Organisation, Role
 from backend.services.dates import today_in
 
-MONTH = today_in(Organisation.__table__.c.timezone.default.arg).strftime("%Y-%m")   # the shop's month
 PAST = "2026-06"
+
+
+@pytest.fixture(autouse=True)
+def _this_month():
+    """The shop's month as each test starts: a run that crosses into a new month doesn't keep the old one."""
+    global MONTH
+    MONTH = today_in(Organisation.__table__.c.timezone.default.arg).strftime("%Y-%m")
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -78,9 +84,10 @@ async def _rule(db, org_id, **kw):
     return r
 
 
-def _month_q(month: str = MONTH) -> str:
+def _month_q(month: str = "") -> str:
     """The period as explicit dates: /me defaults to the shop's month, which near midnight UTC
     can differ from the UTC month the ledger dates entries in."""
+    month = month or MONTH
     y, m = (int(x) for x in month.split("-"))
     end = (date(y + (m == 12), m % 12 + 1, 1) - timedelta(days=1))
     return f"from={date(y, m, 1).isoformat()}&to={end.isoformat()}"
@@ -93,7 +100,8 @@ async def _closed(client, H, key):
     return key
 
 
-async def _bonus(client, H, emp, amount, month=MONTH, kind="bonus"):
+async def _bonus(client, H, emp, amount, month="", kind="bonus"):
+    month = month or MONTH
     r = await client.post("/api/payroll/adjustment", json={
         "employee_id": emp, "kind": kind, "amount": amount, "month": month}, headers=H)
     assert r.status_code == 201, r.text
