@@ -145,6 +145,7 @@ export default function InventoryHub() {
   const [tab, setTab] = useState<Tab>("stock");
   const [products, setProducts] = useState<Product[] | null>(null);
   const [productsFailed, setProductsFailed] = useState(false);
+  const [lowList, setLowList] = useState<Product[] | null>(null), [lowFailed, setLowFailed] = useState(false);
   // Devices tab pages on the server (the API serves at most 200 rows per request).
   const [aq, setAq] = useState("");
   const daq = useDebounced(aq.trim());
@@ -268,16 +269,34 @@ export default function InventoryHub() {
     (t.id !== "purchase-orders" || hasFeature(me, "purchase_orders")) &&
     (t.id !== "transfers" || hasFeature(me, "multi_location")));
 
+  // `products` is always the shop's stock as filtered by category and location: transfers,
+  // stocktakes, write-offs, supplier returns and new purchase orders pick from it. The low-stock
+  // link keeps its own list beside it (the server's list of what Home counts as low, right beyond
+  // the first page), so it never narrows what those pick from. An answer that comes back after the
+  // filters changed, or after the link was cleared, is thrown away.
+  const productsSeq = useRef(0), lowSeq = useRef(0);
   function loadProducts() {
     const qs = new URLSearchParams();
     if (cat) qs.set("category_id", cat);
     if (wh) qs.set("warehouse_id", wh);
     if (bin && cfg.enable_bins) qs.set("bin_id", bin);
-    if (linkLow) qs.set("low_stock", "true");   // the server's own list of what Home counts as low, right beyond the first page
-    const q = qs.toString();
+    const q = qs.toString(), mine = ++productsSeq.current;
     api.get<{ items: Product[] }>(`/catalog/products${q ? "?" + q : ""}`)
-      .then((r) => { setProductsFailed(false); setProducts(r.items || []); })
-      .catch(() => { setProductsFailed(true); setProducts([]); });
+      .then((r) => { if (mine !== productsSeq.current) return; setProductsFailed(false); setProducts(r.items || []); })
+      .catch(() => { if (mine !== productsSeq.current) return; setProductsFailed(true); setProducts([]); });
+    loadLow();
+  }
+  function loadLow() {
+    const mine = ++lowSeq.current;
+    if (!linkLow) { setLowList(null); setLowFailed(false); return; }
+    const qs = new URLSearchParams({ low_stock: "true" });
+    if (cat) qs.set("category_id", cat);
+    if (wh) qs.set("warehouse_id", wh);
+    if (bin && cfg.enable_bins) qs.set("bin_id", bin);
+    setLowList(null);
+    api.get<{ items: Product[] }>(`/catalog/products?${qs.toString()}`)
+      .then((r) => { if (mine !== lowSeq.current) return; setLowFailed(false); setLowList(r.items || []); })
+      .catch(() => { if (mine !== lowSeq.current) return; setLowFailed(true); setLowList([]); });
   }
   function loadServices() { api.get<{ items: Service[] }>("/catalog/services").then((r) => setServices(r.items || [])).catch(() => setServices([])); }
   useEffect(() => { loadProducts(); }, [cat, wh, bin, linkLow]); // eslint-disable-line
@@ -486,7 +505,9 @@ export default function InventoryHub() {
     const q = pq.toLowerCase();
     return `${p.name} ${p.sku || ""} ${p.code || ""} ${p.barcode || ""} ${(p.extra_barcodes || []).join(" ")} ${p.mpn || ""}`.toLowerCase().includes(q);
   };
-  const searchMatches = (products || []).filter(matchesSearch);
+  // What the table lists: the low-stock list while that link is on, otherwise the stock.
+  const listed = linkLow ? lowList : products, listedFailed = linkLow ? lowFailed || productsFailed : productsFailed;
+  const searchMatches = (listed || []).filter(matchesSearch);
   // Stock documents take only products with a quantity (Track inventory on).
   const loose = new Set((products || []).filter((p) => p.track_inventory === false).map((p) => p.id));
   const stocked = (products || []).filter((p) => !loose.has(p.id));
@@ -718,8 +739,8 @@ export default function InventoryHub() {
               rowKey={(p) => p.id}
               sort={pSort.sort}
               onSort={pSort.onSort}
-              loading={!products}
-              error={productsFailed ? <div className="py-14 px-5"><StockLoadError onRetry={loadProducts} /></div> : undefined}
+              loading={!listed}
+              error={listedFailed ? <div className="py-14 px-5"><StockLoadError onRetry={loadProducts} /></div> : undefined}
               onRowClick={(p) => setDrawer({ kind: "product", id: p.id })}
               selection={{ count: psel.size, onClear: pClear, label: "Selected products", actions: <>
                 <button onClick={() => openLabelDlg("product")} disabled={pBusy} className={bulkBtn}><M n="print" c="text-sm" />Print labels</button>
@@ -737,7 +758,14 @@ export default function InventoryHub() {
               onRowContextMenu={(p, e) => { if (psel.has(p.id) && !pBusy) pMenu.openAt(e); }}
               rowClassName={(p) => psel.has(p.id) ? "bg-primary/5" : ""}
               tableAttrs={{ "data-density": density }}
-              emptyState={products?.length === 0 ? (
+              emptyState={linkLow && products?.length !== 0 ? (
+                  <div className="py-14 px-5"><div className="flex flex-col items-center text-center gap-3 max-w-sm mx-auto">
+                    <M n="check_circle" c="text-2xl text-ink-tertiary" />
+                    <div><div className="font-semibold text-ink-primary text-sm">{lowList?.length ? "No low-stock products match these filters" : "Nothing is low on stock"}</div>
+                      <div className="text-ink-tertiary mt-0.5">{lowList?.length ? "Change the search, category or location, or show all your stock." : "Every product with a reorder level has enough on hand."}</div></div>
+                    <button onClick={clearLink} className={`${ghostBtn} mt-1`}><M n="filter_alt_off" c="text-sm" />Show all stock</button>
+                  </div></div>
+                ) : products?.length === 0 ? (
                   canManageInventory ? (
                     <EmptyState size="section" icon={<M n="inventory_2" c="text-lg" />} title="No stock yet"
                       body="Add your first product, or paste a stock sheet to bring your inventory in."
@@ -766,7 +794,7 @@ export default function InventoryHub() {
                   </div></div>
                 )}
             />
-            {products && !productsFailed && <TableCount total={shownProducts.length - shownLoose} noun="products in stock" note={shownLoose > 0 && `${shownLoose} not tracked`} />}
+            {listed && !listedFailed && <TableCount total={shownProducts.length - shownLoose} noun="products in stock" note={shownLoose > 0 && `${shownLoose} not tracked`} />}
             <Pager total={shownProducts.length} page={Math.min(pPage, pPages)} pageSize={PAGE_SIZE} onPage={setPPage} noun={shownLoose ? "products" : "products in stock"} />
           </div>
         </>)}

@@ -3,12 +3,12 @@ import TeklySelect from "../../components/TeklySelect";
 import PageSummary, { type SummaryStat } from "../../components/PageSummary";
 import { downloadSheet } from "../../lib/downloadSheet";
 import { humanize } from "../../lib/humanize";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Shell, { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
 import EmptyState, { TableEmpty } from "../../components/EmptyState";
 import DateField from "../../components/DateField";
-import { api } from "../../api/client";
+import { api, getLocationScope } from "../../api/client";
 import { money } from "../orders/types";
 import { alertDialog } from "../../lib/dialog";
 import Pager from "../../components/Pager";
@@ -382,11 +382,14 @@ function ReportsPage() {
   const [link] = useState(() => reportLink(sp));
   // Set while a linked report is showing: what the person had before, to go back to.
   const [linked, setLinked] = useState<{ own: string | null; from: string; to: string } | null>(null);
-  const endLink = () => { setLinked(null); setSp((p) => { ["report", "from", "to", "location", "basis"].forEach((k) => p.delete(k)); return p; }, { replace: true }); };
+  // True while the link's report is the one showing. What the link brought (which day puts a job
+  // in the period) leaves with it: the person's own report never carries it.
+  const linkLive = useRef(false);
+  const endLink = () => { linkLive.current = false; setLinked(null); setSp((p) => { ["report", "from", "to", "location", "basis"].forEach((k) => p.delete(k)); return p; }, { replace: true }); };
   function clearLink() {
     if (!linked) return;
     const pref = readReportsPref(cachedPref(REPORTS_PREF, {}));
-    setFrom(linked.from); setTo(linked.to); setLocId(pref.locId); endLink();
+    setFrom(linked.from); setTo(linked.to); setLocId(pref.locId); setFilters(pref.filters); endLink();
     if (linked.own) runWith(linked.own, linked.from, linked.to, pref.filters, pref.locId, false);
   }
 
@@ -411,9 +414,13 @@ function ReportsPage() {
       const lk = link && keys.includes(link.report) ? link : null;
       if (lk) {
         const f = lk.from || from, t = lk.to || to;
-        setFrom(f); setTo(t); setLinked({ own: first || null, from, to });
-        runWith(lk.report, f, t, pref.filters, lk.location ?? pref.locId, false);
-        if (lk.location) setLocId(lk.location);
+        // The number that was clicked counted the link's branch (else the branch picked at the top
+        // of the app, else the whole shop) with no filters: the report opens the same way, and the
+        // location control shows it. The branch and filters last used in Reports come back on Clear.
+        const loc = lk.location ?? getLocationScope();
+        setFrom(f); setTo(t); setLinked({ own: first || null, from, to }); linkLive.current = true;
+        setLocId(loc); setFilters({ ...DEFAULT_FILTERS });
+        runWith(lk.report, f, t, { ...DEFAULT_FILTERS }, loc, false);
       } else if (first) runWith(first, from, to, pref.filters, pref.locId);
     }).catch(() => setCat({ tabs: [] }));
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -472,8 +479,8 @@ function ReportsPage() {
       const qs = new URLSearchParams({ date_from: f, date_to: t, ...filterParams(key, flt) });
       if (loc) qs.set("location_id", loc);
       // A link says which day puts a job in the period, so the report adds up to the number clicked.
-      // It stays with that report (new dates, another branch, the export) until another report is opened.
-      if (link?.basis && key === link.report) qs.set("basis", link.basis);
+      // It goes with the link: once the link is cleared or the person runs a report themselves, it is gone.
+      if (linkLive.current && link?.basis && key === link.report) qs.set("basis", link.basis);
       const r = await api.get<RunResult>(`/reports/run/${key}?${qs.toString()}`); setResult(r);
       loadPrevPeriod(key, f, t, r, flt, loc);   // fire-and-forget; never blocks the table
     } catch (e: any) { setResult(null); setDenied(e?.status === 403); } finally { setLoading(false); }
@@ -493,7 +500,7 @@ function ReportsPage() {
       const prevTo = new Date(fD.getTime() - dayMs), prevFrom = new Date(fD.getTime() - lenDays * dayMs);
       const qs = new URLSearchParams({ date_from: iso(prevFrom), date_to: iso(prevTo), ...filterParams(key, flt) });
       if (loc) qs.set("location_id", loc);
-      if (link?.basis && key === link.report) qs.set("basis", link.basis);
+      if (linkLive.current && link?.basis && key === link.report) qs.set("basis", link.basis);
       const pr = await api.get<RunResult>(`/reports/run/${key}?${qs.toString()}`);
       const sums = cols0.map((c, ci) => isNum[ci] ? (pr.rows ?? []).reduce((s, r) => s + (Number(Array.isArray(r) ? r[ci] : r[colKey(c, ci)]) || 0), 0) : null);
       setPrevTotals(sums);

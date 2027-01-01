@@ -100,12 +100,17 @@ export default function WorkOrdersHub() {
   useEffect(() => { loadViews(); }, []);
   async function saveView() {
     const name = await promptDialog("Name this view:"); if (!name) return;
-    try { await api.post("/orders/filters/saved", { name, params: { q, filter, quick, view, hiddenCols: [...colPrefs.hidden], fAssignee, fPriority, fScheduled, fCustomer }, is_shared: false }); loadViews(); }
+    // A filter that came with a link (a number on Home) is part of what is on screen, so the view holds it too.
+    const held = link ? Object.fromEntries(ORDER_LINK_KEYS.flatMap((k) => (sp.get(k) ? [[k, sp.get(k)!]] : []))) : undefined;
+    try { await api.post("/orders/filters/saved", { name, params: { q, filter, quick, view, hiddenCols: [...colPrefs.hidden], fAssignee, fPriority, fScheduled, fCustomer, ...(held ? { link: held } : {}) }, is_shared: false }); loadViews(); }
     catch (e: any) { await alertDialog(e.message || "Couldn't save the view. Try again."); }
   }
   function applyView(v: SavedView) {
     const p = v.params || {};
     if (p.q != null) setQ(p.q); setFilter(p.filter ?? null); setQuick(asQuick(p.quick));
+    // The view is what shows now: a link's filter from before ends, and the view's own (if it was saved with one) takes its place.
+    const held: Record<string, string> = p.link && typeof p.link === "object" ? p.link : {};
+    setSp((a) => { ORDER_LINK_KEYS.forEach((k) => { a.delete(k); if (typeof held[k] === "string") a.set(k, held[k]); }); return a; }, { replace: true });
     // Views saved before server paging stored the assignee's name; map it to the id.
     const a = p.fAssignee ?? "";
     setFAssignee(a && a !== "__none" ? (facets?.assignees.find((x) => x.id === a || x.name === a)?.id ?? a) : a); setFPriority(p.fPriority ?? ""); setFScheduled(p.fScheduled ?? ""); setFCustomer(p.fCustomer === "__none" ? "__none" : "");
@@ -234,7 +239,9 @@ export default function WorkOrdersHub() {
   const pageBack = view === "table" && total > 0 && all.length === 0;
   const rows = view === "board" && filter ? all.filter((o) => norm(o.status) === filter) : all;
   // The calendar reads only dates, so a number clicked there opens the list it counts.
-  const pickQuick = (k: Quick | "") => { setQuick(k); if (view === "scheduler") setView("table"); };
+  // A link can carry a quick filter of its own (estimates waiting, unread messages). One of the
+  // numbers above the list takes its place: the list can only be narrowed by one of them.
+  const pickQuick = (k: Quick | "") => { setQuick(k); if (k && link?.params.quick) setSp((p) => { p.delete("quick"); return p; }, { replace: true }); if (view === "scheduler") setView("table"); };
   const assignees = facets?.assignees || [];
   const activeFacets = (fAssignee ? 1 : 0) + (fPriority ? 1 : 0) + (fScheduled ? 1 : 0) + (fCustomer ? 1 : 0);
   const statusCounts = view === "board" ? boardCounts : (facets?.status_counts || {});
