@@ -16,7 +16,9 @@ import { useTerminology } from "../../lib/useTerminology";
 import { getLocale } from "../../i18n";
 import { useMe } from "../../context/Me";
 import { useAssets } from "../../hooks/useAssets";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import LinkFilter from "../../components/LinkFilter";
+import { reportLink } from "../../lib/linkFilters";
 import { buildReportConfig, isMoneyColumn, pickChartColumns } from "./reportConfig";
 import TotalProfit from "./TotalProfit";
 import MarketingReport from "./MarketingReport";
@@ -28,7 +30,7 @@ import { buttonClass } from "../../components/Button";
 import ExportMenu from "../../components/ExportMenu";
 import { theadRowClass } from "../../components/Table";
 import { serverDate } from "../../lib/serverTime";
-import { shopTodayDate, useShopClock } from "../../lib/shopTime";
+import { fmtShop, shopTodayDate, useShopClock } from "../../lib/shopTime";
 import { laborText } from "../../lib/labor";
 
 const REPORT_PAGE = 50;
@@ -344,6 +346,8 @@ export default function ReportsHub() {
   return <ReportsPage />;
 }
 
+const LINK_PAGES: Record<string, "total_profit" | "fleet" | "feedback"> = { total_profit: "total_profit", business_analytics: "fleet", feedback: "feedback" };
+
 function ReportsPage() {
   const nav = useNavigate();
   const { can } = useMe();
@@ -374,6 +378,17 @@ function ReportsPage() {
   const [ppage, setPpage] = useState(1);
   // The role can't open this report (rp01: roles can be limited to some reports).
   const [denied, setDenied] = useState(false);
+  const [sp, setSp] = useSearchParams();
+  const [link] = useState(() => reportLink(sp));
+  // Set while a linked report is showing: what the person had before, to go back to.
+  const [linked, setLinked] = useState<{ own: string | null; from: string; to: string } | null>(null);
+  const endLink = () => { setLinked(null); setSp((p) => { ["report", "from", "to", "location"].forEach((k) => p.delete(k)); return p; }, { replace: true }); };
+  function clearLink() {
+    if (!linked) return;
+    const pref = readReportsPref(cachedPref(REPORTS_PREF, {}));
+    setFrom(linked.from); setTo(linked.to); setLocId(pref.locId); endLink();
+    if (linked.own) runWith(linked.own, linked.from, linked.to, pref.filters, pref.locId, false);
+  }
 
   // A report page is shown once the catalog says the role has it (rp01).
   const pageOk = (key: string) => !!cat && (!cat.pages || cat.pages.includes(key));
@@ -388,7 +403,18 @@ function ReportsPage() {
       setLocId(pref.locId); setFilters(pref.filters);
       const keys = (c.tabs || []).flatMap((t) => t.reports.map((r) => r.key));
       const first = pref.report && keys.includes(pref.report) ? pref.report : keys[0];
-      if (first) runWith(first, from, to, pref.filters, pref.locId);
+      // A link (/reports?report=&from=&to=&location=) beats what was open last time, and is not
+      // remembered: clearing it brings back the person's own report, location and dates.
+      // Some keys are pages beside the list (Total profit, Business and analytics, Feedback).
+      const pageView = link && (!c.pages || c.pages.includes(link.report)) ? LINK_PAGES[link.report] : undefined;
+      if (pageView) setView(pageView);
+      const lk = link && keys.includes(link.report) ? link : null;
+      if (lk) {
+        const f = lk.from || from, t = lk.to || to;
+        setFrom(f); setTo(t); setLinked({ own: first || null, from, to });
+        runWith(lk.report, f, t, pref.filters, lk.location ?? pref.locId, false);
+        if (lk.location) setLocId(lk.location);
+      } else if (first) runWith(first, from, to, pref.filters, pref.locId);
     }).catch(() => setCat({ tabs: [] }));
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -438,9 +464,9 @@ function ReportsPage() {
   }, [view]);
   const gv = (o: any, keys: string[], fb = "—") => { for (const k of keys) { const v = o?.[k]; if (v !== undefined && v !== null && v !== "") return String(v); } return fb; };
 
-  async function runWith(key: string, f: string, t: string, flt: ReportFilters = filters, loc: string = locId) {
+  async function runWith(key: string, f: string, t: string, flt: ReportFilters = filters, loc: string = locId, keep = true) {
     setActive(key); setLoading(true); setSort(null); setQ(""); setChartCol(null); setPrevTotals(null); setPage(1); setDenied(false);
-    remember(key, flt, loc);
+    if (keep) { remember(key, flt, loc); if (linked) endLink(); }   // picking a report yourself ends the link
     try {
       const qs = new URLSearchParams({ date_from: f, date_to: t, ...filterParams(key, flt) });
       if (loc) qs.set("location_id", loc);
@@ -549,7 +575,7 @@ function ReportsPage() {
         tabs={viewTabs.map(([id, label, icon]) => ({ id, label, icon: <M n={icon} c="text-sm" /> }))} />
 
       {view === "custom" && <CustomView />}
-      {view === "total_profit" && <div className="flex-1 overflow-y-auto px-6 py-5"><TotalProfit locs={locs} /></div>}
+      {view === "total_profit" && <div className="flex-1 overflow-y-auto px-6 py-5"><TotalProfit locs={locs} start={link?.report === "total_profit" ? link : undefined} /></div>}
       {view === "fleet" && <div className="flex-1 overflow-y-auto px-6 py-5"><FleetAnalytics /></div>}
       {view === "gopilot" && <GoPilotReport />}
       {/* Marketing needs "View the cash flow": without it the tab is left out (like Orderry). */}
@@ -679,9 +705,10 @@ function ReportsPage() {
             <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm p-3.5 space-y-2.5">
               <div className="flex items-center gap-3 flex-wrap">
                 <h3 className="text-sm font-semibold text-ink-primary">{result?.title ? laborText(result.title) : "Select a report"}</h3>
+                {linked && <LinkFilter label={`${result?.title ? laborText(result.title) : "this report"}, ${fmtShop(from, "UTC")} to ${fmtShop(to, "UTC")}`} onClear={clearLink} />}
                 <div className="ml-auto flex items-center gap-2 flex-wrap text-xs">
                   {locs.length > 1 && (
-                    <TeklySelect value={locId} onChange={(e) => { setLocId(e.target.value); remember(active, filters, e.target.value); }} className="glass-input h-9 px-2.5 rounded-xl">
+                    <TeklySelect value={locId} onChange={(e) => { setLocId(e.target.value); if (!linked) remember(active, filters, e.target.value); }} className="glass-input h-9 px-2.5 rounded-xl">
                       <option value="">All locations</option>
                       {locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                     </TeklySelect>

@@ -6,6 +6,7 @@ import Drawer from "../../components/Drawer";
 import { Field, fieldClass } from "../../components/Field";
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
+import LinkFilter from "../../components/LinkFilter";
 import Shell, { M } from "../../components/Shell";
 import EmptyState, { TableEmpty } from "../../components/EmptyState";
 import ScanStockPanel from "../../components/ScanStockPanel";
@@ -212,7 +213,15 @@ export default function InventoryHub() {
   const [stockMenu, setStockMenu] = useState(false);
   const [navMore, setNavMore] = useState(false);   // Phase 2: overflow menu for secondary tabs
   const [pq, setPq] = useState("");
-  const [avail, setAvail] = useState<"all" | "in" | "low" | "out">("in");
+  const [ownAvail, setOwnAvail] = useState<"all" | "in" | "low" | "out">("in");
+  // ?avail=low comes with a link from Home ("Reorder"). It wins while it is in the address and
+  // leaves the person's own Availability choice as it was, so clearing it brings that back.
+  const [linkSp, setLinkSp] = useSearchParams();
+  const linkLow = linkSp.get("avail") === "low";
+  const clearLink = () => setLinkSp((p) => { p.delete("avail"); return p; }, { replace: true });
+  useEffect(() => { if (linkLow) setTab("stock"); }, [linkLow]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const avail = linkLow ? "low" : ownAvail;
+  const setAvail = (v: "all" | "in" | "low" | "out") => { setOwnAvail(v); if (linkLow) clearLink(); };   // choosing for yourself ends the link's filter
   const [cat, setCat] = useState("");   // selected category_id ("" = all)
   const [wh, setWh] = useState("");     // selected warehouse_id ("" = all)
   const [bin, setBin] = useState("");   // selected bin_id ("" = all, "none" = stock in no bin)
@@ -649,6 +658,7 @@ export default function InventoryHub() {
                   {binOptions.map((b) => <option key={b.id} value={b.id}>{!wh && places.length > 1 && placeOf(b.location_id) ? `${b.name}, ${placeOf(b.location_id)}` : b.name}</option>)}
                 </TeklySelect>
               )}
+              {linkLow && <LinkFilter label="Low stock" onClear={clearLink} />}
               <TeklySelect aria-label="Availability" value={avail} onChange={(e) => setAvail(e.target.value as any)} className={filterSel(avail !== "in")}>
                 {(["all", "in", "low", "out"] as const).map((k) => <option key={k} value={k}>Availability: {AVAIL_LABEL[k]}</option>)}
               </TeklySelect>

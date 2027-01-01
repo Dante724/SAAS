@@ -10,6 +10,8 @@ import { fmtDay } from "../../lib/serverTime";
 import QuickFilters, { asQuick, type Quick, type QuickCounts } from "./QuickFilters";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import LinkFilter from "../../components/LinkFilter";
+import { ORDER_LINK_KEYS, orderLink } from "../../lib/linkFilters";
 import Shell, { M } from "../../components/Shell";
 import EmptyState from "../../components/EmptyState";
 import { api } from "../../api/client";
@@ -135,6 +137,10 @@ export default function WorkOrdersHub() {
 
   // Filters go to the server: the table fetches one page plus facet counts; the board fetches
   // capped open-order columns. Neither loads the whole shop any more.
+  // Filters that came with a link stay in the address while they apply, and show above the list.
+  const [sp, setSp] = useSearchParams();
+  const link = orderLink(sp), linkKey = link ? JSON.stringify(link.params) : "";
+  const clearLink = () => setSp((p) => { ORDER_LINK_KEYS.forEach((k) => p.delete(k)); return p; }, { replace: true });
   function filterParams() {
     const p = new URLSearchParams();
     if (dq) p.set("search", dq);
@@ -143,6 +149,8 @@ export default function WorkOrdersHub() {
     if (fPriority === "urgent") p.set("priority_min", "1"); else if (fPriority) p.set("priority", fPriority);
     if (fScheduled) p.set("scheduled", fScheduled);
     if (fCustomer) p.set("client_id", fCustomer);
+    // A link's own filters (a number on Home) go last: they win over the quick number above the list.
+    if (link) for (const [k, v] of Object.entries(link.params)) p.set(k, v);
     return p;
   }
   useEffect(() => {
@@ -172,7 +180,7 @@ export default function WorkOrdersHub() {
     }
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, woPage, dq, filter, quick, fAssignee, fPriority, fScheduled, fCustomer, tick]);
+  }, [view, woPage, dq, filter, quick, fAssignee, fPriority, fScheduled, fCustomer, tick, linkKey]);
   // Stall badges only for the rows or cards on screen (the endpoint otherwise walks every open
   // order). The board can hold more cards than one request takes, so its ids go in chunks.
   const flagIds = view !== "scheduler" ? (orders || []).map((o) => o.id).join(",") : "";
@@ -201,7 +209,6 @@ export default function WorkOrdersHub() {
   const stOf = (o: Order) => (o.is_estimate ? estStatuses : statuses).find((x) => norm(x.key || x.name) === norm(o.status))
     || [...statuses, ...estStatuses].find((x) => norm(x.key || x.name) === norm(o.status));
   // Deep-open from a scan (?open=<id>): open the WO drawer straight away, then clear the param.
-  const [sp, setSp] = useSearchParams();
   const openParam = sp.get("open");
   useEffect(() => {
     if (openParam) { setOpen({ id: openParam } as any); setSp((p) => { p.delete("open"); return p; }, { replace: true }); }
@@ -210,10 +217,12 @@ export default function WorkOrdersHub() {
   useEffect(() => {
     // Deep-link filters from Home KPI cards (?status=new, ?priority=urgent). Applied once,
     // then cleared so the URL stays clean and the user can change filters freely.
-    const st = sp.get("status"), pr = sp.get("priority"), qk = asQuick(sp.get("quick") || (pr === "urgent" ? pr : ""));
+    const st = sp.get("status"), pr = sp.get("priority"), qk = asQuick(sp.get("quick") || (pr === "urgent" ? pr : "")), who = sp.get("assignee");
     if (st) setFilter(st.toLowerCase().replace(/\s+/g, "_"));
     if (qk) setQuick(qk); else if (pr) setFPriority(pr);
-    if (st || pr || sp.get("quick")) setSp((p) => { p.delete("status"); p.delete("priority"); p.delete("quick"); return p; }, { replace: true });
+    if (who) setFAssignee(who);   // ?assignee=ID or __none: the Filter panel shows it and clears it
+    // The four numbers above the list take over their own quick filter; the other link filters stay in the address.
+    if (st || pr || qk || who) setSp((p) => { p.delete("status"); p.delete("priority"); p.delete("assignee"); if (qk) p.delete("quick"); return p; }, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -231,8 +240,8 @@ export default function WorkOrdersHub() {
   const statusCounts = view === "board" ? boardCounts : (facets?.status_counts || {});
   const countFor = (key: string) => Object.entries(statusCounts).reduce((n, [k, v]) => n + (norm(k) === key ? v : 0), 0);
   const countAll = Object.values(statusCounts).reduce((n, v) => n + v, 0);
-  const filtersOn = !!(filter || quick || activeFacets || q.trim());
-  const clearFilters = () => { setFilter(null); setQuick(""); setFAssignee(""); setFPriority(""); setFScheduled(""); setFCustomer(""); setQ(""); };
+  const filtersOn = !!(filter || quick || activeFacets || q.trim() || link);
+  const clearFilters = () => { setFilter(null); setQuick(""); setFAssignee(""); setFPriority(""); setFScheduled(""); setFCustomer(""); setQ(""); if (link) clearLink(); };
   const emptyState = filtersOn ? (
     <EmptyState size="section" icon={<M n="search_off" c="text-lg" />} title="No work orders match these filters."
       action={<button onClick={clearFilters} className={controlClass("plain", false, "max-sm:h-11")}>Clear filters</button>} />
@@ -245,7 +254,9 @@ export default function WorkOrdersHub() {
   // The last page can empty itself when its jobs leave the filter: step back instead of showing nothing.
   useEffect(() => { if (view === "table" && orders && woPage > woPages) setWoPage(woPages); }, [view, orders, woPage, woPages]);
   // Back to page 1 when the filtered set or view changes; a selection never outlives the rows it was made on.
-  useEffect(() => { setWoPage(1); setSel(new Set()); }, [q, filter, quick, view, fAssignee, fPriority, fScheduled, fCustomer]);
+  useEffect(() => { setWoPage(1); setSel(new Set()); }, [q, filter, quick, view, fAssignee, fPriority, fScheduled, fCustomer, linkKey]);
+  // A link filters the list; the calendar reads only dates, so the list is what opens.
+  useEffect(() => { if (linkKey) setView((v) => (v === "scheduler" ? "table" : v)); }, [linkKey]);
   useEffect(() => { setSel(new Set()); }, [woPage]);
 
   function toggle(id: string) { setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; }); }
@@ -347,6 +358,7 @@ export default function WorkOrdersHub() {
 
         {/* Toolbar: actions on the left (main one first), the view switch, then search and filters on the right. */}
         <div className="space-y-3">
+          {link && view !== "scheduler" && <LinkFilter label={link.label} onClear={clearLink} />}
           <div className="flex flex-wrap items-center gap-2.5">
             <Gate perm="can_create_tickets"><button onClick={() => setCreate("order")} className={controlClass("main", false, "max-sm:h-11")}><M n="add" c="text-base" />Order</button></Gate>
             <Gate perm="can_create_estimates"><button onClick={() => setCreate("estimate")} className={toolBtn}><M n="add" c="text-base text-ink-tertiary" />Estimate</button></Gate>

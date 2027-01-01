@@ -39,12 +39,12 @@ function TrendChip({ cur, prev }: { cur: number | null; prev: number | null }) {
   );
 }
 
-export default function TotalProfit({ locs }: { locs: { id: string; name: string }[] }) {
+export default function TotalProfit({ locs, start }: { locs: { id: string; name: string }[]; /** Dates and branch a link opened this with. */ start?: { from?: string; to?: string; location?: string } }) {
   const nav = useNavigate();
   const { can } = useMe();
-  const [from, setFrom] = useState(iso(new Date(Date.now() - 29 * 864e5)));
-  const [to, setTo] = useState(iso(new Date()));
-  const [locId, setLocId] = useState("");
+  const [from, setFrom] = useState(start?.from || iso(new Date(Date.now() - 29 * 864e5)));
+  const [to, setTo] = useState(start?.to || iso(new Date()));
+  const [locId, setLocId] = useState(start?.location || "");
   const [techId, setTechId] = useState("");
   const [techs, setTechs] = useState<{ id: string; name: string }[]>([]);
   const [rep, setRep] = useState<Report | null>(null);

@@ -2,6 +2,7 @@
 // a refusal. Now it's left out (like Orderry), the same in the empty state.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
 vi.mock("../../components/BulkPrintDialog", () => ({ default: () => null }));
@@ -17,7 +18,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("InvoicesHub without Create invoices", () => {
   it("leaves New invoice out, with no permission note", async () => {
-    render(<InvoicesHub />);
+    render(<MemoryRouter><InvoicesHub /></MemoryRouter>);
     await screen.findByText("No invoices yet");
     expect(screen.queryByRole("button", { name: /^new invoice$/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /create your first invoice/i })).toBeNull();

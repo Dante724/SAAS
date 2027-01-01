@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import LinkFilter from "../../components/LinkFilter";
+import { controlClass } from "../../components/ControlButton";
+import { INVOICE_STATUS } from "../../lib/linkFilters";
 import TeklySelect from "../../components/TeklySelect";
 import Shell, { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
@@ -34,7 +38,11 @@ const INV_PAGE_SIZE = 50;
 
 export default function InvoicesHub() {
   // One server page at a time (the API serves at most 200 rows per request).
-  const ip = useServerPage<Invoice>("/finance/invoices", {}, { pageSize: INV_PAGE_SIZE });
+  // ?status=unpaid|overdue comes with a link from Home; it stays in the address until it is cleared.
+  const [sp, setSp] = useSearchParams();
+  const linkStatus = INVOICE_STATUS[sp.get("status") || ""] ? sp.get("status")! : "";
+  const clearLink = () => setSp((p) => { p.delete("status"); return p; }, { replace: true });
+  const ip = useServerPage<Invoice>("/finance/invoices", linkStatus ? { status: linkStatus } : {}, { pageSize: INV_PAGE_SIZE });
   const invoices = ip.rows;
   const [newInv, setNewInv] = useState(false);
   const [invSel, setInvSel] = useState<Set<string>>(new Set());
@@ -138,7 +146,13 @@ export default function InvoicesHub() {
           {mayCreate && <div className="flex items-center gap-2">
             {mayCreate && <button aria-label="New invoice" onClick={() => setNewInv(true)} className={btnPrimary}><M n="add" c="text-sm" />Invoice</button>}
           </div>}
-          {invoices?.length === 0 && !ip.err ? (
+          {linkStatus && <div><LinkFilter label={INVOICE_STATUS[linkStatus]} onClear={clearLink} /></div>}
+          {invoices?.length === 0 && !ip.err && linkStatus ? (
+            <div className="bg-white rounded-2xl border border-slate-200/90">
+              <EmptyState size="section" icon={<M n="receipt_long" c="text-lg" />} title={linkStatus === "overdue" ? "No invoices are overdue" : "No invoices are unpaid"}
+                action={<button onClick={clearLink} className={controlClass("plain", false, "max-sm:h-11")}>Show all invoices</button>} />
+            </div>
+          ) : invoices?.length === 0 && !ip.err ? (
             <div className="bg-white rounded-2xl border border-slate-200/90">
               <EmptyState size="section" icon={<M n="receipt_long" c="text-lg" />} title="No invoices yet"
                 body="Invoices you send show here, with what each customer has paid and what they still owe."

@@ -1,6 +1,7 @@
 // Money-safety: a double-click on "Issue e-invoice" must post exactly once.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-icon={n} />, default: ({ children }: any) => <div>{children}</div> }));
@@ -29,7 +30,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("InvoicesHub e-invoice", () => {
   it("double-clicking Issue e-invoice posts once and disables the button", async () => {
     const u = userEvent.setup();
-    render(<InvoicesHub />);
+    render(<MemoryRouter><InvoicesHub /></MemoryRouter>);
     await u.dblClick(await screen.findByRole("button", { name: "Issue e-invoice" }));
     expect(posts).toEqual(["/api/finance/invoices/i1/einvoice"]);
     expect((screen.getByRole("button", { name: "Issuing…" }) as HTMLButtonElement).disabled).toBe(true);
@@ -45,7 +46,7 @@ describe("InvoicesHub e-invoice", () => {
       { id: "a", invoice_number: "INV-A", status: "issued", total: 50, amount_paid: 0, balance_due: 50, due_at: later, client_name: "Ana" },
       { id: "b", invoice_number: "INV-B", status: "partial", total: 80, amount_paid: 20, balance_due: 60, due_at: past, client_name: "Ben" },
     ];
-    render(<InvoicesHub />);
+    render(<MemoryRouter><InvoicesHub /></MemoryRouter>);
     const table = await screen.findByRole("table");
     const rowA = within(table).getByText("INV-A").closest("tr")!;
     const rowB = within(table).getByText("INV-B").closest("tr")!;
@@ -58,7 +59,7 @@ describe("InvoicesHub e-invoice", () => {
   it("keeps Print and Delete in the row's menu", async () => {
     const u = userEvent.setup();
     list = [{ id: "a", invoice_number: "INV-A", status: "issued", total: 50, amount_paid: 0, balance_due: 50 }];
-    render(<InvoicesHub />);
+    render(<MemoryRouter><InvoicesHub /></MemoryRouter>);
     const row = (await within(await screen.findByRole("table")).findByText("INV-A")).closest("tr")!;
     expect(within(row).queryByRole("button", { name: /Print/ })).toBeNull();
     await u.click(within(row).getByRole("button", { name: "More actions for INV-A" }));
@@ -68,7 +69,7 @@ describe("InvoicesHub e-invoice", () => {
 
   it("explains an empty list and offers the first step", async () => {
     list = [];
-    render(<InvoicesHub />);
+    render(<MemoryRouter><InvoicesHub /></MemoryRouter>);
     expect(await screen.findByText("No invoices yet")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Create your first invoice" })).toBeTruthy();
   });
