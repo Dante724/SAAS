@@ -101,7 +101,18 @@
       const src = photo(t.pic);
       if (badge.getAttribute("src") !== src) { badge.src = src; badge.style.objectPosition = t.pos || ""; if (moving) badge.parentElement.animate([{ transform: "scale(.5) rotate(-25deg)", opacity: 0 }, {}], { duration: 700, easing: "cubic-bezier(.16,1,.3,1)" }); }
     };
-    chips.forEach(c => c.addEventListener("click", () => { picked = true; setTrade(c.dataset.trade); if (story && !story.held) { story.stop(); openView(0); story.go(); } }));
+    /* Their trade, their pitch and their questions. Only when a visitor picks, never on the self-playing tour */
+    const pitch = (n, show) => {
+      const t = $(`template[data-pitch=${n}]`), line = $("#heroTitle .ln"), sub = $(".hero-sub"), list = $("#faq .faq"), link = $("#tradeLink"); if (!t) return;
+      const d = t.dataset, w = d.h.split("|"); $$(".w", line).forEach((e, i) => { e.textContent = w[i]; });
+      sub.textContent = d.s; link.hidden = false; link.href = d.l; link.innerHTML = `${d.n} <svg class="arr" aria-hidden="true"><use href="#arr"/></svg>`;
+      $("#faqTitle").textContent = d.t; list.replaceChildren(t.content.cloneNode(true));
+      if (show && moving) [line, sub, link].forEach((e, i) => e.animate([{ opacity: 0, transform: "translateY(.75rem)" }, {}], { duration: 600, delay: i * 70, fill: "backwards", easing: "cubic-bezier(.16,1,.3,1)" }));
+      try { sessionStorage.setItem("teckli-trade", n); } catch (e) { /* private mode */ }
+    };
+    chips.forEach(c => c.addEventListener("click", () => { picked = true; setTrade(c.dataset.trade); pitch(k, true); if (story && !story.held) { story.stop(); openView(0); story.go(); } }));
+    let last = null; try { last = sessionStorage.getItem("teckli-trade"); } catch (e) { /* private mode */ }
+    if (T[last]) { picked = true; setTrade(last); pitch(last); }
     openView(0);
 
     return () => {

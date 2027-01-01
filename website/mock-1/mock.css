@@ -639,3 +639,5 @@ main{overflow-x:clip}
 .reps{display:grid}.reps>*{grid-area:1/1;min-width:0}.p-index .rep{padding-bottom:5rem}
 @media(max-width:639px){.rep-s{border-radius:1.5rem;max-width:21rem;margin-inline:auto}}
 @media(max-width:1099px){.blog{padding-bottom:0}.js .blog li:not(.now){display:none}}
+.lux .ctas{align-items:center}.lux .ctas .link[hidden]{display:none}.lux .ctas .link{margin-left:.5rem;min-height:2.75rem;display:inline-flex;align-items:center}
+@media(max-width:639px){.lux .ctas .link{margin-left:0}}

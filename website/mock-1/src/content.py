@@ -91,3 +91,40 @@ WITHOUT = [("Line-by-line approval with a signature", "Built in", "Paper, or a s
 AI = [("Estimate drafting", "Pro", "Draft labor and parts lines from the customer's words. You check every line and set the prices."), ("Job summaries", "All plans", "Notes, status changes and messages, summarized for whoever picks the job up next."), ("Reply suggestions", "All plans", "Answer “is it ready?” in one tap, with the job's real status."), ("Parts recognition", "Pro", "Paste a supplier list and get line items with quantities and prices.")]
 SAFE = [("Encryption", "Device passcodes and integration keys are encrypted at rest. Everything travels over HTTPS."), ("Roles", "Permissions per screen and record, with limits on refunds and discounts."), ("Audit log", "Who changed a price, voided a sale or ran payroll, recorded and searchable."), ("Sign-in", "Two-factor for everyone, single sign-on on Pro, and sign out every device in one click."), ("Export", "Lists and reports to CSV or Excel, including after you cancel.")]
 ABOUT = [("Nothing added without a yes", "Customers approve every line and sign. Extra work found mid-repair waits for their tick."), ("AI drafts. A person sends.", "Teckli AI never messages a customer on its own. Every AI screen also has a manual path."), ("Your data is yours", "Export your lists and reports to CSV or Excel, including after you cancel. It is never pooled into a shared model."), ("We move you in", "Send us an export from your current system or spreadsheets and we bring it across, free, on every plan."), ("Prices on the page", "Three plans, published. Month to month, no setup fee, no contract."), ("Every bench, one system", "Phones to fleets, washers to outboards. Your trade sets the check-in fields, with a general template for everything else.")]
+
+# Home page, after a visitor picks a trade: first headline line (two parts), pitch, question heading, trade page, link words, questions
+def _q(slug):
+    return TRADES[slug]["faq"]
+
+
+PITCH = {
+ "phone": ("You fix ", "phones.", "IMEI and passcode at check-in. Each line approved on the customer's phone, with a link to follow the repair.", "Phone repair, answered.", "phone-repair", "Phone repair", _q("phone-repair")),
+ "car": ("You fix ", "cars.", "Check in by VIN or plate. Customers approve each line from their phone, and every visit stays on the vehicle.", "Auto repair, answered.", "auto-repair", "Auto repair", _q("auto-repair")),
+ "washer": ("You fix ", "appliances.", "Brand, model and serial number on file. Customers approve each line before you start the repair.", "Appliance repair, answered.", "appliance-repair", "Appliance repair", _q("appliance-repair")),
+ "engine": ("You fix ", "small engines.", "Engine hours and serial at check-in. Warranty kept apart from paid work, and tune-ups booked online.", "Small engine repair, answered.", "small-engine-repair", "Small engine repair", _q("small-engine-repair")),
+ "boat": ("You fix ", "boats.", "Hull ID and engine serial on file. Owners approve each line from wherever they are, before you start.", "Boat repair, answered.", "marine-repair", "Boat repair", _q("marine-repair")),
+ "suit": ("You make ", "it fit.", "Every suit and dress has a name, a due date and photos. Customers pick a fitting time online.", "Tailoring, answered.", "general-repair", "Tailoring", [
+   ("Can customers book a fitting online?", "Yes. They pick from real time slots and get a reminder."),
+   ("Can I keep photos from the fitting?", "Yes. Photos stay with the work order, before and after."),
+   _q("general-repair")[0]]),
+ "watch": ("You keep ", "it ticking.", "Every watch has its serial number, photos and a due date. Customers approve the work before you begin.", "Watch repair, answered.", "general-repair", "Watch repair", [
+   ("Can I keep a watch's serial number?", "Yes. The general template keeps the brand, model and serial number, and every job stays on the watch's history."),
+   ("Can I sell straps over the same counter?", "Yes. Quick POS handles retail sales alongside repairs."),
+   _q("general-repair")[0]]),
+}
+
+# Search: title and description for each page, and the address it takes when it goes live. None of these show on the page.
+SEO = {
+ "index": ("", "All-in-One Business Management Software | Teckli", "Run jobs, customers, stock, staff and payments in one place. For repair shops, tailors, jewelers and service businesses. 14-day trial, from $29/mo."),
+ "product": ("product/", "Repair Shop Software Features: Approvals, Parts & POS | Teckli", "Every Teckli feature: IMEI, VIN or HIN intake, line-by-line approvals on the customer's phone, parts booked to the job, POS, payroll and AI."),
+ "pricing": ("pricing/", "Repair Shop Software Pricing: Plans from $29 a Month | Teckli", "Teckli pricing: Solo $29, Shop $69 and Pro $129 a month. Add locations from $49. 14-day free trial of every Pro feature, no card, no contract."),
+ "about": ("about/", "About Teckli | Repair Shop Software Built for the Bench", "Why we build Teckli: repair shop software that earns the trust customers give a repair shop. No contracts, prices on the page, your data always yours."),
+ "industries": ("industries/", "Repair Shop Software for Every Trade | Teckli", "One system for phones, vehicles, appliances, small engines, boats, tailoring and watches. Repair trades get their own check-in fields. From $29/mo."),
+ "switching": ("switching/", "Switch Repair Shop Software, Free Data Move | Teckli", "Send an export from your current system or spreadsheets. We bring customers, devices and stock across, free on every plan. Take your first job today."),
+ "phone-repair": ("phone-repair-software/", "Phone & Computer Repair Software | Teckli", "Cell phone, tablet and computer repair shop software. IMEI or serial at check-in, customer approvals by phone and POS from $29/mo. AI estimates on Pro."),
+ "auto-repair": ("auto-repair-shop-software/", "Auto Repair Shop Software for Cars, Trucks & RVs | Teckli", "Auto repair shop software for cars, trucks, RVs and bikes. VIN check-in and digital approvals by text from $29/mo. AI estimates and payroll on Pro."),
+ "appliance-repair": ("appliance-repair-software/", "Appliance Repair Software for Repair Shops | Teckli", "Appliance repair software for washers, dryers, fridges and ovens. Serial numbers on file, customer approvals by phone and online booking from $29/mo."),
+ "small-engine-repair": ("small-engine-repair-software/", "Small Engine & Power Tool Repair Software | Teckli", "Repair shop software for small engines and power tools: mowers, saws, generators and cordless tools. Intake, estimates, approvals, parts and POS."),
+ "marine-repair": ("marine-repair-software/", "Marine Service & Boat Repair Software | Teckli", "Marine service software for boatyards and outboard shops. Hull ID and engine serial at check-in, customer approvals by phone, parts and payroll."),
+ "general-repair": ("tailor-and-watch-repair-software/", "Tailoring, Watch & Jewelry Repair Software | Teckli", "Software for tailors, watchmakers and jewelers. Due dates, photos, customer approvals by phone, online booking and POS in one place. From $29/mo."),
+}

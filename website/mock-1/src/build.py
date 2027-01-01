@@ -1,5 +1,6 @@
 """Builds the Mock 1 pages from src/ into website/mock-1/*.html. Run: python3 src/build.py"""
 import html
+import json
 import os
 import re
 import sys
@@ -11,6 +12,8 @@ sys.path.insert(0, HERE)
 import content as C  # noqa: E402
 
 A = "../assets/"
+SITE = "https://tekly.app/"
+LIVE = False  # True only when the owner approves: lets search engines in and points each page at its live address
 e = lambda s: html.escape(s, quote=False)
 q = lambda s: html.escape(s)
 read = lambda p: open(os.path.join(HERE, p), encoding="utf-8").read()
@@ -75,18 +78,43 @@ def footer():
     return t.replace("<summary>Photo credits</summary><ul>", "<summary>Photo credits</summary><ul>" + credit)
 
 
-def page(name, title, desc, main):
+def schema(name, title, desc, main):
+    """Structured data, taken only from what the page itself shows."""
+    url = SITE + C.SEO[name][0]
+    org = {"@type": "Organization", "@id": SITE + "#org", "name": "Teckli", "url": SITE, "logo": SITE + "assets/icon-512.png", "email": "hello@tekly.app"}
+    g = [org, {"@type": "WebSite", "@id": SITE + "#website", "name": "Teckli", "url": SITE, "publisher": {"@id": SITE + "#org"}},
+         {"@type": "WebPage", "@id": url + "#page", "url": url, "name": title, "description": desc, "inLanguage": "en", "isPartOf": {"@id": SITE + "#website"}}]
+    if name in ("index", "pricing") or name in C.TRADES:
+        offers = [{"@type": "Offer", "name": n, "price": p, "priceCurrency": "USD", "url": SITE + "pricing/", "priceSpecification": {"@type": "UnitPriceSpecification", "price": p, "priceCurrency": "USD", "unitCode": "MON"}} for n, p in (("Solo", "29"), ("Shop", "69"), ("Pro", "129"))]
+        g.append({"@type": "SoftwareApplication", "name": "Teckli", "applicationCategory": "BusinessApplication", "operatingSystem": "Web browser", "url": url, "description": desc, "publisher": {"@id": SITE + "#org"}, "offers": offers})
+    if name != "index":
+        trail = [("Teckli", SITE)] + ([("Industries", SITE + C.SEO["industries"][0])] if name in C.TRADES else []) + [(C.TRADES[name]["name"] if name in C.TRADES else name.capitalize(), url)]
+        g.append({"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": n, "item": u} for i, (n, u) in enumerate(trail)]})
+    shown = re.sub(r"<template.*?</template>", "", main, flags=re.S)
+    qa = re.findall(r"<details[^>]*><summary>(.*?)<svg.*?</summary><p>(.*?)</p></details>", shown, flags=re.S)
+    if qa:
+        g.append({"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": html.unescape(a), "acceptedAnswer": {"@type": "Answer", "text": html.unescape(b)}} for a, b in qa]})
+    return json.dumps({"@context": "https://schema.org", "@graph": g}, ensure_ascii=False).replace("</", "<\\/")
+
+
+def page(name, main):
+    path, title, desc = C.SEO[name]
+    url = SITE + path
+    og = "".join(f'<meta property="og:{k}" content="{q(v)}">\n' for k, v in (("type", "website"), ("site_name", "Teckli"), ("url", url), ("title", title), ("description", desc), ("image", SITE + "assets/og.jpg"), ("image:width", "1200"), ("image:height", "630")))
+    robots = f'<meta name="robots" content="index, follow, max-image-preview:large">\n<link rel="canonical" href="{url}">' if LIVE else '<meta name="robots" content="noindex">'
     doc = f'''<!DOCTYPE html>
 <html lang="en" data-assets="{A}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex">
+{robots}
 <title>{e(title)}</title>
 <meta name="description" content="{q(desc)}">
+{og}<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="{A}icon-32.png">
 <link rel="preload" href="{A}fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="mock.css">
+<script type="application/ld+json">{schema(name, title, desc, main)}</script>
 </head>
 <body class="p-{"trade" if name in C.TRADES else name}">
 <a class="skip" href="#main">Skip to content</a>
@@ -109,8 +137,17 @@ def page(name, title, desc, main):
 
 # ── pieces ─────────────────────────────────────────────────────────────
 
+def qrows(items):
+    return "".join(f'<details{" open" if i == 0 else ""}><summary>{e(a)}{svg("plus")}</summary><p>{e(b)}</p></details>' for i, (a, b) in enumerate(items))
+
+
+def pitches():
+    """What the home page says once a trade is picked. Kept in templates, so the page itself stays one clear page for search."""
+    return "".join(f'<template data-pitch="{k}" data-h="{q(a)}|{q(b)}" data-s="{q(s)}" data-t="{q(t)}" data-l="{l}.html" data-n="{q(n)}">{qrows(fq + [C.COST, C.MOVE])}</template>\n' for k, (a, b, s, t, l, n, fq) in C.PITCH.items())
+
+
 def faq(items, title="Common questions.", more=True):
-    rows = "".join(f'<details{" open" if i == 0 else ""}><summary>{e(a)}{svg("plus")}</summary><p>{e(b)}</p></details>' for i, (a, b) in enumerate(items))
+    rows = qrows(items)
     link = f'<p class="lede">Something else? Book a demo and ask us anything, or <a class="inl" href="pricing.html#faq">read every question</a>.</p>' if more else '<p class="lede">Something else? Book a demo and ask us anything.</p>'
     return f'''<section class="sec" id="faq" aria-labelledby="faqTitle">
   <div class="wrap qa">
@@ -251,7 +288,7 @@ def trade(slug):
     tpl = "the general template" if t["tpl"] == "general" else f'the {t["tpl"]} template'
     ttl = "The details that matter, from the first minute." if t["tpl"] == "general" else "It asks for exactly what your trade needs."
     note = "It keeps the item, its brand, model and serial number, and its history." if slug == "appliance-repair" else "Nothing is missing when the job reaches the bench."
-    page(slug, f'{t["h1"]} · Teckli', t["lede"], phead(e(t["h1"]), t["lede"], right, '<a href="industries.html">Industries</a>', cls="t") + f'''<section class="sec grey" aria-labelledby="inTitle">
+    page(slug, phead(e(t["h1"]), t["lede"], right, '<a href="industries.html">Industries</a>', cls="t") + f'''<section class="sec grey" aria-labelledby="inTitle">
   <div class="wrap two-col">
     <div class="copy"><h2 class="title" id="inTitle">{ttl}</h2><p class="lede">Check-in starts from {e(tpl)}. {note}</p><ul class="who ticks">{who}</ul></div>
     <div class="win intakew"><div class="win-top"><b>New job</b><span class="tag">Sample data</span></div><dl class="kv intake">{fields}</dl><p class="intake-f"><span class="ubtn">Create job</span></p></div>
@@ -287,8 +324,8 @@ def calc():
 
 
 def main():
-    home = sec("hero").replace("{{TCHIPS}}", tchips()) + strip() + both() + sec("pieces") + sec("reports") + trades() + switching_home() + faq(C.FAQ) + end()
-    page("index", "Teckli · Repair shop and service business software", "Every job in order, from first call to final payment. For repair shops, tailors and service teams.", home)
+    home = sec("hero").replace("{{TCHIPS}}", tchips()) + strip() + both() + sec("pieces") + sec("reports") + trades() + switching_home() + faq(C.FAQ) + end() + pitches()
+    page("index", home)
 
     ai = "".join(f'<li><h3>{e(n)} <span class="tag">{p}</span></h3><p>{e(d)}</p></li>' for n, p, d in C.AI)
     draft = f'''<section class="sec sky" aria-labelledby="aiTitle"><div class="wrap two-col">
@@ -302,21 +339,21 @@ def main():
 <section class="sec grey" id="security" aria-labelledby="safeTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="safeTitle">You decide who can refund, discount or see passcodes.</h2></div><ul class="feats one safe">{safe}</ul></div></section>
 '''
     tour = re.sub(r'\s*<p class="after">.*?</p>', "", sec("tour"), flags=re.S)
-    page("product", "Product · Teckli", "Intake, estimates, approvals, parts, people and payments on one screen.", phead("Everything between “it's broken” and “all done”.", "Intake, estimates, approvals, parts, people and payments, on one screen your whole shop can read.", cls="wide") + sec("flow") + sec("app") + sec("problems") + sec("day") + draft + sec("reports") + tour + more + end(item="iPhone\u00a014\u00a0Pro"))
+    page("product", phead("Everything between “it's broken” and “all done”.", "Intake, estimates, approvals, parts, people and payments, on one screen your whole shop can read.", cls="wide") + sec("flow") + sec("app") + sec("problems") + sec("day") + draft + sec("reports") + tour + more + end(item="iPhone\u00a014\u00a0Pro"))
 
     pr = sec("pricing").replace('<div class="plans" id="plans">', '<h2 class="vh">Plans</h2><div class="plans" id="plans">').replace('<h2 class="title" id="priceTitle">Three plans, from $29 a month.</h2>', '<h1 class="title" id="priceTitle">Three plans, from $29 a month.</h1>')
-    page("pricing", "Pricing · Teckli", "Three plans from $29 a month. 14-day trial of every Pro feature, no card.", pr + calc() + table() + faq(C.FAQ + C.FAQ_MORE, "Every question, answered.", more=False) + end())
+    page("pricing", pr + calc() + table() + faq(C.FAQ + C.FAQ_MORE, "Every question, answered.", more=False) + end())
 
     steps = [("Send us what you have", "An export from your current system, or the spreadsheets you keep. If you work on paper, start with your next job."), ("We bring it across", "Customers, devices and stock, as part of getting you started. It's free on every plan."), ("Take your first job", "You don't have to wait for the move. Sign up and check in a job the same day.")]
     st = "".join(f"<li><h3>{e(a)}</h3><p>{e(b)}</p></li>" for a, b in steps)
     comp = "".join(f'<li><a href="../compare/teckli-vs-{s}/"><b>Teckli and {n}</b>{ARR}</a></li>' for n, s in [("RepairDesk", "repairdesk"), ("RepairShopr", "repairshopr"), ("Shopmonkey", "shopmonkey"), ("Tekmetric", "tekmetric"), ("Orderry", "orderry")])
-    page("switching", "Switching to Teckli", "Send an export and we bring your customers, devices and stock across, free on every plan.", phead("Switching is the easy part.", "Coming from another system, a spreadsheet or paper? Bring your records with you, and take your first job the day you sign up.", MOVE) + f'''<section class="sec" aria-labelledby="sTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="sTitle">What happens, in order.</h2></div><ol class="feats one steps">{st}</ol></div></section>
+    page("switching", phead("Switching is the easy part.", "Coming from another system, a spreadsheet or paper? Bring your records with you, and take your first job the day you sign up.", MOVE) + f'''<section class="sec" aria-labelledby="sTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="sTitle">What happens, in order.</h2></div><ol class="feats one steps">{st}</ol></div></section>
 <section class="sec grey" aria-labelledby="dTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="dTitle">What a demo looks like.</h2><p class="lede">Thirty minutes, on your own business.</p></div><ol class="mins"><li><b class="mono">0:00</b><div><h3>We set your business up live</h3><p>Your trade, your services and your prices.</p></div></li><li><b class="mono">10:00</b><div><h3>One job, from intake to paid</h3><p>You see every screen your team will use.</p></div></li><li><b class="mono">20:00</b><div><h3>Your data, the price and your questions</h3><p>How your records move, and which plan fits.</p></div></li></ol></div></section>
 <section class="sec" aria-labelledby="cTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="cTitle">Comparing systems?</h2><p class="lede">Side by side, with plans and prices.</p></div><ul class="links">{comp}</ul></div></section>
 ''' + faq([C.FAQ[2], C.FAQ[4], C.FAQ[3], C.FAQ_MORE[3]]) + end())
 
     ab = "".join(f"<li><h3>{e(a)}</h3><p>{e(b)}</p></li>" for a, b in C.ABOUT)
-    page("about", "About · Teckli", "Software for people who fix things, from a small team.", phead("Software for people who fix things.", "Teckli is built by a small team. Write to us and a person writes back.", f'<div class="phead-pic">{img("workshop-garage-960", "A workshop with tools along the wall", lazy=False)}</div>', ctas=False) + f'''<section class="sec" aria-labelledby="abTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="abTitle">What we hold ourselves to.</h2></div><ul class="feats">{ab}</ul></div></section>
+    page("about", phead("Software for people who fix things.", "Teckli is built by a small team. Write to us and a person writes back.", f'<div class="phead-pic">{img("workshop-garage-960", "A workshop with tools along the wall", lazy=False)}</div>', ctas=False) + f'''<section class="sec" aria-labelledby="abTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="abTitle">What we hold ourselves to.</h2></div><ul class="feats">{ab}</ul></div></section>
 ''' + end())
 
     multi = '''<section class="sec grey" id="locations" aria-labelledby="mTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="mTitle">More than one shop? One login.</h2><p class="lede">Shop is $49 and Pro is $79 a month for each extra location. Your account uses one trade template everywhere.</p></div><ul class="feats"><li><h3>One customer list</h3><p>A repeat customer is known at every counter.</p></li><li><h3>A team that travels</h3><p>Shop's 4 and Pro's 8 team members are shared across your locations.</p></li><li><h3>Stock per site</h3><p>Each location keeps its own stock and bins. Pro moves stock between them.</p></li><li><h3>Numbers for each location</h3><p>Profit per job, per technician and per location, with roles that limit who sees what.</p></li></ul></div></section>
@@ -327,7 +364,7 @@ def main():
     door = door[:i] + wash + door[i:]
     i = door.index('<button type="button" class="bl-r" data-job="engine"')
     door = door[:i] + '<button type="button" class="bl-r" data-job="washer" aria-pressed="false"><span><b>Front-load washer</b><em>WO-1063</em></span><i class="st" data-s="new">New</i></button>\n            ' + door[i:]
-    page("industries", "Industries · Teckli", "Phones, vehicles, appliances, small engines, boats, tailoring, watches and more.", door.replace("<span>6 jobs</span>", "<span>7 jobs</span>") + trades(lead=False) + multi + end())
+    page("industries", door.replace("<span>6 jobs</span>", "<span>7 jobs</span>") + trades(lead=False) + multi + end())
 
     for s in C.TRADES:
         trade(s)
