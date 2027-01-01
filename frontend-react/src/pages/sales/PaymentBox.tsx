@@ -13,18 +13,22 @@ export default function PaymentBox({ pay, picked, onPick, due, disabled, onEnter
 }) {
   const pick = (id: string) => { onPick(id); pay.moved(id); };
   const name = (id: string) => pay.accounts.find((a) => a.id === id)?.name || "That cashbox";
+  // One cash drawer and one card machine read "Cash" and "Card"; the cashbox's own name is in the tip.
+  const only = (a: Account) => pay.accounts.filter((x) => x.payment_option === a.payment_option).length === 1;
+  const short = (a: Account) => (a.payment_option === "cash" && only(a) ? "Cash" : a.payment_option === "card" && only(a) ? "Card" : a.name || "");
   const options = (list: Account[]) => list.map((a) => <option key={a.id} value={a.id}>{a.name}</option>);
   return (
     <div className="form-sheet space-y-2.5">
       <div>
-        <div id="paid-by" className="mb-1.5 text-label text-ink-secondary">Paid by</div>
+        <div className="mb-1.5 flex items-center justify-between gap-3"><span id="paid-by" className="text-label text-ink-secondary">Paid by</span>
+          {pay.canSplit && <button type="button" disabled={disabled} onClick={pay.addRow} className={LINK}>{pay.rows.length ? "Add another payment" : "Split payment"}</button>}</div>
         {pay.accounts.length > 4
           ? <TeklySelect aria-label="Paid by" value={picked} disabled={disabled} onChange={(e) => pick(e.target.value)} className="glass-input w-full">{options(pay.accounts)}</TeklySelect>
           : <div role="radiogroup" aria-labelledby="paid-by" className="flex flex-wrap gap-2">
               {pay.accounts.map((a) => (
-                <button key={a.id} type="button" role="radio" aria-checked={a.id === picked} disabled={disabled} onClick={() => pick(a.id)}
+                <button key={a.id} type="button" role="radio" aria-checked={a.id === picked} title={a.name} aria-label={short(a) === a.name ? a.name : `${short(a)}, ${a.name}`} disabled={disabled} onClick={() => pick(a.id)}
                   className={`hit44 inline-flex h-[34px] min-w-0 max-w-full items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-colors disabled:opacity-60 max-sm:h-11 ${a.id === picked ? "bg-primary/10 text-primary shadow-[0_0_0_1px_rgb(var(--c-primary-text))]" : "bg-white text-ink-primary shadow-control hover:bg-slate-50"}`}>
-                  <M n={ICON[a.payment_option || "cash"] || "payments"} c="text-base" /><span className="truncate">{a.name}</span>
+                  <M n={ICON[a.payment_option || "cash"] || "payments"} c="text-base" /><span className="truncate">{short(a)}</span>
                 </button>))}
             </div>}
       </div>
@@ -59,7 +63,6 @@ export default function PaymentBox({ pay, picked, onPick, due, disabled, onEnter
       {pay.short && !pay.auto && <p role="alert" className="text-label text-rose-600">{pay.split ? `Cash received is less than the cash part (${cash(pay.rest)}).` : "Cash received is less than the total."}</p>}
       {pay.change != null && pay.change > 0 && <div data-testid="change-due" className="flex items-baseline justify-between"><span className="text-sm font-medium text-ink-primary">Change due</span><span className="text-lg font-semibold tabular-nums text-emerald-700">{cash(pay.change)}</span></div>}
       {pay.account?.drawer_closed && <p className="text-label text-amber-800">The cash drawer is closed, so its count won't include this cash. Open it on the Cash page first.</p>}
-      {pay.canSplit && <button type="button" disabled={disabled} onClick={pay.addRow} className={LINK}>{pay.rows.length ? "Add another payment" : "Split payment"}</button>}
     </div>
   );
 }

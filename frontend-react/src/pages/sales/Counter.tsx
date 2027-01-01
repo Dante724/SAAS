@@ -46,8 +46,8 @@ type Kind = "" | "product" | "service";
 type Pending = { id: string; number: string; due: number };
 type Done = { id: string; number: string; total: number; due: number; paid: boolean; change: number | null };
 
-export default function Counter({ onFlash: flash, readerOk, onOpenSale, onToday }: {
-  onFlash: (m: string) => void; readerOk: boolean; onOpenSale: (id: string) => void; onToday: (day: string) => void;
+export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }: {
+  onFlash: (m: string) => void; readerOk: boolean; onOpenSale: (id: string) => void; onTill: (t: Till) => void;
 }) {
   const { can, me } = useMe();
   const who = me?.id || "me";
@@ -62,8 +62,8 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onToday 
   const [tillFailed, setTillFailed] = useState(false);
   const loadTill = useCallback(() => {
     setTillFailed(false);
-    return api.get<Till>(`/sales/till${place ? `?location_id=${place}` : ""}`).then(setTill).catch(() => setTillFailed(true));
-  }, [place]);
+    return api.get<Till>(`/sales/till${place ? `?location_id=${place}` : ""}`).then((t) => { setTill(t); onTill(t); }).catch(() => setTillFailed(true));
+  }, [place, onTill]);
   useEffect(() => { void loadTill(); }, [loadTill]);
   const here = till?.location.id || "", hereName = (till?.branches.length || 0) > 1 ? till!.location.name : "";
   const accounts = useMemo(() => till?.accounts || [], [till]);
@@ -339,8 +339,6 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onToday 
             {(kind || !till?.services) && cats.length > 0 && <div className="w-44 max-sm:w-full"><TeklySelect aria-label="Category" value={cat} onChange={(e) => setCat(e.target.value)} className="glass-input w-full">
               <option value="">All categories</option>{cats.map((c) => <option key={c.id} value={c.id}>{`${"\u00a0\u00a0".repeat(c.depth)}${c.name}`}</option>)}
             </TeklySelect></div>}
-            {till?.today && <button type="button" onClick={() => onToday(till.today!.date)} className="hit44 ml-auto text-sm text-ink-secondary hover:text-primary max-sm:ml-0">
-              Sold today: <span className="font-medium tabular-nums text-ink-primary">{cash(till.today.amount)}</span> in {till.today.count} {till.today.count === 1 ? "sale" : "sales"}</button>}
           </div>
 
           {tillFailed && !till ? <LoadFailed what="the counter" onRetry={() => void loadTill()} /> : list.err ? <LoadFailed what="products and services" onRetry={list.reload} /> : (
@@ -403,7 +401,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onToday 
               </div>
               {done.change != null && <div data-testid="receipt-change" className="flex items-baseline justify-between border-y border-hairline py-3"><span className="text-sm font-medium text-ink-primary">Give change</span><span className="text-lg font-semibold tabular-nums text-emerald-700">{cash(done.change)}</span></div>}
               {!done.paid && <p data-testid="receipt-unpaid" className="text-sm text-amber-800">Nothing was charged. Take the payment from Recent sales when the customer pays.</p>}
-              <ReceiptActions key={done.id} saleId={done.id} onFlash={flash} />
+              <ReceiptActions key={done.id} saleId={done.id} onFlash={flash} beside={<AutoPrintPicker event="sale" />} />
             </div>
             <div className="flex items-center gap-2.5 border-t border-hairline px-5 py-3.5 max-sm:px-4">
               <ControlButton touch variant="main" onClick={next}>Next sale</ControlButton>
@@ -513,7 +511,6 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onToday 
                 <ControlButton touch onClick={hold} disabled={busy || unsure || !cart.length} title="Put this sale aside on this device and serve someone else">Hold</ControlButton>
                 {readerOk && <ControlButton touch onClick={() => void charge("reader")} disabled={busy || unsure || blocked || free || pay.split}>Charge on reader</ControlButton>}
               </div>
-              <AutoPrintPicker event="sale" />
             </>)}
           </div>
         </>)}

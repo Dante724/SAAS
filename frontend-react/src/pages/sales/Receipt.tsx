@@ -40,7 +40,7 @@ export async function printReceipt(saleId: string, known?: Receipt | null) {
 }
 
 /** Print, email or WhatsApp, for one sale. */
-export function ReceiptActions({ saleId, onFlash }: { saleId: string; onFlash: (m: string) => void }) {
+export function ReceiptActions({ saleId, onFlash, beside }: { saleId: string; onFlash: (m: string) => void; beside?: React.ReactNode }) {
   const [rc, setRc] = useState<Receipt | null>(null);
   const [failed, setFailed] = useState(false);
   const [email, setEmail] = useState(""), [phone, setPhone] = useState("");
@@ -65,7 +65,7 @@ export function ReceiptActions({ saleId, onFlash }: { saleId: string; onFlash: (
   if (failed) return <LoadFailed what="the receipt" onRetry={load} />;
   return (
     <div className="form-sheet space-y-2.5">
-      <ControlButton onClick={print} disabled={!rc} busy={busy === "print"} icon={<M n="print" c="text-base" />} className="max-sm:h-11">Print receipt</ControlButton>
+      <div className="flex flex-wrap items-center gap-2"><ControlButton onClick={print} disabled={!rc} busy={busy === "print"} icon={<M n="print" c="text-base" />} className="max-sm:h-11">Print receipt</ControlButton>{beside}</div>
       <div className="flex gap-2">
         <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder={onFile ? "The customer's own email" : "Customer email"} aria-label="Customer email" className="glass-input min-w-0 flex-1" />
         <ControlButton onClick={send} disabled={!rc || !(email.includes("@") || (onFile && !email.trim()))} busy={busy === "email"} icon={<M n="mail" c="text-base" />} className="w-[116px] max-sm:h-11">{busy === "email" ? "Sending…" : "Email"}</ControlButton>

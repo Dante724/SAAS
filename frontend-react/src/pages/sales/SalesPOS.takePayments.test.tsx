@@ -44,7 +44,7 @@ describe("SalesPOS and Take payments", () => {
     const u = userEvent.setup();
     render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Cable"));
-    expect(await screen.findByRole("radio", { name: "Main Cash Drawer" })).toBeChecked();
+    expect(await screen.findByRole("radio", { name: "Cash, Main Cash Drawer" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "Card" })).not.toBeChecked();
     expect(await screen.findByRole("button", { name: /^Charge/ })).toBeInTheDocument();
   });

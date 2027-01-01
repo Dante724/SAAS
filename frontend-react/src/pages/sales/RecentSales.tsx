@@ -77,7 +77,7 @@ export default function RecentSales({ onNew, onFlash, readerOk }: { onNew: () =>
       <TableSheet footer={!list.err && list.total > 0 && <Pager total={list.total} page={list.page} pageSize={list.pageSize} onPage={list.setPage} noun="sales" sheet />}>
         <table className={`${TABLE} fit-phone sm:min-w-[820px]`}>
           <thead><tr className={HEAD}>
-            {th("Sale")}{th("Date", "max-sm:hidden")}{th("Customer", "max-sm:hidden")}{th("Items", "max-sm:hidden")}{th("Sold by", "max-sm:hidden")}{th("Paid by", "max-sm:hidden")}{th("Status")}{th("Total", "text-right")}
+            {th("Sale")}{th("Date", "max-sm:hidden")}{th("Customer", "max-sm:hidden")}{th("Items", "max-sm:hidden")}{th("Sold by", "max-sm:hidden")}{th("Paid by", "max-sm:hidden")}{th("Status", "max-sm:hidden")}{th("Total", "text-right")}
           </tr></thead>
           <tbody className={BODY}>
             {list.err ? <RowsFailed cols={COLS} what="sales" onRetry={list.reload} /> : !list.rows && <SkeletonRows cols={COLS} />}
@@ -88,15 +88,16 @@ export default function RecentSales({ onNew, onFlash, readerOk }: { onNew: () =>
               const st = saleState(s);
               return (
                 <tr key={s.id} className="cursor-pointer hover:bg-slate-50" {...clickableRow(() => put({ sale: s.id }))}>
-                  <td className="whitespace-nowrap font-medium text-ink-primary">{s.sale_number}<span className="block max-w-[140px] truncate text-xs font-normal text-ink-tertiary sm:hidden">{s.client_name || s.items}</span></td>
+                  <td className="whitespace-nowrap font-medium text-ink-primary">{s.sale_number}<span className="block max-w-[200px] truncate text-xs font-normal text-ink-tertiary sm:hidden">{s.client_name || s.items}</span></td>
                   <td className="whitespace-nowrap tabular-nums max-sm:hidden">{fmtAt(s.created_at, tz)}</td>
                   <td className="max-w-[160px] truncate max-sm:hidden">{s.client_name || <span className="text-ink-tertiary">Walk-in</span>}</td>
                   <td className="max-w-[240px] truncate max-sm:hidden" title={s.items}>{s.items}</td>
                   <td className="max-w-[130px] truncate max-sm:hidden">{s.seller_name}</td>
                   <td className="max-w-[170px] truncate max-sm:hidden">{(s.methods || []).join(", ") || <span className="text-ink-tertiary">–</span>}</td>
-                  <td><Badge tone={st.tone} size="sm">{st.label}</Badge></td>
+                  <td className="max-sm:hidden"><Badge tone={st.tone} size="sm">{st.label}</Badge></td>
                   <td className={`whitespace-nowrap text-right font-medium tabular-nums ${s.voided_at ? "text-ink-tertiary line-through" : "text-ink-primary"}`}>{cash(s.total)}
-                    {!s.voided_at && (s.refunded || 0) > 0 && <span className="block text-xs font-normal text-ink-tertiary">−{cash(s.refunded)}</span>}</td>
+                    <span className="mt-0.5 block font-normal no-underline sm:hidden"><Badge tone={st.tone} size="sm">{st.label}</Badge></span>
+                    {!s.voided_at && (s.refunded || 0) > 0 && <span className="block text-xs font-normal text-ink-tertiary max-sm:hidden">−{cash(s.refunded)}</span>}</td>
                 </tr>);
             })}
           </tbody>

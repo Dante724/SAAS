@@ -105,6 +105,7 @@ function wedge(code: string) {
 }
 
 const nameOf = (id: string) => (accounts as any[]).find((a) => a.id === id).name as string;
+const radio = (id: string) => new RegExp(`(^|, )${nameOf(id)}$`);
 const cartLines = () => screen.queryAllByTestId("cart-line");
 // Polling uses Testing Library's waitFor, not vi.waitFor: every failed getByRole() poll inside
 // vi.waitFor built the full "Here are the accessible roles" + DOM dump error (60-100ms of CPU per
@@ -488,7 +489,7 @@ describe("SalesPOS pay dialog", () => {
     await vi.waitFor(() => expect(calls.some((c) => c.path === "/api/cash/accounts" && c.method === "POST")).toBe(true));
     expect(calls.find((c) => c.path === "/api/cash/accounts" && c.method === "POST")!.body).toMatchObject({ name: "Cash drawer", payment_option: "cash" });
     await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Set up a cashbox" })).not.toBeInTheDocument());
-    expect(await screen.findByRole("radio", { name: "Cash drawer" })).toBeChecked();
+    expect(await screen.findByRole("radio", { name: /Cash drawer$/ })).toBeChecked();
     await vi.waitFor(() => expect(chargeNow()).toBeEnabled());
     await u.click(chargeNow());
     await vi.waitFor(() => expect(calls.some((c) => c.path === "/api/sales" && c.method === "POST")).toBe(true));
@@ -580,7 +581,7 @@ describe("SalesPOS split payment", () => {
     const u = userEvent.setup();
     render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
-    await u.click(await screen.findByRole("radio", { name: nameOf("till") }));
+    await u.click(await screen.findByRole("radio", { name: radio("till") }));
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     expect(screen.getByLabelText("Also paid by")).toHaveValue("card");
     await u.type(screen.getByLabelText("Amount of this payment"), "15");
@@ -592,7 +593,7 @@ describe("SalesPOS split payment", () => {
     const u = userEvent.setup();
     render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
-    await u.click(await screen.findByRole("radio", { name: nameOf("card") }));
+    await u.click(await screen.findByRole("radio", { name: radio("card") }));
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     await u.type(screen.getByLabelText("Amount of this payment"), "15");
     await u.click(screen.getByRole("button", { name: "Clear" }));
@@ -625,7 +626,7 @@ describe("SalesPOS split payment", () => {
     const u = userEvent.setup();
     render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
-    await u.click(await screen.findByRole("radio", { name: nameOf("card") }));
+    await u.click(await screen.findByRole("radio", { name: radio("card") }));
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     const amount = screen.getByLabelText("Amount of this payment");
     await waitFor(() => expect(charge()).toBeDisabled());          // no amount yet
@@ -643,7 +644,7 @@ describe("SalesPOS split payment", () => {
     const u = userEvent.setup();
     render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
-    await u.click(await screen.findByRole("radio", { name: nameOf("card") }));
+    await u.click(await screen.findByRole("radio", { name: radio("card") }));
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     await u.selectOptions(screen.getByLabelText("Also paid by"), "card2");
     await u.click(screen.getByRole("button", { name: "Add another payment" }));
@@ -659,11 +660,11 @@ describe("SalesPOS split payment", () => {
     const u = userEvent.setup();
     render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
-    await u.click(await screen.findByRole("radio", { name: nameOf("card") }));
+    await u.click(await screen.findByRole("radio", { name: radio("card") }));
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     await u.selectOptions(screen.getByLabelText("Also paid by"), "card2");
     await u.type(screen.getByLabelText("Amount of this payment"), "15");
-    await u.click(screen.getByRole("radio", { name: nameOf("card2") }));
+    await u.click(screen.getByRole("radio", { name: radio("card2") }));
     await waitFor(() => expect(charge()).toBeEnabled());
     const shown = (screen.getByLabelText("Also paid by") as HTMLSelectElement).value;
     expect(shown).not.toBe("card2");
@@ -677,7 +678,7 @@ describe("SalesPOS split payment", () => {
     const u = userEvent.setup();
     render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
-    await u.click(await screen.findByRole("radio", { name: nameOf("card") }));
+    await u.click(await screen.findByRole("radio", { name: radio("card") }));
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     await u.type(screen.getByLabelText("Amount of this payment"), "50");
     await waitFor(() => expect(charge()).toBeDisabled());
@@ -702,7 +703,7 @@ describe("SalesPOS split payment", () => {
     accounts = [TILL, CARD];
     const u = userEvent.setup();
     const box = await unpaidSale(u);
-    await u.click(within(box).getByRole("radio", { name: nameOf("till") }));
+    await u.click(within(box).getByRole("radio", { name: radio("till") }));
     await u.type(within(box).getByLabelText("Cash received"), "20");
     expect(await within(box).findByTestId("split-auto")).toHaveTextContent("$30 left, paid by");
     expect(within(box).getByLabelText("Pay the rest by")).toHaveValue("card");
@@ -718,7 +719,7 @@ describe("SalesPOS split payment", () => {
     accounts = [TILL, CARD];
     const u = userEvent.setup();
     const box = await unpaidSale(u);
-    await u.click(within(box).getByRole("radio", { name: nameOf("till") }));
+    await u.click(within(box).getByRole("radio", { name: radio("till") }));
     await u.click(within(box).getByRole("button", { name: "Split payment" }));
     expect(within(box).getByLabelText("Also paid by")).toHaveValue("card");
     await u.type(within(box).getByLabelText("Amount of this payment"), "40");
@@ -744,7 +745,7 @@ describe("SalesPOS split payment", () => {
     accounts = [TILL, CARD];
     const u = userEvent.setup();
     const box = await unpaidSale(u);
-    await u.click(within(box).getByRole("radio", { name: nameOf("till") }));
+    await u.click(within(box).getByRole("radio", { name: radio("till") }));
     await u.type(within(box).getByLabelText("Cash received"), "60");
     await u.click(within(box).getByRole("button", { name: /Take payment/ }));
     await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
