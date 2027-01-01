@@ -219,6 +219,28 @@ async def put_in(db, org_id: str, bin_id: Optional[str]) -> Optional[str]:
     return bin_id if bin_id and await enabled(db, org_id) else None
 
 
+async def guard(db, current, action: str, location_id: str, bin_ids, *, auto=()):
+    """May this person do `action` in the warehouses of these bins (none named: the location's default
+    one)? Returns the warehouse the stock lands in or leaves first. `auto` are bins a screen filled in:
+    one that is gone or elsewhere is passed over, as it is when the stock moves."""
+    from backend.models import StorageBin
+    from backend.services import warehouses as _wh
+    first = None
+    auto = {x for x in auto if x}
+    if auto:
+        bin_ids = [*bin_ids, *sorted((await db.execute(select(StorageBin.id).where(
+            StorageBin.id.in_(auto), StorageBin.org_id == current.org_id, StorageBin.location_id == location_id,
+            StorageBin.active == True))).scalars().all())]  # noqa: E712
+    for b in dict.fromkeys(x for x in bin_ids if x) or [None]:
+        at = None
+        if b:
+            await stock_rows.check_bin(db, current.org_id, location_id, b)
+            at = await stock_rows.warehouse_for(db, location_id, b)
+        w = await _wh.guard_action(db, current, action, warehouse_id=at, location_id=location_id)
+        first = first or w
+    return first
+
+
 async def taken_for_order(db, order_id: str) -> dict:
     """{part_id: [bin name, …]} a job's products came out of and haven't gone back to (its movements),
     ending in "outside a bin" when some of it was in none."""

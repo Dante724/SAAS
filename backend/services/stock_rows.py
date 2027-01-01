@@ -68,6 +68,17 @@ async def require_tracked(db, *parts, doing: str = "") -> None:
                                      f"Turn on Track inventory on the product first.")
 
 
+class Take(tuple):
+    """(bin, qty) taken off a shelf or going back to one, which also names the warehouse. Two warehouses can
+    stand at one address, and stock in no bin has only this to say whose it is."""
+    warehouse_id: Optional[str]
+
+    def __new__(cls, parts, warehouse_id: Optional[str] = None):
+        self = super().__new__(cls, parts)
+        self.warehouse_id = warehouse_id
+        return self
+
+
 class NotEnoughStock(Exception):
     def __init__(self, have: float, want: float):
         super().__init__(f"only {have:g} available, {want:g} wanted")
@@ -206,6 +217,9 @@ async def add(db, part_id: str, location_id: str, qty: float, *, bin_id: Optiona
         await _check_tracked(db, part_id)
     warehouse_id = await _check_reach(db, location_id, warehouse_id, bin_id=bin_id)
     from backend.services import part_arrivals   # P3-05: a waiting job's part may just have come in
+    from backend.services import stock_layers
+    if await stock_layers.follow(db, part_id, location_id):
+        await rows(db, part_id, location_id, lock=True)      # every row in the one order, as `draw` does
     await part_arrivals.note_add(db, part_id, location_id, qty)
     row = await row_for(db, part_id, location_id, bin_id, create=True, warehouse_id=warehouse_id)
     await _bump(db, row, "qty_available", qty)
@@ -268,9 +282,10 @@ async def draw(db, part_id: str, location_id: str, qty: float, *, bin_id: Option
             continue
         for r, _take in done:
             await db.refresh(r, attribute_names=["qty_available"])
-        from backend.services import part_arrivals
+        from backend.services import part_arrivals, stock_layers
         part_arrivals.note_draw(db, part_id, location_id, sum(t for _r, t in done))
-        return [(r.bin_id, take) for r, take in done]
+        await stock_layers.follow(db, part_id, location_id)
+        return [Take((r.bin_id, take), r.warehouse_id) for r, take in done]
     raise NotEnoughStock(0, qty)
 
 
@@ -338,14 +353,14 @@ async def check_bin(db, org_id: str, location_id: str, bin_id: str):
 
 async def default_bin(db, org_id: str, location_id: str, warehouse_id: Optional[str] = None) -> Optional[str]:
     """ii144c — the bin stock received without one lands in: the default bin of the location's
-    product warehouse (or of `warehouse_id`), while that bin is still in use. None when no default is set."""
+    default product warehouse (or of `warehouse_id`), while that bin is still in use. None when it has none
+    (never another warehouse's at the same address)."""
     from backend.models import StorageBin, Warehouse
+    warehouse_id = warehouse_id or await warehouse_for(db, location_id)
     q = select(StorageBin.id).join(Warehouse, Warehouse.default_bin_id == StorageBin.id).where(
         Warehouse.org_id == org_id, Warehouse.location_id == location_id, Warehouse.kind == "product",
         Warehouse.deleted_at.is_(None), StorageBin.active == True,  # noqa: E712
-        StorageBin.location_id == location_id)
-    if warehouse_id:
-        q = q.where(Warehouse.id == warehouse_id)
+        StorageBin.location_id == location_id, Warehouse.id == warehouse_id)
     return (await db.execute(q.order_by(Warehouse.is_default.desc()))).scalars().first()
 
 
@@ -353,12 +368,16 @@ async def landing_bin(db, org_id: str, location_id: str, came_from: Optional[str
                       warehouse_id: Optional[str] = None) -> Optional[str]:
     """The bin stock coming (back) in goes to: the one it left while that is in use at this location,
     else the default bin, else None (unbinned)."""
-    from backend.models import StorageBin
+    from backend.models import StorageBin, Warehouse
     from backend.services import warehouses as _wh
-    if came_from and (await db.execute(select(StorageBin.id).where(
+    if came_from and (await db.execute(select(StorageBin.id).outerjoin(
+            Warehouse, Warehouse.id == StorageBin.warehouse_id).where(
             StorageBin.id == came_from, StorageBin.org_id == org_id, StorageBin.location_id == location_id,
-            StorageBin.active == True))).scalar_one_or_none():  # noqa: E712
+            StorageBin.active == True, Warehouse.deleted_at.is_(None)))).scalar_one_or_none():  # noqa: E712
         return came_from
+    if came_from and not warehouse_id:      # a bin deleted since: still its own warehouse
+        warehouse_id = (await db.execute(select(StorageBin.warehouse_id).where(
+            StorageBin.id == came_from, StorageBin.location_id == location_id))).scalar_one_or_none()
     bin_id = await default_bin(db, org_id, location_id, warehouse_id)
     reach = await _wh.reach(db)
     if bin_id and reach is not None and not _wh.reachable(
@@ -371,15 +390,90 @@ async def landing(db, org_id: str, location_id: str, parts, *, loose_to_default:
                   warehouse_id: Optional[str] = None) -> list[tuple[Optional[str], float]]:
     """Where `parts` ([(bin the stock left, qty), …]) goes back: [(bin, qty), …], one entry per bin.
     Stock that left unbinned goes back unbinned (an undo is exact), or with `loose_to_default` to the
-    default bin (goods coming back in)."""
+    default bin (goods coming back in), both in the warehouse it left (`Take`)."""
     out: dict = {}
-    for b, q in parts:
+    for p in parts:
+        b, q = p
         if q <= _EPS:
             continue
-        to = await landing_bin(db, org_id, location_id, b, warehouse_id=warehouse_id) \
-            if b or loose_to_default else None
-        out[to] = out.get(to, 0.0) + float(q)
-    return list(out.items())
+        wid = warehouse_id or getattr(p, "warehouse_id", None)
+        to = await landing_bin(db, org_id, location_id, b, warehouse_id=wid) if b or loose_to_default else None
+        at = (to, None if to else wid)
+        out[at] = out.get(at, 0.0) + float(q)
+    return [Take((b, q), wid) for (b, wid), q in out.items()]
+
+
+async def of_warehouse(db, found: list, location_id: str, warehouse_id: Optional[str]) -> list[StockLevel]:
+    """Those of a location's rows that are in this warehouse: a bin's row is where its bin is, and one that
+    names no warehouse in use is in the default one. All of them while the location has only one."""
+    at = await warehouse_of_rows(db, found, location_id) if warehouse_id else None
+    return list(found) if at is None else [r for r in found if at(r) == warehouse_id]
+
+
+async def warehouse_of_rows(db, found: list, location_id: str):
+    """row -> the id of the warehouse it is in, or None while the location has a single one."""
+    from backend.models import StorageBin
+    here = await product_warehouses(db, location_id)
+    if len(here) < 2:
+        return None
+    ids = {r.bin_id for r in found if r.bin_id}
+    of_bin = dict((await db.execute(select(StorageBin.id, StorageBin.warehouse_id).where(
+        StorageBin.id.in_(ids)))).all()) if ids else {}
+    main = await warehouse_for(db, location_id)
+    return lambda r: next((x for x in (of_bin.get(r.bin_id), r.warehouse_id) if x in here), main)
+
+
+async def product_warehouses(db, location_id: Optional[str]) -> set:
+    from backend.models import Warehouse
+    return set((await db.execute(select(Warehouse.id).where(
+        Warehouse.location_id == location_id, Warehouse.kind == "product",
+        Warehouse.deleted_at.is_(None)))).scalars().all())
+
+
+async def elsewhere(db, location_id: str, warehouse_id: Optional[str]) -> Optional[str]:
+    """The warehouse, unless it is the location's default one (which needs no naming)."""
+    return None if not warehouse_id or warehouse_id == await warehouse_for(db, location_id) else warehouse_id
+
+
+# A till line remembers what it took: "bins" [[bin, qty], …] and, for stock in no bin that was in another
+# warehouse than the default one, "loose" [[warehouse, qty], …]. A place is (bin, warehouse or None).
+
+async def note_places(db, draws: dict, location_id: str, drawn) -> None:
+    held: dict = {}
+    for t in drawn:
+        at = (t[0], None if t[0] else await elsewhere(db, location_id, t.warehouse_id))
+        held[at] = held.get(at, 0.0) + t[1]
+    keep_places(draws, held)
+
+
+def keep_places(draws: dict, held: dict) -> None:
+    per: dict = {}
+    for (b, _w), q in held.items():
+        if q > _EPS:
+            per[b] = per.get(b, 0.0) + q
+    draws["bins"] = [[b, q] for b, q in per.items()]
+    draws.pop("loose", None)
+    loose = [[w, q] for (_b, w), q in held.items() if w and q > _EPS]
+    if loose:
+        draws["loose"] = loose
+
+
+def places_out(draws: dict) -> dict:
+    """{place: qty} a till line still has out, in the order drawn."""
+    held: dict = {}
+    for b, q in draws.get("bins") or []:
+        left = float(q)
+        for w, n in (draws.get("loose") or []) if b is None else []:
+            held[(None, w)] = held.get((None, w), 0.0) + float(n)
+            left -= float(n)
+        if left > _EPS:
+            held[(b, None)] = held.get((b, None), 0.0) + left
+    return held
+
+
+def at_places(parts) -> list:
+    """[(place, qty), …] from `pick_back`, as `landing` takes them."""
+    return [Take((place[0], q), place[1]) for place, q in parts]
 
 
 def pick_back(held: dict, qty: float, first=()) -> tuple[list, float]:
@@ -398,17 +492,20 @@ def pick_back(held: dict, qty: float, first=()) -> tuple[list, float]:
 
 
 def per_bin(drawn) -> list[tuple[Optional[str], float]]:
-    """A draw's [(bin, qty), …] with one entry per bin: one movement each."""
+    """A draw's [(bin, qty), …] with one entry per bin (and warehouse): one movement each."""
     out: dict = {}
-    for b, q in drawn:
-        out[b] = out.get(b, 0.0) + q
-    return list(out.items())
+    for t in drawn:
+        at = (t[0], getattr(t, "warehouse_id", None))
+        out[at] = out.get(at, 0.0) + t[1]
+    return [Take((b, q), w) for (b, w), q in out.items()]
 
 
 def place_units(units, landed) -> None:
     """Point serial units at the bins their stock went to (`landing`): a unit whose own bin is one of
     them keeps it, the others fill what is left."""
-    room = dict(landed)
+    room: dict = {}
+    for b, q in landed:
+        room[b] = room.get(b, 0.0) + q
     rest = []
     for u in units:
         if room.get(u.bin_id, 0) >= 1 - _EPS:

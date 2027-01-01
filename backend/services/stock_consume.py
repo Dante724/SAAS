@@ -317,9 +317,9 @@ async def consume_for_line(db, *, org_id: str, order_id: str, line, location_id:
     taken = sum(q for _b, q in drawn)
     if taken <= _EPS:
         return 0.0
-    for t_bin, t_qty in drawn:
-        db.add(StockMovement(part_id=part_id, location_id=location_id, bin_id=t_bin, movement_type="use",
-                             qty=-t_qty, ref_type="order", ref_id=order_id))
+    for t in drawn:
+        db.add(StockMovement(part_id=part_id, location_id=location_id, bin_id=t[0], warehouse_id=t.warehouse_id,
+                             movement_type="use", qty=-t[1], ref_type="order", ref_id=order_id))
     layered, layer_cost = await _consume_layers(db, org_id, part_id, taken, location_id, journal=line)
     if layered > _EPS:
         old_cost = float(line.cost_price or 0)

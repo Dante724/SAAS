@@ -5030,15 +5030,15 @@ async def _create_po_from_order(order_id: str, data: CreatePoIn, db: AsyncSessio
         total=total, on_credit=True)
     db.add(po)
     await db.flush()
-    for part_id, qty, cost in needed:
-        db.add(POLine(po_id=po.id, part_id=part_id, qty_ordered=qty, unit_cost=cost))
+    lines = [POLine(po_id=po.id, part_id=part_id, qty_ordered=qty, unit_cost=cost) for part_id, qty, cost in needed]
+    db.add_all(lines)
 
     await _audit(db, org_id=current.org_id, actor_id=current.id, action="order.create_po",
                  entity_type="order", entity_id=order.id,
                  diff={"po_number": po.po_number, "supplier": supplier.name, "lines": len(needed)})
     await log_system_event(db, current.org_id, "order", order.id,
                            f"Purchase order {po.po_number} raised ({len(needed)} part(s)) for {supplier.name}")
-    delivery = await _place_job_po(db, current, order, po, supplier) if data.auto_send else None
+    delivery = await _place_job_po(db, current, order, po, lines, supplier) if data.auto_send else None
     await db.commit()
     return {"ok": True, "po_id": po.id, "po_number": po.po_number, "status": po.status,
             "supplier": supplier.name, "line_count": len(needed), "total": total,
@@ -5048,15 +5048,15 @@ async def _create_po_from_order(order_id: str, data: CreatePoIn, db: AsyncSessio
             "source_order": order.order_number}
 
 
-async def _place_job_po(db, current, order, po, supplier) -> dict:
+async def _place_job_po(db, current, order, po, lines, supplier) -> dict:
     """Mark a job's new purchase order ordered, save it, then email the supplier. Over the shop's
     approval limit it stays a draft waiting for a manager, and nothing is emailed."""
     from backend.routers.feed import log_system_event
-    from backend.routers.inventory import _guard_po_placement, _po_limit
+    from backend.routers.inventory import _guard_po_placement, _po_limit, _po_worth
     from backend.services.audit import record as _audit
     from backend.services.supplier_messages import email_po
     try:
-        await _guard_po_placement(db, current, po)
+        await _guard_po_placement(db, current, po, lines)
     except HTTPException as e:
         if e.status_code != 403:
             raise
@@ -5065,10 +5065,11 @@ async def _place_job_po(db, current, order, po, supplier) -> dict:
                            "Nothing was sent to the supplier."}
     po.status, po.workflow_status, po.ordered_at = "ordered", "po_ordered", now_utc()
     limit = await _po_limit(db, current.org_id)
-    if limit and float(po.total or 0) > limit:
+    worth = await _po_worth(db, po, lines)
+    if limit and worth > limit:
         await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.approve",
                      entity_type="purchase_order", entity_id=po.id,
-                     diff={"po_number": po.po_number, "total": float(po.total or 0)})
+                     diff={"po_number": po.po_number, "total": worth})
     await db.commit()       # before the email: a mail failure must not undo the order
     delivery = await email_po(db, po, supplier, actor_id=current.id)
     await log_system_event(db, current.org_id, "order", order.id,
@@ -6986,21 +6987,23 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     # Goods returns against the job (ref_type "client_return") gave some back already: they count too.
     # Units a goods return names go back to their own bins; a deleted bin's stock to the default bin.
     from backend.models import ClientReturn
+    # Stock in no bin goes back to the warehouse it left, when that isn't the location's default one.
     held: dict = {}
     job_returns = select(ClientReturn.id).where(ClientReturn.order_id == order.id)
-    for m_loc, m_bin, m_qty in (await db.execute(select(
-            StockMovement.location_id, StockMovement.bin_id, StockMovement.qty).where(
+    for m_loc, m_bin, m_wh, m_qty in (await db.execute(select(
+            StockMovement.location_id, StockMovement.bin_id, StockMovement.warehouse_id, StockMovement.qty).where(
             or_(and_(StockMovement.ref_id == order.id, StockMovement.ref_type == "order"),
                 and_(StockMovement.ref_id.in_(job_returns), StockMovement.ref_type == "client_return")),
             StockMovement.part_id == part_id,
             StockMovement.movement_type.in_(("use", "return"))).order_by(StockMovement.created_at))).all():
-        held[(m_loc, m_bin)] = held.pop((m_loc, m_bin), 0) - float(m_qty or 0)   # latest-touched last
-    parts, left = stock_rows.pick_back(held, qty, first=[(u.location_id, u.bin_id) for u in units or ()])
+        at = (m_loc, m_bin, None if m_bin else await stock_rows.elsewhere(db, m_loc, m_wh))
+        held[at] = held.pop(at, 0) - float(m_qty or 0)   # latest-touched last
+    parts, left = stock_rows.pick_back(held, qty, first=[(u.location_id, u.bin_id, None) for u in units or ()])
     if left > 1e-9:
-        parts.append(((parts[0][0][0] if parts else None, None), left))
+        parts.append(((parts[0][0][0] if parts else None, None, None), left))
     if not counts:
         from backend.services import stock_consume
-        for (m_loc, m_bin), q in parts:
+        for (m_loc, m_bin, _wh), q in parts:
             loc_id = m_loc or order.location_id
             for kind, n in (("return", q), ("untracked", -q)):
                 db.add(StockMovement(part_id=part_id, location_id=loc_id, bin_id=m_bin,
@@ -7008,23 +7011,23 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
             await stock_consume.forget_draws(db, order.id, part_id, loc_id, q)
         return 0.0
     to_bin = await bin_picks.put_in(db, order.org_id, to_bin)
-    plan = []         # (location, the bin it left, the bin it goes back to, qty)
-    for (m_loc, m_bin), q in parts:
+    plan = []         # (location, the bin it left, the bin it goes back to, qty, the warehouse when in no bin)
+    for (m_loc, m_bin, m_wh), q in parts:
         loc_id = m_loc or order.location_id
         if to_bin:
             await stock_rows.check_bin(db, order.org_id, loc_id, to_bin)
-            plan.append((loc_id, m_bin, to_bin, q))
+            plan.append((loc_id, m_bin, to_bin, q, None))
             continue
         plan.append((loc_id, m_bin, await stock_rows.landing_bin(db, order.org_id, loc_id, m_bin)
-                     if m_bin else None, q))
-    for loc_id, _from, back_bin, q in plan:
+                     if m_bin else None, q, m_wh))
+    for loc_id, _from, back_bin, q, m_wh in plan:
         try:
-            await stock_rows.add(db, part_id, loc_id, q, bin_id=back_bin)
+            row = await stock_rows.add(db, part_id, loc_id, q, bin_id=back_bin, warehouse_id=m_wh)
         except HTTPException as e:
             if e.status_code != 403:
                 raise
             raise await _unwind_out_of_reach(db, order, part_id, loc_id) from e
-        db.add(StockMovement(part_id=part_id, location_id=loc_id, bin_id=back_bin,
+        db.add(StockMovement(part_id=part_id, location_id=loc_id, bin_id=back_bin, warehouse_id=row.warehouse_id,
                              movement_type="return", qty=q, ref_type=ref_type, ref_id=ref_id or order.id))
     from backend.models import SerializedItem
     # Release serialized units: the ones named, else the newest allocated that came from the bins the
@@ -7033,7 +7036,7 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
         SerializedItem.org_id == order.org_id, SerializedItem.part_id == part_id,
         SerializedItem.order_id == order.id, SerializedItem.status == "allocated_to_order")
         .order_by(SerializedItem.created_at.desc()))).scalars().all())
-    slots = [(loc_id, src, to) for loc_id, src, to, q in plan for _ in range(int(q + 1e-9))]
+    slots = [(loc_id, src, to) for loc_id, src, to, q, _wh in plan for _ in range(int(q + 1e-9))]
     released, open_slots = [], []
     for slot in slots:
         s = next((u for u in pool if (u.location_id, u.bin_id) == slot[:2]), None)
@@ -7056,7 +7059,7 @@ async def _reverse_fulfillment(db, order, part_id, qty, *, ref_type="order", ref
     # Restore cost layers at the location each unit goes back to (audit INV-02: per location and
     # locked, like sales and write-offs — newest layer first, never above what a layer received).
     from backend.services import stock_consume
-    for loc_id, _from, _to, q in plan:
+    for loc_id, _from, _to, q, _wh in plan:
         await stock_consume.restore_layers(db, order.org_id, part_id, loc_id, q, order_id=order.id)
     return float(qty)
 
@@ -7225,9 +7228,9 @@ async def _consume_from_bins(db, order, line, qty, current, *, bin_id=None, seri
     taken = sum(t_qty for _b, t_qty in drawn)
     if taken <= 1e-9:
         return 0.0
-    for t_bin, t_qty in drawn:    # one movement per bin it came from
-        db.add(StockMovement(part_id=part_id, location_id=order.location_id, bin_id=t_bin,
-                             movement_type="use", qty=-t_qty, ref_type="order", ref_id=order.id,
+    for t in drawn:    # one movement per bin it came from
+        db.add(StockMovement(part_id=part_id, location_id=order.location_id, bin_id=t[0], warehouse_id=t.warehouse_id,
+                             movement_type="use", qty=-t[1], ref_type="order", ref_id=order.id,
                              created_by_id=current.id))
     # FIFO cost layers for the drawn units; the line's other units keep their cost.
     layered, layer_cost = await stock_consume._consume_layers(db, order.org_id, part_id, taken, order.location_id,

@@ -26,6 +26,8 @@ from backend.models import (
 )
 
 ACTIONS = ["post", "writeoff", "transfer", "sell", "stocktake"]
+ACTION_WORDS = {"post": "adding stock", "writeoff": "write-offs and returns to suppliers", "transfer": "transfers",
+                "sell": "sales", "stocktake": "stock counts"}
 
 # Internal staging warehouses every company gets (Orderry's "Pending repair" /
 # "Ready for pickup"). Assets pass through these as the job progresses.
@@ -97,6 +99,12 @@ async def resolve(db: AsyncSession, org_id: str, *, warehouse_id: Optional[str] 
     return await default_for_location(db, org_id, location_id)
 
 
+async def of_document(db: AsyncSession, org_id: str, warehouse_id: Optional[str]) -> Optional[Warehouse]:
+    """The warehouse a saved document names, also when it was deleted since."""
+    return (await db.execute(select(Warehouse).where(
+        Warehouse.id == warehouse_id, Warehouse.org_id == org_id))).scalar_one_or_none()
+
+
 async def usable_at(db: AsyncSession, org_id: str, location_id: Optional[str]) -> list[Warehouse]:
     """Warehouses reachable from a location: its own + every company-wide one."""
     rows = (await db.execute(select(Warehouse).where(
@@ -121,10 +129,26 @@ async def guard_action(db: AsyncSession, current: Employee, action: str,
                                    location_id=location_id)
     if not w:
         return None   # nothing to guard (org has no warehouse for this location yet)
+    permits(w, action)
+    return await guard_person(db, current, action, w)
 
+
+def permits(w: Warehouse, action: str) -> None:
+    """403 when the warehouse is set up without this action, whoever asks."""
     allowed = w.allowed_actions if isinstance(w.allowed_actions, list) else ACTIONS
     if action not in allowed:
-        raise HTTPException(403, f"This warehouse doesn't allow '{action}'")
+        raise HTTPException(403, f"“{w.name}” doesn't allow {ACTION_WORDS.get(action, action)}. An admin can "
+                                 f"allow it in Settings › Warehouses.")
+
+
+async def guard_person(db: AsyncSession, current: Employee, action: str, w: Warehouse) -> Warehouse:
+    """The person's side of `guard_action`: their role's locations, their access to this warehouse, then
+    their role's warehouses. (The till checks a sale's location itself.)"""
+    if action != "sell" and w.location_id:
+        from backend.services import scoping
+        places = (await scoping.scope_for(db, current)).locations
+        if places is not None and w.location_id not in places:
+            raise scoping.forbid(scoping.OUT_OF_SCOPE_LOCATION)
 
     access = (await db.execute(select(WarehouseAccess).where(
         WarehouseAccess.warehouse_id == w.id,
@@ -132,7 +156,8 @@ async def guard_action(db: AsyncSession, current: Employee, action: str,
     if access is not None:
         acts = access.actions if isinstance(access.actions, list) else []
         if action not in acts:
-            raise HTTPException(403, f"You aren't allowed to '{action}' in this warehouse")
+            raise HTTPException(403, f"You aren't allowed to do {ACTION_WORDS.get(action, action)} in “{w.name}”. An "
+                                     f"admin can change your access in Settings › Warehouses.")
         return w
 
     # fall back to the role-level scope from Build 83

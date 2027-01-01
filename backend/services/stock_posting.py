@@ -79,7 +79,7 @@ async def apply_receipt_line(
     if bin_id:
         await stock_rows.check_bin(db, org_id, location_id, bin_id)
     elif not loose:
-        bin_id = await stock_rows.default_bin(db, org_id, location_id)
+        bin_id = await stock_rows.default_bin(db, org_id, location_id, warehouse_id)
 
     # Global moving-average: weight existing on-hand (across ALL locations) against the
     # incoming qty at this receipt's unit cost. Only move the average when a real cost is
@@ -100,13 +100,16 @@ async def apply_receipt_line(
 
     # ii144a: the exact (product, location, bin) row — the old code reused the location's single row
     # and only tagged it with the first bin, so a later bin transfer made a second row and crashed here.
-    row = await stock_rows.add(db, part.id, location_id, qty, bin_id=bin_id)
+    if bin_id:      # a bin is in its own warehouse, whatever the caller named
+        warehouse_id = await stock_rows.warehouse_for(db, location_id, bin_id)
+    row = await stock_rows.add(db, part.id, location_id, qty, bin_id=bin_id,
+                               warehouse_id=None if bin_id else await stock_rows.elsewhere(db, location_id, warehouse_id))
     # QA fix D: the movement and the cost layer say which warehouse the stock went into (they were
     # NULL for postings and PO receipts, so valuation showed a separate "—" warehouse).
-    warehouse_id = warehouse_id or row.warehouse_id or await stock_rows.warehouse_for(db, location_id, bin_id)
+    warehouse_id = row.warehouse_id or warehouse_id or await stock_rows.warehouse_for(db, location_id, bin_id)
 
     db.add(StockMovement(part_id=part.id, location_id=location_id, bin_id=bin_id,
-                         movement_type=movement_type, qty=qty, unit_cost=unit_cost or None,
+                         movement_type=movement_type, qty=qty, unit_cost=unit_cost if unit_cost or cost_known else None,
                          warehouse_id=warehouse_id,
                          created_by_id=created_by_id, ref_type=ref_type, ref_id=ref_id))
 

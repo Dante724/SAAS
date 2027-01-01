@@ -1,4 +1,4 @@
-"""The locations one person works with on purchase orders and stocktakes.
+"""The locations one person works with in stock: orders, counts, documents, movements, layers and bins.
 
 A role can be limited twice: to some locations (`location_scope`) and to some warehouses
 (`warehouse_scope`). Stock figures already apply both (services/home.low_stock_for); a purchase order
@@ -24,13 +24,35 @@ class Places:
 
     def sees(self, location_id: Optional[str], warehouse_id: Optional[str] = None) -> bool:
         if location_id is None:
-            return True
+            return not warehouse_id or warehouses.reachable(self.reach, None, warehouse_id)
         if self.locations is not None and location_id not in self.locations:
             return False
         if self.reach is None:
             return True
         return warehouses.reachable(self.reach, location_id, warehouse_id) if warehouse_id \
             else self.reach.touches(location_id)
+
+    def holds(self, location_id: Optional[str], warehouse_id: Optional[str] = None) -> bool:
+        """`sees` for stock itself: what names no warehouse is in the location's default one."""
+        if self.locations is not None and location_id is not None and location_id not in self.locations:
+            return False
+        return warehouses.reachable(self.reach, location_id, warehouse_id)
+
+    def stock(self, location, warehouse) -> list:
+        """`holds` as SQL conditions on a table's location and warehouse columns."""
+        out = [] if self.locations is None else \
+            [or_(location.is_(None), location.in_(sorted(self.locations) or [""]))]
+        r = self.reach
+        if r is None:
+            return out
+        loose, denied = warehouse.is_(None), sorted(r.denied) or [""]
+        if r.all_access:
+            return [*out, or_(warehouse.notin_(denied),
+                              loose & or_(location.is_(None), location.notin_(sorted(r.denied_default_locs) or [""])))]
+        mine = sorted((r.locations | r.default_locs) - r.denied_default_locs) or [""]
+        return [*out, or_(warehouse.in_(sorted(r.warehouses - r.denied) or [""]),
+                          location.in_(sorted(r.locations) or [""]) & warehouse.notin_(denied),
+                          loose & or_(location.is_(None), location.in_(mine)))]
 
     def conds(self, location, warehouse=None) -> list:
         """The same rule as SQL conditions on a table's location (and warehouse) columns."""

@@ -615,10 +615,13 @@ async def delete_sale(
         draws = ln.stock_draws or {}
         # ii144c: back into the bins it came from (a deleted bin's goes to the default bin)
         landed = await stock_rows.landing(db, current.org_id, sale.location_id,
-                                          draws.get("bins") or [(None, ln.qty)])
-        for b, q in landed:
-            await stock_rows.add(db, ln.ref_id, sale.location_id, q, bin_id=b)
+                                          stock_rows.at_places(stock_rows.places_out(draws).items())
+                                          or [(None, ln.qty)])
+        for t in landed:
+            b, q = t
+            row = await stock_rows.add(db, ln.ref_id, sale.location_id, q, bin_id=b, warehouse_id=t.warehouse_id)
             db.add(StockMovement(part_id=ln.ref_id, location_id=sale.location_id, bin_id=b, movement_type="return",
+                                 warehouse_id=row.warehouse_id,
                                  qty=q, unit_cost=ln.cost_price or 0, ref_type="sale_void", ref_id=sale.id,
                                  created_by_id=current.id))
         # ii144c: the units this line sold go back in stock, with a passport line
@@ -798,7 +801,7 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
                     taken += await stock_rows.draw(db, li.ref_id, loc_id, rest)
             except stock_rows.NotEnoughStock:
                 raise HTTPException(409, "Stock changed during the sale — please retry")
-            draws["bins"] = [[b, q] for b, q in stock_rows.per_bin(taken)]
+            await stock_rows.note_places(db, draws, loc_id, taken)
             if units:
                 draws["serials"] = [u.id for u in units]
             # QA F2: cost from this location's layers (each sold unit's own layer first); units no layer
@@ -816,8 +819,9 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
             draws["layers"] = taken_layers
             unit_cost = q4(spent / li.qty) if li.qty else 0
             cost = q4(unit_cost * li.qty)
-            for b_id, n in draws["bins"]:      # one movement per bin it came from
-                db.add(StockMovement(part_id=li.ref_id, location_id=loc_id, bin_id=b_id,
+            for t in stock_rows.per_bin(taken):      # one movement per bin it came from
+                b_id, n = t
+                db.add(StockMovement(part_id=li.ref_id, location_id=loc_id, bin_id=b_id, warehouse_id=t.warehouse_id,
                                      movement_type="use", qty=-n, unit_cost=unit_cost,
                                      ref_type="sale", ref_id=sale.id))
             from backend.services import inventory_alerts as _alerts  # 144bo: low-stock alert
@@ -972,20 +976,21 @@ async def shelve_returned(db, org_id: str, sale, ln, draws: dict, qty: float, un
     unit into its own, else the last bin drawn first), else the location's default bin, else unbinned,
     with one `return` movement per bin. `to_bin` is the bin the person chose instead. `draws["bins"]`
     keeps what is still out. Returns [(bin, qty)]."""
-    held: dict = {}
-    for b, q in draws.get("bins") or []:
-        held[b] = held.get(b, 0.0) + float(q)
-    parts, rest = stock_rows.pick_back(held, qty, first=[u.bin_id for u in units])
-    draws["bins"] = [[b, q] for b, q in held.items() if q > 1e-9]
+    held = stock_rows.places_out(draws)
+    parts, rest = stock_rows.pick_back(held, qty, first=[(u.bin_id, None) for u in units])
+    stock_rows.keep_places(draws, held)
     to_bin = await bin_picks.put_in(db, org_id, to_bin)
     if to_bin:
         await stock_rows.check_bin(db, org_id, sale.location_id, to_bin)
-        landed = [(to_bin, float(qty))]
+        landed = [stock_rows.Take((to_bin, float(qty)))]
     else:
-        landed = await stock_rows.landing(db, org_id, sale.location_id, [*parts, (None, rest)], loose_to_default=True)
-    for b, q in landed:
-        await stock_rows.add(db, ln.ref_id, sale.location_id, q, bin_id=b)
+        landed = await stock_rows.landing(db, org_id, sale.location_id,
+                                          [*stock_rows.at_places(parts), (None, rest)], loose_to_default=True)
+    for t in landed:
+        b, q = t
+        row = await stock_rows.add(db, ln.ref_id, sale.location_id, q, bin_id=b, warehouse_id=t.warehouse_id)
         db.add(StockMovement(part_id=ln.ref_id, location_id=sale.location_id, bin_id=b, movement_type="return",
+                             warehouse_id=row.warehouse_id,
                              qty=q, unit_cost=ln.cost_price or 0, ref_type="client_return",
                              ref_id=return_id, created_by_id=actor_id))
     return landed
@@ -1628,24 +1633,24 @@ async def email_sale_receipt(
 # a bin label scanned mid-count says which bin the next scans are in; uncounted lines are kept or
 # set to zero on posting; an unposted count is a draft that can be resumed or discarded.
 
+async def _st_rows(db, part_id, st) -> list:
+    """The product's rows a count is about: its own warehouse's, never another one's at the address."""
+    return await stock_rows.of_warehouse(db, await stock_rows.rows(db, part_id, st.location_id), st.location_id,
+                                         st.warehouse_id)
+
+
 async def _st_stock_row(db, part_id, st, bin_id=None, *, unbinned=False):
     """144bh — the system quantity a count is compared with, or None when the place holds no row
     for the product. ii144a: stock is one row per bin — a bin count reads that bin, any other count
-    the sum of the warehouse's rows, falling back to the location's rows that postings/sales/PO
-    actually write (warehouse_id NULL). Without the fallback a count reads 0 and posting duplicates stock.
-    ii144c: `unbinned` (a by-bin count's no-bin line) reads only the location's unbinned rows."""
+    the sum of the warehouse's rows (`_st_rows`).
+    ii144c: `unbinned` (a by-bin count's no-bin line) reads only the unbinned ones."""
     if bin_id:
         row = await stock_rows.row_for(db, part_id, st.location_id, bin_id)
         return None if row is None else float(row.qty_available or 0)
     if unbinned:
-        found = [r for r in await stock_rows.rows(db, part_id, st.location_id) if r.bin_id is None]
+        found = [r for r in await _st_rows(db, part_id, st) if r.bin_id is None]
         return float(sum(r.qty_available or 0 for r in found)) if found else None
-    found = []
-    if st.warehouse_id:
-        found = (await db.execute(select(StockLevel).where(
-            StockLevel.part_id == part_id, StockLevel.warehouse_id == st.warehouse_id))).scalars().all()
-    if not found:
-        found = await stock_rows.rows(db, part_id, st.location_id)
+    found = await _st_rows(db, part_id, st)
     return float(sum(r.qty_available or 0 for r in found)) if found else None
 
 
@@ -1688,6 +1693,9 @@ async def start_stocktake(
                                warehouse_id=data.warehouse_id, location_id=data.location_id)
     if not w:
         raise HTTPException(422, "Pick a location to count")
+    if data.bin_id and not data.warehouse_id:      # a bin is counted in its own warehouse
+        w = await _wh.guard_action(db, current, "stocktake", warehouse_id=await stock_rows.warehouse_for(
+            db, w.location_id, (await stock_rows.check_bin(db, current.org_id, w.location_id, data.bin_id)).id))
     await stock_places.require(db, current, w.location_id, w.id)
     if data.kind not in ("full", "partial"):
         raise HTTPException(422, "kind must be full|partial")
@@ -1709,12 +1717,9 @@ async def start_stocktake(
             # ii144a: one bin — its own rows (bin rows aren't warehouse-tagged)
             rows = (await db.execute(select(StockLevel).where(StockLevel.bin_id == data.bin_id))).scalars().all()
         else:
-            rows = (await db.execute(select(StockLevel).where(StockLevel.warehouse_id == w.id))).scalars().all()
-            if not rows or st.by_bin:
-                # 144bh — stock is kept at location level (warehouse_id NULL); seed from there so a
-                # full count isn't empty on orgs whose stock was never warehouse-keyed.
-                rows = (await db.execute(select(StockLevel).where(
-                    StockLevel.location_id == w.location_id))).scalars().all()
+            # every row at the address that is in this warehouse, also older ones that don't say so
+            rows = await stock_rows.of_warehouse(db, (await db.execute(select(StockLevel).where(
+                StockLevel.location_id == w.location_id))).scalars().all(), w.location_id, w.id)
         # products with no quantity (Track inventory off) aren't counted
         counted = await stock_rows.tracked_ids(db, {r.part_id for r in rows if r.part_id})
         rows = [r for r in rows if r.part_id in counted]
@@ -1846,7 +1851,8 @@ async def post_stocktake(
     # QA F2 / W3-D: each line's variance was taken against the book when it was counted
     # (_mark_counted), and is applied to the book as it is now. The product's rows are locked
     # first so a sale can't land between reading and adjusting.
-    held = {pid: await stock_rows.rows(db, pid, st.location_id, lock=True)
+    held = {pid: await stock_rows.of_warehouse(db, await stock_rows.rows(db, pid, st.location_id, lock=True),
+                                               st.location_id, st.warehouse_id)
             for pid in sorted({l.part_id for l in lines})}
 
     def _on_shelf(l) -> float:
@@ -1870,6 +1876,8 @@ async def post_stocktake(
         rival_parts = set((await db.execute(select(StockMovement.part_id).where(
             StockMovement.org_id == current.org_id, StockMovement.location_id == st.location_id,
             StockMovement.ref_type == "stocktake", StockMovement.ref_id != st.id,
+            or_(StockMovement.warehouse_id == st.warehouse_id, StockMovement.warehouse_id.is_(None),
+                st.warehouse_id is None),
             StockMovement.created_at >= st.created_at,
             StockMovement.part_id.in_({l.part_id for l in lines})))).scalars().all())
     for l in lines:
@@ -1920,22 +1928,24 @@ async def post_stocktake(
             # a surplus with no bin named goes to the default bin; a by-bin count's no-bin line said unbinned
             to = line_bin or (None if st.by_bin else await stock_rows.landing_bin(
                 db, current.org_id, st.location_id, warehouse_id=st.warehouse_id))
-            await stock_rows.add(db, l.part_id, st.location_id, l.variance, bin_id=to)
+            await stock_rows.add(db, l.part_id, st.location_id, l.variance, bin_id=to,
+                                 warehouse_id=None if to else await stock_rows.elsewhere(db, st.location_id, st.warehouse_id))
             moves = [(to, l.variance)]
         elif st.by_bin:      # the no-bin line of a by-bin count: only the unbinned rows, none below zero (checked above)
-            loose = [r for r in await stock_rows.rows(db, l.part_id, st.location_id) if r.bin_id is None]
+            loose = [r for r in await _st_rows(db, l.part_id, st) if r.bin_id is None]
             moves = [(b, -q) for b, q in stock_rows.per_bin(
                 await stock_rows.draw(db, l.part_id, st.location_id, -l.variance, only=loose))]
         else:
             moves = [(b, -q) for b, q in stock_rows.per_bin(
-                await stock_rows.draw(db, l.part_id, st.location_id, -l.variance))]
+                await stock_rows.draw(db, l.part_id, st.location_id, -l.variance, only=await _st_rows(db, l.part_id, st)))]
         moved = round(sum(q for _b, q in moves), 6)
         # council M3: the cost layers follow the shelf. A shortage drains layers the way a write-off
         # does (FIFO / FEFO, locked); a surplus gets its own layer at the average cost. Before this
         # the layers kept units the count said were gone, and the next sale drew COGS from them.
         if part is not None and moved < 0:
             from backend.services.stock_writeoff import consume_layers
-            cost = await consume_layers(db, part=part, location_id=st.location_id, qty=-moved)
+            cost = await consume_layers(db, part=part, location_id=st.location_id, qty=-moved,
+                                        warehouse_id=st.warehouse_id)
             unit_cost = cost / -moved if moved else unit_cost
         elif part is not None and moved > 0:
             into = next(b for b, q in moves if q > 0)
@@ -2078,11 +2088,8 @@ async def _post_by_unit(db, current, st: Stocktake, line, found: list) -> list:
     goes to the default bin. Returns the changes made, [(bin, ±qty), …], which add up to the variance."""
     from backend.models import SerializedItem, StorageBin
     loc = st.location_id
-    rows = await stock_rows.rows(db, line.part_id, loc)
-    # the same rows the count was compared with (`_st_stock_row`): this warehouse's, else the location's
-    own_only = any(r.warehouse_id == st.warehouse_id for r in rows) if st.warehouse_id else False
-    if own_only:
-        rows = [r for r in rows if r.warehouse_id == st.warehouse_id]
+    rows = await _st_rows(db, line.part_id, st)      # the same rows the count was compared with
+    own_only = bool(st.warehouse_id) and len(await stock_rows.product_warehouses(db, loc)) > 1
     units = list((await db.execute(select(SerializedItem).where(
         SerializedItem.org_id == current.org_id, SerializedItem.part_id == line.part_id,
         SerializedItem.location_id == loc, SerializedItem.status == "in_stock")
@@ -2122,7 +2129,8 @@ async def _post_by_unit(db, current, st: Stocktake, line, found: list) -> list:
         if q < 0:
             await stock_rows.draw(db, line.part_id, loc, -q, only=[r for r in rows if r.bin_id == b])
         else:
-            await stock_rows.add(db, line.part_id, loc, q, bin_id=b)
+            await stock_rows.add(db, line.part_id, loc, q, bin_id=b,
+                                 warehouse_id=None if b else await stock_rows.elsewhere(db, loc, st.warehouse_id))
     return moves
 
 
@@ -2174,7 +2182,7 @@ async def _settle_counted_units(db, current, st: Stocktake, lines: list, parts: 
                 restored |= {u.id for u in _restore_found(db, current, st, found, line.variance, to)}
         elif line in placed:
             where = line.bin_id or st.bin_id
-            qty = sum(float(r.qty_available or 0) for r in await stock_rows.rows(db, line.part_id, st.location_id)
+            qty = sum(float(r.qty_available or 0) for r in await _st_rows(db, line.part_id, st)
                       if r.bin_id == where)
             units = list((await db.execute(select(SerializedItem).where(
                 SerializedItem.org_id == current.org_id, SerializedItem.part_id == line.part_id,

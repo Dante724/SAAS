@@ -3,20 +3,22 @@ bin and cost), and an undo lands them at that cost. Shared by transfers, write-o
 from datetime import timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import event, select
+from sqlalchemy.orm import Session
 
 from backend.services import stock_rows
+from backend.services.after_commit import is_outermost
 from backend.services.dates import now_utc
 
 
 def by_bin_and_cost(drawn: list, chunks: list) -> list:
-    """[(bin, qty, unit_cost)]: a draw's bins laid over the cost layers it consumed (both cover the
+    """[(bin, qty, unit_cost)], each naming its warehouse (`Take`): a draw's bins laid over the cost layers it consumed (both cover the
     same units), so each movement says which bin and which cost."""
-    out, bins, layers = [], [list(x) for x in drawn], [list(x) for x in chunks]
+    out, bins, layers = [], [[*x, getattr(x, "warehouse_id", None)] for x in drawn], [list(x) for x in chunks]
     while bins and layers:
         q = min(bins[0][1], layers[0][0])
         if q > 1e-9:
-            out.append((bins[0][0], q, layers[0][1]))
+            out.append(stock_rows.Take((bins[0][0], q, layers[0][1]), bins[0][2]))
         bins[0][1] -= q
         layers[0][0] -= q
         if bins[0][1] <= 1e-9:
@@ -29,27 +31,31 @@ def by_bin_and_cost(drawn: list, chunks: list) -> list:
 async def land(db, org_id: str, part_id: str, location_id: str, warehouse_id, chunks,
                qty: float, *, refill: bool) -> dict:
     """Put up to `qty` of `chunks` on layers at the location, oldest chunk first; returns
-    {unit_cost: layer} so units can point at theirs. `refill`: first top back up a layer there at
-    the same cost that has room (a cancel putting units back where they came from)."""
+    {unit_cost: layer} so units can point at theirs. `refill`: first top back up a layer of that
+    warehouse at the same cost that has room (a cancel putting units back where they came from)."""
+    from sqlalchemy import or_
+
     from backend.models import StockItemBatch
+    warehouse_id = warehouse_id or await stock_rows.warehouse_for(db, location_id)
     out: dict = {}
     left = qty
     existing = []
     if refill:
         existing = list((await db.execute(select(StockItemBatch).where(
-            StockItemBatch.part_id == part_id, StockItemBatch.location_id == location_id)
+            StockItemBatch.part_id == part_id, StockItemBatch.location_id == location_id,
+            or_(StockItemBatch.warehouse_id == warehouse_id, StockItemBatch.warehouse_id.is_(None)))
             .order_by(StockItemBatch.received_at.desc(), StockItemBatch.id)
             .with_for_update().execution_options(populate_existing=True))).scalars().all())
-    warehouse_id = warehouse_id or await stock_rows.warehouse_for(db, location_id)
     stamp = now_utc()
     for i, (q, c) in enumerate(chunks):
         q = min(q, left)
         if q <= 1e-9:
             break
         left -= q
-        for b in existing:
+        # the very cost first; then one that rounds to it (costs noted in whole cents before they had four decimals)
+        for b in sorted(existing, key=lambda b: abs(float(b.unit_cost or 0) - c)):
             room = float(b.qty_received or 0) - float(b.qty_remaining or 0)
-            if q > 1e-9 and room > 1e-9 and abs(float(b.unit_cost or 0) - c) < 0.005:
+            if q > 1e-9 and room > 1e-9 and abs(float(b.unit_cost or 0) - c) < (0.005 if c else 1e-9):
                 back = min(room, q)
                 b.qty_remaining = Decimal(str(b.qty_remaining or 0)) + Decimal(str(back))
                 q -= back
@@ -67,11 +73,11 @@ async def land(db, org_id: str, part_id: str, location_id: str, warehouse_id, ch
 
 
 def still_out_by_cost(movements) -> list:
-    """[(qty, unit_cost)] a document's movements took and haven't given back, in the order taken.
-    Cost 0 is also what movements written before they carried a cost say: "not recorded"."""
+    """[(qty, unit_cost)] a document's movements took and haven't given back, in the order taken. Cost 0
+    is goods that were free; None is units no cost was recorded for."""
     held: dict = {}
     for m in movements:
-        c = float(m.unit_cost or 0)
+        c = None if m.unit_cost is None else float(m.unit_cost)
         held[c] = held.get(c, 0.0) - float(m.qty or 0)
     return [(q, c) for c, q in held.items() if q > 1e-9]
 
@@ -86,3 +92,85 @@ def last_first(chunks: list, qty: float) -> tuple[list, float]:
             out.append((take, c))
             left -= take
     return out, max(left, 0.0)
+
+
+# ── two warehouses at one address ──────────────────────────────────────────────────────────────
+# A job, a sale or a transfer takes stock from the location as a whole: the shelf says which warehouse
+# each unit left, while its cost comes off the location's oldest layer, which may be labelled with the
+# other one. So at the commit the layers' labels follow the shelf: what one warehouse's layers hold too
+# many of moves, at its own cost, to the warehouse whose layers hold too few. Units and worth don't
+# change. A location with one warehouse (nearly all) has nothing to settle.
+_INFO = "tekly_layers_follow"
+_EPS = 1e-6
+
+
+async def follow(db, part_id: str, location_id: str) -> bool:
+    """Stock of the product moves here. Says whether the location has more than one warehouse."""
+    if len(await stock_rows.product_warehouses(db, location_id)) < 2:
+        return False
+    sync = getattr(db, "sync_session", db)
+    st = sync.info.setdefault(_INFO, {"db": db, "keys": set()})
+    st["keys"].add((part_id, location_id))
+    return True
+
+
+async def relabel(db, part_id: str, location_id: str) -> None:
+    from backend.models import StockItemBatch
+    found = await stock_rows.rows(db, part_id, location_id, lock=True)
+    at = await stock_rows.warehouse_of_rows(db, found, location_id)
+    if at is None:
+        return
+    layers = (await db.execute(select(StockItemBatch).where(
+        StockItemBatch.part_id == part_id, StockItemBatch.location_id == location_id,
+        StockItemBatch.qty_remaining > 0).order_by(StockItemBatch.received_at, StockItemBatch.id)
+        .with_for_update().execution_options(populate_existing=True))).scalars().all()
+    here = await stock_rows.product_warehouses(db, location_id)
+    main = await stock_rows.warehouse_for(db, location_id)
+
+    def owner(b):
+        return b.warehouse_id if b.warehouse_id in here else main
+    gap: dict = {}           # warehouse -> units its layers are short of
+    for r in found:
+        gap[at(r)] = gap.get(at(r), 0.0) + float(r.qty_available or 0)
+    for b in layers:
+        gap[owner(b)] = gap.get(owner(b), 0.0) - float(b.qty_remaining)
+    for b in layers:
+        over = -gap[owner(b)]
+        for to in sorted(w for w, n in gap.items() if n > _EPS):
+            n = min(over, gap[to], float(b.qty_remaining))
+            if n <= _EPS:
+                continue
+            gap[owner(b)] += n
+            gap[to] -= n
+            over -= n
+            if float(b.qty_remaining) - n <= _EPS:
+                b.warehouse_id = to
+                break
+            b.qty_remaining = b.qty_remaining - Decimal(str(round(n, 4)))
+            db.add(StockItemBatch(
+                org_id=b.org_id, part_id=part_id, location_id=location_id, warehouse_id=to, po_id=b.po_id,
+                unit_cost=b.unit_cost, qty_received=Decimal(str(round(n, 4))), qty_remaining=Decimal(str(round(n, 4))),
+                received_at=b.received_at, expiry_date=b.expiry_date, lot_number=b.lot_number))
+    await db.flush()
+
+
+@event.listens_for(Session, "before_commit")
+def _on_commit(session) -> None:
+    if not is_outermost(session):
+        return                          # a SAVEPOINT release: the caller isn't done yet
+    st = session.info.pop(_INFO, None)
+    if st:
+        from sqlalchemy.util import await_only
+        await_only(_relabel_all(st["db"], sorted(st["keys"])))
+
+
+async def _relabel_all(db, keys) -> None:
+    await db.flush()
+    for part_id, location_id in keys:
+        await relabel(db, part_id, location_id)
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _on_rollback(session, rolled_back) -> None:
+    if rolled_back.parent is None:
+        session.info.pop(_INFO, None)
