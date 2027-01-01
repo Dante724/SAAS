@@ -287,7 +287,7 @@ def calc():
 
 
 def main():
-    home = sec("hero").replace("{{TCHIPS}}", tchips()) + strip() + both() + sec("pieces") + trades() + switching_home() + faq(C.FAQ) + end()
+    home = sec("hero").replace("{{TCHIPS}}", tchips()) + strip() + both() + sec("pieces") + sec("reports") + trades() + switching_home() + faq(C.FAQ) + end()
     page("index", "Teckli · Repair shop and service business software", "Every job in order, from first call to final payment. For repair shops, tailors and service teams.", home)
 
     ai = "".join(f'<li><h3>{e(n)} <span class="tag">{p}</span></h3><p>{e(d)}</p></li>' for n, p, d in C.AI)
@@ -302,7 +302,7 @@ def main():
 <section class="sec grey" id="security" aria-labelledby="safeTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="safeTitle">You decide who can refund, discount or see passcodes.</h2></div><ul class="feats one safe">{safe}</ul></div></section>
 '''
     tour = re.sub(r'\s*<p class="after">.*?</p>', "", sec("tour"), flags=re.S)
-    page("product", "Product · Teckli", "Intake, estimates, approvals, parts, people and payments on one screen.", phead("Everything between “it's broken” and “all done”.", "Intake, estimates, approvals, parts, people and payments, on one screen your whole shop can read.", cls="wide") + sec("flow") + sec("app") + sec("problems") + sec("day") + draft + tour + more + end(item="iPhone\u00a014\u00a0Pro"))
+    page("product", "Product · Teckli", "Intake, estimates, approvals, parts, people and payments on one screen.", phead("Everything between “it's broken” and “all done”.", "Intake, estimates, approvals, parts, people and payments, on one screen your whole shop can read.", cls="wide") + sec("flow") + sec("app") + sec("problems") + sec("day") + draft + sec("reports") + tour + more + end(item="iPhone\u00a014\u00a0Pro"))
 
     pr = sec("pricing").replace('<div class="plans" id="plans">', '<h2 class="vh">Plans</h2><div class="plans" id="plans">').replace('<h2 class="title" id="priceTitle">Three plans, from $29 a month.</h2>', '<h1 class="title" id="priceTitle">Three plans, from $29 a month.</h1>')
     page("pricing", "Pricing · Teckli", "Three plans from $29 a month. 14-day trial of every Pro feature, no card.", pr + calc() + table() + faq(C.FAQ + C.FAQ_MORE, "Every question, answered.", more=False) + end())

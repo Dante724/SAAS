@@ -162,7 +162,7 @@
       engine: { pic: "generator-yard-960", alt: "A portable generator with its engine exposed", name: "Portable generator", id: "WO-1051", who: ["Sam", "m"], st: ["repair", "In repair"], q: "Won't start after winter.", lines: [["Engine diagnostic", 45], ["Carburetor clean", 75], ["Spark plug and fuel filter", 28], ["Oil change", 36]] },
       suit: { pic: "tailor-fitting-1280", alt: "A tailor measuring a customer in a suit shop", pos: "50% 54%", name: "Two-piece suit", id: "WO-1060", who: ["Jordan", "j"], st: ["new", "New"], q: "The jacket is loose, and the sleeves and pants are long.", lines: [["Take in jacket sides", 45], ["Shorten sleeves", 40], ["Hem pants", 18]] },
       watch: { pic: "watch-bench-1280", alt: "A watch movement on the bench beside fine tweezers", name: "Automatic wristwatch", id: "WO-1058", who: ["Sam", "m"], st: ["repair", "In repair"], q: "Loses ten minutes a day, and the glass is scratched.", lines: [["Movement service", 180], ["New crystal", 45], ["Gaskets and pressure test", 35]] },
-      washer: { pic: "washer-960", alt: "A front-loading washing machine", name: "Front-load washer", id: "WO-1063", who: ["Alex", "a"], st: ["new", "New"], q: "Won't drain, and it bangs on the spin cycle.", lines: [["Washer diagnostic", 60], ["Drain pump", 92], ["Shock absorbers, pair", 68]] },
+      washer: { pic: "washer-960", alt: "A white front-loading washing machine", name: "Front-load washer", id: "WO-1063", who: ["Alex", "a"], st: ["new", "New"], q: "Won't drain, and it bangs on the spin cycle.", lines: [["Washer diagnostic", 60], ["Drain pump", 92], ["Shock absorbers, pair", 68]] },
     };
     const stage = $("#heroStage"), job = $("#heroJob"), send = $("#hjSend"), toast = $("#heroToast"), cur = $("#heroCur");
     const pickers = $$("[data-job]"); let now = $(".chip[aria-pressed=true]").dataset.job, timers = [], decoded = {};
@@ -510,6 +510,14 @@
     $$("[data-step]", box).forEach(b => b.addEventListener("click", () => { N[b.dataset.step[0]] += +b.dataset.step.slice(1); paint(); })); paint();
   });
 
+  /* ── Reports: two real screens, one switch ── */
+  part("#repPick", pick => {
+    const btns = $$("button", pick), figs = $$(".rep-s"); let on = 0;
+    const open = i => { on = i; btns.forEach((b, n) => pressed(b, n === i)); figs.forEach((f, n) => { f.hidden = n !== i; }); if (moving) figs[i].animate([{ opacity: 0, transform: "translateX(3rem)" }, {}], { duration: 700, easing: "cubic-bezier(.16,1,.3,1)" }); };
+    btns.forEach((b, i) => b.addEventListener("click", () => open(i)));
+    return () => { const bars = btns.map(bar); scene($(".reps"), [pick, $(".reps")], async w => { for (;;) { bars[on](5200); await w(5200); bars[on](0); open(1 - on); } }, () => bars.forEach(b => b(0)), .35); };
+  });
+
   /* ── Menu panel ── */
   part(".sub-b", b => {
     const p = $("#indMenu"), li = b.parentElement, desk = matchMedia("(min-width:1000px)"); let t;
@@ -528,7 +536,7 @@
     /* Headlines rise word by word, blocks follow */
     const words = el => { [...el.childNodes].forEach(n => { if (n.nodeType !== 3 || !n.data.trim()) return; const f = document.createDocumentFragment(); n.data.split(/([ \n]+)/).forEach(t => { if (!t) return; if (/^[ \n]+$/.test(t)) return f.append(" "); const s = document.createElement("span"); s.className = "wd"; s.textContent = t; f.append(s); }); n.replaceWith(f); }); $$(".wd", el).forEach((s, i) => s.style.setProperty("--i", i)); };
     $$(".title,#indTitle,#startTitle").forEach(t => { words(t); t.classList.add("rw"); });
-    const groups = [".head .lede", "#industries>.wrap>.lede", ".pills", ".panels", ".bill", ".app-copy>*", ".pq-i", ".pcar", ".slab", ".icons li", ".trades li", ".plans article", ".proms li", ".end .lede", ".end .ctas", "#tracker", ".phead .lede", ".phead .ctas", ".phead-pic", ".intake", ".who li", ".feats li", ".five li", ".faq details", ".movein", ".both", ".draft", ".safe li", ".calc", ".wt"];
+    const groups = [".head .lede", "#industries>.wrap>.lede", ".pills", ".panels", ".bill", ".app-copy>*", ".pq-i", ".pcar", ".slab", ".icons li", ".trades li", ".plans article", ".proms li", ".end .lede", ".end .ctas", "#tracker", ".phead .lede", ".phead .ctas", ".phead-pic", ".intake", ".who li", ".feats li", ".five li", ".faq details", ".movein", ".both", ".draft", ".safe li", ".calc", ".wt", ".reps"];
     groups.forEach(g => $$(g).forEach((e, i) => { e.classList.add("rv"); e.style.setProperty("--i", g.includes(">*") || / (li|article)$/.test(g) || g === ".pq-i" ? i % 8 : 0); }));
     const ro = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting && e.boundingClientRect.top > 0) return; e.target.classList.add("in"); ro.unobserve(e.target); setTimeout(() => e.target.classList.remove("rv", "rw"), 2200); }), { rootMargin: "0px 0px -12% 0px" });
     $$(".rv,.rw").forEach(e => ro.observe(e));
