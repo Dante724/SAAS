@@ -53,7 +53,7 @@ async def load_parent(db, current, record_type: str, record_id: str):
     from backend.services import scoping
     m = model_for(record_type)
     rec = (await db.execute(select(m).where(m.id == record_id, m.org_id == current.org_id))).scalar_one_or_none()
-    if rec is None:
+    if rec is None or (record_type == "expense" and rec.deleted_at):
         raise HTTPException(404, NOT_FOUND)
     if record_type == "transaction":
         scoping.assert_account_allowed(db, rec.account_id)

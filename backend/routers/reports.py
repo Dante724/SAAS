@@ -15,6 +15,7 @@ from backend.services.dates import (
 )
 # The money figures and low stock are defined once, in services/revenue (read its docstring).
 from backend.services import revenue as money_rules, stock_rows
+from backend.services.currency import home_rates, to_home
 from backend.services.revenue import low_stock_query, line_net
 from backend.services.task_visibility import assigned_sql, visibility_conds
 
@@ -809,30 +810,6 @@ async def _rep_sold_products(db, org, df, dt, **kw):
     return cols, _profit_rows(await _line_sales(db, org, df, dt, "product", kw.get("location_id"), kw.get("scope")))
 
 
-async def _home_rates(db, org) -> tuple:
-    """(home currency code, {code: Decimal rate}) from the shop's currency registry, the source
-    Finance › Overview's "Cash and bank now" uses (Currency.rate = home money per 1 unit)."""
-    from decimal import Decimal
-    from backend.models import Currency
-    from backend.routers.currencies import _base
-    base = ((await _base(db, org))["code"] or "").upper()
-    rates = {(c.code or "").upper(): Decimal(str(c.rate)) for c in (await db.execute(select(Currency).where(
-        Currency.org_id == org, Currency.active == True))).scalars().all() if c.rate}  # noqa: E712
-    return base, rates
-
-
-def _to_home(amount, code: Optional[str], base: str, rates: dict):
-    """An amount in `code` as home money (Decimal), or None when there is no rate for it: such an
-    amount is shown apart, never added to home money 1:1."""
-    from decimal import Decimal
-    code = (code or "").upper()
-    if not code or code == base:
-        return Decimal(str(amount or 0))
-    if code in rates:
-        return Decimal(str(amount or 0)) * rates[code]
-    return None
-
-
 def _no_rate(amount, code: str) -> str:
     """A foreign amount that can't be converted, as text so a report never sums it."""
     return f"{(code or '').upper()} {q2(amount):,.2f} (no exchange rate)"
@@ -860,12 +837,12 @@ async def _rep_cash_flow(db, org, df, dt, **kw):
         db, Transaction.account_id))).all()
     items = dict((await db.execute(select(CashFlowItem.id, CashFlowItem.name).where(
         CashFlowItem.org_id == org))).all())
-    base, rates = await _home_rates(db, org)
+    base, rates = await home_rates(db, org)
     agg, apart, converted = {}, {}, False
     for item_id, txn_type, ref_type, code, amount in groups:
         kind = "refund" if txn_type == "expense" and ref_type in money_rules.CUSTOMER_REF_TYPES else txn_type
         name = items.get(item_id, kind)
-        home = _to_home(amount, code, base, rates)
+        home = to_home(amount, code, base, rates)
         if home is None:
             k = (name, (code or "").upper())
             apart[k] = apart.get(k, 0) + float(amount or 0)
@@ -892,12 +869,12 @@ async def _rep_total_money(db, org, df, dt, **kw):
     # QA 12-13 bug 22: Balance is home money, so the report's total adds like with like. A foreign
     # till is converted with its stored rate and also shown in its own currency (as text); with no
     # rate its Balance is left blank and it is named apart, never summed 1:1.
-    base, rates = await _home_rates(db, org)
+    base, rates = await home_rates(db, org)
     cols = ["Account", "Type", "Balance", "In its own currency"]
     data = []
     for a in accts:
         code = (a.currency_code or "").upper()
-        home = _to_home(a.balance, code, base, rates)
+        home = to_home(a.balance, code, base, rates)
         own = "" if not code or code == base else (
             _no_rate(a.balance, code) if home is None else f"{code} {q2(a.balance):,.2f}")
         data.append([a.name, a.payment_option, "" if home is None else q2(home), own])
@@ -2094,11 +2071,11 @@ async def _company_figures(db, oid: str, location_id: Optional[str], job_conds: 
         ar, ap = float(groups[0][3] or 0), float(groups[0][4] or 0)
     else:
         ar, ap = (float(x or 0) for x in (await db.execute(select(ar_q, ap_q))).one())
-    base, rates = (await _home_rates(db, oid)) if any(g[1] for g in groups) else ("", {})
+    base, rates = (await home_rates(db, oid)) if any(g[1] for g in groups) else ("", {})
     cash_bal = cashless_bal = 0.0
     unconverted: dict = {}
     for option, code, total, _ar, _ap in groups:
-        home = _to_home(total, code, base, rates)
+        home = to_home(total, code, base, rates)
         if home is None:
             unconverted[code.upper()] = unconverted.get(code.upper(), 0.0) + float(total or 0)
         elif option == "cash":
