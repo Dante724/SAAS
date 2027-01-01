@@ -3,6 +3,7 @@ estimates card, the periods and the month's forecast. The equalities with the re
 test_home_numbers_match, the quality figures in test_home_quality."""
 import json
 from datetime import date, datetime, timedelta
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 import pytest_asyncio
@@ -12,12 +13,14 @@ from backend.models import (
     Account,
     AuditLog,
     DocumentSignature,
+    Expense,
     InvoiceOrder,
     Location,
     NotificationLog,
     Order,
     OrderLine,
     Organisation,
+    TimeEntry,
     Transaction,
     WorkOrderType,
 )
@@ -117,13 +120,13 @@ async def test_what_a_person_may_not_see_is_absent(shop):
                                    status="draft", body="Hi"))
     got = await overview(shop)
     assert got["measures"] == ["sales", "profit", "jobs_finished"]
-    assert got["tabs"] == ["overview", "business", "team", "mine"] and got["covers"] == "shop"
+    assert got["tabs"] == ["overview", "business", "team"] and got["covers"] == "shop"
     assert got["accounts"] == {"total": 888, "cash": 888, "bank": 0, "unconverted": []}
     assert got["watchdog_count"] >= 0 and got["drafts_count"] == 1 and "my_jobs" not in got
 
     hand, _ = await shop.person(permissions={})
     got = await overview(shop, hand)
-    assert got["measures"] == ["jobs_finished"] and got["tabs"] == ["overview", "mine"]
+    assert got["measures"] == ["jobs_finished"] and got["tabs"] == ["overview"]
     for key in ("to_collect", "accounts", "watchdog_count", "drafts_count"):
         assert key not in got, key
     assert set(got["performance"]) == {"on_time", "estimates", "first_time"}
@@ -198,6 +201,102 @@ async def test_amounts_need_the_right_to_the_list_they_open(shop):
         assert (step["kind"], step["count"], step.get("amount")) == ("quotes", 1, amount), perms
         assert ("to_collect" in got) is owed and ("owed" in await shop.get("/api/home/business", H)) is owed
         assert (await shop.client.get("/api/orders?quick=owed", headers=H)).status_code == (200 if owed else 403)
+
+
+@pytest.mark.parametrize("work,shown", [
+    ({}, True), ({"closed": 89}, True), ({"closed": 91}, False), ({"closed": 1, "status": "dropped"}, False),
+    ({"archived": True}, False), ({"clocked": 89}, True), ({"clocked": 91}, False),
+    ({"clocked": 1, "state": "void"}, False), (None, False)])
+async def test_my_numbers_is_for_people_with_work_of_their_own(shop, work, shown, monkeypatch):
+    from backend.config import settings
+    monkeypatch.setattr(settings, "HOME_DASHBOARD_CACHE_S", 60)
+    H, me = await shop.person()
+    other, _ = await shop.person()
+    if work is not None:
+        kw = dict(work)
+        clocked, closed = kw.pop("clocked", None), kw.pop("closed", None)
+        if clocked:
+            await shop.add(TimeEntry(org_id=shop.org_id, employee_id=me, started_at=NOW - clocked * DAY,
+                                     ended_at=NOW - clocked * DAY + HOUR, duration_sec=3600,
+                                     **{"state": "stopped", **kw}))
+        elif closed:
+            await shop.finished(NOW - closed * DAY, assigned_to_id=me, created_at=NOW - 99 * DAY, **kw)
+        else:
+            await shop.job(assigned_to_id=me, created_at=NOW - 200 * DAY, **kw)
+    assert ("mine" in (await overview(shop, H))["tabs"]) is shown
+    assert "mine" not in (await overview(shop, other))["tabs"]           # nor from the other's kept answer
+    own, _ = await shop.person(order_scope="own")
+    assert "mine" in (await overview(shop, own))["tabs"]                 # the page such a role has
+
+
+async def _pnl(shop, link, H=None, loc=""):
+    """What Finance > Profit & loss shows for Home's link."""
+    url = urlsplit(link)
+    q = dict(parse_qsl(url.query))
+    assert url.path == "/finance" and q["tab"] == "pnl"
+    return (await shop.get(f"/api/finance/pnl?date_from={q['from']}&date_to={q['to']}{loc}", H))["net_profit"]
+
+
+async def test_profit_opens_a_page_with_the_same_profit(shop):
+    """After parts, wages and running costs, for the shop, a branch and a role of two branches. What
+    belongs to no branch is named when one is picked, and the branches less it are the shop."""
+    b = await shop.branch("B", "Asia/Tokyo")
+    boxes = {at: await shop.cashbox(location_id=at) for at in (shop.main, b, None)}
+    for at, sales, wages, rent in ((shop.main, 1000, 300, 40), (b, 700, 200, 30)):
+        await shop.finished(price=sales, at=at)
+        await shop.add(Transaction(org_id=shop.org_id, account_id=boxes[at], txn_type="expense", amount=-wages,
+                                   actual_date=NOW - 2 * HOUR, status="active"),
+                       Expense(org_id=shop.org_id, description="Rent", location_id=at, amount=rent, expense_date=date(2026, 6, 9)))
+    await shop.add(Transaction(org_id=shop.org_id, account_id=boxes[None], txn_type="expense", amount=-100,
+                               actual_date=NOW - 2 * HOUR, status="active"),
+                   Transaction(org_id=shop.org_id, account_id=boxes[None], txn_type="fee", amount=-5,
+                               actual_date=NOW - 2 * HOUR, status="active"),
+                   Expense(org_id=shop.org_id, description="Rent", amount=60, expense_date=date(2026, 6, 9)),
+                   Expense(org_id=shop.org_id, description="Rent", amount=999, expense_date=date(2026, 4, 9)))      # another month
+
+    async def profit(loc="", H=None):
+        for q in ("period=custom&from=2026-06-09&to=2026-06-10", "period=7d", "period=month"):
+            card = (await shop.get(f"/api/home/business?{q}{loc}", H))["profit"]
+            line = await shop.get(f"/api/home/series?measure=profit&{q}{loc}", H)
+            assert card["value"] == line["total"] == await _pnl(shop, card["to"], H, loc) and line["list_to"] == card["to"]
+            assert card.get("shop_costs_left_out") == line.get("shop_costs_left_out")
+        return card
+    whole, main, there = await profit(), await profit(f"&location_id={shop.main}"), await profit(f"&location_id={b}")
+    assert (whole["value"], main["value"], there["value"]) == (965, 660, 470)
+    assert "shop_costs_left_out" not in whole and main["shop_costs_left_out"] == there["shop_costs_left_out"] == 165
+    assert main["value"] + there["value"] - 165 == whole["value"]
+    assert (await shop.get(f"/api/home/business?period=today&location_id={shop.main}"))["profit"]["shop_costs_left_out"] == 105
+    # a role of some branches is not told what the rest of the shop spends
+    perms = {**MONEY, "can_see_profit": True, "can_view_purchase_price": True}
+    for ids, loc, want in (([b], "", 470), ([shop.main, b], "", 1130), ([shop.main, b], f"&location_id={b}", 470)):
+        H, _ = await shop.person(permissions=perms, location_scope="selected", location_ids=json.dumps(ids))
+        card = await profit(loc, H)
+        assert card["value"] == want and "shop_costs_left_out" not in card
+
+
+async def test_to_collect_opens_the_jobs_that_add_up_to_it(shop):
+    """Most of what is owed is on no invoice yet, so the unpaid invoices are not the list behind it."""
+    cy = await shop.customer()
+    billed = await shop.finished(price=300, client_id=cy)
+    await shop.invoice(order_id=billed, total=300)
+    await shop.finished(price=500, client_id=cy)
+    await shop.job(price=90, client_id=cy)
+    await shop.invoice(total=70)                                                      # bills no job
+    got = (await overview(shop))["to_collect"]
+    assert (got["amount"], got["jobs"], got["without_job"], got["to"]) == (960, 3, 70, "/orders?quick=owed")
+    assert got["not_invoiced"] == {"amount": 590, "jobs": 2}
+    rows = (await shop.get("/api" + got["to"]))["items"]
+    assert len(rows) == got["jobs"] and sum(o["owed"] for o in rows) + got["without_job"] == got["amount"]
+    here = (await overview(shop, q=f"period=7d&location_id={shop.main}"))["to_collect"]
+    assert (here["amount"], here["without_job"]) == (890, 0)
+
+
+async def test_total_profit_says_which_jobs_it_counts(shop):
+    """Billed this week and not closed: a job with sales, not a finished one."""
+    await shop.invoice(order_id=await shop.job(price=70, status="in_repair"), total=70)
+    got = await shop.get("/api/reports/total-profit?date_from=2026-06-04&date_to=2026-06-10")
+    assert got["buckets"]["jobs"]["count"] == 1 and got["labels"] == {"jobs": "Jobs with sales"}
+    assert (await overview(shop))["jobs_finished"]["value"] == 0
 
 
 async def test_profit_names_the_spending_it_could_not_count(shop):
@@ -455,7 +554,7 @@ def test_no_forecast_without_enough_to_go_by(days, today, why):
 
 @pytest.mark.parametrize("back,given", [
     (-5000.0, False),          # the month would end below nothing
-    (-2950.0, False),          # above nothing, but below the 100 a day it had already made
+    (-2000.0, True),           # most of the month given back, and still above nothing
     (-50.0, True)])
 def test_no_forecast_when_refunds_took_the_month_back(back, given):
     days = history(lambda d: 100)

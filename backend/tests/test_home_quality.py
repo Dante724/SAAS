@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from backend.models import Device, Order, OrderItem, OrderStatus, TimeEntry
 from backend.services.home_quality import usual_range
@@ -232,6 +232,21 @@ async def test_what_held_the_late_jobs_up_by_hand(shop):
     assert ring["counted"] - ring["done"] == 7
 
 
+async def test_a_stage_the_shop_renamed_is_held_up_under_its_own_name(shop):
+    """Waiting statuses always were; a shop that renames the others reads its own words there too."""
+    st = {s.key: s for s in (await shop.db.execute(select(OrderStatus).where(
+        OrderStatus.org_id == shop.org_id, OrderStatus.record_type == "work_order"))).scalars()}
+    st["new"].name, st["in_repair"].name = "Eingang", "In Arbeit"
+    await shop.db.commit()
+    end, t = NOW - DAY, NOW - 11 * DAY
+    for first, second in ((6, "in_repair"), (1, "in_repair"), (1, "diagnosed")):
+        o = await shop.finished(end, due_at=wall(end - DAY), created_at=t)
+        await shop.moves(o, (t, None, "new"), (t + first * DAY, "new", second), (end, second, "done"))
+    got = (await shop.get("/api/home/team?period=7d"))["held_up"]["reasons"]
+    assert {(r["key"], r["label"], r["jobs"]) for r in got} == {
+        ("status:new", "Eingang", 1), ("status:in_repair", "In Arbeit", 1), ("in_progress", "Being worked on", 1)}
+
+
 def test_the_usual_range_needs_history_and_shrugs_off_odd_days():
     days = {date(2026, 1, 1) + timedelta(days=i): [2.0 + (i % 3), 2.0 + (i % 3)] for i in range(24)}
     usual = usual_range(days)
@@ -297,3 +312,28 @@ async def test_each_job_keeps_its_own_history(shop, n):
         await shop.moves(o, ((due + HOUR) if late else (due - HOUR), "in_repair", "ready"))
     assert (await rings(shop))["on_time"]["done"] == 1
     assert (await shop.db.get(Order, o)).closed_at == NOW - DAY
+
+
+@pytest.mark.parametrize("others,counts", [(20, False), (10, True)])
+async def test_a_line_most_jobs_carry_says_nothing_about_the_fault(shop, others, counts):
+    """A check-up on every job isn't what was repaired. Told from 20 jobs; the same problem, or the same
+    service beside it, still counts."""
+    for _ in range(others):
+        await shop.line(await shop.job(), "Diagnostics", 10)
+
+    async def pair(first, second):
+        item = await shop.add(Device(org_id=shop.org_id, model="Phone"))
+        ids = []
+        for when, (problem, lines) in ((NOW - 6 * DAY, first), (NOW - 2 * DAY, second)):
+            done = {"closed_at": when + DAY, "status": "done"} if lines is first[1] else {}
+            ids.append(await shop.job(created_at=when, device_id=item, complaint=problem, **done))
+            for name in lines:
+                await shop.line(ids[-1], name, 20)
+        return ids[0]
+    check, screen, port = "Diagnostics", "Screen", "Port"
+    await pair(("cracked", [check, screen]), ("water", [check, port]))
+    ring = (await rings(shop))["first_time"]
+    assert (ring["came_back"], ring["finished"]) == (int(counts), 1)
+    await pair(("bent", [check, screen]), ("dark", [check, screen]))     # the same service
+    await pair(("no sound", [check]), ("No sound.", [check]))            # the same problem
+    assert (await rings(shop))["first_time"]["came_back"] == 2 + counts

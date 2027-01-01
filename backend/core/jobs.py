@@ -14,6 +14,9 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from backend.config import settings
+from backend.core.memory import settle
+
 log = logging.getLogger("tekly.jobs")
 
 
@@ -93,6 +96,8 @@ class JobRunner:
         for p in self._periodics:
             self._periodic_handles.append(asyncio.create_task(self._periodic_loop(p)))
         log.info("job runner started (%d periodic job(s))", len(self._periodics))
+        if settings.ENVIRONMENT != "test":
+            settle()                 # the last step of starting up (main.lifespan)
 
     async def stop(self):
         self._running = False

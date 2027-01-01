@@ -10,14 +10,17 @@ doesn't make the job late.
 
 **Came back**: after the job closed, and within COMEBACK_DAYS, a job was started as carrying on from it,
 the job itself was reopened a day or more later, or the same item came in for the same thing: at least
-one of the same services, or the same problem word for word. The same item in for something else isn't
-a failed repair, and nothing is guessed from similar words. Splitting an item off into its own job isn't
+one of the same services, or the same problem word for word. A service on more than a third of the shop's
+jobs (a check-up, a booking-in fee) says nothing about what was wrong, so alone it doesn't count: the
+catalog has no mark for such services. The same item in for something else isn't a failed repair, and nothing is guessed from
+similar words. Splitting an item off into its own job isn't
 coming back. A job with no item and no such link can't be followed, so it isn't counted. It counts for
 the person who did the first job: when a reopened job was given to somebody else, the one before them.
 
 **Held up**: each late job once, under where it spent the most time between coming in and being done.
-The shop names its own statuses, so a waiting status is its own reason under the shop's name, the other
-stages are one reason each, and time the history can't place is "Other"."""
+The shop names its own statuses, so a waiting status, and any other one it named itself, is its own
+reason under the shop's name. The other stages are one reason each, and time the history can't place is
+"Other"."""
 import re
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -37,6 +40,8 @@ REOPENED_AFTER = timedelta(days=1)     # reopened sooner is a slip of the finger
 USUAL_DAYS = 182                       # the usual repair time is read from this long before the period
 USUAL_MIN_DAYS, USUAL_MIN_JOBS = 20, 30
 DONE_GROUPS = ("ready", "closed")
+ON_MOST = 1 / 3                        # a service on a bigger share of the jobs says nothing about one...
+ON_MOST_MIN_JOBS = 20                  # ...told from this many jobs; with fewer every service counts
 
 
 async def status_groups(db, org_id: str) -> dict:
@@ -147,6 +152,26 @@ async def _work_done(db, org_id: str, ids: set) -> dict:
     return out
 
 
+async def _on_most_jobs(db, org_id: str, until: datetime) -> set:
+    """The services (as in _work_done) on more than ON_MOST of the jobs taken in over the half
+    year before `until`."""
+    here = [OrderLine.org_id == org_id, Order.org_id == org_id, Order.is_estimate == False,  # noqa: E712
+            Order.archived == False, Order.created_at > until - timedelta(days=USUAL_DAYS),  # noqa: E712
+            Order.created_at <= until, is_service, ~is_discount]
+    jobs = func.count(func.distinct(OrderLine.order_id))
+    total = (await db.execute(select(jobs).join(Order, Order.id == OrderLine.order_id).where(*here))).scalar() or 0
+    if total < ON_MOST_MIN_JOBS:
+        return set()
+    n: dict = defaultdict(int)
+    # written in a few ways, one service is a few rows: the rare ones can't make up a third
+    for ref, name, count in (await db.execute(select(OrderLine.ref_id, OrderLine.description, jobs).join(
+            Order, Order.id == OrderLine.order_id).where(*here).group_by(OrderLine.ref_id, OrderLine.description)
+            .having(jobs >= total * 0.02))).all():
+        for x in {ref, _same(name)} - {None}:
+            n[("service", x)] += count
+    return {x for x, count in n.items() if count > total * ON_MOST}
+
+
 async def _before_reopening(db, org_id: str, reopened: dict) -> dict:
     """{job id: who it was assigned to when it was first closed}, for reopened jobs ({id: closed at})
     that were given to somebody else since, from the activity log."""
@@ -207,8 +232,12 @@ async def came_back(db, org_id: str, jobs: list, logs: dict, group) -> Returns:
     met = [(j, r, item) for j in jobs for item in items[j.id] for r in by_item[item]
            if after(j, r) and r.split_from_order_id != j.id]
     work = await _work_done(db, org_id, {x.id for j, r, _ in met for x in (j, r)}) if met else {}
-    for j, r, item in met:
-        if work.get((j.id, item), set()) & work.get((r.id, item), set()):
+    alike = [(j, r, both) for j, r, item in met
+             if (both := work.get((j.id, item), set()) & work.get((r.id, item), set()))]
+    usual = await _on_most_jobs(db, org_id, last) if any(
+        all(kind == "service" for kind, _ in both) for *_, both in alike) else set()
+    for j, r, both in alike:
+        if both - usual:
             again[j.id].append(r.created_at)
 
     reopened = {}
@@ -263,6 +292,12 @@ def first_time(jobs: Finished, seen: Returns, windows: list, now: datetime, who:
 STAGE_LABELS = {"new": "Waiting to start", "in_progress": "Being worked on", "ready": "Ready, then worked on again"}
 
 
+def _named_by_shop(name: Optional[str]) -> bool:
+    """Not one of the names a new shop's statuses come with."""
+    from backend.routers.statuses import DEFAULT_STATUSES
+    return name not in {s[1] for s in DEFAULT_STATUSES}
+
+
 def _reason(jobs: Finished, o) -> tuple:
     """(key, label) of where the job spent the most time before it was done."""
     spent: dict = defaultdict(float)
@@ -281,7 +316,7 @@ def _reason(jobs: Finished, o) -> tuple:
     by_reason: dict = defaultdict(float)
     for key, secs in spent.items():
         group, name = jobs.groups.get(key, (None, None))
-        by_reason[(f"status:{key}", name) if group == "pending"
+        by_reason[(f"status:{key}", name) if group == "pending" or (group in STAGE_LABELS and _named_by_shop(name))
                   else (group, STAGE_LABELS[group]) if group in STAGE_LABELS else ("other", "Other")] += secs
     return max(by_reason, key=by_reason.get) if any(by_reason.values()) else ("other", "Other")
 

@@ -44,9 +44,10 @@ from decimal import Decimal
 from itertools import accumulate
 from typing import Optional
 
-from sqlalchemy import Select, case, func, literal_column, select, union_all
+from sqlalchemy import Numeric, Select, case, func, literal_column, select, type_coerce, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.db.exact import ExactNumeric
 from backend.models import (
     ClientReturn,
     ClientReturnLine,
@@ -160,6 +161,26 @@ def chunks(ids, size: int = IN_CHUNK):
         yield ids[i:i + size]
 
 
+class _Plain(Numeric):
+    """A figure read as the float of what ExactNumeric reads, to the same place: a database without exact
+    numbers of its own (SQLite) has each one rounded to its column's scale, Postgres gives it as it is."""
+    cache_ok = True
+
+    def __init__(self, scale=2):
+        super().__init__(scale=scale, asdecimal=False)
+
+    def result_processor(self, dialect, coltype):
+        form = f"%.{self.scale}f"
+        return lambda v: None if v is None else float(form % v)
+
+
+def plain(*cols) -> list:
+    """These figures as plain floats. Where every row's are turned into floats anyway, making an exact
+    number of each first took a good part of the time of a year's figures."""
+    return [type_coerce(c, _Plain(c.type.impl_instance._effective_decimal_return_scale))
+            if isinstance(c.type, ExactNumeric) else c for c in cols]
+
+
 async def job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) -> dict:
     """See _job_figures. A long id list is worked in chunks (each job's figures only read its own
     rows, so the chunks are independent)."""
@@ -190,7 +211,7 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
 
     org_of = None
     for oid, status, org, total, wo in (await db.execute(
-            select(Order.id, Order.status, Order.org_id, Order.total, Order.written_off)
+            select(Order.id, Order.status, Order.org_id, *plain(Order.total, Order.written_off))
             .where(_ids_cond(Order.id, orders)))).all():
         f = fig(oid)
         f["status"], f["total"], f["written_off"] = status, float(total or 0), float(wo or 0)
@@ -204,9 +225,9 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
     is_part = (OrderLine.line_type == "part") | (OrderLine.kind == "product")
     rate = func.coalesce(OrderLine.tax_rate, 0)
     for oid, gross, net, cost in (await db.execute(
-            select(OrderLine.order_id, func.sum(OrderLine.total),
-                   func.sum(OrderLine.total / (1 + rate / 100.0)),
-                   func.sum(case((is_part, func.coalesce(OrderLine.cost_price, 0) * OrderLine.qty), else_=0)))
+            select(OrderLine.order_id, *plain(
+                func.sum(OrderLine.total), func.sum(OrderLine.total / (1 + rate / 100.0)),
+                func.sum(case((is_part, func.coalesce(OrderLine.cost_price, 0) * OrderLine.qty), else_=0))))
             .where(_ids_cond(OrderLine.order_id, orders),
                    # A refund's own line (returns.REFUND_LINE_KIND) lowers what the customer owes on
                    # the job screen; for revenue the job keeps its sold value and the refund comes
@@ -256,9 +277,9 @@ async def _job_figures(db: AsyncSession, orders, dropped: Optional[set] = None) 
         f = fig(oid)
         f["credit_net"], f["credited_gross"] = float(sub or 0), float(tot or 0)
     for oid, paid, back in (await db.execute(
-            select(Payment.order_id,
-                   func.sum(case((Payment.kind.in_(MONEY_IN), Payment.amount), else_=0)),
-                   func.sum(case((Payment.kind == "refund", func.abs(Payment.amount)), else_=0)))
+            select(Payment.order_id, *plain(
+                func.sum(case((Payment.kind.in_(MONEY_IN), Payment.amount), else_=0)),
+                func.sum(case((Payment.kind == "refund", func.abs(Payment.amount)), else_=0))))
             .where(_ids_cond(Payment.order_id, orders)).group_by(Payment.order_id))).all():
         f = fig(oid)
         f["paid"], f["refunded"] = float(paid or 0), float(back or 0)
@@ -852,6 +873,27 @@ def invoice_overdue(at, days: int = 0):
                *[and_(branch.in_(ids), on(zone, ids[0])) for zone, ids in others.items()])
 
 
+def days_over(at, location_id, due_at) -> int:
+    """Whole days since an invoice's last day to pay, on its branch's calendar: over 0 when
+    invoice_overdue says so."""
+    from backend.services.dates import calendar_day
+    return 0 if due_at is None else (at(location_id).date() - calendar_day(due_at, at.zone(location_id))).days
+
+
+async def days_late(db: AsyncSession, org_id: str, ids: list) -> dict:
+    """{invoice id: days} of the ones in `ids` a customer is late paying, as the Invoices list's "overdue"
+    picks them."""
+    from sqlalchemy.orm import aliased
+
+    from backend.services.dates import wall_now_for
+    if not ids:
+        return {}
+    at, job = await wall_now_for(db, org_id), aliased(Order)
+    return {i: days_over(at, place, due) for i, place, due in (await db.execute(
+        select(Invoice.id, job.location_id, Invoice.due_at).outerjoin(job, job.id == Invoice.order_id).where(
+            Invoice.id.in_(ids), *unpaid_invoice_conds(org_id, await dropped_keys(db, org_id), overdue_at=at)))).all()}
+
+
 def unpaid_invoice_conds(org_id: str, dropped=(), *, overdue_at=None, every_job_live: bool = False) -> list:
     """An invoice a customer still has to pay: issued (never a draft or a cancelled one), with money
     left after payments and credit notes, and billing no job or at least one job that is neither
@@ -882,6 +924,9 @@ async def operating_expenses(db: AsyncSession, org_id: str, df: Optional[datetim
     return (await spending(db, org_id, df, dt, tzname, locations))[0]
 
 
+NO_BRANCH = ("",)          # `locations` of spending: only what belongs to no branch
+
+
 async def spending(db: AsyncSession, org_id: str, df: Optional[datetime] = None,
                    dt: Optional[datetime] = None, tzname: Optional[str] = None,
                    locations: Optional[list] = None) -> tuple:
@@ -898,7 +943,8 @@ async def spending_windows(db: AsyncSession, org_id: str, windows: list, tzname:
     in `unconverted` ([{code, symbol, amount}], as in /cash/summary), never counted as home money.
     `locations` (a list of branch ids) limits both to those branches: expense records tagged to
     one of them, and transactions on their branches' cashboxes. A shop-wide expense (no branch)
-    or a cashbox with no branch belongs to no branch, as a manual invoice's revenue does."""
+    or a cashbox with no branch belongs to no branch, as a manual invoice's revenue does; `NO_BRANCH`
+    asks for just those."""
     from backend.models import Account
     from backend.services.currency import home_rates, symbol_for, to_home
     from backend.services.dates import zone
@@ -919,8 +965,9 @@ async def spending_windows(db: AsyncSession, org_id: str, windows: list, tzname:
         Transaction.status != "deleted", *_in(txn_date, lo, hi)).group_by(Account.currency_code)
     econds = [Expense.org_id == org_id, Expense.deleted_at.is_(None)]
     if locations is not None:
-        tq = tq.where(Account.location_id.in_(sorted(locations) or [""]))
-        econds.append(Expense.location_id.in_(sorted(locations) or [""]))
+        def at(col): return col.is_(None) if locations is NO_BRANCH else col.in_(sorted(locations) or [""])
+        tq = tq.where(at(Account.location_id))
+        econds.append(at(Expense.location_id))
     groups = (await db.execute(tq)).all()
     base, rates = (await home_rates(db, org_id)) if any(code for code, *_ in groups) else ("", {})
     days = [(None if df is None else shop_date(df), None if dt is None else shop_date(dt)) for df, dt in windows]

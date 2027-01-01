@@ -290,7 +290,7 @@ async def test_discarded_draft_not_redrafted_within_7_days(client, db):
     await _turn_on(client, H)
     assert await agents.run_agents(db, org_id, now=NOON) == 1
     ids = [m.id for m in await _logs(db, org_id)]
-    assert await agents.discard(db, org_id, ids) == 1
+    assert (await agents.discard(db, org_id, ids))["discarded"] == 1
     await db.commit()
     assert await agents.run_agents(db, org_id, now=NOON + timedelta(hours=1)) == 0
     assert await agents.run_agents(db, org_id, now=NOON + timedelta(days=4)) == 0
@@ -306,11 +306,11 @@ async def test_approve_twice_is_idempotent(client, db):
     await _turn_on(client, H)
     await agents.run_agents(db, org_id, now=NOON)
     ids = [m.id for m in await _logs(db, org_id)]
-    assert await agents.approve(db, org_id, ids, now=NOON) == 1
+    assert (await agents.approve(db, org_id, ids, now=NOON))["sent"] == 1
     await db.commit()
     first = (await _logs(db, org_id))[0].send_at
     assert first == NOON
-    assert await agents.approve(db, org_id, ids, now=NOON + timedelta(hours=10)) == 0
+    assert (await agents.approve(db, org_id, ids, now=NOON + timedelta(hours=10)))["sent"] == 0
     await db.commit()
     log = (await _logs(db, org_id))[0]
     assert log.status == "scheduled" and log.send_at == first

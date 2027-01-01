@@ -17,6 +17,7 @@ from backend.models import Device, Employee, Order
 from backend.services import audit, scoping
 from backend.services import sense
 from backend.services.auth import get_current_employee, has_perm, is_shop_owner, require_perm
+from backend.services.dates import utc_iso
 
 router = APIRouter(prefix="/api/sense", tags=["sense"])
 
@@ -256,15 +257,20 @@ async def review(data: ReviewIn, db: AsyncSession = Depends(get_db),
 async def agent_drafts(db: AsyncSession = Depends(get_db),
                        current: Employee = Depends(require_perm("can_approve_agent_sends"))):
     from backend.models import Client, NotificationLog
+    from sqlalchemy import func
     scope = await scoping.scope_for(db, current)
+    waiting = [NotificationLog.org_id == current.org_id, NotificationLog.status == "draft",
+               NotificationLog.trigger_event.like("agent.%"), *scoping.draft_conds(scope, current.org_id)]
+    total, people = (await db.execute(select(func.count(), func.count(func.distinct(
+        func.coalesce(NotificationLog.client_id, NotificationLog.recipient)))).where(*waiting))).one()
     rows = (await db.execute(
         select(NotificationLog, Client.name).outerjoin(Client, Client.id == NotificationLog.client_id)
-        .where(NotificationLog.org_id == current.org_id, NotificationLog.status == "draft",
-               NotificationLog.trigger_event.like("agent.%"), *scoping.draft_conds(scope, current.org_id))
+        .where(*waiting)
         .order_by(NotificationLog.created_at).limit(200))).all()
     return {"items": [{"id": m.id, "agent": (m.trigger_event or "").split(":", 1)[0].removeprefix("agent."),
-                       "customer": name, "channel": m.channel, "recipient": m.recipient, "body": m.body,
-                       "created_at": m.created_at.isoformat() if m.created_at else None} for m, name in rows]}
+                       "customer": name, "customer_id": m.client_id, "channel": m.channel, "recipient": m.recipient, "body": m.body,
+                       "created_at": m.created_at.isoformat() if m.created_at else None} for m, name in rows],
+            "total": total, "people": people}
 
 
 class DraftIdsIn(BaseModel):
@@ -275,21 +281,21 @@ class DraftIdsIn(BaseModel):
 async def approve_drafts(data: DraftIdsIn, db: AsyncSession = Depends(get_db),
                          current: Employee = Depends(require_perm("can_approve_agent_sends"))):
     from backend.services import sense_agents
-    n = await sense_agents.approve(db, current.org_id, data.ids,
-                                   may=scoping.draft_conds(await scoping.scope_for(db, current), current.org_id))
+    done = await sense_agents.approve(db, current.org_id, data.ids,
+                                      may=scoping.draft_conds(await scoping.scope_for(db, current), current.org_id))
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="sense.agent.send_batch",
-                       entity_type="organisation", entity_id=current.org_id, diff={"approved": n})
+                       entity_type="organisation", entity_id=current.org_id, diff={"approved": done["sent"]})
     await db.commit()
-    return {"approved": n}
+    return {"approved": done["sent"], **done, "send_at": utc_iso(done["send_at"])}
 
 
 @router.post("/agents/drafts/discard")
 async def discard_drafts(data: DraftIdsIn, db: AsyncSession = Depends(get_db),
                          current: Employee = Depends(require_perm("can_approve_agent_sends"))):
     from backend.services import sense_agents
-    n = await sense_agents.discard(db, current.org_id, data.ids,
-                                   may=scoping.draft_conds(await scoping.scope_for(db, current), current.org_id))
+    done = await sense_agents.discard(db, current.org_id, data.ids,
+                                      may=scoping.draft_conds(await scoping.scope_for(db, current), current.org_id))
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="sense.agent.discard_batch",
-                       entity_type="organisation", entity_id=current.org_id, diff={"discarded": n})
+                       entity_type="organisation", entity_id=current.org_id, diff={"discarded": done["discarded"]})
     await db.commit()
-    return {"discarded": n}
+    return done

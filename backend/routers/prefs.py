@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.database import get_db
 from backend.models import Employee, UserPref
 from backend.services.auth import get_current_employee
-from backend.services.dates import now_utc
+from backend.services.dates import now_utc, shop_tzname, utc_to_wall, wall_to_utc
 
 router = APIRouter(prefix="/api/prefs", tags=["prefs"])
 
@@ -78,16 +78,57 @@ class HomeLayout(BaseModel):
         return ids
 
 
-_SHAPES = {"listview:home": HomeLayout}
+class HomeChange(HomeLayout):
+    """What a person just changed on Home: only the fields sent, each null to go back to the default, and
+    only the snoozed lines named, null to bring one back."""
+    v: Literal[1] = 1
+    hidden: Optional[list[_BlockId]] = Field(None, max_length=60)
+    shown: Optional[list[_BlockId]] = Field(None, max_length=60)
+    order: Optional[list[_BlockId]] = Field(None, max_length=60)
+    snooze: dict[_BlockId, Union[Snoozed, Muted, None]] = Field(default_factory=dict, max_length=60)
 
 
-def _checked(key: str, value: dict) -> dict:
+HOME = "listview:home"
+_SHAPES = {HOME: HomeLayout}
+MORNING = 6               # "until tomorrow" ends at this hour on the shop's clock
+
+
+async def _with_tomorrow(db: AsyncSession, org_id: str, value: dict) -> dict:
+    """The word "tomorrow" as the `until` of a snoozed line, worked out on the shop's clock."""
+    lines = value.get("snooze")
+    if not isinstance(lines, dict) or not any(isinstance(s, dict) and s.get("until") == "tomorrow" for s in lines.values()):
+        return value
+    tz = await shop_tzname(db, org_id)
+    at = utc_to_wall(now_utc(), tz).replace(hour=MORNING, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    until = wall_to_utc(at, tz).isoformat()
+    return {**value, "snooze": {k: {**s, "until": until} if isinstance(s, dict) and s.get("until") == "tomorrow" else s
+                                for k, s in lines.items()}}
+
+
+async def _locked(db: AsyncSession, current: Employee, key: str) -> UserPref:
+    """This person's row for `key`, made when missing and held until the commit, so two saves that arrive
+    together follow each other instead of the second writing over the first."""
+    from backend.models import _uuid
+    if db.get_bind().dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    else:
+        from sqlalchemy.dialects.sqlite import insert
+    await db.execute(insert(UserPref).values(
+        id=_uuid(), org_id=current.org_id, employee_id=current.id, pref_key=key, value={}, updated_at=now_utc())
+        .on_conflict_do_nothing(index_elements=["employee_id", "pref_key"]))
+    return (await db.execute(select(UserPref).where(
+        UserPref.employee_id == current.id, UserPref.pref_key == key)
+        .with_for_update().execution_options(populate_existing=True))).scalar_one()
+
+
+def _checked(key: str, value: dict, shape=None) -> dict:
     """A preference with a known shape is checked against it (422), so nothing else is stored in it."""
-    shape = _SHAPES.get(key)
+    shape = shape or _SHAPES.get(key)
     if shape is None:
         return value
     try:
-        return shape.model_validate(value).model_dump(mode="json", exclude_none=True, exclude_unset=True)
+        return shape.model_validate(value).model_dump(
+            mode="json", exclude_none=shape is not HomeChange, exclude_unset=True)
     except ValidationError as e:
         raise HTTPException(422, f"Not a Home layout: {e.errors()[0]['msg']}") from None
 
@@ -95,9 +136,13 @@ def _checked(key: str, value: dict) -> dict:
 async def home_snoozes(db: AsyncSession, employee_id: str) -> dict:
     """What this person put away in "needs you" and is still away now: {line: {until, count} | {never}}."""
     value = (await db.execute(select(UserPref.value).where(
-        UserPref.employee_id == employee_id, UserPref.pref_key == "listview:home"))).scalar_one_or_none() or {}
+        UserPref.employee_id == employee_id, UserPref.pref_key == HOME))).scalar_one_or_none() or {}
+    return _still_away(value.get("snooze") or {})
+
+
+def _still_away(lines: dict) -> dict:
     now, out = now_utc(), {}
-    for key, s in (value.get("snooze") or {}).items():
+    for key, s in lines.items():
         if s.get("never"):
             out[key] = {"never": True}
         elif s.get("until"):
@@ -123,14 +168,29 @@ async def put_pref(pref_key: str, data: PrefIn, db: AsyncSession = Depends(get_d
                    current: Employee = Depends(get_current_employee)):
     if not _ok_key(pref_key):
         return {"ok": False, "reason": "unsupported key"}
-    value = _checked(pref_key, data.value)
-    row = (await db.execute(select(UserPref).where(
-        UserPref.employee_id == current.id, UserPref.pref_key == pref_key))).scalar_one_or_none()
-    if row:
-        row.value = value
-        row.updated_at = now_utc()
-    else:
-        db.add(UserPref(org_id=current.org_id, employee_id=current.id,
-                        pref_key=pref_key, value=value, updated_at=now_utc()))
+    value = data.value
+    if pref_key == HOME:
+        value = await _with_tomorrow(db, current.org_id, value)
+    value = _checked(pref_key, value)
+    row = await _locked(db, current, pref_key)
+    row.value, row.updated_at = value, now_utc()
     await db.commit()
     return {"ok": True}
+
+
+@router.patch("/{pref_key}")
+async def merge_pref(pref_key: str, data: dict, db: AsyncSession = Depends(get_db),
+                     current: Employee = Depends(get_current_employee)):
+    """Home's layout, one change at a time: another tab's or device's changes stay (HomeChange)."""
+    if pref_key != HOME:
+        raise HTTPException(404, "Only Home's layout is changed this way")
+    change = _checked(HOME, await _with_tomorrow(db, current.org_id, data), HomeChange)
+    row = await _locked(db, current, HOME)
+    value = {"v": 1, **(row.value or {})}
+    # one line, with what is over dropped: the list is short and stays short
+    lines = {**_still_away(value.get("snooze") or {}), **change.pop("snooze", {})}
+    value = {**value, **change, "snooze": {k: s for k, s in lines.items() if s is not None}}
+    value = _checked(HOME, {k: x for k, x in value.items() if x is not None})
+    row.value, row.updated_at = value, now_utc()
+    await db.commit()
+    return {"ok": True, "value": value}

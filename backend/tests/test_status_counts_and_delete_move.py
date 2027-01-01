@@ -127,6 +127,35 @@ async def test_a_status_with_jobs_keeps_its_stage(client, tenant, key, group, sa
 
 
 @pytest.mark.asyncio
+async def test_deleted_jobs_are_named_and_never_sent_looking_for(client, tenant):
+    """No list shows a deleted job. Changing a stage still counts them, as they can be put back, and says so;
+    removing a status leaves them behind in it, so put back they are as they were."""
+    jobs = [await _new_order(client, tenant) for _ in range(3)]
+    for o in jobs:
+        r = await client.patch(f"/api/orders/{o['id']}/status", json={"status": "in_repair"}, headers=tenant)
+        assert r.status_code == 200, r.text
+    st = (await _by_key(client, tenant))["in_repair"]
+    change = {"name": st["name"], "color": st["color"], "status_group": "closed"}
+
+    async def gone(o): assert (await client.delete(f"/api/orders/{o['id']}", headers=tenant)).status_code == 200
+    await gone(jobs[0])
+    r = await client.put(f"/api/statuses/{st['id']}", headers=tenant, json=change)
+    assert r.status_code == 409 and "3 open jobs (1 of them deleted) are in" in r.json()["detail"]
+    assert "Put the deleted ones back first. Move them to another open status" in r.json()["detail"]
+    r = await client.delete(f"/api/statuses/{st['id']}?move_to=done", headers=tenant)
+    assert r.status_code == 409 and "2 open jobs are in" in r.json()["detail"] and "deleted" not in r.json()["detail"]
+    await gone(jobs[1])
+    await gone(jobs[2])
+    r = await client.put(f"/api/statuses/{st['id']}", headers=tenant, json=change)
+    assert r.status_code == 409 and "3 deleted open jobs are in" in r.json()["detail"]
+    assert (await client.delete(f"/api/statuses/{st['id']}?move_to=done", headers=tenant)).status_code == 200
+    assert (await client.post(f"/api/orders/{jobs[0]['id']}/restore", headers=tenant)).status_code == 200
+    job = (await client.get(f"/api/orders/{jobs[0]['id']}", headers=tenant)).json()
+    assert job["closed_at"] is None
+    assert (await client.get("/api/orders?quick=open", headers=tenant)).json()["total"] == 1
+
+
+@pytest.mark.asyncio
 async def test_a_status_without_jobs_can_change_stage(client, tenant):
     st = (await _by_key(client, tenant))["delivered"]
     r = await client.put(f"/api/statuses/{st['id']}", headers=tenant, json={

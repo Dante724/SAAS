@@ -116,8 +116,8 @@ async def _lines(db, ids: set) -> dict:
                       (func.coalesce(OrderLine.cost_price, 0) * OrderLine.qty).label("cost"))
                .where(OrderLine.order_id.in_(part), func.coalesce(OrderLine.kind, "") != "refund").subquery())
         for oid, k, name, qty, net, cost in (await db.execute(
-                select(one.c.oid, one.c.kind, one.c.name, func.sum(one.c.qty), func.sum(one.c.net),
-                       func.sum(one.c.cost)).group_by(one.c.oid, one.c.kind, one.c.name))).all():
+                select(one.c.oid, one.c.kind, one.c.name, *revenue.plain(
+                    func.sum(one.c.qty), func.sum(one.c.net), func.sum(one.c.cost))).group_by(one.c.oid, one.c.kind, one.c.name))).all():
             out.setdefault(oid, []).append((k, (name or "").strip() or "Unnamed", float(qty or 0),
                                             float(net or 0), float(cost or 0)))
     return out
