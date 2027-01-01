@@ -7,7 +7,7 @@ import { controlClass } from "../../components/ControlButton";
 import ViewSwitch from "../../components/ViewSwitch";
 import Drawer from "../../components/Drawer";
 import { fmtDay } from "../../lib/serverTime";
-import PageSummary, { type SummaryStat } from "../../components/PageSummary";
+import QuickFilters, { asQuick, type Quick, type QuickCounts } from "./QuickFilters";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
@@ -34,7 +34,6 @@ import BulkPreview, { type BulkRequest, type BulkRunResult } from "./BulkPreview
 import UndoBar, { type UndoRun } from "./UndoBar";
 import { PartArrivedTag, usePartArrivedFlags } from "./PartArrived";
 
-type Kpis = { new?: number; urgent?: number; overdue?: number; receivables?: number };
 type Status = { id: string; name?: string; key?: string; status_group?: string; color?: string; wip_limit?: number | null };
 type SavedView = { id: string; name: string; params: any; is_shared?: boolean; mine?: boolean };
 type Facets = { status_counts: Record<string, number>; assignees: { id: string; name: string }[]; open_jobs: number };
@@ -78,7 +77,9 @@ export default function WorkOrdersHub() {
   const toolBtn = controlClass("plain", false, "max-sm:h-11");
   const [fAssignee, setFAssignee] = useState("");              // "" any · "__none" unassigned · else employee id
   const [fPriority, setFPriority] = useState("");              // "" any · "0"|"1"|"2" · "urgent" = 1 or 2
-  const [kpis, setKpis] = useState<Kpis | null>(null);
+  const [quick, setQuick] = useState<Quick | "">("");            // one of the four numbers above the list
+  const [counts, setCounts] = useState<QuickCounts | null>(null);
+  useEffect(() => { if (quick === "owed" && counts && counts.owed == null) setQuick(""); }, [quick, counts]);   // a saved view from before the right was taken away
   const [fScheduled, setFScheduled] = useState<"" | "yes" | "no">("");
   const [fCustomer, setFCustomer] = useState<"" | "__none">("");   // "__none": jobs with no customer yet
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -97,12 +98,12 @@ export default function WorkOrdersHub() {
   useEffect(() => { loadViews(); }, []);
   async function saveView() {
     const name = await promptDialog("Name this view:"); if (!name) return;
-    try { await api.post("/orders/filters/saved", { name, params: { q, filter, view, hiddenCols: [...colPrefs.hidden], fAssignee, fPriority, fScheduled, fCustomer }, is_shared: false }); loadViews(); }
+    try { await api.post("/orders/filters/saved", { name, params: { q, filter, quick, view, hiddenCols: [...colPrefs.hidden], fAssignee, fPriority, fScheduled, fCustomer }, is_shared: false }); loadViews(); }
     catch (e: any) { await alertDialog(e.message || "Couldn't save the view. Try again."); }
   }
   function applyView(v: SavedView) {
     const p = v.params || {};
-    if (p.q != null) setQ(p.q); setFilter(p.filter ?? null);
+    if (p.q != null) setQ(p.q); setFilter(p.filter ?? null); setQuick(asQuick(p.quick));
     // Views saved before server paging stored the assignee's name; map it to the id.
     const a = p.fAssignee ?? "";
     setFAssignee(a && a !== "__none" ? (facets?.assignees.find((x) => x.id === a || x.name === a)?.id ?? a) : a); setFPriority(p.fPriority ?? ""); setFScheduled(p.fScheduled ?? ""); setFCustomer(p.fCustomer === "__none" ? "__none" : "");
@@ -138,6 +139,7 @@ export default function WorkOrdersHub() {
     const p = new URLSearchParams();
     if (dq) p.set("search", dq);
     if (fAssignee) p.set("assigned_to_id", fAssignee);
+    if (quick) p.set("quick", quick);
     if (fPriority === "urgent") p.set("priority_min", "1"); else if (fPriority) p.set("priority", fPriority);
     if (fScheduled) p.set("scheduled", fScheduled);
     if (fCustomer) p.set("client_id", fCustomer);
@@ -170,7 +172,7 @@ export default function WorkOrdersHub() {
     }
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, woPage, dq, filter, fAssignee, fPriority, fScheduled, fCustomer, tick]);
+  }, [view, woPage, dq, filter, quick, fAssignee, fPriority, fScheduled, fCustomer, tick]);
   // Stall badges only for the rows or cards on screen (the endpoint otherwise walks every open
   // order). The board can hold more cards than one request takes, so its ids go in chunks.
   const flagIds = view !== "scheduler" ? (orders || []).map((o) => o.id).join(",") : "";
@@ -190,8 +192,7 @@ export default function WorkOrdersHub() {
   ) : null;
   function refetch() {
     setTick((t) => t + 1);
-    // Same numbers as the Home dashboard (one server-side definition of urgent/overdue).
-    api.get<{ kpis?: Kpis }>("/reports/company-dashboard").then((r) => setKpis(r.kpis || {})).catch(() => setKpis(null));
+    api.get<QuickCounts>("/orders/quick-counts").then(setCounts).catch(() => setCounts(null));
   }
   useEffect(() => {
     refetch(); api.get<any>("/statuses").then((r) => setStatuses(r.items || r || [])).catch(loadFailed("statuses"));
@@ -209,10 +210,10 @@ export default function WorkOrdersHub() {
   useEffect(() => {
     // Deep-link filters from Home KPI cards (?status=new, ?priority=urgent). Applied once,
     // then cleared so the URL stays clean and the user can change filters freely.
-    const st = sp.get("status"), pr = sp.get("priority");
+    const st = sp.get("status"), pr = sp.get("priority"), qk = asQuick(sp.get("quick") || (pr === "urgent" ? pr : ""));
     if (st) setFilter(st.toLowerCase().replace(/\s+/g, "_"));
-    if (pr) setFPriority(pr);
-    if (st || pr) setSp((p) => { p.delete("status"); p.delete("priority"); return p; }, { replace: true });
+    if (qk) setQuick(qk); else if (pr) setFPriority(pr);
+    if (st || pr || sp.get("quick")) setSp((p) => { p.delete("status"); p.delete("priority"); p.delete("quick"); return p; }, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -221,20 +222,15 @@ export default function WorkOrdersHub() {
   const all = (orders || []).filter((o) => view !== "board" || fCustomer !== "__none" || !o.client?.id && !o.client?.name);
   // Rows are already filtered by the server; the board's status chip narrows its cards locally.
   const rows = view === "board" && filter ? all.filter((o) => norm(o.status) === filter) : all;
-  const dash = (n?: number) => (kpis && n != null ? String(n) : "\u00a0");
-  const kpiStats: SummaryStat[] = [
-    { label: "Open jobs", value: facets ? String(facets.open_jobs) : "\u00a0", onClick: () => { setFilter(null); setFPriority(""); }, active: !filter && !fPriority },
-    { label: "Urgent", value: dash(kpis?.urgent), onClick: () => setFPriority(fPriority === "urgent" ? "" : "urgent"), active: fPriority === "urgent" },
-    { label: "Late", value: dash(kpis?.overdue), tone: "bad", zero: !kpis?.overdue },
-    { label: "To collect", value: kpis?.receivables != null ? money(kpis.receivables) : "\u00a0" },
-  ];
+  // The calendar reads only dates, so a number clicked there opens the list it counts.
+  const pickQuick = (k: Quick | "") => { setQuick(k); if (view === "scheduler") setView("table"); };
   const assignees = facets?.assignees || [];
   const activeFacets = (fAssignee ? 1 : 0) + (fPriority ? 1 : 0) + (fScheduled ? 1 : 0) + (fCustomer ? 1 : 0);
   const statusCounts = view === "board" ? boardCounts : (facets?.status_counts || {});
   const countFor = (key: string) => Object.entries(statusCounts).reduce((n, [k, v]) => n + (norm(k) === key ? v : 0), 0);
   const countAll = Object.values(statusCounts).reduce((n, v) => n + v, 0);
-  const filtersOn = !!(filter || activeFacets || q.trim());
-  const clearFilters = () => { setFilter(null); setFAssignee(""); setFPriority(""); setFScheduled(""); setFCustomer(""); setQ(""); };
+  const filtersOn = !!(filter || quick || activeFacets || q.trim());
+  const clearFilters = () => { setFilter(null); setQuick(""); setFAssignee(""); setFPriority(""); setFScheduled(""); setFCustomer(""); setQ(""); };
   const emptyState = filtersOn ? (
     <EmptyState size="section" icon={<M n="search_off" c="text-lg" />} title="No work orders match these filters."
       action={<button onClick={clearFilters} className={controlClass("plain", false, "max-sm:h-11")}>Clear filters</button>} />
@@ -245,7 +241,7 @@ export default function WorkOrdersHub() {
   // Numbered pagination — table view only (board = kanban columns, scheduler = calendar).
   const woPages = Math.max(1, Math.ceil(total / WO_PAGE_SIZE));
   // Back to page 1 when the filtered set or view changes; a selection never outlives the rows it was made on.
-  useEffect(() => { setWoPage(1); setSel(new Set()); }, [q, filter, view, fAssignee, fPriority, fScheduled, fCustomer]);
+  useEffect(() => { setWoPage(1); setSel(new Set()); }, [q, filter, quick, view, fAssignee, fPriority, fScheduled, fCustomer]);
   useEffect(() => { setSel(new Set()); }, [woPage]);
 
   function toggle(id: string) { setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; }); }
@@ -317,9 +313,9 @@ export default function WorkOrdersHub() {
     { key: "due", label: "Due", sortField: "due_at", width: 100, render: (o) => {
       const urg = urgency(o);
       if (!urg) return o.due_at ? <span className="whitespace-nowrap text-label text-ink-secondary">{fmtDay(o.due_at)}</span> : null;
-      return <span className={`flex items-center gap-1 text-label font-medium ${urg === "overdue" ? "text-rose-700" : "text-amber-700"}`}><M n="schedule" c="text-sm" />{dueText(o.due_at, true)?.[0]}</span>;
+      return <span className={`flex items-center gap-1 whitespace-nowrap text-label font-medium ${urg === "overdue" ? "text-rose-700" : "text-amber-700"}`}><M n="schedule" c="text-sm" />{dueText(o.due_at, true)?.[0]}</span>;
     } },
-    { key: "estimate", label: "Total", sortField: "total", num: true, width: 94, render: (o) => <span className="tabular-nums font-medium text-ink-primary">{money(o.total)}</span> },
+    { key: "estimate", label: "Total", sortField: "total", num: true, width: 94, render: (o) => <><span className="block tabular-nums font-medium text-ink-primary">{money(o.total)}</span>{o.owed != null && o.owed !== o.total && <span className="block text-xs text-ink-tertiary">{money(o.owed)} left</span>}</> },
   ];
   const colPrefs = useColumnPrefs("work-orders", colDefs);
   // The server sends the newest first; a header click sorts the rows on this page.
@@ -343,7 +339,7 @@ export default function WorkOrdersHub() {
   return (
     <Shell title="Work orders">
       <div className="flex-1 space-y-4 overflow-y-auto px-6 pb-6 pt-5 max-sm:px-4">
-        <PageSummary stats={kpiStats} sheet />
+        <QuickFilters counts={counts} value={view === "scheduler" ? "" : quick} onChange={pickQuick} />
 
         {/* Toolbar: actions on the left (main one first), the view switch, then search and filters on the right. */}
         <div className="space-y-3">
@@ -475,7 +471,7 @@ export default function WorkOrdersHub() {
                   </span>
                   <span className="flex items-baseline gap-2 text-label text-ink-secondary">
                     <span className="min-w-0 truncate"><span className="mr-2 font-medium tabular-nums text-primary">{o.order_number || o.id}</span>{[deviceName(o.device), o.assigned_to?.name].filter((x) => x && x !== "—").join(" · ")}</span>
-                    <span className="ml-auto shrink-0 font-medium tabular-nums text-ink-primary">{money(o.total)}</span>
+                    <span className="ml-auto shrink-0 font-medium tabular-nums text-ink-primary">{o.owed != null && o.owed !== o.total ? `${money(o.owed)} of ${money(o.total)}` : money(o.total)}</span>
                   </span>
                 </button>
               </li>
