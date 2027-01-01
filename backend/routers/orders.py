@@ -2250,6 +2250,11 @@ async def board(
     priority_min: Optional[int] = Query(None, ge=0, le=9),
     scheduled: Optional[str] = Query(None, pattern="^(yes|no)$"),
     quick: Optional[str] = Query(None, pattern=QUICK_PATTERN),
+    group: Optional[str] = Query(None, max_length=100),      # as on the list
+    created_from: Optional[str] = None,
+    created_to: Optional[str] = None,
+    closed_from: Optional[str] = None,
+    closed_to: Optional[str] = None,
     per_column: int = Query(50, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
@@ -2261,7 +2266,13 @@ async def board(
     Load-bounded: only open (non-archived, not closed/dropped) orders become cards, at most
     `per_column` per column (newest first); every column and status still gets its full
     count from one aggregate, and `truncated` says a column has more than it shows. Cards
-    carry the asset photo as a URL, never inline."""
+    carry the asset photo as a URL, never inline.
+
+    `quick`, `group`, the assignee and the dates mean what they mean on the list (GET /orders), so a
+    link from Home opens the same jobs here. Asked for finished jobs (a closed or dropped stage, or
+    closing dates), those columns show their cards too."""
+    if quick == "quotes":
+        is_estimate = True          # quotes waiting for an answer are estimates, on the list as well
     per_column = min(per_column, BOARD_COLUMN_MAX)
     # Make sure the org has its default statuses, so the board is never blank on
     # first visit (the statuses list endpoint does the same on-demand seeding).
@@ -2286,14 +2297,21 @@ async def board(
     from backend.services import scoping
     _brole = await scoping.role_for(db, current)
 
-    quick_conds = await _quick(db, current, quick)
+    quick_conds = [*await _quick(db, current, quick),
+                   *await _stage_conds(db, current.org_id, group, closed_from or closed_to)]
+    dates = dict(created_from=created_from, created_to=created_to, closed_from=closed_from, closed_to=closed_to)
+    if any(dates.values()):
+        from backend.services.dates import shop_tzname
+        dates["tz"] = await shop_tzname(db, current.org_id, location_id)
+    from backend.services.quick_filters import parse_groups
+    ended = {"closed", "dropped"} & set(parse_groups(group)) or ({"closed"} if closed_from or closed_to else set())
 
     def _scoped(base):
         base = scoping.scope_orders(base.where(Order.org_id == current.org_id), _brole, current)
         return _apply_order_filters(base, current.org_id, is_estimate=is_estimate,
                                     location_id=location_id, search=search,
                                     assigned_to_id=assigned_to_id, priority_min=priority_min,
-                                    scheduled=scheduled, quick=quick_conds)
+                                    scheduled=scheduled, quick=quick_conds, **dates)
 
     status_counts = dict((await db.execute(_scoped(select(Order.status, func.count(Order.id)))
                                            .group_by(Order.status))).all())
@@ -2307,7 +2325,7 @@ async def board(
     known = list(grp_of)
     cards_by_group = {g: [] for g in group_order}
     for g in group_order:
-        if g in ("closed", "dropped") or not group_counts.get(g):
+        if (g in ("closed", "dropped") and g not in ended) or not group_counts.get(g):
             continue
         keys = [k for k, gg in grp_of.items() if gg == g]
         cond = Order.status.in_(keys) if keys else None
