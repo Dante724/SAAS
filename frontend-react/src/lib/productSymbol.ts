@@ -2,93 +2,88 @@
 //  - a part wins over the device it is for: "iPhone 13 Battery" is a battery
 //  - the last part named is the thing itself: "Charging Port Flex Cable" is a cable
 //  - what comes after "for" or "with" only counts when nothing before it does: "Case with screen protector"
-// Whole words only, without accents: English, and the plain words in Spanish, French, German, Portuguese, Hindi.
+//  - a word that means different things goes by the trade: a "chain" is a saw's, a bicycle's or a necklace
 import type { SymbolName } from "../components/productSymbols";
+import { BRANDS, DEVICES, PARTS, TIES, TRADE_OF, WORK, type Trade, type Words } from "./productWords";
 
-type Words = [SymbolName, string][];
-const PARTS: Words = [
-  ["glass", "glass, tempered glass, screen protector, screen protectors, screen guard, glass protector, lens protector, privacy glass, protector, protector de pantalla, vidrio, vidrio templado, verre trempe, panzerglas, schutzglas, pelicula, कांच"],
-  ["screen", "screen, display, lcd, oled, amoled, digitizer, touchscreen, touch screen, pantalla, ecran, bildschirm, tela, स्क्रीन, डिस्प्ले"],
-  ["battery", "battery, batteries, accumulator, bateria, baterias, batterie, akku, pila, बैटरी"],
-  ["powerbank", "power bank, powerbank, external battery, portable charger"],
-  ["port", "port, charging port, charge port, charging dock, dock connector, connector, socket, conector, conector de carga, puerto, prise, buchse, ladebuchse, पोर्ट"],
-  ["cable", "cable, charging cable, flex cable, flex, lead, wire, cord, hdmi adapter, hdmi, cabo, kabel, ladekabel, केबल, तार"],
-  ["charger", "charger, adapter, adaptor, power adapter, power supply, wall plug, cargador, chargeur, ladegerat, netzteil, carregador, चार्जर"],
-  ["case", "case, phone case, cover, back cover, sleeve, bumper case, funda, carcasa, coque, etui, hulle, schutzhulle, capa, capinha, कवर"],
-  ["earbuds", "earbud, earbuds, airpods, buds, galaxy buds"],
-  ["headphones", "headphone, headphones, headset, earphone, earphones, auriculares, casque, ecouteurs, kopfhorer, fone, fones, हेडफोन, ईयरफोन"],
-  ["speaker", "speaker, loudspeaker, earpiece, buzzer, soundbar, altavoz, parlante, haut parleur, lautsprecher, alto falante, स्पीकर"],
-  ["camera", "camera, webcam, lens, dashcam, camara, appareil photo, kamera, कैमरा"],
-  ["keyboard", "keyboard, keypad, teclado, clavier, tastatur, कीबोर्ड"],
-  ["mouse", "mouse, trackpad, touchpad, raton, souris, maus, माउस"],
-  ["memory", "ssd, hdd, nvme, hard drive, hard disk, memory, memory card, sd card, microsd, ram, flash drive, usb drive, usb stick, pen drive, pendrive, storage, disco duro, memoria, disque dur, festplatte, speicher, मेमोरी"],
-  ["chip", "chip, ic, cpu, gpu, processor, motherboard, mainboard, logic board, board, graphics card, placa, placa base, carte mere, platine, hauptplatine, मदरबोर्ड"],
-  ["sim", "sim, sim card, sim tray, esim"],
-  ["controller", "controller, gamepad, joystick, joy con, joycon, mando, manette"],
-  ["paste", "paste, thermal paste, glue, adhesive, tape, flux, solder paste, grease, sealant, pasta, pasta termica, pegamento, colle, kleber, warmeleitpaste, cola, गोंद"],
-  ["screws", "screw, bolt, nut, washer, tornillo, vis, schraube, parafuso, पेंच"],
-  ["tool", "tool, toolkit, tool kit, repair kit, screwdriver, tweezers, spudger, soldering iron, wrench, plier, pliers, herramienta, outil, werkzeug, schraubendreher, ferramenta, औज़ार"],
-  ["tyre", "tyre, tire, inner tube, wheel, rim, llanta, neumatico, pneu, reifen, टायर"],
-  ["carpart", "brake, brake pad, brake disc, oil filter, air filter, spark plug, wiper, headlight, clutch, alternator, freno, frein, bremse, freio"],
-  ["diagnostics", "diagnostic, diagnostics, diagnosis, inspection, assessment, checkup, diagnostico, diagnose"],
-  ["recovery", "data recovery, data transfer, data backup, backup, recuperacion de datos, recuperation de donnees, datenrettung"],
-  ["water", "water damage, liquid damage, water damage treatment, ultrasonic cleaning, dano por agua, wasserschaden"],
-  ["software", "software, operating system, os install, virus removal, firmware, windows install, antivirus"],
-  // accessories without a symbol of their own: the box, not the device they are for
-  ["product", "stand, holder, mount, bag, backpack, stylus, pencil, hinge, button, bracket, frame, housing, fan, strap, band, pad, mat, light"],
-];
-const DEVICES: Words = [
-  ["phone", "phone, smartphone, mobile, handset, cellphone, iphone, galaxy, pixel, oneplus, redmi, xiaomi, huawei, telefono, movil, celular, telephone, handy, फोन, मोबाइल"],
-  ["tablet", "tablet, ipad, galaxy tab, tab, tableta, टैबलेट"],
-  ["laptop", "laptop, notebook, macbook, chromebook, thinkpad, portatil, ordinateur portable, लैपटॉप"],
-  ["desktop", "desktop, computer, pc, imac, mac mini, monitor, tv, television, ordenador, ordinateur, कंप्यूटर"],
-  ["watch", "watch, smartwatch, apple watch, galaxy watch, reloj, montre, uhr, relogio, घड़ी"],
-  ["console", "console, playstation, ps4, ps5, xbox, nintendo, nintendo switch, steam deck, consola, konsole"],
-  ["bicycle", "bicycle, bike, ebike, cycle, bicicleta, velo, fahrrad, साइकिल"],
-  ["car", "car, vehicle, auto, coche, carro, voiture, fahrzeug, कार"],
-];
-const WORK: Words = [["labor", "labor, labour, repair, replacement, installation, install, fitting, service hour, hour, mano de obra, reparacion, main d oeuvre, reparation, reparatur, mao de obra, reparo, मरम्मत"]];
 const TURNS = new Set(["for", "with", "w", "para", "pour", "fur", "con", "avec", "mit", "com", "de", "du", "von", "plus"]);
 
-const words = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC").replace(/[+(]/g, " plus ").match(/[\p{L}\p{M}\p{N}]+/gu) || [];
-const dictionary = (list: Words) => new Map(list.flatMap(([symbol, all]) => all.split(", ").map((w) => [words(w).join(" "), symbol] as const)));
-const PART = dictionary(PARTS), DEVICE = dictionary(DEVICES), JOB = dictionary(WORK);
+const words = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC").replace(/ß/g, "ss").replace(/[+(]/g, " plus ").match(/[\p{L}\p{M}\p{N}]+/gu) || [];
+type Kind = "part" | "device" | "work";
+const LEXICON = new Map<string, { symbol: SymbolName; kind: Kind }>();
+const learn = (list: Words, kind: Kind) => list.forEach(([symbol, all]) => all.split(", ").forEach((w) => { const k = words(w).join(" "); if (!LEXICON.has(k)) LEXICON.set(k, { symbol, kind }); }));
+learn(PARTS, "part"); learn(DEVICES, "device"); learn(WORK, "work");
+const BRAND = new Map(Object.entries(BRANDS).flatMap(([trade, all]) => all!.split(", ").map((b) => [b, trade as Trade] as const)));
 const LONGEST = 4;
 
-/** The last thing of this list that the words name; of two that end together, the longer one. */
-function lastNamed(list: Map<string, SymbolName>, w: string[]): SymbolName | undefined {
-  for (let end = w.length; end > 0; end--) {
-    for (let n = Math.min(LONGEST, end); n > 0; n--) {
-      const said = w.slice(end - n, end).join(" ");
-      const hit = list.get(said) || (said.length > 3 && said.endsWith("s") ? list.get(said.slice(0, -1)) : undefined);
-      if (hit) return hit;
-    }
-  }
+/** A word as it is listed, also from its plural. */
+function singular(said: string, known: (w: string) => boolean): string | undefined {
+  if (known(said)) return said;
+  if (said.length < 4 || !said.endsWith("s")) return;
+  return [said.slice(0, -1), said.slice(0, -2), `${said.slice(0, -3)}y`].find(known);
 }
 
-function named(text: string, service: boolean): SymbolName | undefined {
-  let all = words(text);
+type Hit = { word: string; symbol: SymbolName; kind: Kind; rest: boolean };
+/** Everything the text names, in its order; the longest phrase counts, so a "vacuum cleaner" is no cleaner. */
+function hits(all: string[]): Hit[] {
+  const found: Hit[] = [];
+  let rest = false;
+  for (let i = 0; i < all.length;) {
+    let n = Math.min(LONGEST, all.length - i), word: string | undefined;
+    for (; n > 0 && !(word = singular(all.slice(i, i + n).join(" "), (w) => LEXICON.has(w) || w in TIES)); n--);
+    if (word) { found.push({ word, rest, ...(LEXICON.get(word) || { symbol: "product" as const, kind: "part" as const }) }); i += n; }
+    else { if (i > 0 && TURNS.has(all[i])) rest = true; i++; }
+  }
+  return found;
+}
+
+/** The trade a text speaks of: its device, else its brand. */
+function tradeIn(all: string[], found: Hit[]): Trade | undefined {
+  for (const h of found) if (h.kind === "device" && !(h.word in TIES) && TRADE_OF[h.symbol]) return TRADE_OF[h.symbol];
+  for (let i = 0; i < all.length; i++) { const t = BRAND.get(all.slice(i, i + 2).join(" ")) || BRAND.get(all[i]); if (t) return t; }
+}
+
+function named(text: string, service: boolean, shop?: Trade, near?: Trade): SymbolName | undefined {
+  let all = words(text), found = hits(all);
   // "Laptop i5 8GB RAM 256GB SSD" is a laptop: memory with a size before it only describes the device
-  if (lastNamed(DEVICE, all)) all = words(all.join(" ").replace(/\b\d+ ?[gt]b (?:ram|ssd|hdd|nvme|storage|memory)\b/g, " "));
-  const turn = all.findIndex((x, i) => i > 0 && TURNS.has(x));
-  const head = turn < 0 ? all : all.slice(0, turn), rest = turn < 0 ? [] : all.slice(turn);
-  // phrases such as "protector de pantalla" hold one of the turning words themselves
-  const phrase = turn < 0 ? undefined : [4, 3, 2].map((n) => PART.get(all.slice(0, n).join(" "))).find(Boolean);
-  return phrase || lastNamed(PART, head) || lastNamed(DEVICE, head) || lastNamed(PART, rest) || (service ? lastNamed(JOB, all) : undefined);
+  if (found.some((h) => h.kind === "device")) { all = words(all.join(" ").replace(/\b\d+ ?[gt]b (?:ram|ssd|hdd|nvme|storage|memory)\b/g, " ")); found = hits(all); }
+  const trade = tradeIn(all, found) || near || shop;
+  for (const h of found) {
+    const tie = TIES[h.word], own = trade && tie?.[trade];
+    if (own) { h.symbol = own; h.kind = TRADE_OF[own] ? "device" : "part"; } else if (tie && !LEXICON.has(h.word)) h.kind = "work", h.symbol = "product";
+  }
+  const last = (kind: Kind, rest: boolean) => found.filter((h) => h.kind === kind && h.rest === rest && !(kind === "work" && h.symbol === "product")).pop()?.symbol;
+  return last("part", false) || last("device", false) || last("part", true) || (service ? last("work", false) || last("work", true) : undefined) || last("device", true);
 }
 
 export type Pictured = { name?: string | null; category?: string | null; kind?: "product" | "service" };
 const known = new Map<string, SymbolName>();
 
-export function symbolOf({ name, category, kind }: Pictured): SymbolName {
-  const service = kind === "service", key = `${kind}|${name}|${category}`;
+export function symbolOf({ name, category, kind }: Pictured, shop?: Trade): SymbolName {
+  const service = kind === "service", key = `${shop}|${kind}|${name}|${category}`;
   let s = known.get(key);
   if (!s) {
     if (known.size > 2000) known.clear();
-    s = named(name || "", service) || named(category || "", service) || (service ? "service" : "product");
+    const group: string[] = words(category || ""), near = group.length ? tradeIn(group, hits(group)) || CALLED.find(([w]) => group.includes(w))?.[1] : undefined;
+    s = named(name || "", service, shop, near) || named(category || "", service, shop) || (service ? "service" : "product");
     known.set(key, s);
   }
   return s;
+}
+
+/** Trades by what shops call them in a category. */
+const CALLED: [string, Trade][] = [["appliance", "appliance"], ["appliances", "appliance"], ["jewelry", "jewelry"], ["jewellery", "jewelry"], ["joyeria", "jewelry"], ["bijoux", "jewelry"], ["schmuck", "jewelry"], ["joias", "jewelry"],
+  ["tailoring", "tailor"], ["tailor", "tailor"], ["sewing", "tailor"], ["alterations", "tailor"], ["haberdashery", "tailor"], ["watches", "watch"], ["horology", "watch"], ["marine", "marine"], ["boating", "marine"], ["cycling", "bike"]];
+const SHOPS: Record<string, Trade> = { mobile_phone: "phone", computer: "phone", tools: "tools", small_engine: "small_engine", powersports: "powersports", auto: "auto", bike: "bike", marine: "marine", fleet_truck: "fleet" };
+/** The shop's trade: its template's, else (a general shop) the one most of its categories speak of. */
+export function shopTrade(template?: string, categories: string[] = []): Trade | undefined {
+  if (template && SHOPS[template]) return SHOPS[template];
+  const count = new Map<Trade, number>();
+  for (const c of categories) {
+    const w: string[] = words(c), t = CALLED.find(([x]) => w.includes(x))?.[1] || tradeIn(w, hits(w));
+    if (t) count.set(t, (count.get(t) || 0) + 1);
+  }
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
 /** The soft colors a group of products can have. Red and amber are kept for warnings. */

@@ -1,16 +1,8 @@
 // The drawn symbols of products and services: one 24px grid, one 1.5px line, round ends, and one light
 // area (`fill`). Lines are drawn in this order when a symbol draws itself. Which one an item gets is
-// decided in lib/productSymbol.ts.
-
-/** A rounded box. */
-const box = (x: number, y: number, w: number, h: number, r: number) =>
-  `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${-(w - 2 * r)}a${r} ${r} 0 0 1 ${-r} ${-r}v${-(h - 2 * r)}a${r} ${r} 0 0 1 ${r} ${-r}z`;
-const ring = (x: number, y: number, r: number) => `M${x - r} ${y}a${r} ${r} 0 1 1 ${2 * r} 0a${r} ${r} 0 1 1 ${-2 * r} 0z`;
-const dot = (x: number, y: number) => `M${x} ${y}h.01`;
-
-type Drawing = { fill: string; lines: string[] };
-/** The outline is also the light area. */
-const solid = (outline: string, ...lines: string[]): Drawing => ({ fill: outline, lines: [outline, ...lines] });
+// decided in lib/productSymbol.ts. The trades' own symbols are in tradeSymbols.ts.
+import { box, dot, ring, solid, type Drawing } from "./drawing";
+import type { TRADE_SYMBOLS } from "./tradeSymbols";
 
 const WRENCH = "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z";
 const CYLINDER = "M3.5 5.5c0-1.65 3.35-3 7.5-3s7.5 1.35 7.5 3-3.35 3-7.5 3-7.5-1.35-7.5-3z";
@@ -18,9 +10,12 @@ const CYLINDER = "M3.5 5.5c0-1.65 3.35-3 7.5-3s7.5 1.35 7.5 3-3.35 3-7.5 3-7.5-1
 export const SYMBOLS = {
   // devices
   phone: solid(box(6.5, 2.5, 11, 19, 2.5), "M10.75 18.5h2.5"),
+  allinone: solid(box(2.5, 3, 19, 14, 2), "M2.5 13.5h19", "M10 17l-.75 4M14 17l.75 4", "M7.5 21h9"),
+  printer: { fill: box(2.5, 8.5, 19, 9, 2), lines: ["M6.5 8.5v-6h11v6", "M6.5 17.5h-2a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2", "M6.5 13.5h11v8h-11z", dot(18.25, 11.25)] },
   tablet: solid(box(4, 2.5, 16, 19, 2.5), "M10.5 18.5h3"),
   laptop: { fill: "M4.5 17V6a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v11z", lines: ["M4.5 17V6a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v11", "M2 17h20v.75A2.25 2.25 0 0 1 19.75 20H4.25A2.25 2.25 0 0 1 2 17.75z"] },
-  desktop: { fill: box(2.5, 3.5, 19, 13, 2), lines: [box(2.5, 3.5, 19, 13, 2), "M12 16.5v4", "M8 20.5h8"] },
+  desktop: { fill: box(2.5, 3.5, 7.5, 17, 1.5) + box(12.5, 7, 9, 7.5, 1.25), lines: [box(2.5, 3.5, 7.5, 17, 1.5), "M5 7h2.5M5 10h2.5", dot(6.25, 16.75), box(12.5, 7, 9, 7.5, 1.25), "M17 14.5v4", "M14.5 18.5h5"] },
+  monitor: { fill: box(2.5, 3.5, 19, 13, 2), lines: [box(2.5, 3.5, 19, 13, 2), "M12 16.5v4", "M8 20.5h8"] },
   watch: { fill: box(6.5, 6.5, 11, 11, 3), lines: [box(6.5, 6.5, 11, 11, 3), "M8.75 6.5l.75-4h5l.75 4", "M8.75 17.5l.75 4h5l.75-4", "M12 9.75V12l1.5 1.25"] },
   console: { fill: box(2, 6.5, 20, 11, 3.5), lines: [box(2, 6.5, 20, 11, 3.5), "M7.25 6.5v11", "M16.75 6.5v11", "M4.6 9.5v2.5M3.35 10.75h2.5", `${dot(19.4, 10)}${dot(19.4, 13)}`] },
   car: { fill: "M4.5 17H3a1 1 0 0 1-1-1v-3.6a4 4 0 0 1 .3-1.5L3.6 8a1.6 1.6 0 0 1 1.5-1h7a2.6 2.6 0 0 1 1.85.75L16.2 10l4.3.95A2 2 0 0 1 22 12.9V16a1 1 0 0 1-1 1h-1.5z",
@@ -37,7 +32,6 @@ export const SYMBOLS = {
   keyboard: { fill: box(2, 6, 20, 12, 2), lines: [box(2, 6, 20, 12, 2), `${dot(5.75, 10)}${dot(8.9, 10)}${dot(12, 10)}${dot(15.1, 10)}${dot(18.25, 10)}`, "M8 14.25h8"] },
   mouse: { fill: box(6, 2.5, 12, 19, 6), lines: [box(6, 2.5, 12, 19, 6), "M12 6.25v3.5"] },
   sim: { fill: "M7 2.5h6.5L19 8v11.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2z", lines: ["M7 2.5h6.5L19 8v11.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2z", box(8.25, 11, 7.5, 7, 1.25), "M8.25 14.5h7.5M12 11v7"] },
-  carpart: { fill: `${ring(12, 12, 9.5)}${ring(12, 12, 3.5)}`, lines: [ring(12, 12, 9.5), ring(12, 12, 3.5), `${dot(12, 5.5)}${dot(18.2, 10)}${dot(15.8, 17.3)}${dot(8.2, 17.3)}${dot(5.8, 10)}`] },
   tyre: { fill: `${ring(12, 12, 9.5)}${ring(12, 12, 5.5)}`, lines: [ring(12, 12, 9.5), ring(12, 12, 5.5), ring(12, 12, 1), "M12 6.5V11M17.2 10.3l-4.2 1.4M15.2 16.45l-2.6-3.6M8.8 16.45l2.6-3.6M6.8 10.3l4.2 1.4"] },
   // accessories and supplies
   cable: { fill: box(3.5, 5, 6, 5, 1.25) + box(14.5, 14, 6, 5, 1.25), lines: ["M5 5V2.5h3V5", box(3.5, 5, 6, 5, 1.25), "M6.5 10v7.5a2.75 2.75 0 0 0 5.5 0v-11a2.75 2.75 0 0 1 5.5 0V14", box(14.5, 14, 6, 5, 1.25), "M16 19v2.5h3V19"] },
@@ -63,4 +57,10 @@ export const SYMBOLS = {
   cart: { fill: "M5.5 7.5h15l-1.75 7.5H7z", lines: ["M2.5 3.5h2.25L7.25 16h11", "M5.5 7.5h15l-1.75 7.5H7", ring(8.75, 19.5, 1.25), ring(16.75, 19.5, 1.25)] },
 } satisfies Record<string, Drawing>;
 
-export type SymbolName = keyof typeof SYMBOLS;
+export type SymbolName = keyof typeof SYMBOLS | keyof typeof TRADE_SYMBOLS;
+
+let trades: Partial<Record<string, Drawing>> = {}, loading: Promise<void> | undefined;
+/** The drawing of a symbol; undefined while the trades' drawings aren't loaded. */
+export const drawingOf = (name: SymbolName): Drawing | undefined => (SYMBOLS as Partial<Record<string, Drawing>>)[name] || trades[name];
+/** Loads the trades' drawings once. Without a connection they are asked for again the next time. */
+export const loadTradeSymbols = () => (loading ??= import("./tradeSymbols").then((m) => { trades = m.TRADE_SYMBOLS; }, () => { loading = undefined; }));
