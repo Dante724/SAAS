@@ -218,3 +218,47 @@ PLACES = {
   feats=[("GST worked out for you", "Shown on the invoice, with your shop's name, address and tax number."), ("Engine hours at check-in", "Mowers, generators, chainsaws and cordless tools have their own fields."), ("Boats and outboards too", "Hull ID and engine serial stay on the boat's record."), ("A yes before the work", "Customers tick each line of the quote and sign on their phone."), ("Warranty kept apart", "Mark each job warranty or paid, and keep the paperwork straight."), ("Services booked before the season", "Customers pick from real time slots and get a reminder.")],
   faq=[("Does it work out 10% GST?", "Yes. An Australian shop starts with GST at 10%, inside the price. You can change it in Settings."), ("Can my ABN go on the invoice?", "Yes. Add it as your tax ID and it prints with your shop's details."), ("Does it connect to Xero or MYOB?", "Not today. Lists and reports export to CSV or Excel, and Pro sends invoices and payments to QuickBooks Online."), _USD]),
 }
+
+# The counter. Eight things each trade sells: name, price, what's under the price, icon or photo, tint.
+# The sale on screen starts with the first, fourth and sixth.
+_S = "Service"
+TILL = {
+ "phone": [("iPhone 14 Pro screen", 219, "6 in stock", "screen", 0), ("Galaxy S23 battery", 69, "9 in stock", "battery", 1), ("Power bank 10000", 39, "11 in stock", "pos-power", 0), ("Screen replacement", 89, _S, "wrench", 0), ("Tempered glass", 15, "46 in stock", "glass", 2), ("Phone case", 24, "32 in stock", "pos-case", 0), ("USB-C charger 30W", 29, "18 in stock", "pos-charger", 0), ("Wireless earbuds", 49, "14 in stock", "pos-earbuds", 0)],
+ "car": [("Engine oil 5W-30", 38, "24 in stock", "oil", 2), ("Front brake pads", 64, "8 in stock", "disc", 1), ("Car battery 70Ah", 159, "5 in stock", "battery", 1), ("Oil change", 59, _S, "wrench", 0), ("Headlight bulb H7", 14, "20 in stock", "bulb", 3), ("Oil filter", 12, "31 in stock", "filter", 0), ("Wiper blades", 26, "17 in stock", "blade", 2), ("Engine diagnostics", 95, _S, "gauge", 0)],
+ "washer": [("Drain pump", 58, "5 in stock", "gear", 0), ("Dryer belt", 19, "12 in stock", "belt", 2), ("Door seal", 46, "3 in stock", "disc", 1), ("Pump fitting", 55, _S, "wrench", 0), ("Water filter", 34, "17 in stock", "filter", 3), ("Descaler", 11, "28 in stock", "drop", 1), ("Inlet hose", 16, "14 in stock", "cable", 3), ("Diagnostic", 60, _S, "gauge", 0)],
+ "engine": [("Carburetor kit", 32, "8 in stock", "gear", 0), ("Mower blade", 27, "10 in stock", "blade", 1), ("Saw chain, 16 in", 24, "13 in stock", "belt", 2), ("Mower tune-up", 85, _S, "wrench", 0), ("Spark plug", 7, "40 in stock", "plug", 2), ("2-stroke oil", 9, "31 in stock", "drop", 1), ("Air filter", 14, "21 in stock", "filter", 3), ("Blade sharpening", 15, _S, "blade", 0)],
+ "boat": [("Impeller kit", 64, "6 in stock", "gear", 0), ("Fuel filter", 29, "12 in stock", "filter", 3), ("Spark plugs, set", 42, "9 in stock", "plug", 2), ("Impeller fitting", 140, _S, "wrench", 0), ("Gear oil", 22, "16 in stock", "drop", 1), ("Dock line", 26, "18 in stock", "cable", 3), ("Marine battery", 189, "3 in stock", "battery", 1), ("Winter storage prep", 210, _S, "box", 0)],
+ "suit": [("Trouser zip", 8, "24 in stock", "zip", 0), ("Suit buttons, set", 12, "30 in stock", "buttons", 2), ("Garment bag", 14, "19 in stock", "hanger", 3), ("Zip replacement", 22, _S, "scissors", 0), ("Silk tie", 35, "11 in stock", "tie", 1), ("Wooden hanger", 9, "42 in stock", "hanger", 2), ("Trouser hem", 18, _S, "scissors", 0), ("Jacket sleeves", 38, _S, "scissors", 0)],
+ "watch": [("Wedding band", 310, "6 in stock", "ring", 1), ("Watch battery", 6, "60 in stock", "battery", 2), ("Leather strap", 45, "12 in stock", "strap", 2), ("Ring engraving", 40, _S, "pen", 0), ("Silver ring", 79, "12 in stock", "ring", 3), ("Jewelry cleaner", 14, "25 in stock", "spray", 3), ("Battery change", 15, _S, "wrench", 0), ("Ring resizing", 55, _S, "ring", 0)],
+ "general": [("Vacuum belt", 12, "14 in stock", "belt", 0), ("Lamp socket", 9, "22 in stock", "bulb", 2), ("Extension cord", 16, "11 in stock", "cable", 3), ("Vacuum service", 45, _S, "wrench", 0), ("Bike inner tube", 8, "26 in stock", "disc", 1), ("Fuse pack", 6, "35 in stock", "box", 2), ("Multi-purpose oil", 7, "19 in stock", "oil", 1), ("Bench hour", 60, _S, "gauge", 0)],
+}
+TILL_SHOP = {"phone": "Phones", "car": "Cars", "washer": "Appliances", "engine": "Small engines", "boat": "Boats", "suit": "Tailoring", "watch": "Watches"}
+POS_PAIN = [("“I left my wallet in the car.”", "Put the sale on hold and serve the next person. When they're back, it opens as they left it."),
+            ("“Can I pay half in cash?”", "Split it. Part cash, part card, and the till keeps track of what's left to pay."),
+            ("“I've lost my receipt.”", "Find the sale and print it again, or send it by email or WhatsApp.")]
+POS_MORE = [("“Who gave that discount?”", "Set how much each person can take off. Anything above it asks for a manager's PIN before the sale goes through."),
+            ("“The shelf says six. There are two.”", "Stock comes off as you sell, whether the part went home in a bag or into a repair.", "Shop and Pro"),
+            ("“Didn't you buy this here?”", "Put the customer's name on the sale and it stays with their repairs, in one history.")]
+POS_FEATS = [("The change, worked out", "Tap what they handed you and the till shows what to give back."), ("Repairs and products together", "A part, the labor to fit it and a case, on one sale and one receipt."),
+             ("Pay later", "Save the sale, hand over the goods and take the money when it comes."), ("Gift cards, coupons and points", "Take them at the till, next to cash and card."),
+             ("Serial numbers on the sale", "Sell a refurbished phone and its serial number or IMEI goes out of stock with it.", "Shop and Pro"), ("Items that come back", "Open the sale, pick what was returned and pay it back the way it was paid.")]
+POS_FAQ = [("Is the POS included in every plan?", "Yes. It's part of Solo, Shop and Pro, with nothing extra to pay. Solo starts at $29 a month. Stock levels and barcode scanning start on Shop."),
+           ("Does it work with my card machine?", "Keep the card machine you have. Take the payment on it, press Card in Teckli, and the sale is recorded as paid by card. Teckli doesn't process the card itself."),
+           ("Can I sell accessories and repairs in one sale?", "Yes. Add products and services to the same sale. The customer pays one total and gets one receipt."),
+           ("Can I scan barcodes?", "Yes, on Shop and Pro. Scan an item and it goes into the sale. You can also type part of the name."),
+           ("Do I need special hardware?", "No. Teckli runs in the browser on the computer, tablet or phone you already have."),
+           ("What is a repair shop POS?", "A point of sale that also knows about repairs. It rings up parts, labor and accessories, and keeps each sale with the customer's jobs, so you don't run a till and a repair system side by side.")]
+SEO["repair-shop-pos"] = ("repair-shop-pos-software/", "Repair Shop POS Software for Repairs and Retail | Teckli", "Repair shop POS software on every plan, from $29/mo. Sell parts, labor and accessories in one sale, split cash and card, and send the receipt.")
+
+TILL_NAME = {"phone": "Phones", "car": "Auto", "washer": "Appliance", "engine": "Engines", "boat": "Marine", "suit": "Tailoring", "watch": "Jewelry", "general": "Repairs"}
+# Each trade page has its own counter, its own items and its own words.
+TILL_PAGE = {
+ "phone-repair": ("phone", "A phone repair POS for the screen and the case.", "Ring up the part, the fitting and the accessories together. The sale stays on the customer's page, next to their repairs."),
+ "auto-repair": ("car", "Sell the oil change, the oil and the wipers.", "Parts, labor and what's on the shelf go on one sale, whether it's a full service or a bulb over the counter."),
+ "appliance-repair": ("washer", "They came for the washer. Sell them the filter too.", "Belts, filters, hoses and the fitting go on the same sale, with one receipt for the customer."),
+ "small-engine-repair": ("engine", "Blades, plugs and oil, over the same counter.", "Sell a spark plug in seconds, or put the whole tune-up and its parts on one sale."),
+ "marine-repair": ("boat", "One till for impellers, oil and dock lines.", "Owners stop by for a part or settle up for the season. Either way it takes one sale at one counter."),
+ "general-repair": ("general", "A counter for whatever comes through the door.", "Charge for an hour on the bench, a belt and a bulb in one go. Type part of a name to find anything you sell."),
+ "tailor": ("suit", "Take the trousers up and sell the tie.", "Alterations, buttons, garment bags and ties go on one sale, with the customer's name on it."),
+ "watch-repair": ("watch", "A jewelry and watch shop POS, from rings to batteries.", "Sell the ring, the engraving and the cleaner together. A two-minute battery change goes through the same till."),
+}

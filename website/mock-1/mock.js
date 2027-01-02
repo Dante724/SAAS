@@ -31,7 +31,7 @@
   const seenOnce = (el, at = .3) => { if (still || !("IntersectionObserver" in window)) return el.classList.add("play"); new IntersectionObserver((es, o) => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("play"); o.disconnect(); } }), { threshold: at }).observe(el); };
   const onceEls = [];
 
-  let mbHook = () => {};
+  let mbHook = () => {}, tillHook = () => {}, tillTrade = null;
   /* ══ Motion ══════════════════════════════════════════════════════════════
      Scenes run on their own while they are on screen, and loop.
      A click or key press inside a scene hands it to the visitor for good.
@@ -101,6 +101,7 @@
     const shopWords = () => { $("b", todoB[0]).textContent = `8 ${JOBS[k].many} overdue`; $("b", todoB[2]).textContent = `7 ${JOBS[k].many} ready for pickup`; };
     /* The rest of the page: phone story, work order and reports */
     const follow = n => {
+      tillTrade = n; tillHook(n);
       const j = JOBS[n]; $$("[data-j]").forEach(e => { e.textContent = j.w[e.dataset.j]; });
       $$("img[data-jp]").forEach(e => { const [s, a] = j.pics[e.dataset.jp]; e.src = s; e.alt = a; });
       const r = $(`template[data-rep=${n}]`).content.children; $$(".rep-s").forEach((f, i) => { f.innerHTML = r[i].innerHTML; });
@@ -572,6 +573,79 @@
     return () => { const bars = btns.map(bar); scene($(".reps"), [pick, $(".reps")], async w => { for (;;) { bars[on](5200); await w(5200); bars[on](0); open(1 - on); } }, () => bars.forEach(b => b(0)), .35); };
   });
 
+  /* ── The counter: a till that adds up ── */
+  part("#pos", box => {
+    const D = JSON.parse($("#tills").textContent), usd = v => "$" + v.toLocaleString("en-US"), START = [0, 3, 5], picks = $$("#poPick button");
+    const ic = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`, sum = $("#poSum"), lines = $("#poLines"), find = $("#poFind"), go = $("#poGo");
+    let k = box.dataset.k, items = D.sets[k], cart = new Map(), way = "Cash", got = 0, was = 0;
+    const mini = $("#poMini"), miniOk = $(".pm-ok"), still2 = h => h.replace(/<button[^>]*>/g, "<i>").replace(/<\/button>/g, "</i>");
+    const total = () => [...cart].reduce((t, [i, q]) => t + items[i].p * q, 0);
+    const pay = () => {
+      const t = total(), b = Math.floor(t / 50) * 50 + 50, c = b % 100 ? b + 50 : b + 100; if (got < t || ![t, b, c].includes(got)) got = t;
+      $$("[data-pay]", box).forEach(x => pressed(x, x.dataset.pay === way));
+      const cash = way === "Cash"; $("#poCash").hidden = !cash; $("#poMachine").hidden = cash; $("#poMachine").textContent = way === "Card" ? "Take it on your card machine, then press Charge." : "Recorded in your bank account.";
+      $$("#poCash button").forEach((x, n) => { const v = [t, b, c][n]; x.dataset.cash = v; x.textContent = usd(v); x.disabled = !t; pressed(x, !!t && v === got); });
+      $("#poChange").textContent = usd(cash ? got - t : 0); go.textContent = t ? `Charge ${usd(t)}` : "Charge"; go.disabled = !t;
+      $$(".po-w span", mini).forEach(x => x.classList.toggle("on", x.textContent === way)); $(".pm-t", mini).textContent = usd(t); $(".po-go", mini).textContent = go.textContent;
+      sum.tw = 0; if (moving && was !== t) tween(sum, was, t, 420, v => usd(Math.round(v))); else sum.textContent = usd(t); was = t;
+    };
+    const paint = fresh => {
+      const n = [...cart.values()].reduce((a, b) => a + b, 0); $("#poCount").textContent = n ? n + (n === 1 ? " item" : " items") : "";
+      $$(".po-t", box).forEach(b => { const q = cart.get(+b.dataset.i) || 0; b.classList.toggle("on", q > 0); $("u", b).textContent = q || ""; });
+      lines.innerHTML = [...cart].map(([i, q]) => { const x = items[i]; return `<li><i class="po-i t${x.t}">${x.i}</i><div><p>${x.n}</p><span class="po-q"><button type="button" data-q="${i},-1" aria-label="One less, ${x.n}">${ic("minus")}</button><b>${q}</b><button type="button" data-q="${i},1" aria-label="One more, ${x.n}">${ic("plus")}</button></span></div><b>${usd(x.p * q)}</b></li>`; }).join("") || '<li class="po-e">Tap an item to start a sale.</li>';
+      $(".po-ls", mini).innerHTML = still2(lines.innerHTML); $(".pm-n", mini).textContent = $("#poCount").textContent; const ml = $(".po-ls", mini); ml.scrollTop = 1e4; if (fresh && moving) ml.lastElementChild.animate([{ opacity: 0, transform: "translateX(-1rem)" }, {}], { duration: 450, delay: 500, easing: OUT, fill: "backwards" });
+      if (fresh && moving) { const l = lines.lastElementChild; lines.scrollTop = 1e4; l.animate([{ opacity: 0, transform: "translateX(-1.5rem)" }, {}], { duration: 450, easing: OUT }); }
+      pay();
+    };
+    const shown = done => { $("#poOpen").hidden = done; $("#poDone").hidden = !done; $("#poClear").hidden = done; mini.style.visibility = done ? "hidden" : ""; miniOk.hidden = !done; if (done) { $(".po-pd", miniOk).textContent = $("#poPaid").textContent; if (moving) $(".po-ok", miniOk).animate([{ transform: "scale(.3)", opacity: 0 }, {}], { duration: 600, easing: OUT }); } };
+    /* The item leaves the shelf and lands on its line in the sale */
+    const fly = i => {
+      const from = $(`.po-t[data-i="${i}"] .po-i`, box), q = $(`[data-q="${i},1"]`, lines), to = q && $(".po-i", q.closest("li")); if (!moving || !to || box.clientWidth < 800) return;
+      const o = box.getBoundingClientRect(), a = from.getBoundingClientRect(), b = to.getBoundingClientRect(), c = from.cloneNode(true); c.classList.add("po-fly"); c.setAttribute("aria-hidden", "true");
+      c.style.cssText = `left:${a.left - o.left}px;top:${a.top - o.top}px;width:${a.width}px;height:${a.height}px`; box.append(c);
+      const x = b.left + b.width / 2 - a.left - a.width / 2, y = b.top + b.height / 2 - a.top - a.height / 2, z = b.height / a.height, at = (m, r) => `translate(${x * m}px,${y * m - r}px)`;
+      c.animate([{ transform: "none" }, { transform: at(.45, 46) + ` scale(${(1 + z) / 2}) rotate(4deg)`, offset: .5 }, { transform: at(1, 0) + ` scale(${z})`, opacity: 1, offset: .92 }, { transform: at(1, 0) + ` scale(${z})`, opacity: 0 }], { duration: 720, easing: IO }).onfinish = () => c.remove();
+      to.animate([{ opacity: 0 }, { opacity: 0, offset: .9 }, {}], { duration: 720 });
+    };
+    const add = i => { shown(false); const fresh = !cart.has(i); cart.set(i, (cart.get(i) || 0) + 1); paint(fresh); fly(i); if (moving) $(`.po-t[data-i="${i}"] u`, box).animate([{ transform: "scale(0)" }, { transform: "scale(1.25)", offset: .6 }, {}], { duration: 380, easing: OUT }); };
+    const charge = () => {
+      const t = total(), ch = way === "Cash" ? got - t : 0; if (!t) return;
+      $("#poPaid").textContent = `${usd(t)} paid`; $("#poHow").textContent = way === "Cash" ? (ch ? `${usd(got)} in cash. Give back ${usd(ch)}.` : "Exact cash. No change to give.") : way === "Card" ? "By card, on your own machine." : "By bank transfer."; $("#poSent").textContent = "";
+      const row = (a, v, c = "") => `<p${c}><span>${a}</span><b>${usd(v)}</b></p>`, all = [...cart], more = all.slice(3).reduce((s, [i, q]) => s + items[i].p * q, 0);
+      $("#poSlip").innerHTML = all.slice(0, 3).map(([i, q]) => row((q > 1 ? q + " x " : "") + items[i].n, items[i].p * q)).join("") + (more ? row(`${all.length - 3} more`, more) : "") + row("Total", t, ' class="t"') + (ch ? row("Change", ch) : ""); shown(true);
+      if (moving) $("#poSlip").animate([{ transform: "translateY(-101%)" }, { transform: "translateY(-62%)", offset: .3 }, { transform: "translateY(-60%)", offset: .42 }, { transform: "translateY(-22%)", offset: .74 }, { transform: "translateY(-20%)", offset: .84 }, {}], { duration: 1300, delay: 250, fill: "backwards" });
+      if (moving) [...$("#poDone").children].forEach((c, n) => c.animate([{ opacity: 0, transform: n ? "translateY(.75rem)" : "scale(.4)" }, {}], { duration: 500, delay: n * 70, easing: OUT, fill: "backwards" }));
+    };
+    const send = t => { $("#poSent").textContent = t; if (moving) { $(".po-slip", box).animate([{}, { transform: "translateY(-.625rem) scale(1.02)" }, {}], { duration: 520, easing: OUT }); $("#poSent").animate([rise, {}], { duration: 450, easing: OUT }); } };
+    const reset = (on = START) => { cart = new Map(on.map(i => [i, 1])); way = "Cash"; got = 0; shown(false); paint(); };
+    const shop = n => {
+      k = n; items = D.sets[n]; find.value = ""; filter(); $("#poTag").textContent = "Sample " + D.shops[n]; $("#poName").textContent = D.names[n]; picks.forEach(b => pressed(b, b.dataset.till === n));
+      $$(".po-t", box).forEach((b, i) => { const x = items[i], ico = $("i", b); ico.className = "po-i t" + x.t; ico.innerHTML = x.i; $("b", b).textContent = x.n; $("strong", b).textContent = usd(x.p); $("em", b).textContent = x.s; if (moving) b.animate([{ opacity: 0, transform: "translateY(.75rem)" }, {}], { duration: 450, delay: i * 35, easing: OUT, fill: "backwards" }); });
+      reset();
+    };
+    const filter = () => { const s = find.value.trim().toLowerCase(); let n = 0; $$(".po-g li", box).forEach((l, i) => { l.hidden = !!s && !items[i].n.toLowerCase().includes(s); n += !l.hidden; }); $("#poNone").hidden = n > 0; };
+    find.addEventListener("input", filter);
+    box.addEventListener("click", ev => {
+      const b = ev.target.closest("button"); if (!b) return; const d = b.dataset;
+      if (d.i) add(+d.i);
+      else if (d.q) { const [i, v] = d.q.split(",").map(Number), q = cart.get(i) + v; if (q) cart.set(i, q); else cart.delete(i); paint(); ($(`[data-q="${i},${v}"]`, lines) || $("button", lines) || find).focus({ preventScroll: true }); }
+      else if (d.pay) { way = d.pay; pay(); } else if (d.cash) { got = +d.cash; pay(); }
+      else if (d.rc) send(d.rc);
+      else if (b === go) { charge(); $("#poNext").focus({ preventScroll: true }); } else if (b.id === "poNext" || b.id === "poClear") { reset([]); find.focus({ preventScroll: true }); }
+    });
+    tillHook = shop; if (tillTrade && tillTrade !== k) shop(tillTrade); else reset();
+    let s; picks.forEach(b => b.addEventListener("click", () => { shop(b.dataset.till); if (s) { s.stop(); s.go(); } }));
+    return () => {
+      const me = actor(box, "Sam"), tile = i => $(`.po-t[data-i="${i}"]`, box); me.name("Sam");
+      s = scene(box, [box], async w => { for (;;) {
+        reset([START[0], START[1]]); await w(900); await me.press(w, tile(START[2]), .5); add(START[2]); await w(700);
+        await me.press(w, $$("#poCash button")[1], .5); got = +$$("#poCash button")[1].dataset.cash; pay(); await w(700);
+        await me.press(w, go, .55); charge(); await w(1900); const wa = $$(".po-x button", box)[2]; await me.press(w, wa, .5); send(wa.dataset.rc); await w(700); me.hide(); await w(2000);
+        if (picks.length) { const ks = picks.map(b => b.dataset.till); shop(ks[(ks.indexOf(k) + 1) % ks.length]); await w(500); }
+      } }, () => { me.hide(); $$(".po-fly", box).forEach(f => f.remove()); if (!s || !s.held) reset(); }, .45);
+    };
+  });
+
   /* ── Menu panel ── */
   part(".sub-b", b => {
     const p = $("#indMenu"), li = b.parentElement, desk = matchMedia("(min-width:1000px)"); let t;
@@ -590,7 +664,7 @@
     /* Headlines rise word by word, blocks follow */
     const words = el => { [...el.childNodes].forEach(n => { if (n.nodeType !== 3 || !n.data.trim()) return; const f = document.createDocumentFragment(); n.data.split(/([ \n]+)/).forEach(t => { if (!t) return; if (/^[ \n]+$/.test(t)) return f.append(" "); const s = document.createElement("span"); s.className = "wd"; s.textContent = t; f.append(s); }); n.replaceWith(f); }); $$(".wd", el).forEach((s, i) => s.style.setProperty("--i", i)); };
     $$(".title,#indTitle,#startTitle").forEach(t => { words(t); t.classList.add("rw"); });
-    const groups = [".head .lede", "#industries>.wrap>.lede", ".pills", ".panels", ".bill", ".app-copy>*", ".pq-i", ".pcar", ".slab", ".icons li", ".trades li", ".plans article", ".proms li", ".end .lede", ".end .ctas", "#tracker", ".phead .lede", ".phead .ctas", ".phead-pic", ".intake", ".who li", ".feats li", ".five li", ".faq details", ".movein", ".both", ".draft", ".safe li", ".calc", ".tk-s", ".wt", ".reps"];
+    const groups = [".head .lede", "#industries>.wrap>.lede", ".pills", ".panels", ".bill", ".app-copy>*", ".pq-i", ".pcar", ".slab", ".icons li", ".trades li", ".plans article", ".proms li", ".end .lede", ".end .ctas", "#tracker", ".phead .lede", ".phead .ctas", ".phead-pic", ".intake", ".who li", ".feats li", ".five li", ".faq details", ".movein", ".both", ".draft", ".safe li", ".calc", ".tk-s", ".wt", ".reps", ".pos", ".pains li", ".po-ph"];
     groups.forEach(g => $$(g).forEach((e, i) => { e.classList.add("rv"); e.style.setProperty("--i", g.includes(">*") || / (li|article)$/.test(g) || g === ".pq-i" ? i % 8 : 0); }));
     const ro = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting && e.boundingClientRect.top > 0) return; e.target.classList.add("in"); ro.unobserve(e.target); setTimeout(() => e.target.classList.remove("rv", "rw"), 2200); }), { rootMargin: "0px 0px -12% 0px" });
     $$(".rv,.rw").forEach(e => ro.observe(e));

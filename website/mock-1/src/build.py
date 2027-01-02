@@ -67,7 +67,7 @@ def header(cur):
 def footer():
     t = read("footer.html").replace("{{A}}", A)
     links = "".join(f'<li><a href="{s}.html">{e(n)}</a></li>' for n, s in [x[:2] for x in C.NAV[:5]] + [("Tailoring", "tailor"), ("Watches & jewelry", "watch-repair"), ("Everything else", "general-repair")])
-    cols = f'''<div><p class="foot-h">Product</p><ul><li><a href="product.html">Product tour</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="switching.html">Switching to Teckli</a></li><li><a href="../changelog/">What's new</a></li></ul></div>
+    cols = f'''<div><p class="foot-h">Product</p><ul><li><a href="product.html">Product tour</a></li><li><a href="repair-shop-pos.html">Repair shop POS</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="switching.html">Switching to Teckli</a></li><li><a href="../changelog/">What's new</a></li></ul></div>
       <div><p class="foot-h">Industries</p><ul>{links}</ul></div>
       <div><p class="foot-h">Resources</p><ul><li><a href="repair-ticket.html">Free repair ticket</a></li><li><a href="repair-price.html">Repair price calculator</a></li><li><a href="../compare/">Compare Teckli</a></li><li><a href="../guides/choose-repair-shop-software/">How to choose</a></li><li><a href="pricing.html#faq">Questions</a></li></ul></div>
       <div><p class="foot-h">Company</p><ul><li><a href="about.html">About us</a></li><li><button type="button" data-demo>Book a demo</button></li><li><button type="button" data-live="sign-in">Sign in</button></li><li><a href="uae.html">UAE</a></li><li><a href="uk.html">UK</a></li><li><a href="australia.html">Australia</a></li></ul></div>'''
@@ -84,11 +84,11 @@ def schema(name, title, desc, main):
     org = {"@type": "Organization", "@id": SITE + "#org", "name": "Teckli", "url": SITE, "logo": SITE + "assets/icon-512.png", "email": "hello@tekly.app"}
     g = [org, {"@type": "WebSite", "@id": SITE + "#website", "name": "Teckli", "url": SITE, "publisher": {"@id": SITE + "#org"}},
          {"@type": "WebPage", "@id": url + "#page", "url": url, "name": title, "description": desc, "inLanguage": "en", "isPartOf": {"@id": SITE + "#website"}}]
-    if name in ("index", "pricing") or name in C.TRADES or name in C.PLACES:
+    if name in ("index", "pricing", "repair-shop-pos") or name in C.TRADES or name in C.PLACES:
         offers = [{"@type": "Offer", "name": n, "price": p, "priceCurrency": "USD", "url": SITE + "pricing/", "priceSpecification": {"@type": "UnitPriceSpecification", "price": p, "priceCurrency": "USD", "unitCode": "MON"}} for n, p in (("Solo", "29"), ("Shop", "69"), ("Pro", "129"))]
         g.append({"@type": "SoftwareApplication", "name": "Teckli", "applicationCategory": "BusinessApplication", "operatingSystem": "Web browser", "url": url, "description": desc, "publisher": {"@id": SITE + "#org"}, "offers": offers})
     if name != "index":
-        trail = [("Teckli", SITE)] + ([("Industries", SITE + C.SEO["industries"][0])] if name in C.TRADES else []) + [(C.TRADES[name]["name"] if name in C.TRADES else {"repair-ticket": "Repair ticket template", "repair-price": "Repair price calculator", **{k: v["name"] for k, v in C.PLACES.items()}}.get(name, name.capitalize()), url)]
+        trail = [("Teckli", SITE)] + ([("Industries", SITE + C.SEO["industries"][0])] if name in C.TRADES else []) + [(C.TRADES[name]["name"] if name in C.TRADES else {"repair-ticket": "Repair ticket template", "repair-price": "Repair price calculator", "repair-shop-pos": "Repair shop POS", **{k: v["name"] for k, v in C.PLACES.items()}}.get(name, name.capitalize()), url)]
         g.append({"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": n, "item": u} for i, (n, u) in enumerate(trail)]})
     shown = re.sub(r"<template.*?</template>", "", main, flags=re.S)
     qa = re.findall(r"<details[^>]*><summary>(.*?)<svg.*?</summary><p>(.*?)</p></details>", shown, flags=re.S)
@@ -399,7 +399,7 @@ def trade(slug):
 <section class="sec" aria-labelledby="fiveTitle">
   <div class="wrap"><div class="head"><h2 class="title" id="fiveTitle">From check-in to paid.</h2></div><ol class="five">{five}</ol></div>
 </section>
-<section class="sec tight" aria-labelledby="fTitle">
+{pos_trade(slug)}<section class="sec" aria-labelledby="fTitle">
   <div class="wrap two-col top"><div><h2 class="title stick" id="fTitle">What you get at the bench.</h2></div><ul class="feats">{feats}</ul></div>
 </section>
 ''' + (own_page() if slug == "general-repair" else "") + reports(C.TRADE_JOB[slug]) + free_links(slug) + faq(t["faq"] + [C.COST, C.MOVE], f'{"Good questions" if slug == "general-repair" else t["name"] + ", answered"}.') + trades(skip=slug) + end(item=nb[0].lower() + nb[1:] if nb[0].isupper() else nb))
@@ -504,8 +504,129 @@ def calc():
 '''
 
 
+ICON = {
+ "screen": '<rect x="6.500" y="2.500" width="11" height="17" rx="2"/><path d="M9.500 11l5-5M9.500 15l5-5M10 19.500v2h5"/>',
+ "battery": '<rect x="2.500" y="7" width="16.500" height="10" rx="2.500"/><path d="M21.500 10.500v3M6.500 10.500v3M10.500 10.500v3M14.500 10.500v3"/>',
+ "wrench": '<path d="M14.800 6.200a4.500 4.500 0 0 1 5.600-2.600l-3 3 .8 2.200 2.200.8 1.100-1.100a4.500 4.500 0 0 1-6.300 4.700L8 20.400a2.100 2.100 0 0 1-3-3l7.300-7.200a4.500 4.500 0 0 1 2.500-4z" transform="translate(-1 0)"/>',
+ "glass": '<rect x="3.500" y="6.500" width="11" height="15" rx="2"/><path d="M8.500 2.500h10a2 2 0 0 1 2 2v12M6.500 14.500l4.500-4.500M7.500 17.500l4-4"/>',
+ "disc": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.500"/>',
+ "filter": '<path d="M5 6.500h14v11a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3zM7.500 6.500v-3h9v3M9 10.500v6M12 10.500v6M15 10.500v6"/>',
+ "drop": '<path d="M12 3s6.500 7 6.500 11.500a6.500 6.500 0 0 1-13 0C5.500 10 12 3 12 3zM9 14.500a3 3 0 0 0 3 3"/>',
+ "blade": '<path d="M3 17L19.500 4.500l1.500 2L6 19.500zM12.500 10.500l2 2.600"/>',
+ "bulb": '<path d="M9 16.500c0-2-3-3.500-3-7a6 6 0 0 1 12 0c0 3.500-3 5-3 7zM9.500 19.500h5M10.500 22h3"/>',
+ "gauge": '<path d="M4 18a9 9 0 1 1 16 0zM12 14.500l4-5"/>',
+ "gear": '<circle cx="12" cy="12" r="6.500"/><circle cx="12" cy="12" r="2.500"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3M5.300 5.300l2.100 2.100M16.600 16.600l2.100 2.100M5.300 18.700l2.100-2.100M16.600 7.400l2.100-2.100"/>',
+ "belt": '<rect x="2.500" y="6.500" width="19" height="11" rx="5.500"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="12" r="2"/>',
+ "cable": '<path d="M7 9v6.500a3.500 3.500 0 0 0 7 0v-7a3 3 0 0 1 6 0V15M5 3.500h4V9H5zM18 15h4v5.500h-4z" transform="translate(-1.500 0)"/>',
+ "plug": '<path d="M10 2.500h4v4h-4zM8.500 6.500h7v5h-7zM10 11.500h4v6h-4zM12 17.500v2.500h3"/>',
+ "box": '<path d="M3.500 8L12 3.500 20.500 8v8.500L12 21l-8.500-4.500zM3.500 8l8.500 4.500L20.500 8M12 12.500V21"/>',
+ "zip": '<path d="M8 2.500v19M16 2.500v19M8 5h3M8 9h3M13 7h3M13 11h3M10.500 13h3v6h-3z"/>',
+ "buttons": '<circle cx="8.500" cy="8.500" r="5.500"/><circle cx="16.500" cy="16.500" r="4.500"/><path d="M7 7.500v.1M10 7.500v.1M7 10v.1M10 10v.1M15.500 16.500v.1M17.500 16.500v.1"/>',
+ "hanger": '<path d="M9.500 6a2.500 2.500 0 1 1 3.500 2.300c-.7.300-1 .7-1 1.500l8.500 6c1 .8.700 2.200-.7 2.200H4.200c-1.400 0-1.700-1.400-.7-2.200l8.500-6"/>',
+ "scissors": '<circle cx="6" cy="6.500" r="2.800"/><circle cx="6" cy="17.500" r="2.800"/><path d="M8.300 8.200L20.500 17M8.300 15.800L20.500 7"/>',
+ "tie": '<path d="M9.500 2.500h5l-1 4.500 3 11-4.500 3.500L7.500 18l3-11zM10.500 7h3"/>',
+ "ring": '<circle cx="12" cy="15" r="6.500"/><path d="M9 8.800L7.500 5.500 9.500 3h5l2 2.500L15 8.800M7.500 5.500h9"/>',
+ "pen": '<path d="M6.500 14.500L16 3.500l4 3.500-9.500 11-4.500 1zM13.500 6.500l4 3.500M3 21.500c2-1.500 3.500 1.500 5.500 0s3.500 1.500 5.500 0"/>',
+ "spray": '<path d="M8 10.500h7l1.500 4v7h-10v-7zM9.500 10.500V6h4v4.500M7 3.500h7.500V6H7zM18 3v.1M20.500 2v.1M20.500 5v.1M6.500 15.500h10"/>',
+ "oil": '<path d="M6 7.500h9l3.500 3.500v10.500H6zM8.500 7.500v-4h4v4M12 11.500s2.500 2.600 2.500 4.200a2.500 2.500 0 0 1-5 0c0-1.600 2.500-4.200 2.500-4.200z"/>',
+ "strap": '<circle cx="12" cy="12" r="4.500"/><path d="M9 8.500l.8-6h4.400l.8 6M9 15.500l.8 6h4.400l.8-6"/>',
+}
+
+
+def pos_pic(k, small=""):
+    return img(k).replace('width="600" height="400"', "").replace('width="1280" height="853"', 'width="418" height="210"') if k.startswith("pos-") else f'<svg viewBox="0 0 24 24" aria-hidden="true">{ICON[k]}</svg>'
+
+
+def pos_data(ks=tuple(C.TILL_SHOP)):
+    d = {"sets": {k: [dict(n=n, p=p, s=s, i=pos_pic(i), t=t) for n, p, s, i, t in C.TILL[k]] for k in ks}, "shops": {k: shop_of(k) for k in ks}, "names": {k: C.TILL_NAME[k] for k in ks}}
+    return f'<script type="application/json" id="tills">{json.dumps(d, ensure_ascii=False).replace("</", "<" + chr(92) + "/")}</script>\n'
+
+
+def shop_of(k):
+    return C.SAMPLE[k]["shop"] if k in C.SAMPLE else "repair shop"
+
+
+def sale_lines(k="phone", on=(0, 3, 5), live=True):
+    t = C.TILL[k]
+    step = lambda i, n: (f'<button type="button" data-q="{i},-1" aria-label="One less, {q(n)}">{svg("minus")}</button><b>1</b><button type="button" data-q="{i},1" aria-label="One more, {q(n)}">{svg("plus")}</button>' if live else f'<i>{svg("minus")}</i><b>1</b><i>{svg("plus")}</i>')
+    return "".join(f'<li><i class="po-i t{t[i][4]}">{pos_pic(t[i][3])}</i><div><p>{e(t[i][0])}</p><span class="po-q">{step(i, t[i][0])}</span></div><b>${t[i][1]}</b></li>' for i in on)
+
+
+def pos(k="phone"):
+    t, on = C.TILL[k], (0, 3, 5)
+    tot = sum(t[i][1] for i in on)
+    b = tot // 50 * 50 + 50
+    menu = "".join(f"<p>{h}</p>" + "".join(f"<span{' class=on' if x == 'Sales' else ''}>{x}</span>" for x in xs) for h, xs in (("Front desk", ("Inquiries", "Appointments", "Chats")), ("Workshop", ("Work orders", "Tasks")), ("Commerce", ("Sales", "Invoices", "Inventory"))))
+    side = f'<div class="po-side" aria-hidden="true"><b>Main Street <span id="poName">{C.TILL_NAME[k]}</span></b>{menu}</div>'
+    phone = f'<div class="ph po-mini" aria-hidden="true"><div class="ph-s"><div id="poMini"><div class="po-h"><b>Sale</b><span class="pm-n">3 items</span></div><div class="po-c"><i class="av c">C</i><p><b>Chris</b><span>(555) 010-0142</span></p></div><ul class="po-ls">{sale_lines(k, live=False)}</ul><div class="po-f"><p class="po-tot"><span>Total</span><b class="pm-t">${tot}</b></p><div class="po-w"><span class="on">Cash</span><span>Card</span><span>Bank</span></div><p class="ubtn po-go">Charge ${tot}</p></div></div><div class="pm-ok" hidden><div class="po-ok">{CHECK}</div><p class="po-pd"></p><p class="po-sub">Receipt ready</p></div></div></div>'
+    tiles = "".join(f'<li><button type="button" class="po-t{" on" if i in on else ""}" data-i="{i}"><i class="po-i t{x[4]}">{pos_pic(x[3])}</i><span><b>{e(x[0])}</b><strong>${x[1]}</strong><em>{x[2]}</em></span><u>{1 if i in on else ""}</u></button></li>' for i, x in enumerate(t))
+    ways = "".join(f'<button type="button" data-pay="{w}" aria-pressed="{"true" if w == "Cash" else "false"}">{w}</button>' for w in ("Cash", "Card", "Bank"))
+    cash = "".join(f'<button type="button" data-cash="{v}" aria-pressed="{"true" if v == tot else "false"}">${v}</button>' for v in (tot, b, b + (50 if b % 100 else 100)))
+    return f'''<div class="pos-w"><div class="win pos" id="pos" data-k="{k}">
+      <div class="win-top"><b>Sales</b><span class="tag" id="poTag">Sample {e(shop_of(k))}</span></div>
+      <div class="po">{side}
+        <div class="po-l"><label class="po-s"><span class="vh">Search items</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L21 21"/></svg><input type="search" id="poFind" placeholder="Search items" autocomplete="off"></label>
+          <ul class="po-g" id="poGrid">{tiles}</ul><p class="po-n" id="poNone" hidden>Nothing by that name in this sample.</p></div>
+        <div class="po-r" role="group" aria-label="Current sale">
+          <div class="po-h"><b>Sale</b><span id="poCount">3 items</span><button type="button" id="poClear">Clear</button></div>
+          <div class="po-c"><i class="av c" aria-hidden="true">C</i><p><b>Chris</b><span>(555) 010-0142</span></p></div>
+          <div class="po-z"><div class="po-a" id="poOpen"><ul class="po-ls" id="poLines">{sale_lines(k)}</ul>
+            <div class="po-f"><p class="po-tot"><span>Total</span><b id="poSum">${tot}</b></p>
+              <div class="po-w" role="group" aria-label="Paid by">{ways}</div>
+              <div class="po-k" id="poCash" role="group" aria-label="Cash received">{cash}</div><p class="po-m" id="poMachine" hidden></p>
+              <p class="po-ch"><span>Change to give</span><b id="poChange">$0</b></p>
+              <button type="button" class="ubtn po-go" id="poGo">Charge ${tot}</button></div></div>
+          <div class="po-d" id="poDone" hidden><div class="po-ok">{CHECK}</div><p class="po-pd" id="poPaid"></p><p class="po-sub" id="poHow"></p><div class="po-slip" aria-hidden="true"><div id="poSlip"></div></div>
+            <div class="po-x" role="group" aria-label="Receipt"><button type="button" data-rc="Receipt printed.">Print</button><button type="button" data-rc="Receipt emailed to Chris.">Email</button><button type="button" data-rc="Receipt sent to Chris on WhatsApp.">WhatsApp</button></div><p class="po-sent" id="poSent" role="status"></p>
+            <button type="button" class="ubtn po-go" id="poNext">Next sale</button></div></div>
+        </div>
+      </div>
+    </div>{phone}</div>'''
+
+
+def pains(items):
+    return '<ul class="pains">' + "".join(f'<li><h3>{e(x[0])}</h3><p>{e(x[1])}</p>{f"<p class=plan-n>On {x[2]}</p>" if len(x) > 2 else ""}</li>' for x in items) + "</ul>"
+
+
+def pos_home():
+    return f'''<section class="sec grey" id="counter" aria-labelledby="posTitle">
+  <div class="wrap">
+    <div class="head row"><h2 class="title" id="posTitle">A repair shop POS, already built in.</h2><div><p class="lede">Sell a part, the labor to fit it and something off the shelf, all in one sale. No second till to add up at closing time.</p><a class="link" href="repair-shop-pos.html">See the POS {ARR}</a></div></div>
+    {pos()}
+    <p class="cap">Sample data. Go on, ring something up. The POS is on every plan, and stock levels are on Shop and Pro.</p>
+    {pains(C.POS_PAIN)}
+  </div>
+</section>
+''' + pos_data()
+
+
+def pos_trade(slug):
+    k, t, l = C.TILL_PAGE[slug]
+    return f'''<section class="sec grey" id="counter" aria-labelledby="posTitle">
+  <div class="wrap">
+    <div class="head row"><h2 class="title" id="posTitle">{e(t)}</h2><div><p class="lede">{e(l)}</p><a class="link" href="repair-shop-pos.html">See the POS {ARR}</a></div></div>
+    {pos(k)}
+    <p class="cap">Sample data. Tap an item to ring it up. The POS is on every plan, and stock levels are on Shop and Pro.</p>
+  </div>
+</section>
+''' + pos_data((k,))
+
+
+def pos_page():
+    pick = "".join(f'<button type="button" data-till="{k}" aria-pressed="{"true" if k == "phone" else "false"}">{n}</button>' for k, n in C.TILL_SHOP.items())
+    feats = "".join(f'<li><h3>{e(f[0])}{f" <span class=tag>{f[2]}</span>" if len(f) > 2 else ""}</h3><p>{e(f[1])}</p></li>' for f in C.POS_FEATS)
+    phone = f'''<div class="po-ph"><div class="ph"><div class="ph-s"><div class="po-h"><b>Sale</b><span>3 items</span></div><div class="po-c"><i class="av c" aria-hidden="true">C</i><p><b>Chris</b><span>(555) 010-0142</span></p></div><ul class="po-ls">{sale_lines(live=False)}</ul><div class="po-f"><p class="po-tot"><span>Total</span><b>$332</b></p><div class="po-w"><span class="on">Cash</span><span>Card</span><span>Bank</span></div><p class="ubtn po-go">Charge $332</p></div></div></div></div>'''
+    page("repair-shop-pos", phead("Repair shop POS software for the repair and the&nbsp;retail.", "One till for parts, labor and whatever is on the shelf. Each sale stays with the customer and their repairs, so nothing gets typed twice.", cls="wide pos-top") + f'''<section class="sec tight" aria-labelledby="tryTitle"><div class="wrap">
+    <div class="po-bar"><h2 id="tryTitle">Try it with your trade</h2><div class="bill po-pick" role="group" aria-label="Trade" id="poPick">{pick}</div></div>
+    {pos()}<p class="cap">Sample data. Tap items, take the cash and see the change.</p></div></section>
+''' + pos_data() + f'''<section class="sec grey" aria-labelledby="painTitle"><div class="wrap"><div class="head"><h2 class="title" id="painTitle">You've heard these at your counter.</h2><p class="lede">Here is what the till does about each one.</p></div>{pains(C.POS_PAIN + C.POS_MORE)}</div></section>
+<section class="sec" aria-labelledby="poPhT"><div class="wrap two-col po-two"><div class="copy"><h2 class="title" id="poPhT">Busy at the front? Take the sale on a phone.</h2><p class="lede">The same counter fits a phone screen. Add the item, take the money and send the receipt from wherever the customer is standing.</p><div class="ctas">{TRY}{DEMO}</div></div>{phone}</div></section>
+<section class="sec tight" aria-labelledby="poFT"><div class="wrap two-col top"><div><h2 class="title stick" id="poFT">Everything a counter needs.</h2></div><ul class="feats">{feats}</ul></div></section>
+''' + calc() + trades(lead=False) + faq(C.POS_FAQ + [C.MOVE], "Repair shop POS, answered.") + end())
+
+
 def main():
-    home = sec("hero").replace("{{TCHIPS}}", tchips()) + strip() + both() + pieces() + reports("phone") + trades() + switching_home() + calc() + faq(C.FAQ) + end() + pitches() + samples()
+    home = sec("hero").replace("{{TCHIPS}}", tchips()) + strip() + both() + pieces() + pos_home() + reports("phone") + trades() + switching_home() + calc() + faq(C.FAQ) + end() + pitches() + samples()
     page("index", home)
 
     ai = "".join(f'<li><h3>{e(n)} <span class="tag">{p}</span></h3><p>{e(d)}</p></li>' for n, p, d in C.AI)
@@ -519,7 +640,7 @@ def main():
     more = f'''<section class="sec" aria-labelledby="woTitle"><div class="wrap"><div class="head"><h2 class="title" id="woTitle">What usually ends up on sticky notes.</h2></div><div class="wt w3"><table><thead><tr><th scope="col"><span class="vh">Task</span></th><th scope="col">With Teckli</th><th scope="col">Without</th></tr></thead><tbody>{wo}</tbody></table></div></div></section>
 <section class="sec grey" id="security" aria-labelledby="safeTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="safeTitle">You decide who can refund, discount or see passcodes.</h2></div><ul class="feats one safe">{safe}</ul></div></section>
 '''
-    tour = re.sub(r'\s*<p class="after">.*?</p>', "", sec("tour"), flags=re.S)
+    tour = re.sub(r'\s*<p class="after">.*?</p>', "", sec("tour"), flags=re.S).replace("<h3>Quick POS</h3>", '<h3><a class="inl" href="repair-shop-pos.html">Quick POS</a></h3>')
     page("product", phead("Everything between “it's broken” and “all done”.", "Intake, estimates, approvals, parts, people and payments, on one screen your whole shop can read.", cls="wide") + sec("flow") + sec("app") + sec("problems") + sec("day") + draft + sec("reports") + tour + more + end(item="iPhone\u00a014\u00a0Pro"))
 
     pr = sec("pricing").replace('<div class="plans" id="plans">', '<h2 class="vh">Plans</h2><div class="plans" id="plans">').replace('<h2 class="title" id="priceTitle">Three plans, from $29 a month.</h2>', '<h1 class="title" id="priceTitle">Three plans, from $29 a month.</h1>')
@@ -553,6 +674,7 @@ def main():
         place(k)
     ticket()
     pricer()
+    pos_page()
 
 
 main()
