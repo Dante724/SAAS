@@ -13,7 +13,7 @@ export type ItemDraft = {
   color: string; condition: string; full: number;     // how many times its full form was saved. A number asked for before that no longer counts.
   passcode: string;                 // its unlock code, so the bench can test it. Stored locked on the item.
   item: ItemMatch | null;           // one the shop already has, picked in the number box
-  taken: string;                    // the number Tekly gave an item without one (Generate)
+  taken: string;                    // the number Teckli gave an item without one (Generate)
   newOwner: boolean;
   custom: Record<string, any>;      // the shop's own item fields
   filled: string;                   // what the shop's rules filled in there, so it isn't taken for typing
@@ -105,7 +105,7 @@ export function useNumberMoves(r: ItemDraft, kind: IdentifierField["kind"], set:
   }, [r.id, kind]);   // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-/** An item on a job always has a number: its own, or one Tekly gives. Where items carry none, it is given on saving. */
+/** An item on a job always has a number: its own, or one Teckli gives. Where items carry none, it is given on saving. */
 export const numberProblem = (r: ItemDraft, box: IdentifierField) =>
   (r.item || box.own || draftNumber(r) ? null : `Enter the ${box.kind === "serial" ? box.label.toLowerCase() : box.label}, or tap Generate if it has none`);
 

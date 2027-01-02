@@ -2,7 +2,7 @@
 
 Owner rule ("Yes to both"; a failed payment never extends): only a signature-checked
 ``invoice.paid`` / ``invoice.payment_succeeded`` for an invoice with status ``paid`` counts, on
-Tekly's own Stripe account. sub_end becomes the UTC date of the invoice's subscription line
+Teckli's own Stripe account. sub_end becomes the UTC date of the invoice's subscription line
 ``period.end`` and never moves back. ``customer.subscription.updated`` never moves it: at a
 renewal Stripe advances current_period_end before the invoice is charged, and that charge can fail.
 Each event id applies once (billing_events), every change writes one admin action-log row

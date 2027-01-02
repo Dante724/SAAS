@@ -1,4 +1,4 @@
-"""Bins and serial units stay in step (found comparing Tekly bins with Orderry, 2026-12-27).
+"""Bins and serial units stay in step (found comparing Teckli bins with Orderry, 2026-12-27).
 
 For every flow that moves stock, the quantity in each bin must equal the in-stock serial units whose
 passport names that bin, and the movements must say which bin changed. Each test moves real stock

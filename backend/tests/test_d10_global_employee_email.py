@@ -1,4 +1,4 @@
-"""Owner decision 10 ("Yes, keep it (a)"): an employee email is unique across all of Tekly, not per
+"""Owner decision 10 ("Yes, keep it (a)"): an employee email is unique across all of Teckli, not per
 shop. Sign-in, password reset and invites find a person by email alone, with no shop picker, so one
 email must always resolve to exactly one person. These tests lock that in. A "choose your shop" step is
 a post-beta follow-up; if it is ever built, these tests are the ones to change, on purpose.
@@ -34,7 +34,7 @@ def test_the_unique_index_is_on_lower_email_with_no_shop_column():
     idx = {i.name: i for i in Employee.__table__.indexes}["uq_employees_email_lower"]
     assert idx.unique
     cols = [str(e) for e in idx.expressions]
-    assert cols == ["lower(email)"], cols   # not (org_id, lower(email)): one email, one person in Tekly
+    assert cols == ["lower(email)"], cols   # not (org_id, lower(email)): one email, one person in Teckli
 
 
 async def test_the_database_refuses_one_email_in_two_shops(db):

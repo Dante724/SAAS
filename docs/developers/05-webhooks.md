@@ -1,10 +1,10 @@
 # Webhooks
 
-Webhooks tell your system when something happens in a shop: a job is created, an invoice is paid, an appointment is booked. Tekly sends an HTTPS `POST` with a signed JSON body to a URL you choose. It's faster and cheaper than polling the API.
+Webhooks tell your system when something happens in a shop: a job is created, an invoice is paid, an appointment is booked. Teckli sends an HTTPS `POST` with a signed JSON body to a URL you choose. It's faster and cheaper than polling the API.
 
 ## Set up an endpoint
 
-1. In Tekly, go to **Settings → Integrations → Webhooks** and choose **Add endpoint**. You need the **Manage company settings** permission.
+1. In Teckli, go to **Settings → Integrations → Webhooks** and choose **Add endpoint**. You need the **Manage company settings** permission.
 2. Enter the **Endpoint URL**, a public `https://` address (see [URL rules](#url-rules)), and an optional **Description**, for example `Accounting sync`.
 3. Under **Events**, keep **All events** or **Choose events** to pick some. The list comes from the [event catalogue](06-events.md).
 4. Save, then copy the **Signing secret**. It starts with `whsec_` and is **shown only once**. Keep it with your receiver.
@@ -14,7 +14,7 @@ From the same screen you can edit an endpoint, turn it off and on, **Delete** it
 
 A shop can have up to **10 endpoints**.
 
-## What Tekly sends
+## What Teckli sends
 
 ```http
 POST /tekly HTTP/1.1
@@ -77,7 +77,7 @@ Anyone who learns your URL can POST to it. Check the signature on **every** deli
 
 ### How the signature works
 
-1. Tekly takes the current Unix time `t` and the **exact raw body** it is about to send.
+1. Teckli takes the current Unix time `t` and the **exact raw body** it is about to send.
 2. It builds the signed payload: `t`, then a `.`, then the body. For example `1792951681.{"id":"evt_…",…}`.
 3. It computes **HMAC-SHA256** of that payload, keyed with your signing secret (the whole string, `whsec_` included), and hex-encodes it, lowercase.
 4. It sends `Tekly-Signature: t=<t>,v1=<hex>`. While a [secret rotation](#rotate-the-signing-secret) is under way, there's one `v1` per active secret: `t=…,v1=<new>,v1=<old>`.
@@ -346,9 +346,9 @@ assert(!tekly_verify_signature($body, $header, 'whsec_test_5WbX3nC1p9QeK2tLmZ8rY
 ## Respond quickly with a 2xx
 
 - **Any `2xx`** counts as delivered. Everything else counts as a failure and is retried: `3xx`, `4xx`, `5xx`, a timeout, or a connection error.
-- **Redirects aren't followed.** A `301` or `302` is a failure, so give Tekly the final URL.
+- **Redirects aren't followed.** A `301` or `302` is a failure, so give Teckli the final URL.
 - Each attempt has **10 seconds** in total, with 5 seconds for each network step. Answer first, then do the work: store the event, return `2xx`, and process it from a queue.
-- Tekly reads at most the first 4 KB of your response and doesn't store it. The body you return doesn't matter.
+- Teckli reads at most the first 4 KB of your response and doesn't store it. The body you return doesn't matter.
 
 ## Retries and backoff
 
@@ -366,11 +366,11 @@ A failed delivery is retried on this schedule, measured from the previous attemp
 
 After the 7th attempt, the delivery stays **Failed**. You can still [redeliver](#redeliver) it by hand. Retries run on a one-minute sweep, so allow up to about a minute of extra delay.
 
-Events are only sent for changes that were actually saved. If the change in Tekly fails and is rolled back, no webhook goes out.
+Events are only sent for changes that were actually saved. If the change in Teckli fails and is rolled back, no webhook goes out.
 
 ## Automatic disabling
 
-If an endpoint has failed **continuously for 24 hours**, Tekly turns it off and tells everyone in the shop with **Manage company settings** in the app: *Webhook turned off*. The endpoint shows **Turned off** with the reason. While it's off, nothing is sent and its queued deliveries are dropped.
+If an endpoint has failed **continuously for 24 hours**, Teckli turns it off and tells everyone in the shop with **Manage company settings** in the app: *Webhook turned off*. The endpoint shows **Turned off** with the reason. While it's off, nothing is sent and its queued deliveries are dropped.
 
 Fix the receiver, then turn the endpoint back on in **Settings → Integrations → Webhooks**. That restarts the 24-hour clock. Redeliver anything important from **Recent deliveries**.
 
@@ -388,7 +388,7 @@ One successful delivery resets the clock, so an endpoint that is only sometimes 
   "org_id": "3c2b8f1e-7a45-4d0b-9e61-2f8a5c7d9b10",
   "created_at": "2026-10-25T18:06:57Z",
   "data": {
-    "message": "Test event from Tekly",
+    "message": "Test event from Teckli",
     "endpoint_id": "fe945c77-0c39-47f5-be62-22dceb6ce509"
   },
   "at": "2026-10-25T18:06:57.530915"
@@ -405,7 +405,7 @@ You can't redeliver a delivery that's still being sent, or one whose endpoint is
 
 ## De-duplication
 
-Tekly delivers **at least once**. Network problems, retries and redeliveries mean you can get the same delivery more than once. Make your handler idempotent:
+Teckli delivers **at least once**. Network problems, retries and redeliveries mean you can get the same delivery more than once. Make your handler idempotent:
 
 - Store each `Tekly-Webhook-Id` you've processed, for at least a few days, and skip ones you've seen.
 - Or key your writes on the event `id` (`evt_…`), or on the record id in `data`, so applying an event twice changes nothing.
@@ -427,7 +427,7 @@ Deliveries to one endpoint go out one at a time, but **order isn't guaranteed**.
 | Credentials | No `user:password@` in the URL. |
 | Length | Up to 500 characters. |
 
-The URL is checked when you save it, and again on every attempt. Tekly connects to the exact address that passed the check, so a DNS change can't point a delivery at an internal service. A URL that fails on save gets `URL must be a public https:// address`. One that fails at delivery time is logged as `Blocked: URL is not an allowed public https address`.
+The URL is checked when you save it, and again on every attempt. Teckli connects to the exact address that passed the check, so a DNS change can't point a delivery at an internal service. A URL that fails on save gets `URL must be a public https:// address`. One that fails at delivery time is logged as `Blocked: URL is not an allowed public https address`.
 
 To test a receiver on your own machine, expose it through an HTTPS tunnel that gives you a public hostname. `localhost` and private addresses are always refused.
 
@@ -444,7 +444,7 @@ Rotate when someone who had the secret leaves, if it may have leaked, or on a re
 
 With an API key, use [API v2](10-api-v2.md#webhooks): `GET /api/v2/webhooks`, `POST /api/v2/webhooks` and `DELETE /api/v2/webhooks/{id}`. They need a key with **`webhooks:read`** or **`webhooks:write`**, picked under **Only some things**; keys with `read`, `write` or `*` can't use them. They follow the same rules as the app: up to 10 endpoints, catalogue events only, the [URL rules](#url-rules), a `whsec_` secret shown once in the create response, and a delete that keeps the delivery log. Rotating the secret, test events and redelivery stay in the app.
 
-Everything the app does is also at `/api/webhooks`, for a **signed-in staff session** with **Manage company settings**. API keys can't call those routes. They exist for the Tekly app itself and aren't part of the public, versioned API.
+Everything the app does is also at `/api/webhooks`, for a **signed-in staff session** with **Manage company settings**. API keys can't call those routes. They exist for the Teckli app itself and aren't part of the public, versioned API.
 
 ## Automation rule webhooks
 

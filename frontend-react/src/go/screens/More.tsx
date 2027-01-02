@@ -48,9 +48,9 @@ export default function More() {
     catch { setPush(was); }
   }
   const pushNote: Record<string, string> = {
-    unsupported: "On iPhone, add Tekly Go to your Home Screen first (Share → Add to Home Screen), then open it from there.",
+    unsupported: "On iPhone, add Teckli Go to your Home Screen first (Share → Add to Home Screen), then open it from there.",
     "not-configured": "Your shop hasn't set up notifications yet.",
-    denied: "Notifications are blocked. Allow them for Tekly in your phone's Settings.",
+    denied: "Notifications are blocked. Allow them for Teckli in your phone's Settings.",
   };
 
   const lock = useLock();
@@ -146,7 +146,7 @@ export default function More() {
         </Card>
         <p className={`px-1 mt-2 text-go-sub ${lock.pinRequired && !lock.pinSet ? "text-amber-800" : "text-ink-secondary"}`}>
           {lock.pinRequired && !lock.pinSet ? "You'll need a PIN to take payments or make pay links on this phone. " : ""}
-          After 5 idle minutes Tekly asks for it before taking money, and it locks the app after 10.
+          After 5 idle minutes Teckli asks for it before taking money, and it locks the app after 10.
           {lock.pinSet && faceOk ? " Only turn on Face ID / Touch ID if this phone is yours: anyone it recognises can use it." : ""}
         </p>
       </Section>
@@ -174,7 +174,7 @@ export default function More() {
       </Section>
 
       <Card className="divide-y-[0.5px] divide-slate-200">
-        <a href="/" className="min-h-[3rem] flex items-center gap-3 px-4 text-ink-primary active:bg-slate-50 rounded-t-xl"><ExternalLink size={18} className="text-ink-tertiary" />Open the full Tekly app</a>
+        <a href="/" className="min-h-[3rem] flex items-center gap-3 px-4 text-ink-primary active:bg-slate-50 rounded-t-xl"><ExternalLink size={18} className="text-ink-tertiary" />Open the full Teckli app</a>
         <button onClick={signOut} className="w-full min-h-[3rem] flex items-center gap-3 px-4 text-left font-semibold text-rose-700 active:bg-slate-50 rounded-b-xl"><LogOut size={18} />Sign out</button>
       </Card>
     </Page>

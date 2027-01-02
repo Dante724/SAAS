@@ -17,7 +17,7 @@ import "../index.css";
 
 applyTheme();
 watchSystemTheme();
-setClientTag(GO_CLIENT);   // every API call says it came from Tekly Go
+setClientTag(GO_CLIENT);   // every API call says it came from Teckli Go
 
 if (!hasToken()) {
   // a job opened from a label (or any deep link) comes back to that job after signing in

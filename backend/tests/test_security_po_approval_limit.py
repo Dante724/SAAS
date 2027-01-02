@@ -1,14 +1,14 @@
 """H-37 — the purchase-order spend-approval limit: OPTIONAL, OFF by default, and once ON it
 can't be bypassed, with a proper approve/reject flow behind its own permission.
 
-Owner decision (29 Dec 2026): keep Tekly's numeric PO limit (Build 144ah) but make it an
+Owner decision (29 Dec 2026): keep Teckli's numeric PO limit (Build 144ah) but make it an
 optional, off-by-default control — blank/zero = no gate at all (small-shop default, matching
 plain Orderry, where no approval wording appears). When on, only POs at/above the limit need
 approval; placing one needs the dedicated `can_approve_purchase_orders` right. A role without it
 is never dead-ended: the PO is parked as a pending approval request a manager can approve/reject.
 
 NOT Orderry parity (Orderry's PO approval is a status workflow with no numeric limit) — this is
-Tekly's own hardening, held as its own security PR.
+Teckli's own hardening, held as its own security PR.
 """
 import uuid
 

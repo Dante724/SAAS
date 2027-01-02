@@ -72,7 +72,7 @@ async def get_tag(db: AsyncSession, org_id: str, tag_id: str) -> Tag:
 
 
 def _not_system(t: Tag) -> None:
-    """Membership tags ("Boat Care member") are Tekly's: added and removed with the plan."""
+    """Membership tags ("Boat Care member") are Teckli's: added and removed with the plan."""
     if getattr(t, "system", False):
         raise HTTPException(409, "This tag is managed automatically by memberships")
 

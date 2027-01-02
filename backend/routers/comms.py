@@ -127,7 +127,7 @@ async def call_webhook(
     org_id: str = Query(..., description="org the VoIP number belongs to"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Provider → Tekly call event. Token-gated (Build 110): the provider must
+    """Provider → Teckli call event. Token-gated (Build 110): the provider must
     present the org's X-Webhook-Token; records the call and matches (or, per the
     D2 automation, creates) the client by phone so an incoming call can pop their record."""
     await verify_org_webhook(db, org_id, request)

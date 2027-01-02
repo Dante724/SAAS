@@ -48,7 +48,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     # -- Core --
-    APP_NAME: str = "Tekly"
+    APP_NAME: str = "Teckli"
     # development|staging|production|test. Unset means production: only an explicit development
     # or test relaxes the fail-closed checks (default SECRET_KEY, CORS '*', simulated payments).
     ENVIRONMENT: str = "production"
@@ -495,7 +495,7 @@ class Settings(BaseSettings):
             if self.is_production:
                 raise ValueError(
                     "STRIPE_BILLING_SECRET_KEY must be set in production: shops can't subscribe "
-                    "to Tekly without it. See .env.example (Tekly subscription billing).")
+                    "to Teckli without it. See .env.example (Teckli subscription billing).")
             return
         missing = [n for n in ("STRIPE_BILLING_WEBHOOK_SECRET", "PUBLIC_BASE_URL",
                                *(f"STRIPE_BILLING_PRICE_{p}_{t}" for p in ("SOLO", "SHOP", "PRO", "SHOP_SEAT")

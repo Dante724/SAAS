@@ -32,12 +32,12 @@ function AccountId({ value }: { value: string }) {
   return (
     <div className="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-3">
       <div className="min-w-0">
-        <div className="text-xs font-semibold text-ink-tertiary">Tekly account ID</div>
+        <div className="text-xs font-semibold text-ink-tertiary">Teckli account ID</div>
         <div className="font-mono text-sm text-ink-primary select-all">{value}</div>
       </div>
       <button type="button" onClick={copy} className={buttonClass("secondary", "sm", "ml-auto")}>
         <M n={copied ? "check" : "content_copy"} c="text-sm" />{copied ? "Copied" : "Copy"}</button>
-      <div className="w-full text-xs text-ink-tertiary">Tekly support asks for it.</div>
+      <div className="w-full text-xs text-ink-tertiary">Teckli support asks for it.</div>
     </div>
   );
 }

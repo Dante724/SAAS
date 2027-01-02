@@ -1,4 +1,4 @@
-"""The /admin platform portal API: Tekly's own back office.
+"""The /admin platform portal API: Teckli's own back office.
 
 Sign-in (password, then 2-step) lives on a small public router. Everything else
 sits on a router whose dependency requires a live 2-step session, so a new route
@@ -196,7 +196,7 @@ async def mfa_setup(data: TicketIn, db: AsyncSession = Depends(get_db)):
     secret = mfa.new_secret()
     admin.mfa_secret = crypto.encrypt(secret)
     await db.commit()
-    return {"secret": secret, "uri": mfa.provisioning_uri(secret, account=admin.email, issuer="Tekly admin")}
+    return {"secret": secret, "uri": mfa.provisioning_uri(secret, account=admin.email, issuer="Teckli admin")}
 
 
 @public.post("/mfa/setup/confirm")
@@ -772,7 +772,7 @@ async def patch_employee_window(org_id: str, emp_id: str, data: EmployeeWindow,
     # PR B: their API keys pause with them (checked at use); flag each so the shop sees why.
     from backend.services.apikeys import creator_status, flag_creator_keys
     if creator_status(emp, None, True) != "active":
-        await flag_creator_keys(db, emp, actor_id=None, why="access dates or account switched off by Tekly")
+        await flag_creator_keys(db, emp, actor_id=None, why="access dates or account switched off by Teckli")
     await admin_log.write(db, admin=ctx.admin, action="staff_access", org_id=org.id, target=emp.id, before=before,
                           after={"access_start": _iso(emp.access_start), "access_end": _iso(emp.access_end),
                                  "active": emp.active}, reason=data.reason, ip=ctx.ip)

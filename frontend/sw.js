@@ -12,7 +12,7 @@
    for the /tech app only: requests from the main app's pages go straight to the network, so
    its data (clients, prices, costs) never lands in a cache that outlives sign-out.
 */
-const VERSION = 'ros-tech-v9';   // v9: plan-aware clock (v8: scan opens jobs via /api/scan/resolve; v7: escaped tech app, XSS fix)
+const VERSION = 'ros-tech-v10';   // v10: Teckli name and icons (v9: plan-aware clock; v8: scan opens jobs via /api/scan/resolve; v7: escaped tech app, XSS fix)
 const SHELL_CACHE = `shell-${VERSION}`;
 const STATIC_CACHE = `static-${VERSION}`;
 const API_CACHE = `api-${VERSION}`;
@@ -136,8 +136,8 @@ self.addEventListener('sync', (e) => {
 // ── Push notifications ──
 self.addEventListener('push', (e) => {
   let data = {};
-  try { data = e.data ? e.data.json() : {}; } catch { data = { title: 'Tekly', body: e.data && e.data.text() }; }
-  const title = data.title || 'Tekly';
+  try { data = e.data ? e.data.json() : {}; } catch { data = { title: 'Teckli', body: e.data && e.data.text() }; }
+  const title = data.title || 'Teckli';
   const options = {
     body: data.body || '',
     icon: '/static/icons/icon-192.png',

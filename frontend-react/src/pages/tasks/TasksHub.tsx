@@ -66,7 +66,7 @@ export default function TasksHub() {
       )}
       {/* One polite live region that is always on the page, so screen readers announce each
           message (Done, Undo, errors) even though the toast comes and goes. Light surface, like
-          Tekly Go's toasts; a problem gets the soft rose tint. */}
+          Teckli Go's toasts; a problem gets the soft rose tint. */}
       <div role="status" aria-live="polite" className="fixed inset-x-0 bottom-6 z-[70] flex justify-center px-4 pointer-events-none">
         {toast && (
           <div className={`pointer-events-auto flex items-center gap-3 pl-4 pr-2 py-2 rounded-xl border text-xs font-semibold shadow-clay-drawer max-w-md

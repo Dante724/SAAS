@@ -159,8 +159,8 @@ async def email_disconnect(
 
 class TestSendIn(BaseModel):
     to: str
-    subject: str = "Tekly test email"
-    body: str = "This is a test message sent from your connected account via Tekly."
+    subject: str = "Teckli test email"
+    body: str = "This is a test message sent from your connected account via Teckli."
 
 
 @router.post("/{conn_id}/test")

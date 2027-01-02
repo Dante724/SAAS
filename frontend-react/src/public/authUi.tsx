@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import Button from "../components/Button";
-import { TeklyMark } from "../components/brand/TeklyLogo";
+import { TeckliMark } from "../components/brand/TeckliLogo";
 import PublicLayout, { Field, PublicTitle, inputCls, selectCls } from "./PublicLayout";
 
 // Shared look for every signed-out page (sign in, sign up, reset password, verify email,
@@ -12,7 +12,7 @@ import PublicLayout, { Field, PublicTitle, inputCls, selectCls } from "./PublicL
 export { Field, inputCls, selectCls };
 
 export function Mark({ size = 56 }: { size?: number }) {
-  return <TeklyMark size={size} />;
+  return <TeckliMark size={size} />;
 }
 
 export function AuthShell({ title, sub, icon, children }: {

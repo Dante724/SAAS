@@ -1,4 +1,4 @@
-"""Tekly Go messaging: templates filled in on the server, consent respected, and a text the
+"""Teckli Go messaging: templates filled in on the server, consent respected, and a text the
 person confirms as sent shows in the job history and the customer's portal thread."""
 import uuid
 

@@ -1,6 +1,6 @@
 {
-  "name": "Tekly Technician",
-  "short_name": "Tekly Tech",
+  "name": "Teckli Technician",
+  "short_name": "Teckli Tech",
   "description": "Complete work orders from your phone — offline-capable field app for repair technicians.",
   "id": "/tech",
   "start_url": "/tech",
@@ -8,7 +8,7 @@
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait-primary",
-  "background_color": "#060b1a",
+  "background_color": "#071633",
   "theme_color": "#060b1a",
   "categories": ["business", "productivity"],
   "icons": [

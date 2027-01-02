@@ -14,7 +14,7 @@
 | Timestamps | `created_at`, `issued_at`, `started_at`, `ended_at`, `canceled_at` | ISO 8601 in **UTC**, written without an offset, for example `2026-10-25T18:06:01.474163`. |
 | Scheduled times | `scheduled_for` on appointments and work orders | The **shop's wall-clock time** at that location, written without an offset, for example `2026-10-28T10:30:00` means 10:30 on the shop's own clock. |
 
-When you **send** `scheduled_for` with an offset (`2026-10-28T15:30:00Z` or `…+01:00`), Tekly converts it to the location's clock. Without an offset, it's taken as wall-clock time. `started_at` on a time entry with an offset is converted to UTC; without one, it's taken as UTC.
+When you **send** `scheduled_for` with an offset (`2026-10-28T15:30:00Z` or `…+01:00`), Teckli converts it to the location's clock. Without an offset, it's taken as wall-clock time. `started_at` on a time entry with an offset is converted to UTC; without one, it's taken as UTC.
 
 ### Money
 
@@ -79,7 +79,7 @@ def all_pages(session, url, **params):
 
 ## Errors
 
-Tekly uses standard HTTP status codes. Errors always carry `detail`.
+Teckli uses standard HTTP status codes. Errors always carry `detail`.
 
 | Status | Meaning | What to do |
 |---|---|---|
@@ -157,7 +157,7 @@ An id in the path or body that belongs to **another shop** is treated exactly li
 
 Each API key has its own limit: **120 requests a minute** unless it was given another one (1 to 6,000) when it was created. The key list in the app shows each key's limit. The limit counts every call with that key, on v1 and v2 together, and a rotated key's old and new secrets share it.
 
-On top of that, every key also counts towards a shop-wide ceiling of 600 requests a minute per key, the same one that limits Tekly's own screens. It only matters for keys set above 600. Requests with an invalid key count against the caller's IP address instead.
+On top of that, every key also counts towards a shop-wide ceiling of 600 requests a minute per key, the same one that limits Teckli's own screens. It only matters for keys set above 600. Requests with an invalid key count against the caller's IP address instead.
 
 Every response carries:
 
@@ -199,7 +199,7 @@ def request_with_retry(session, method, url, attempts=5, **kwargs):
 
 ## Idempotency
 
-Networks fail. If a `POST` times out, you can't tell whether Tekly created the record. An **`Idempotency-Key`** makes the retry safe.
+Networks fail. If a `POST` times out, you can't tell whether Teckli created the record. An **`Idempotency-Key`** makes the retry safe.
 
 Send a unique value, such as a UUID or your own form-submission id, in the `Idempotency-Key` header on any `POST`, on v1 or [v2](10-api-v2.md):
 
@@ -211,7 +211,7 @@ curl -X POST "$TEKLY_BASE_URL/orders" \
   -d '{"location_id": "2b9e4c71-5d3a-4f8e-a1b6-7c0d9e2f3a48", "complaint": "Cracked screen"}'
 ```
 
-How Tekly treats a key you've used before:
+How Teckli treats a key you've used before:
 
 | You send | You get |
 |---|---|

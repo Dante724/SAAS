@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Backup restore drill: dump a Tekly database, restore it into a scratch database, prove it.
+"""Backup restore drill: dump a Teckli database, restore it into a scratch database, prove it.
 
     python scripts/restore_drill.py                         # uses $DATABASE_URL
     python scripts/restore_drill.py --source-url postgresql+asyncpg://u:p@host/db --keep

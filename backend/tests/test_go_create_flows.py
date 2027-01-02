@@ -1,4 +1,4 @@
-"""Tekly Go create/finish flows: the server enforces what the phone app hides.
+"""Teckli Go create/finish flows: the server enforces what the phone app hides.
 
 - estimates need can_create_estimates; finishing a job needs can_close_tickets;
   payments need can_take_payments and can't exceed the balance; pay links need

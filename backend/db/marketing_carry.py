@@ -1,6 +1,6 @@
 """Marketing source, copied onto every new job and sale from its client (P3-06, D21).
 
-Jobs are made in many places (counter, inquiry, self check-in, appointment, duplicate, API, Tekly Go)
+Jobs are made in many places (counter, inquiry, self check-in, appointment, duplicate, API, Teckli Go)
 and sales at the till and through the API. Rather than edit each one, a before-flush hook gives a NEW
 order or sale its client's source, campaign and medium when it has none of its own yet. It never
 overwrites: a route that already set a source (an inquiry's, a tracked link's) wins.

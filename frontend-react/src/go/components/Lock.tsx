@@ -190,9 +190,9 @@ function SetupForm({ pinSet, what, onDone }: { pinSet: boolean; what: string; on
   return (
     <form className="px-2 pb-2 space-y-3" onSubmit={(e) => { e.preventDefault(); save(); }}>
       <p className="text-go-body text-ink-secondary">
-        {pinSet ? "Pick a new PIN." : `${what}: set a PIN first.`} Tekly asks for it before taking money once the phone has been idle 5 minutes, and to unlock after 10.
+        {pinSet ? "Pick a new PIN." : `${what}: set a PIN first.`} Teckli asks for it before taking money once the phone has been idle 5 minutes, and to unlock after 10.
       </p>
-      <label className="block text-go-sub font-semibold text-ink-tertiary">Your Tekly password
+      <label className="block text-go-sub font-semibold text-ink-tertiary">Your Teckli password
         <input type="password" autoComplete="current-password" value={password} onChange={(e) => { setPassword(e.target.value); setErr(null); }} className={field} />
       </label>
       <div className="grid grid-cols-2 gap-3">
@@ -212,7 +212,7 @@ function SetupForm({ pinSet, what, onDone }: { pinSet: boolean; what: string; on
 function LockScreen({ name, uid, onUnlock }: { name?: string; uid?: string; onUnlock: () => void }) {
   return (
     <div className="fixed inset-0 z-[80] bg-canvas text-ink-primary overflow-y-auto pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
-      role="dialog" aria-modal="true" aria-label="Tekly Go is locked">
+      role="dialog" aria-modal="true" aria-label="Teckli Go is locked">
       <div className="min-h-full flex flex-col items-center justify-center px-4 py-8">
         <div className="w-full max-w-sm md:bg-white md:rounded-2xl md:border md:border-slate-100 md:px-6 md:py-8 text-center">
           <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-[1.25rem] bg-primary text-white text-go-title font-semibold">{initials(name)}</span>

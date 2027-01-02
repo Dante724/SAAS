@@ -370,8 +370,8 @@ async def _void_remote_payment(conn: QboConnection, remote_id: str) -> None:
 
 
 async def void_payments(db: AsyncSession, org_id: str, payment_ids) -> None:
-    """Audit DB-11: a payment voided in Tekly that was already pushed to QBO is voided there too,
-    so the books don't keep money Tekly no longer counts. Each attempt is logged; when QBO isn't
+    """Audit DB-11: a payment voided in Teckli that was already pushed to QBO is voided there too,
+    so the books don't keep money Teckli no longer counts. Each attempt is logged; when QBO isn't
     reachable (not connected, token or network failure) a 'failed' log names the QBO payment to void
     by hand. The mapping is kept: it still says which QBO record this was. Best effort, called after
     the void is committed; commits its own log rows and never raises."""
@@ -383,7 +383,7 @@ async def void_payments(db: AsyncSession, org_id: str, payment_ids) -> None:
             conn = await get_connection(db, org_id)
             if not is_configured() or not conn or not conn.connected:
                 await _log(db, org_id, "payment", pid, "failed", remote_id=m.remote_id,
-                           error=f"Voided in Tekly; QuickBooks is not connected, so void payment "
+                           error=f"Voided in Teckli; QuickBooks is not connected, so void payment "
                                  f"{m.remote_id} there by hand")
             else:
                 try:
@@ -392,7 +392,7 @@ async def void_payments(db: AsyncSession, org_id: str, payment_ids) -> None:
                     await _log(db, org_id, "payment", pid, "voided", remote_id=m.remote_id)
                 except Exception as exc:  # noqa: BLE001 — recorded for a person, never raised
                     await _log(db, org_id, "payment", pid, "failed", remote_id=m.remote_id,
-                               error=f"Voided in Tekly; voiding QuickBooks payment {m.remote_id} "
+                               error=f"Voided in Teckli; voiding QuickBooks payment {m.remote_id} "
                                      f"failed: {str(exc)[:200]}")
             await db.commit()
         except Exception:  # noqa: BLE001 — the local void already stands
@@ -440,7 +440,7 @@ async def _query(conn: QboConnection, sql: str) -> list[dict]:
 
 async def pull(db: AsyncSession, org_id: str, entity_type: str) -> dict:
     """Build 144ag — two-way: import existing QBO customers/items and link them to
-    Tekly records by name/email, so future pushes *update* rather than duplicate.
+    Teckli records by name/email, so future pushes *update* rather than duplicate.
     Never creates local records; only fills the mapping table. Gated + best-effort.
     """
     from backend.models import Client, Part

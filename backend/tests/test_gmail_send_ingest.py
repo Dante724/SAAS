@@ -57,7 +57,7 @@ async def test_notifications_prefer_connected_gmail(monkeypatch, db, client, ten
 @pytest.mark.asyncio
 async def test_gmail_connect_asks_send_only_no_restricted_read_scope():
     """Owner 2026-11-16: send-only Gmail. gmail.readonly is a Google *restricted* scope
-    (yearly paid CASA audit), so Tekly no longer requests it. Inbox reading is archived
+    (yearly paid CASA audit), so Teckli no longer requests it. Inbox reading is archived
     at git tag archive/gmail-inbox-read and can be restored later."""
     scopes = email_oauth.GMAIL_SCOPE.split()
     assert "https://www.googleapis.com/auth/gmail.send" in scopes

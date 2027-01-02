@@ -1,5 +1,5 @@
 """WS-C — inquiries everywhere: missed call → inquiry (Twilio + Aircall), richer inquiries,
-the idempotent create Tekly Go uses, and the inquiry settings."""
+the idempotent create Teckli Go uses, and the inquiry settings."""
 import pytest
 from sqlalchemy import select
 

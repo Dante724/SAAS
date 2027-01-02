@@ -2,7 +2,7 @@
 
     GET  /api/imports/{kind}/template?fmt=xlsx|csv   the fill-in template
     GET  /api/imports/{kind}/export?fmt=xlsx|csv     services / assets as a file that imports back
-                                                     (Tekly ID per row: a re-import updates that record)
+                                                     (Teckli ID per row: a re-import updates that record)
     POST /api/imports/parse?kind=…&supplier_id=…     read an XLSX/CSV → headers, rows, suggested mapping
     POST /api/imports/{kind}/preview                 dry run: a verdict per row, writes nothing
     POST /api/imports/{kind}/commit                  save the good rows, skip the red ones

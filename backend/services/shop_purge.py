@@ -21,7 +21,7 @@ ON DELETE SET NULL and its bins go first). Plus the shop's media objects (local 
 What is kept, and why (owner, 2026-11-14): the platform's own records about the shop stay, the
 shop's data goes (``admin_shop_notes``, the admin team's notes and calls, go with it).
 ``KEPT_TABLES``: ``admin_action_log`` (append-only: a trigger refuses UPDATE and DELETE, and each
-row is hash-chained), ``billing_events`` (Tekly's billing ledger), ``admin_assignment_log`` and
+row is hash-chained), ``billing_events`` (Teckli's billing ledger), ``admin_assignment_log`` and
 ``admin_approval_requests``. Each references ``organisations.id`` only, so the ``organisations`` row
 stays as a scrubbed tombstone with its id unchanged: name "Purged shop", every nullable column NULL
 (contact details, address, logo, domains, Stripe ids, notes), every other setting back to its
@@ -52,7 +52,7 @@ ACTION = "purge_shop"
 # only organisations (and platform admins), so its rows keep pointing at the tombstone's unchanged id.
 KEPT_TABLES = {
     "admin_action_log": "the platform's append-only admin trail (a trigger refuses UPDATE and DELETE)",
-    "billing_events": "Tekly's own billing ledger for the shop (Stripe Billing webhooks)",
+    "billing_events": "Teckli's own billing ledger for the shop (Stripe Billing webhooks)",
     "admin_assignment_log": "who looked after the shop, for the admin team's records",
     "admin_approval_requests": "money actions sent to the owner for approval, for the admin team's records",
 }

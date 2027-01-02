@@ -1,4 +1,4 @@
-"""Tekly Sense sprint 3: Watchdog and the team scorecard, for the shop owner only.
+"""Teckli Sense sprint 3: Watchdog and the team scorecard, for the shop owner only.
 
 Fair by construction: every flag needs a minimum count and twice what others usually do,
 shows the median it was compared with and the records behind it, says "unusual", and does

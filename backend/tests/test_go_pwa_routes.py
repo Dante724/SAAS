@@ -1,4 +1,4 @@
-"""Tekly Go is served at /go/: every Go route returns the Go shell, the service worker is scoped to
+"""Teckli Go is served at /go/: every Go route returns the Go shell, the service worker is scoped to
 /go/ (never the whole site) and is never cached, and the manifest has its own type."""
 import pytest
 
@@ -11,7 +11,7 @@ def go_build(tmp_path, monkeypatch):
     go.mkdir()
     (go / "index.html").write_text('<!doctype html><div id="root" data-shell="go"></div>')
     (go / "sw.js").write_text("self.addEventListener('fetch', () => {});")
-    (go / "manifest.webmanifest").write_text('{"name": "Tekly Go", "scope": "/go/"}')
+    (go / "manifest.webmanifest").write_text('{"name": "Teckli Go", "scope": "/go/"}')
     monkeypatch.setattr(main, "_go_dir", str(go))
     monkeypatch.setattr(main, "_go_index", str(go / "index.html"))
     return go

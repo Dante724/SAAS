@@ -1678,7 +1678,7 @@ CHECKS = [
 
 
 def main():
-    log(f"Tekly regression gate — {len(CHECKS)} checks")
+    log(f"Teckli regression gate — {len(CHECKS)} checks")
     return run_checks(CHECKS, parse_only(sys.argv))
 
 

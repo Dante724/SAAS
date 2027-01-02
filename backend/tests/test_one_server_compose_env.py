@@ -1,4 +1,4 @@
-"""deploy/one-server/compose.yml: every container that runs the Tekly image boots its settings.
+"""deploy/one-server/compose.yml: every container that runs the Teckli image boots its settings.
 
 backend/migrations/env.py imports backend.config.settings, so the `migrate` service validates the
 same deployed-mode rules as the app (proxy trust, REDIS_URL...). It used to get only .env plus
@@ -59,9 +59,9 @@ def test_every_tekly_container_gets_the_app_env():
     assert {"migrate", "app"} <= set(tekly)
     for name, svc in tekly.items():
         missing = APP_ENV_KEYS - set(svc.get("environment") or {})
-        assert not missing, f"compose service {name!r} runs the Tekly image without {sorted(missing)}"
+        assert not missing, f"compose service {name!r} runs the Teckli image without {sorted(missing)}"
     values = [{k: tekly[n]["environment"][k] for k in APP_ENV_KEYS} for n in tekly]
-    assert all(v == values[0] for v in values), "the Tekly containers disagree on the shared app env"
+    assert all(v == values[0] for v in values), "the Teckli containers disagree on the shared app env"
     assert "NO_REVERSE_PROXY" not in str(tekly)          # the tunnel is a real proxy in front
 
 

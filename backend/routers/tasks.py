@@ -188,7 +188,7 @@ async def request_part(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    """Tekly Go: a technician says a job needs a part ordered. Becomes an urgent task on the job
+    """Teckli Go: a technician says a job needs a part ordered. Becomes an urgent task on the job
     for the job's manager (or for the whole shop when the job has none), so the person who orders
     stock sees it. Anyone working on the job may ask, which is why this doesn't need
     can_assign_staff the way handing someone a normal task does."""

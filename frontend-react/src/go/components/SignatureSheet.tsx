@@ -84,7 +84,7 @@ export default function SignatureSheet({ open, onClose, orderId, customer, onSav
     setBusy(true);
     try {
       if (onSign) await onSign(exportPng());
-      else await api.post(`/orders/${encodeURIComponent(orderId)}/signature`, { signature: exportPng(), note: "Signed on Tekly Go" });
+      else await api.post(`/orders/${encodeURIComponent(orderId)}/signature`, { signature: exportPng(), note: "Signed on Teckli Go" });
       haptic();
       toast({ title: "Signature saved" });
       onSaved();

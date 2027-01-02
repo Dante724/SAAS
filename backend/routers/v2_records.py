@@ -63,7 +63,7 @@ def _iso(v) -> Optional[str]:
 
 def _since(value: Optional[str], field: str) -> Optional[datetime]:
     """A ``*_since`` filter: ISO 8601 date or datetime. With an offset it's converted to UTC;
-    without one it's taken as UTC (Tekly's stored timestamps are naive UTC)."""
+    without one it's taken as UTC (Teckli's stored timestamps are naive UTC)."""
     if value is None:
         return None
     try:

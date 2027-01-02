@@ -32,7 +32,7 @@ DOUBLE_TAP_MIN = 10              # the same form sent again within this many min
 KIOSK_DEVICE_HEADER = "X-Kiosk-Device"
 # Owner call F1: what an unpaired kiosk shows when it reaches its ceiling.
 KIOSK_MESSAGE = ("Lots of check-ins from this tablet just now. Please ask at the counter. "
-                 "Staff: open this page once while signed in to Tekly to keep it running.")
+                 "Staff: open this page once while signed in to Teckli to keep it running.")
 
 
 async def _limit(bucket: str, key: str, limit: int, window: int) -> None:
@@ -257,7 +257,7 @@ async def checkin_page(token: str, request: Request, db: AsyncSession = Depends(
 async def pair_kiosk(token: str, request: Request, db: AsyncSession = Depends(get_db),
                      current: Employee = Depends(require_perm("can_create_tickets"))):
     """Pair this tablet with a kiosk point (security wave PR F, owner call F1). The kiosk page
-    calls it on its own when it opens in a browser where staff are signed in to Tekly; the secret
+    calls it on its own when it opens in a browser where staff are signed in to Teckli; the secret
     it returns goes on each check-in from this tablet. Staff of the point's shop only."""
     import secrets as _secrets
 

@@ -224,7 +224,7 @@ def _plan_category(ctx: Ctx, row: Row, field_key="category"):
 
 
 def _match_id(ctx: Ctx, row: Row, noun: str) -> bool:
-    """P2-21/22: a row carrying a Tekly ID (from Export) updates exactly that record of this shop and
+    """P2-21/22: a row carrying a Teckli ID (from Export) updates exactly that record of this shop and
     is never matched any other way. An ID that isn't one of this shop's records is the row's error:
     it is never turned into a new record, and another shop's record is never touched (the lookup
     only holds this shop's rows). Returns False when the row is finished (an error)."""
@@ -234,7 +234,7 @@ def _match_id(ctx: Ctx, row: Row, noun: str) -> bool:
     target = ctx.data["by_id"].get(str(rid).strip())
     if target is None:
         row.label = str(row.rec.get("name") or row.rec.get("brand") or rid)
-        row.errors.append(f"No {noun} with Tekly ID {str(rid)[:64]} in this shop. Clear the Tekly ID to add it as a "
+        row.errors.append(f"No {noun} with Teckli ID {str(rid)[:64]} in this shop. Clear the Teckli ID to add it as a "
                           f"new {noun}")
         return False
     row.target, row.matched_on = target, "id"
@@ -606,7 +606,7 @@ class Services(Kind):
     key, sheet, noun, table = "services", "Services", "service", "services"
     access = ("can_edit_labors",)
     fields = [
-        F("id", "Tekly ID", "code", maxlen=64, in_template=False, synonyms=("tekly id",),
+        F("id", "Teckli ID", "code", maxlen=64, in_template=False, synonyms=("tekly id",),
           help="Filled in by Export. Keep it to update that exact record; leave it blank for a new one"),
         F("name", "Name", required=True, maxlen=300, synonyms=("service", "service name", "labor", "title"),
           help="Service or labour name", example="Screen replacement — iPhone 13"),
@@ -623,7 +623,7 @@ class Services(Kind):
         F("flat_rate", "Flat-rate labour", "bool", synonyms=("flat rate",), help="yes = billed as booked hours × price"),
         F("description", "Description", maxlen=2000, synonyms=("notes", "details")),
     ]
-    match_help = "Tekly ID (from Export), then barcode, then name"
+    match_help = "Teckli ID (from Export), then barcode, then name"
 
     async def lists(self, db, org_id):
         paths = await _category_paths(db, org_id, "service")
@@ -767,7 +767,7 @@ class Assets(Kind):
     key, sheet, noun, table = "assets", "Assets", "asset", "devices"
     access = ("can_view_asset_info",)
     fields = [
-        F("id", "Tekly ID", "code", maxlen=64, in_template=False, synonyms=("tekly id",),
+        F("id", "Teckli ID", "code", maxlen=64, in_template=False, synonyms=("tekly id",),
           help="Filled in by Export. Keep it to update that exact record; leave it blank for a new one"),
         F("asset_type", "Type", maxlen=50, synonyms=("asset type", "device type", "kind", "category"),
           help="Device, Vehicle, Tool, … (blank = Device)", example="Device"),
@@ -787,7 +787,7 @@ class Assets(Kind):
         F("purchase_date", "Purchase date", "date", synonyms=("bought", "purchased", "date purchased"), help="YYYY-MM-DD"),
         F("purchase_price", "Purchase price", "num", cost=True, synonyms=("cost", "price paid")),
     ]
-    match_help = "Tekly ID (from Export), then IMEI, VIN, HIN, then serial"
+    match_help = "Teckli ID (from Export), then IMEI, VIN, HIN, then serial"
     cost_perm = "can_see_asset_cost"
 
     async def load(self, ctx):
@@ -1514,7 +1514,7 @@ async def template(db, org_id: str, kind_key: str, fmt: str) -> tuple[bytes, str
     info = wb.create_sheet("Instructions")
     info.column_dimensions["A"].width, info.column_dimensions["B"].width = 26, 12
     info.column_dimensions["C"].width, info.column_dimensions["D"].width = 70, 28
-    info.append([f"Tekly import template — {kind.sheet}"])
+    info.append([f"Teckli import template — {kind.sheet}"])
     info["A1"].font = Font(bold=True, size=14)
     for line in (
         f"1. Fill one {kind.noun} per row on the “{kind.sheet}” sheet. Columns marked * are required for new {kind.noun}s.",
@@ -1550,7 +1550,7 @@ def _yes(v) -> str:
 
 
 async def export_columns(db, current, kind_key: str) -> list[F]:
-    """The columns this person gets: the Tekly ID and the template's columns, without cost columns
+    """The columns this person gets: the Teckli ID and the template's columns, without cost columns
     for a role that can't see costs and, on assets, without the owner's phone and email for a role
     that can't see client details. A file without those columns imports back without touching them
     (blank or missing cells never clear a value)."""
@@ -1617,7 +1617,7 @@ async def _export_rows(db, current, kind_key: str, keys: list[str]) -> list[list
 
 async def export(db, current, kind_key: str, fmt: str) -> tuple[bytes, str, str, int]:
     """This shop's services (active) or assets as a file the import centre reads back: same
-    labels, so the columns match themselves, and a Tekly ID per row so a re-import updates that
+    labels, so the columns match themselves, and a Teckli ID per row so a re-import updates that
     exact record. Returns (body, mime type, file name, row count)."""
     cols = await export_columns(db, current, kind_key)
     rows = await _export_rows(db, current, kind_key, [f.key for f in cols])

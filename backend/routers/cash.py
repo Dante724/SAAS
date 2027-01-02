@@ -1259,7 +1259,7 @@ async def pay_order(
     current: Employee = Depends(require_perm("can_take_payments")),
 ):
     from backend.services.stepup import assert_payment_pin
-    await assert_payment_pin(db, current)   # PR B (L1): Tekly Go's PIN, checked by the server
+    await assert_payment_pin(db, current)   # PR B (L1): Teckli Go's PIN, checked by the server
     # A retried click with the same Idempotency-Key returns the first payment's answer: the row
     # lock below only stops a second "pay the balance", not a part payment sent twice.
     from backend.services.idempotency import idem_begin

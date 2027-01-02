@@ -1,6 +1,6 @@
-# Tekly developer docs
+# Teckli developer docs
 
-Tekly is software for running a repair shop. The Tekly API and webhooks let your own systems work with a shop's customers, jobs, appointments, invoices and time: a website contact form, a booking site, an accounting sync, or a Zapier or Make workflow.
+Teckli is software for running a repair shop. The Teckli API and webhooks let your own systems work with a shop's customers, jobs, appointments, invoices and time: a website contact form, a booking site, an accounting sync, or a Zapier or Make workflow.
 
 | Page | What's in it |
 |---|---|
@@ -10,7 +10,7 @@ Tekly is software for running a repair shop. The Tekly API and webhooks let your
 | [Resources](04-resources.md) | Every v1 endpoint, with parameters, bodies, responses and the events it fires |
 | [Webhooks](05-webhooks.md) | Setup, envelope, signature verification, retries, redelivery |
 | [Events](06-events.md) | The full event catalogue, with a payload for each event |
-| [Security](07-security.md) | How Tekly protects data, an integrator checklist, reporting a vulnerability |
+| [Security](07-security.md) | How Teckli protects data, an integrator checklist, reporting a vulnerability |
 | [Recipes](08-recipes.md) | Contact forms, booking sites, Zapier and Make, accounting sync |
 | [Changelog](09-changelog.md) | The 2026-10-25 releases, breaking changes and deprecations |
 | [API v2](10-api-v2.md) | Inquiries, tags, services, bundles, writable products, addresses, webhooks by API, resource scopes |

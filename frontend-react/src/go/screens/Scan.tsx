@@ -40,7 +40,7 @@ export default function Scan() {
       stopRef.current = await startScanner(video.current, (code) => { stopRef.current = null; lookup(code); });
     } catch (e: any) {
       const denied = e?.name === "NotAllowedError" || e?.name === "SecurityError";
-      setState({ kind: "error", message: denied ? "Camera access is off. Allow the camera for Tekly in Settings, or type the code below." : "Couldn't start the camera. Type the code below instead." });
+      setState({ kind: "error", message: denied ? "Camera access is off. Allow the camera for Teckli in Settings, or type the code below." : "Couldn't start the camera. Type the code below instead." });
     }
   }
 

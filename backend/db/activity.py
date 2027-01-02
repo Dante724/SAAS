@@ -1,5 +1,5 @@
 """The activity log, recorded centrally: every change to a shop's data writes an audit_log row,
-whatever made it (a person, an API key, a webhook, a nightly job, the Tekly console).
+whatever made it (a person, an API key, a webhook, a nightly job, the Teckli console).
 
 How it works (the same session-hook pattern as db/actors.py and db/tenancy.py):
 

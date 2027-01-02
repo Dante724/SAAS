@@ -301,7 +301,7 @@ async def test_decline_without_signature_unchanged(client, tenant):
 async def test_real_signatures_still_accepted_on_staff_route(client, tenant, db, size):
     oid = (await client.post("/api/orders", json={"complaint": "x"}, headers=tenant)).json()["id"]
     sig = canvas_signature(**PAD_SIZES[size])
-    r = await client.post(f"/api/orders/{oid}/signature", json={"signature": sig, "note": "Signed on Tekly Go"},
+    r = await client.post(f"/api/orders/{oid}/signature", json={"signature": sig, "note": "Signed on Teckli Go"},
                           headers=tenant)
     assert r.status_code == 200, r.text
     order_sig, _ = await _stored(db, oid)

@@ -1,5 +1,5 @@
 /* ════════════════════════════════════════════════════
-   Tekly — Core utilities & API client
+   Teckli — Core utilities & API client
 ════════════════════════════════════════════════════ */
 
 const API = window.location.origin;

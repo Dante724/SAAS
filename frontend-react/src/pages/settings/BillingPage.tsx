@@ -7,7 +7,7 @@ import { useMe, type PlanId, type PlanLimits } from "../../context/Me";
 /* Settings › Billing — the shop's Tekly plan: trial days left, read-only state, Solo / Shop / Pro
    with monthly or yearly billing (yearly = 10 months), and the Stripe Customer Portal for cards,
    invoices and cancelling. Shops on custom pricing (billing_mode "custom") only see their plan:
-   Tekly manages it. Data: GET /billing; actions: /billing/checkout, /billing/change-plan,
+   Teckli manages it. Data: GET /billing; actions: /billing/checkout, /billing/change-plan,
    /billing/portal. */
 
 type Period = "month" | "year";
@@ -38,7 +38,7 @@ type Deps = {
 
 const PLAN_NAME: Record<PlanId, string> = { solo: "Solo", shop: "Shop", pro: "Pro" };
 const CORE = ["Work orders, estimates and invoices", "Quick POS and customer portal",
-  "Online booking", "Tekly Go phone app for techs", "One-tap texts and WhatsApp"];
+  "Online booking", "Teckli Go phone app for techs", "One-tap texts and WhatsApp"];
 
 const fmtDate = (iso?: string | null) => {
   if (!iso) return "";
@@ -66,20 +66,20 @@ export function limitLines(l: PlanLimits | null, seatPrice?: number): string[] {
 
 export function statusLine(b: BillingInfo): { tone: "ok" | "warn" | "bad"; title: string; text: string } {
   if (b.read_only) return { tone: "bad", title: "Your shop is read-only",
-    text: `${b.read_only_reason || ""} You can still view and export everything. ${b.billing_mode === "custom" ? "Contact Tekly to renew." : "Choose a plan to make changes again."}`.trim() };
+    text: `${b.read_only_reason || ""} You can still view and export everything. ${b.billing_mode === "custom" ? "Contact Teckli to renew." : "Choose a plan to make changes again."}`.trim() };
   if (b.status === "trial") {
     const n = b.trial_days_left ?? 0;
     return { tone: n <= 3 ? "warn" : "ok", title: `${n} ${n === 1 ? "day" : "days"} left in your free trial`,
       text: `Every Pro feature is open until ${fmtDate(b.trial_ends_at)}. No card needed until you choose a plan.` };
   }
   if (b.billing_mode === "custom") return { tone: "ok", title: `You're on ${PLAN_NAME[b.plan]}`,
-    text: `Your plan is managed by Tekly. Contact us to make changes.${b.current_period_end ? ` Renews on ${fmtDate(b.current_period_end)}.` : ""}` };
+    text: `Your plan is managed by Teckli. Contact us to make changes.${b.current_period_end ? ` Renews on ${fmtDate(b.current_period_end)}.` : ""}` };
   if (b.status === "past_due") return { tone: "warn", title: "Your last payment didn't go through",
     text: "Update your card in Manage billing to keep your shop running without interruption." };
   if (b.cancel_at_period_end) return { tone: "warn", title: `${PLAN_NAME[b.plan]} ends on ${fmtDate(b.current_period_end)}`,
     text: "Your subscription is cancelled and won't renew. Reopen it in Manage billing." };
   return { tone: "ok", title: `You're on ${PLAN_NAME[b.plan]}, billed ${b.period === "year" ? "yearly" : "monthly"}`,
-    text: b.current_period_end ? `Renews on ${fmtDate(b.current_period_end)}.` : "Thanks for running your shop on Tekly." };
+    text: b.current_period_end ? `Renews on ${fmtDate(b.current_period_end)}.` : "Thanks for running your shop on Teckli." };
 }
 
 export default function BillingPage({ load, post, go }: Deps = {}) {
@@ -128,7 +128,7 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
     <div className="space-y-5">
       <div>
         <h2 className="text-base font-semibold text-ink-primary">Billing</h2>
-        <p className="text-[12px] text-ink-tertiary mt-0.5">{custom ? "Your Tekly plan." : "Your Tekly plan. Prices are in US dollars; checkout shows them in your currency and adds any tax."}</p>
+        <p className="text-[12px] text-ink-tertiary mt-0.5">{custom ? "Your Teckli plan." : "Your Teckli plan. Prices are in US dollars; checkout shows them in your currency and adds any tax."}</p>
       </div>
 
       {returned === "success" && !b.has_subscription && !custom && (
@@ -180,12 +180,12 @@ export default function BillingPage({ load, post, go }: Deps = {}) {
               <li key={t} className="flex gap-2 text-[12px] text-ink-secondary"><span aria-hidden className="text-ink-tertiary">·</span>{t}</li>
             ))}
           </ul>
-          <p className="text-[12px] text-ink-secondary mt-3">Your plan is managed by Tekly. Contact us to make changes.</p>
+          <p className="text-[12px] text-ink-secondary mt-3">Your plan is managed by Teckli. Contact us to make changes.</p>
         </section>
       ) : (<>
         {!b.configured && (
           <p className="text-[12px] text-ink-secondary bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
-            Online billing isn't switched on yet. Contact Tekly support to choose a plan.
+            Online billing isn't switched on yet. Contact Teckli support to choose a plan.
           </p>
         )}
         {err && <p role="alert" className="text-[12px] font-semibold text-rose-700">{err}</p>}

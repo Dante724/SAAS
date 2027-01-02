@@ -121,7 +121,7 @@ Newest first. With no query it lists every contact. To find a customer, add any 
 
 | Query | Matches |
 |---|---|
-| `phone` | The same phone number, however either side is written. Spaces, dashes, dots, brackets and a leading `+` or `00` are ignored, and a number with a country code matches the same national number stored without it. These are the rules Tekly uses to link calls to contacts. Needs at least 4 digits (`422`). Up to 40 characters. |
+| `phone` | The same phone number, however either side is written. Spaces, dashes, dots, brackets and a leading `+` or `00` are ignored, and a number with a country code matches the same national number stored without it. These are the rules Teckli uses to link calls to contacts. Needs at least 4 digits (`422`). Up to 40 characters. |
 | `email` | The email address, exactly, ignoring case. |
 | `q` | Text found anywhere in the name, phone or email, ignoring case. At least 2 characters (`422`), up to 100. Digits in `q` also match phone numbers with their formatting removed. |
 
@@ -160,7 +160,7 @@ Scope: `contacts:read` (or `read`).
 | `addr_postcode` | string? | | up to 20. Stored in capitals. |
 | `addr_country` | string? | | A 2-letter code, such as `US` or `GB`. |
 
-When you send any `addr_*` part, Tekly rebuilds the single `address` line from the parts (street, city, region and postcode, country), so v1, documents and exports show the same address. For countries with a fixed postcode format (for example US, CA, GB, IE, IN, AU, DE, FR, NL, PL, BR, JP), a postcode that doesn't fit is refused with `422`, as is a country that isn't two letters.
+When you send any `addr_*` part, Teckli rebuilds the single `address` line from the parts (street, city, region and postcode, country), so v1, documents and exports show the same address. For countries with a fixed postcode format (for example US, CA, GB, IE, IN, AU, DE, FR, NL, PL, BR, JP), a postcode that doesn't fit is refused with `422`, as is a country that isn't two letters.
 
 Scope: `contacts:write` (or `write`).
 
@@ -232,7 +232,7 @@ Query: `status` (one of the four statuses), `page`, `page_size`.
 | Field | Notes |
 |---|---|
 | `name` | required, 1–200 |
-| `phone` | up to 40. When there's no `client_id`, Tekly links the inquiry to the contact with this phone number, if there is one. |
+| `phone` | up to 40. When there's no `client_id`, Teckli links the inquiry to the contact with this phone number, if there is one. |
 | `email` | up to 200 |
 | `source` | default `api` |
 | `inquiry` | up to 4000 |

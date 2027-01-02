@@ -38,7 +38,7 @@ class MediaStoreUnavailable(RuntimeError):
 
 
 STORE_UNAVAILABLE_MESSAGE = ("File storage isn't set up on this server yet, so the file wasn't saved. "
-                             "Your other changes are fine. Please let Tekly support know.")
+                             "Your other changes are fine. Please let Teckli support know.")
 
 _DATA_URL = re.compile(r"^data:([^;,]+)?(;base64)?,(.*)$", re.S)
 

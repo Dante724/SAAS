@@ -1,6 +1,6 @@
-"""Tekly subscription billing: what a shop's plan allows, and keeping it in step with Stripe.
+"""Teckli subscription billing: what a shop's plan allows, and keeping it in step with Stripe.
 
-Shops pay Tekly through Tekly's own Stripe account (STRIPE_BILLING_*), never through the shop's
+Shops pay Teckli through Teckli's own Stripe account (STRIPE_BILLING_*), never through the shop's
 own payment credentials (services/payments.py, org_creds), which take money from the shop's
 customers.
 
@@ -523,7 +523,7 @@ def _has_live_subscription(org: Organisation) -> bool:
 
 def _assert_self_serve(org: Organisation) -> None:
     if _mode(org) == "custom":
-        raise HTTPException(409, "Your plan is managed by Tekly. Contact us to make changes.")
+        raise HTTPException(409, "Your plan is managed by Teckli. Contact us to make changes.")
 
 
 async def _expire_open_checkouts(org: Organisation) -> None:

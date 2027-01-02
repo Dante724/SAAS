@@ -1,4 +1,4 @@
-"""Tekly Sense sprint 2: the Morning Brief, "usually added together", and service due.
+"""Teckli Sense sprint 2: the Morning Brief, "usually added together", and service due.
 
 All of it comes from the shop's own data. The brief goes only to the owner and the people
 the owner picks, money follows each reader's permissions, and the daily send happens once,

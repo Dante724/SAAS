@@ -23,7 +23,7 @@ _GO_JOB_RE = re.compile(r"^/go/job/([^/?#]+)")
 
 
 def _job_link_id(code: str):
-    """The job id in a Tekly Go job link (the pilot's QR labels) or a web "/orders?open=<id>" link."""
+    """The job id in a Teckli Go job link (the pilot's QR labels) or a web "/orders?open=<id>" link."""
     if not re.match(r"^(https?://|/)", code, re.I):
         return None
     try:

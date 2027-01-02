@@ -181,7 +181,7 @@ async def test_suspend_shows_the_message_to_the_shop_and_unsuspend_restores(clie
     OWN, _ = await admin_headers(client)
     oid, shop = await _shop(client)
     r = await client.post(f"/api/admin/tenants/{oid}/suspend",
-                          json={"reason": "Unpaid", "message": "Payment overdue. Call Tekly on 080 1234."}, headers=OWN)
+                          json={"reason": "Unpaid", "message": "Payment overdue. Call Teckli on 080 1234."}, headers=OWN)
     assert r.status_code == 200
     blocked = await client.get("/api/auth/me", headers=shop)
     assert blocked.status_code in (401, 403)
@@ -372,9 +372,9 @@ async def test_suspend_message_shows_at_sign_in_and_unsuspend_restores_the_old_s
         (await db.get(Organisation, oid)).sub_status = "active"
         await db.commit()
     assert (await client.post(f"/api/admin/tenants/{oid}/unsuspend", json={"reason": "oops"}, headers=OWN)).status_code == 409
-    await client.post(f"/api/admin/tenants/{oid}/suspend", json={"reason": "Unpaid", "message": "Call Tekly on 080 1234"}, headers=OWN)
+    await client.post(f"/api/admin/tenants/{oid}/suspend", json={"reason": "Unpaid", "message": "Call Teckli on 080 1234"}, headers=OWN)
     login = await client.post("/api/auth/token", data={"username": email, "password": "pw-test-12345"})
-    assert login.status_code == 403 and "Call Tekly on 080 1234" in login.text
+    assert login.status_code == 403 and "Call Teckli on 080 1234" in login.text
     assert (await client.patch(f"/api/admin/tenants/{oid}", json={"sub_status": "active", "reason": "x x"}, headers=OWN)).status_code == 409
     assert (await client.post(f"/api/admin/tenants/{oid}/unsuspend", json={"reason": "Paid"}, headers=OWN)).status_code == 200
     async with AsyncSessionLocal() as db:

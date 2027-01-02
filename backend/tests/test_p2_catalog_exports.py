@@ -1,6 +1,6 @@
 """Phase 2 (P2-21, P2-22): export services and assets, edit the file, import it back.
 
-The export carries a "Tekly ID" column. On re-import a row with a Tekly ID updates exactly that
+The export carries a "Teckli ID" column. On re-import a row with a Teckli ID updates exactly that
 record: it is never matched to anything else, never creates a copy, and an ID that isn't this
 shop's is a row error. The existing 24-hour undo covers these imports like any other. Cost columns
 (service cost price, asset purchase price) are left out for roles that can't see costs.
@@ -98,7 +98,7 @@ async def test_services_export_has_the_import_columns_and_ids(client, db):
     b = await _service(client, H, name="Battery swap", price=45, cost_price=12)
     rows = _sheet((await _export(client, H, "services")).content)
     head = rows[0]
-    assert head[0] == "Tekly ID" and {"Name", "Price", "Cost price", "Barcode"} <= set(head)
+    assert head[0] == "Teckli ID" and {"Name", "Price", "Cost price", "Barcode"} <= set(head)
     by_id = {r[0]: r for r in rows[1:]}
     assert set(by_id) == {a, b}
     assert by_id[a][_col(rows, "Name")] == "Screen fit" and float(by_id[a][_col(rows, "Cost price")]) == 30
@@ -107,7 +107,7 @@ async def test_services_export_has_the_import_columns_and_ids(client, db):
     assert len(acts) == 1
 
     csv_rows = list(csv.reader(io.StringIO((await _export(client, H, "services", "csv")).content.decode("utf-8-sig"))))
-    assert csv_rows[0][0] == "Tekly ID" and {r[0] for r in csv_rows[1:]} == {a, b}
+    assert csv_rows[0][0] == "Teckli ID" and {r[0] for r in csv_rows[1:]} == {a, b}
 
 
 async def test_services_reimport_matches_on_id_even_after_a_rename(client, db):
@@ -156,24 +156,34 @@ async def test_services_unknown_or_foreign_id_is_an_error_not_a_new_record(clien
     H2, org2 = await _shop(client)
     mine = await _service(client, H1, name="Mine", price=10)
     theirs = await _service(client, H2, name="Theirs", price=20)
-    rows = [["Tekly ID", "Name", "Price"], [theirs, "Hijack", 1], ["no-such-id", "Ghost", 2], [mine, "Mine", 11]]
+    rows = [["Teckli ID", "Name", "Price"], [theirs, "Hijack", 1], ["no-such-id", "Ghost", 2], [mine, "Mine", 11]]
     r = await _reimport(client, H1, "services", _xlsx(rows))
     assert r.status_code == 200, r.text
     out = r.json()
     verdicts = [x["action"] for x in out["rows"]]
     assert verdicts == ["error", "error", "update"]
-    assert "Tekly ID" in out["rows"][0]["errors"][0]
+    assert "Teckli ID" in out["rows"][0]["errors"][0]
     assert out["created"] == 0
     other = (await _services(db, org2))[theirs]
     assert other.name == "Theirs" and float(other.price) == 20
     assert set(await _services(db, org1)) == {mine}
 
 
+async def test_a_file_exported_under_the_old_name_still_updates_its_records(client, db):
+    """Files exported before the Teckli rename head the column "Tekly ID"."""
+    H, org = await _shop(client)
+    a = await _service(client, H, name="A", price=1)
+    out = (await _reimport(client, H, "services", _xlsx([["Tekly ID", "Name", "Price"], [a, "A", 7]]))).json()
+    assert out["created"] == 0
+    s = await _services(db, org)
+    assert set(s) == {a} and float(s[a].price) == 7
+
+
 async def test_services_id_row_cannot_take_another_services_barcode(client, db):
     H, org = await _shop(client)
     a = await _service(client, H, name="A", price=1, barcode="111")
     b = await _service(client, H, name="B", price=2, barcode="222")
-    r = await _reimport(client, H, "services", _xlsx([["Tekly ID", "Barcode"], [a, "222"]]))
+    r = await _reimport(client, H, "services", _xlsx([["Teckli ID", "Barcode"], [a, "222"]]))
     out = r.json()
     assert out["rows"][0]["action"] == "error"
     s = await _services(db, org)
@@ -183,7 +193,7 @@ async def test_services_id_row_cannot_take_another_services_barcode(client, db):
 async def test_services_same_id_twice_in_one_file(client, db):
     H, org = await _shop(client)
     a = await _service(client, H, name="A", price=1)
-    out = (await _reimport(client, H, "services", _xlsx([["Tekly ID", "Price"], [a, 5], [a, 6]]))).json()
+    out = (await _reimport(client, H, "services", _xlsx([["Teckli ID", "Price"], [a, 5], [a, 6]]))).json()
     assert [x["action"] for x in out["rows"]] == ["update", "error"]
     assert float((await _services(db, org))[a].price) == 5
 
@@ -254,7 +264,7 @@ async def test_assets_export_and_reimport_on_id(client, db):
     a, b = await _seed_assets(db, org)
     rows = _sheet((await _export(client, H, "assets")).content)
     head = rows[0]
-    assert head[0] == "Tekly ID" and {"Brand", "Model", "Serial", "IMEI", "Purchase price", "Owner phone"} <= set(head)
+    assert head[0] == "Teckli ID" and {"Brand", "Model", "Serial", "IMEI", "Purchase price", "Owner phone"} <= set(head)
     by_id = {r[0]: r for r in rows[1:]}
     assert set(by_id) == {a, b}
     assert by_id[a][head.index("Owner phone")] == "+15550100"
@@ -289,7 +299,7 @@ async def test_assets_export_hides_cost_and_owner_contacts_without_the_rights(cl
     assert "Purchase price" not in rows[0]
     assert "Owner phone" not in rows[0] and "Owner email" not in rows[0]
     # Skip the Tekly ID column: a random UUID can contain "500" by chance and fail this check.
-    id_col = rows[0].index("Tekly ID")
+    id_col = rows[0].index("Teckli ID")
     assert all("500" not in str(v) and "+15550100" not in str(v)
                for r in rows for i, v in enumerate(r) if v is not None and i != id_col)
     # re-importing that file keeps the owner and the price
@@ -308,7 +318,7 @@ async def test_assets_foreign_id_and_stolen_identifiers_are_refused(client, db):
     H2, org2 = await _shop(client)
     a, b = await _seed_assets(db, org1)
     x, _ = await _seed_assets(db, org2)
-    rows = [["Tekly ID", "Brand", "Serial"], [x, "Hijack", "Z"], [b, "Bosch", "SER1"]]
+    rows = [["Teckli ID", "Brand", "Serial"], [x, "Hijack", "Z"], [b, "Bosch", "SER1"]]
     out = (await _reimport(client, H1, "assets", _xlsx(rows))).json()
     assert [r["action"] for r in out["rows"]] == ["error", "error"]      # foreign id; SER1 is asset a's
     assert (await _assets(db, org2))[x].brand == "Apple"
@@ -320,7 +330,7 @@ async def test_template_is_unchanged_by_the_id_column(client):
     H, _ = await _shop(client)
     for kind in ("services", "assets"):
         r = await client.get(f"/api/imports/{kind}/template", params={"fmt": "csv"}, headers=H)
-        assert "Tekly ID" not in r.content.decode("utf-8-sig").splitlines()[0]
+        assert "Teckli ID" not in r.content.decode("utf-8-sig").splitlines()[0]
 
 
 async def test_assets_export_shows_only_owner_contacts_the_role_may_see(client, db):
@@ -364,14 +374,14 @@ async def test_assets_reimport_keeps_owner_when_clients_share_a_phone(client, db
 async def test_reimport_never_puts_one_identifier_on_two_records(client, db):
     H, org = await _shop(client)
     a, b = await _seed_assets(db, org)
-    rows = [["Tekly ID", "Brand", "IMEI"], [b, "Bosch", "490154203237518"], ["", "Nokia", "490154203237518"]]
+    rows = [["Teckli ID", "Brand", "IMEI"], [b, "Bosch", "490154203237518"], ["", "Nokia", "490154203237518"]]
     out = (await _reimport(client, H, "assets", _xlsx(rows))).json()
     assert "error" in [x["action"] for x in out["rows"]]
     assert (await db.execute(select(func.count()).select_from(Device).where(
         Device.org_id == org, Device.imei == "490154203237518"))).scalar() <= 1
 
     s1 = await _service(client, H, name="Screen fit")
-    rows = [["Tekly ID", "Name", "Barcode"], [s1, "Glass fit", "BC-9"], ["", "Glass fit", ""],
+    rows = [["Teckli ID", "Name", "Barcode"], [s1, "Glass fit", "BC-9"], ["", "Glass fit", ""],
             ["", "Other", "BC-9"]]
     out = (await _reimport(client, H, "services", _xlsx(rows))).json()
     assert [x["action"] for x in out["rows"]][1:] == ["error", "error"]
@@ -430,8 +440,8 @@ async def test_record_id_columns_from_other_systems_are_not_tekly_ids(client, db
 async def test_service_name_claims_ignore_case_and_spaces(client, db):
     H, org = await _shop(client)
     s1 = await _service(client, H, name="Screen fit")
-    plan = {"headers": ["Tekly ID", "Name"], "rows": [[s1, "Glass Fit "], ["", " glass fit"]],
-            "mapping": {"Tekly ID": "id", "Name": "name"}, "options": {}, "file_name": "x.xlsx"}
+    plan = {"headers": ["Teckli ID", "Name"], "rows": [[s1, "Glass Fit "], ["", " glass fit"]],
+            "mapping": {"Teckli ID": "id", "Name": "name"}, "options": {}, "file_name": "x.xlsx"}
     out = (await client.post("/api/imports/services/preview", headers=H, json=plan)).json()
     assert [x["action"] for x in out["rows"]].count("error") == 1
 

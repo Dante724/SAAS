@@ -441,7 +441,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   /** What this item still needs, or null. */
   function itemProblem(r: ItemDraft): Problem | null {
     if (!isShown("asset")) return null;
-    // An item on the form always has a number: its own, or one Tekly gives. Shops that don't
+    // An item on the form always has a number: its own, or one Teckli gives. Shops that don't
     // track items hide this part of the form (Customize form).
     const none = numberProblem(r, numberFields(term, groupOf(r))[0]);
     if (none) return { text: none, field: "asset", item: r.id };

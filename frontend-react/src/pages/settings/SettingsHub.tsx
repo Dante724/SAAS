@@ -1271,16 +1271,16 @@ function IntegrationsHub({ data, goSection, reload, pro = { accounting: true, ap
         webhook: hooks.stripe ? { url: hooks.stripe, help: "Paste this into Stripe under Developers › Webhooks › Add endpoint, and pick the event checkout.session.completed, so paid links mark jobs as paid." } : undefined },
       { name: "Square", desc: "In-person & online card payments with Square.",
         badge: keyBadge("square"), action: keyAction("square"),
-        webhook: hooks.square ? { url: hooks.square, help: "Paste this into your Square Developer Dashboard under Webhooks › Subscriptions, so Square payments show up in Tekly." } : undefined },
+        webhook: hooks.square ? { url: hooks.square, help: "Paste this into your Square Developer Dashboard under Webhooks › Subscriptions, so Square payments show up in Teckli." } : undefined },
       { name: "SumUp", desc: "Card terminal & hosted checkout with SumUp.",
         badge: keyBadge("sumup"), action: keyAction("sumup") } ] },
     { group: "Accounting", cards: [
       { name: "QuickBooks Online", desc: "Send invoices, payments and contacts to QuickBooks.",
         badge: data.qbo?.connected ? { text: "Connected", tone: "on" } : { text: data.qbo?.configured ? "Not connected" : "Not set up", tone: "off" },
-        hint: data.qbo?.configured ? undefined : "Contact Tekly support to turn this on", ...(pro.accounting ? {} : proCard) },
+        hint: data.qbo?.configured ? undefined : "Contact Teckli support to turn this on", ...(pro.accounting ? {} : proCard) },
       { name: "Xero", desc: "Send invoices, payments and contacts to Xero.",
         badge: data.xero?.connected ? { text: "Connected", tone: "on" } : { text: data.xero?.configured ? "Not connected" : "Not set up", tone: "off" },
-        hint: data.xero?.configured ? undefined : "Contact Tekly support to turn this on", ...(pro.accounting ? {} : proCard) } ] },
+        hint: data.xero?.configured ? undefined : "Contact Teckli support to turn this on", ...(pro.accounting ? {} : proCard) } ] },
     { group: "Communication", cards: [
       { name: "Email (Gmail / Outlook)", desc: "Send from your own mailbox (OAuth). SMTP fallback available.",
         badge: emailOn ? { text: "Connected", tone: "on" } : keyBadge("smtp"),
@@ -1297,12 +1297,12 @@ function IntegrationsHub({ data, goSection, reload, pro = { accounting: true, ap
         badge: ecomN ? { text: `${ecomN} store(s)`, tone: "on" } : { text: "Not connected", tone: "off" },
         action: { label: "Manage stores", onClick: () => goSection("ecommerce") } } ] },
     { group: "Automation & custom apps", cards: [
-      { name: "Zapier / Make / n8n", desc: "Trigger thousands of apps from Tekly events — no code.",
+      { name: "Zapier / Make / n8n", desc: "Trigger thousands of apps from Teckli events — no code.",
         badge: { text: "Available", tone: "on" }, hint: "Connect them through Webhooks, below" },
       { name: "Public REST API", desc: "Build custom integrations against orders, contacts, inventory & more.",
         badge: { text: "Available", tone: "on" }, hint: "Create an API key (below)", ...(pro.api ? {} : proCard) },
       { name: "Workflow AI (Anthropic)", desc: "Order summaries, estimate drafting, reply suggestions.",
-        badge: { text: "Managed by Tekly", tone: "neutral" }, hint: "Contact Tekly support to turn this on" } ] },
+        badge: { text: "Managed by Teckli", tone: "neutral" }, hint: "Contact Teckli support to turn this on" } ] },
     { group: "On your website", cards: [
       { name: "Repair-status widget", desc: "Embed a status checker on your site — customers look up a job by order # + phone.",
         badge: { text: "Available", tone: "on" }, action: { label: "Copy embed code", onClick: copyWidget } } ] },
@@ -1314,7 +1314,7 @@ function IntegrationsHub({ data, goSection, reload, pro = { accounting: true, ap
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-card overflow-hidden">
       <div className="px-5 pt-4 pb-1">
         <h3 className="text-sm font-semibold text-ink-primary">Integrations</h3>
-        <p className="text-xs text-ink-tertiary mt-0.5">Connect Tekly to the tools you already use. Each one starts working as soon as it's set up.</p>
+        <p className="text-xs text-ink-tertiary mt-0.5">Connect Teckli to the tools you already use. Each one starts working as soon as it's set up.</p>
       </div>
       <div className="p-4 space-y-5">
         {groups.map((g) => (
@@ -2154,10 +2154,10 @@ function EcommerceSettings() {
               <div><label htmlFor="ecom-url" className={lbl}>Store address</label><input id="ecom-url" value={f.store_url} onChange={(e) => setF({ ...f, store_url: e.target.value })} placeholder="my-shop.myshopify.com" className={field} /></div>
             </div>
             <div className="divide-y divide-slate-100">
-              <SettingRow label="Sync products" help="Keep your store's products and stock in step with Tekly.">
+              <SettingRow label="Sync products" help="Keep your store's products and stock in step with Teckli.">
                 <Switch on={!!f.sync_products} onChange={(v) => setF({ ...f, sync_products: v })} label="Products" />
               </SettingRow>
-              <SettingRow label="Sync orders" help="Bring store orders into Tekly.">
+              <SettingRow label="Sync orders" help="Bring store orders into Teckli.">
                 <Switch on={!!f.sync_orders} onChange={(v) => setF({ ...f, sync_orders: v })} label="Orders" />
               </SettingRow>
             </div>
@@ -2641,7 +2641,7 @@ function RequiredSkillsInline({ type, onChanged }: { type: any; onChanged?: () =
 type FormGroup = "order" | "client" | "device" | "product" | "lead";
 const FORM_GROUPS: { id: FormGroup; label: string; icon: string; note: string }[] = [
   { id: "order", label: "Work orders and estimates", icon: "build", note: "" },
-  { id: "client", label: "Contacts", icon: "person", note: "Used when you add or edit a contact, at the desk or on Tekly Go." },
+  { id: "client", label: "Contacts", icon: "person", note: "Used when you add or edit a contact, at the desk or on Teckli Go." },
   { id: "device", label: "Devices", icon: "devices", note: "Used for every device or asset a customer brings in." },
   { id: "product", label: "Products", icon: "inventory_2", note: "Used when you add or edit a product in Inventory." },
   { id: "lead", label: "Inquiries", icon: "mail", note: "Used for walk-ins, calls and web inquiries before they become jobs." },

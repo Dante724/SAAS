@@ -2,7 +2,7 @@
 returned, not the product's moving average.
 
 Bought 2 @ 100 then 2 @ 200 (moving average 150). Returning 3 units draws the oldest layers first
-(2 @ 100 + 1 @ 200 = 400). Tekly credited 3 × 150 = 450, inventing 50 of supplier credit; Orderry
+(2 @ 100 + 1 @ 200 = 400). Teckli credited 3 × 150 = 450, inventing 50 of supplier credit; Orderry
 credits what was actually paid for those units (400).
 """
 import pytest

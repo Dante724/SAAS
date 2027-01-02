@@ -40,7 +40,7 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
   label: string; kind: string; placeholder?: string; value: string; onChange: (v: string) => void;
   client: { id: string; name?: string } | null;
   picked: ItemMatch | null; onPick: (m: ItemMatch) => void; onClear: () => void;
-  given: string; onGiven: (n: string) => void; type?: string;     // the number Tekly gave, or ""
+  given: string; onGiven: (n: string) => void; type?: string;     // the number Teckli gave, or ""
   onWaiting?: (on: boolean) => void;     // Generate was tapped and the number is on its way
   newOwner: boolean; onNewOwner: (on: boolean) => void;
   /** An item with this number is offered, never put in by itself: a form is open that its details would replace. */
@@ -146,7 +146,7 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
         </div>
         <ScanButton className="!w-[42px] !px-0 !text-ink-primary max-sm:!w-11" title={`Scan ${label}`} onScan={(code) => { settle.current = true; typed(code); setOpen(false); }} />
         {more && !picked && <ControlButton onClick={more.open} aria-label={more.label} title={more.label} icon={<M n="add" c="text-base" />} className="!w-[34px] !px-0 max-sm:h-11 max-sm:!w-11" />}
-        {!own && <ControlButton onClick={generate} aria-busy={taking} title="No number on the item? Tekly gives it one" className="max-sm:h-11">Generate</ControlButton>}
+        {!own && <ControlButton onClick={generate} aria-busy={taking} title="No number on the item? Teckli gives it one" className="max-sm:h-11">Generate</ControlButton>}
         {open && (
           <div className="absolute inset-x-0 top-full z-20 mt-2 max-h-72 overflow-y-auto rounded-lg bg-white py-1.5 shadow-menu ring-1 ring-slate-200">
             <div role="status" className="px-3.5 pb-1 pt-1 text-label text-ink-tertiary">{status}</div>
@@ -182,7 +182,7 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
       ) : <p className={`${note} text-ink-secondary`}>The owner stays the same.</p>)}
       {own && !picked && !text && <p className="mt-2 text-label text-ink-tertiary">Leave it blank and it gets the next number when you save.</p>}
       {failed ? <p role="alert" className="mt-2 text-label text-rose-700">Couldn't get a number. Tap Generate to try again.</p>
-        : given && <p role="status" className="mt-2 text-label text-ink-tertiary"><span className="sr-only">{given}. </span>Tekly's number for this item. Tap Generate for a different one.</p>}
+        : given && <p role="status" className="mt-2 text-label text-ink-tertiary"><span className="sr-only">{given}. </span>Teckli's number for this item. Tap Generate for a different one.</p>}
       {!open && text && found && (exact.length > 1
         ? <p role="status" className="mt-2 text-label text-amber-800">{status}</p>
         : !exact.length && <p role="status" className="mt-2 text-label text-ink-tertiary">New item. Number: {text.toUpperCase()}</p>)}

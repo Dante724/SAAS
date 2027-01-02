@@ -52,7 +52,7 @@ describe("items on an open job", () => {
     await waitFor(() => expect(printed).toHaveLength(1));
     expect(printed[0].match(/data-job/g)).toHaveLength(2);
   });
-  it("adds a new item with a number Tekly gives", async () => {
+  it("adds a new item with a number Teckli gives", async () => {
     const u = await show();
     await u.click(screen.getByRole("button", { name: "Add item" }));
     await u.click(screen.getByRole("button", { name: "Add item" }));

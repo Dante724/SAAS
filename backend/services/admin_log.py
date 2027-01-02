@@ -63,13 +63,13 @@ def _changed_fields(before, after) -> list:
 
 async def _shop_trail(db, *, org_id, action, target, before, after) -> None:
     """Audit M9: a platform-admin change to a shop also lands in that shop's own audit trail,
-    which the shop's owners read. So it names "Tekly support" (never the admin's email) and
+    which the shop's owners read. So it names "Teckli support" (never the admin's email) and
     lists field names only, never values, reasons or note text."""
     from backend.services.audit import record
     await record(db, org_id=org_id, actor_id=None, action=f"platform.{action}",
                  entity_type="employee" if action == "staff_access" else "organisation",
                  entity_id=str(target) if action == "staff_access" and target else org_id,
-                 diff={"platform_admin": "Tekly support", "fields": _changed_fields(before, after)})
+                 diff={"platform_admin": "Teckli support", "fields": _changed_fields(before, after)})
 
 
 async def refuse(db, *, admin, action, detail="You don't have permission to do that", status=403, **kw):

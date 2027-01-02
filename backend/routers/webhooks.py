@@ -213,7 +213,7 @@ async def send_test_event(eid: str, db: AsyncSession = Depends(get_db),
     e = await _get(db, current.org_id, eid)
     now = datetime.utcnow()
     body = wh.envelope("evt_" + uuid.uuid4().hex, wh.TEST_EVENT, current.org_id,
-                       {"message": "Test event from Tekly", "endpoint_id": e.id}, now)
+                       {"message": "Test event from Teckli", "endpoint_id": e.id}, now)
     d = WebhookDelivery(org_id=current.org_id, endpoint_id=e.id, event=wh.TEST_EVENT, payload=body,
                         status="sending", attempts=0, claimed_at=now, created_at=now)
     db.add(d)

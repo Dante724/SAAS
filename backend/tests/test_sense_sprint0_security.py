@@ -1,4 +1,4 @@
-"""Tekly Sense sprint 0: public endpoints and messaging are safe to build on.
+"""Teckli Sense sprint 0: public endpoints and messaging are safe to build on.
 
 - The public status lookup throttled by order number across every shop, so flooding one
   shop's "#1001" locked out every other shop's customer with that number.

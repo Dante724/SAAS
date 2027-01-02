@@ -1,5 +1,5 @@
 """Security fix wave PR B (accounts): 2-step and password re-check lockouts, sign out everywhere,
-and the Tekly Go payment PIN checked by the server.
+and the Teckli Go payment PIN checked by the server.
 
 Probes (security review 2026-11-14, auth.md), each rebuilt to assert the exploit is BLOCKED:
 - M1  the login 2-step cap was checked only after the code: a right code still got in at the cap.

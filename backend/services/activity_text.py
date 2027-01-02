@@ -3,7 +3,7 @@
 Rendered on the server so the activity list, the SIEM export, the API and any later screen say
 the same thing. A few frequent actions have their own sentence (TEMPLATES); everything else uses
 the generic ones ("Anna changed phone and notes on client", "Stripe webhook updated payment on
-WO-12", "Tekly (nightly job: membership-sweep) created invoice"). Subjects are snapshotted when
+WO-12", "Teckli (nightly job: membership-sweep) created invoice"). Subjects are snapshotted when
 the row is written (order, sale and invoice numbers, never customer names).
 """
 from __future__ import annotations
@@ -61,11 +61,11 @@ def actor_text(row, names: dict, key_names: dict | None = None) -> str:
         detail = (row.source_detail or "").strip()
         return f"{detail[:1].upper()}{detail[1:]} webhook" if detail else "A webhook"
     if kind == "admin":
-        return "Tekly support"
+        return "Teckli support"
     if kind == "customer":
         return "A customer (public link)"
     detail = getattr(row, "source_detail", None)
-    return f"Tekly (nightly job: {detail})" if detail else "Tekly"
+    return f"Teckli (nightly job: {detail})" if detail else "Teckli"
 
 
 def _on(row) -> str:

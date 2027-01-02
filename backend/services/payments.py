@@ -262,7 +262,7 @@ async def create_intent(db: AsyncSession, *, org_id: str, order_id: Optional[str
                                  "the shop's own currency.")
     # A stand-alone invoice (a membership period) can be paid by link too; mark_succeeded already
     # posts to intent.invoice_id when there's no order.
-    description = "Tekly payment"
+    description = "Teckli payment"
     if invoice_id:
         inv = (await db.execute(select(Invoice).where(
             Invoice.id == invoice_id, Invoice.org_id == org_id))).scalar_one_or_none()

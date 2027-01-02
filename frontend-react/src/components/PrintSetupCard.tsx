@@ -18,7 +18,7 @@ export function detectBrowser(ua: string = typeof navigator !== "undefined" ? na
 const TEST_PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>
 @page{size:auto;margin:6mm}body{font-family:Arial,sans-serif;font-size:12px;color:#111;margin:0}
 .ruler{width:50mm;height:4mm;border:1px solid #111;border-top:0;background:repeating-linear-gradient(90deg,#111 0 0.3mm,transparent 0.3mm 5mm)}
-</style></head><body><p><strong>Tekly test print</strong></p>
+</style></head><body><p><strong>Teckli test print</strong></p>
 <p>If this came out without a print window, one-click printing is on.</p>
 <div class="ruler"></div><p style="font-size:10px">This bar is 50 mm wide. If it measures differently, check the printer's paper size and scaling (100%, no "fit to page").</p>
 </body></html>`;
@@ -37,9 +37,9 @@ function Steps({ browser }: { browser: Browser }) {
     return (
       <ol className="list-decimal pl-4 space-y-1">
         <li>Make the printer you want this computer's default printer.</li>
-        <li><strong>Windows:</strong> right-click the {name} shortcut you open Tekly with, choose Properties, and at the end of Target add <code className="px-1 rounded bg-slate-100">--kiosk-printing</code> (after a space).</li>
+        <li><strong>Windows:</strong> right-click the {name} shortcut you open Teckli with, choose Properties, and at the end of Target add <code className="px-1 rounded bg-slate-100">--kiosk-printing</code> (after a space).</li>
         <li><strong>Mac:</strong> quit {name}, then open it from Terminal with <code className="px-1 rounded bg-slate-100">open -a "{name}" --args --kiosk-printing</code>.</li>
-        <li>Open Tekly from that shortcut and print the test page: no print window.</li>
+        <li>Open Teckli from that shortcut and print the test page: no print window.</li>
       </ol>
     );
   }

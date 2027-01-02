@@ -1,4 +1,4 @@
-"""Tekly Sense sprint 2 edge cases (from the tester's review): daylight-saving days, local
+"""Teckli Sense sprint 2 edge cases (from the tester's review): daylight-saving days, local
 midnight, bad time zones, people who left, money and invoice states, stuck jobs, together
 matching, and service-due intervals."""
 import uuid

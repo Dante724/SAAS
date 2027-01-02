@@ -52,7 +52,7 @@ export default function ShopPanel({ id, me, onClose }: { id: string; me: Me; onC
         <Fact label="Trial ends">{fmtDate(s.trial_ends_at)}</Fact>
         <Fact label="Hard stop (blocks sign-in)">{fmtDate(s.sub_end)}</Fact>
         <Fact label="Billing">{s.billing_mode === "custom"
-          ? `Custom price, managed by Tekly${s.billing_period_end ? ` · term ends ${fmtDate(s.billing_period_end)}` : ""}`
+          ? `Custom price, managed by Teckli${s.billing_period_end ? ` · term ends ${fmtDate(s.billing_period_end)}` : ""}`
           : `Stripe, ${s.billing_period === "year" ? "yearly" : "monthly"}`}</Fact>
         {has("billing_note") && s.billing_note && <Fact label="Agreed price (internal)">{s.billing_note}</Fact>}
         {has("price_locked_until") && s.price_locked_until && <Fact label="Founding price locked until">{fmtDate(s.price_locked_until)}</Fact>}
@@ -191,7 +191,7 @@ function ActionForm({ action, shop, me, admins, onCancel, onSubmit }: {
           {dateField("trial_ends_at", "Trial ends")}
           <Field label="Billing mode" htmlFor="act-mode">
             <Select id="act-mode" value={v.billing_mode} onChange={set("billing_mode")}>
-              <option value="stripe">Stripe (self-serve)</option><option value="custom">Custom price (managed by Tekly)</option>
+              <option value="stripe">Stripe (self-serve)</option><option value="custom">Custom price (managed by Teckli)</option>
             </Select></Field>
           {dateField("billing_period_end", "Custom term ends")}
           {dateField("price_locked_until", "Founding price locked until")}
@@ -204,7 +204,7 @@ function ActionForm({ action, shop, me, admins, onCancel, onSubmit }: {
       </>)}
       {action === "suspend" && (
         <Field label="Message the shop sees (optional)" htmlFor="act-msg">
-          <Input id="act-msg" value={v.message || ""} onChange={set("message")} maxLength={500} placeholder="Payment overdue. Call Tekly on 080 1234 5678." /></Field>
+          <Input id="act-msg" value={v.message || ""} onChange={set("message")} maxLength={500} placeholder="Payment overdue. Call Teckli on 080 1234 5678." /></Field>
       )}
       {action === "unsuspend" && (
         <p className="text-xs text-ink-tertiary">The shop's staff can sign in again and its pages, kiosk and texts work again. Billing stays as it is.</p>
@@ -293,7 +293,7 @@ function PurgeSection({ shopId, purge, offboardedAt, onPurged }: {
       <div>
         <h3 className="text-sm font-semibold text-rose-700">Delete this shop's data for good</h3>
         <p className="mt-1 text-xs text-ink-secondary">
-          Removes every record and stored file of this shop. It can't be undone. Tekly's billing and admin records about the shop stay, under a blank placeholder.
+          Removes every record and stored file of this shop. It can't be undone. Teckli's billing and admin records about the shop stay, under a blank placeholder.
         </p>
       </div>
       {purge.purged_at ? (

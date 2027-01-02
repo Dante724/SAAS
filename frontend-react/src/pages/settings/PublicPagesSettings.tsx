@@ -214,7 +214,7 @@ export default function PublicPagesSettings({ shopName, logo, StatusPicker }: { 
           {approval("oe", est, "estimate")}
           {approval("oe_wo", wo, "work order")}
 
-          <Card title="Drop-off terms" hint="What the customer reads and signs on the tablet when they leave an item (Tekly Go). Leave empty to use the standard wording.">
+          <Card title="Drop-off terms" hint="What the customer reads and signs on the tablet when they leave an item (Teckli Go). Leave empty to use the standard wording.">
             <textarea value={cfg.dropoff_terms ?? ""} maxLength={4000} rows={4} aria-label="Drop-off terms"
               onChange={(e) => setCfg({ ...cfg, dropoff_terms: e.target.value })}
               onBlur={() => save({ dropoff_terms: (cfg.dropoff_terms || "").trim() })}

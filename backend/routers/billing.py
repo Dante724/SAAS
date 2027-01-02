@@ -1,4 +1,4 @@
-"""Settings → Billing: the shop's Tekly plan, Stripe Checkout to subscribe, plan changes, the
+"""Settings → Billing: the shop's Teckli plan, Stripe Checkout to subscribe, plan changes, the
 Stripe Customer Portal, and the signed Stripe Billing webhook. Logic in services/billing.py.
 
 Every route here stays usable while the shop is read-only (that's how it gets out of it)."""
@@ -76,7 +76,7 @@ async def portal(db: AsyncSession = Depends(get_db),
 
 @router.post("/webhook")
 async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
-    """Stripe Billing events from Tekly's own Stripe account. The signature is checked before
+    """Stripe Billing events from Teckli's own Stripe account. The signature is checked before
     anything is read or stored; outside development/test an unconfigured secret rejects all."""
     from backend.services import ratelimit
     await ratelimit.aenforce("billing_webhook_ip", ratelimit.client_ip(request), 600, 60)

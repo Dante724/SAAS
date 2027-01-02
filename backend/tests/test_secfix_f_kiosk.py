@@ -6,7 +6,7 @@ minutes (each one a text billed to the shop) and fill the day's queue (probe
 
 Owner call F1 (raised when approving #262): an UNPAIRED kiosk keeps working with a ceiling of 30 new
 numbers per 10 minutes and 200 per day per IP. The tablet pairs itself the first time staff open the kiosk page while signed in
-to Tekly; a paired tablet has today's kiosk behaviour. (F2: no proof-of-work / CAPTCHA now.)
+to Teckli; a paired tablet has today's kiosk behaviour. (F2: no proof-of-work / CAPTCHA now.)
 Owner call F3: a shop with a country set texts only numbers from that country; a shop without
 one texts as today. Public-triggered texts have a daily budget per shop (200).
 """
@@ -23,7 +23,7 @@ from backend.tests.test_self_checkin import _body, _register, _setup
 pytestmark = pytest.mark.asyncio
 
 KIOSK_MSG = ("Lots of check-ins from this tablet just now. Please ask at the counter. "
-             "Staff: open this page once while signed in to Tekly to keep it running.")
+             "Staff: open this page once while signed in to Teckli to keep it running.")
 
 
 async def _kiosk(client, h):

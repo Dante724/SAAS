@@ -88,7 +88,7 @@ async def notify_owner_by_email(db, current, counts: dict) -> None:
         if owner is None or owner.id == current.id or not owner.email:
             return
         from backend.services.notifications import send_direct_email
-        await send_direct_email(owner.email, "Tekly: shop data was exported", _sentence(current, counts))
+        await send_direct_email(owner.email, "Teckli: shop data was exported", _sentence(current, counts))
     except Exception:  # noqa: BLE001 — the export happened and is logged; the email is a courtesy
         log.warning("whole-shop export email to the owner failed", exc_info=True)
 

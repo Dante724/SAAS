@@ -140,7 +140,7 @@ Returns `201` with the [contact object](#the-contact-object).
 
 **Events:** [`contact.created`](06-events.md#contactcreated).
 
-Tekly doesn't de-duplicate contacts, so calling this twice for the same person creates two contacts. An `Idempotency-Key` only protects against retries of the same request.
+Teckli doesn't de-duplicate contacts, so calling this twice for the same person creates two contacts. An `Idempotency-Key` only protects against retries of the same request.
 
 ---
 
@@ -411,7 +411,7 @@ curl -X POST "$TEKLY_BASE_URL/appointments" \
 ```
 
 - API appointments are created as `confirmed`.
-- With an `employee_id`, Tekly refuses a time that overlaps another `booked` or `confirmed` appointment for that employee: `409` `That employee already has an appointment 10:30-11:30`. A slot taken at the same moment by someone else gives `409` `That time slot was just taken — please pick another`.
+- With an `employee_id`, Teckli refuses a time that overlaps another `booked` or `confirmed` appointment for that employee: `409` `That employee already has an appointment 10:30-11:30`. A slot taken at the same moment by someone else gives `409` `That time slot was just taken — please pick another`.
 - Without an `employee_id`, there's no overlap check.
 - A `scheduled_for` that isn't ISO 8601 gives `400` `Invalid scheduled_for: expected an ISO datetime, got 'next tuesday'`.
 - An unknown id gives `404` `Location not found`, `Contact not found`, `Service not found` or `Employee not found`.
@@ -608,7 +608,7 @@ curl -X POST "$TEKLY_BASE_URL/time-entries" \
 - The entry is stored as `stopped`, with `category` `job` when it has an `order_id` and `other` when it doesn't. The cost and billable rates come from the employee's settings.
 - An unknown id gives `404` `Employee not found` or `Order not found`.
 
-**Events:** none. [`time_entry.stopped`](06-events.md#time_entrystopped) fires only when a running timer is stopped in Tekly.
+**Events:** none. [`time_entry.stopped`](06-events.md#time_entrystopped) fires only when a running timer is stopped in Teckli.
 
 ---
 

@@ -110,7 +110,7 @@ async def test_platform_admin_changes_to_a_shop_are_in_its_audit_trail(client, t
     rows = await _rows(db, me["org_id"], "platform.")
     by = {r.action: r for r in rows}
     diff = by["platform.edit_subscription"].diff
-    assert diff["platform_admin"] == "Tekly support" and diff["fields"] == ["sub_end", "sub_status"]
+    assert diff["platform_admin"] == "Teckli support" and diff["fields"] == ["sub_end", "sub_status"]
     assert all(r.actor_id is None for r in rows)
     assert by["platform.staff_access"].entity_id == me["id"]
     assert "platform.note" in by

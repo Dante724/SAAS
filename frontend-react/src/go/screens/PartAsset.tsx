@@ -60,7 +60,7 @@ export function Part() {
         <Row k="Reorder at" v={(p.track_inventory !== false && p.min_stock) || undefined} />
       </Card>
       <a href={`/inventory?open=${encodeURIComponent(p.id)}`} className={goButtonClass("secondary", { extra: "mt-3 w-full" })}>
-        <ExternalLink size={18} />Open in Tekly
+        <ExternalLink size={18} />Open in Teckli
       </a>
     </Page>
   );

@@ -11,11 +11,11 @@ End-to-end guides for the integrations repair shops ask for most. Each uses only
 
 ## Website contact form → contact and work order
 
-A visitor fills in "What's wrong with your device?" on the shop's website. You want a customer and a job in Tekly, ready for the front desk.
+A visitor fills in "What's wrong with your device?" on the shop's website. You want a customer and a job in Teckli, ready for the front desk.
 
 **You need:** a key with **Read and write** access, and the `location_id` of the shop that should get the job. The steps use v1 for the job and v2 to find the customer; one key with `read` and `write` works on both.
 
-If you'd rather web requests land on the **Inquiries** board than as jobs, use [`POST /api/v2/inquiries`](10-api-v2.md#post-inquiries) with a key limited to **Inquiries** (`inquiries:write`), and send an `Idempotency-Key`. It fires [`inquiry.created`](06-events.md#inquirycreated). Tekly's own **Online booking** page (**Settings → Public pages**) does the same from its request form.
+If you'd rather web requests land on the **Inquiries** board than as jobs, use [`POST /api/v2/inquiries`](10-api-v2.md#post-inquiries) with a key limited to **Inquiries** (`inquiries:write`), and send an `Idempotency-Key`. It fires [`inquiry.created`](06-events.md#inquirycreated). Teckli's own **Online booking** page (**Settings → Public pages**) does the same from its request form.
 
 ### 1. Find your `location_id` (once)
 
@@ -84,14 +84,14 @@ def submit_repair_request(form: dict, submission_id: str) -> str:
 - **Returning customers.** [`GET /api/v2/contacts`](10-api-v2.md#get-contacts) finds them by `email` (exact, ignoring case) or `phone` (ignoring formatting and the country code), so a repeat visitor's job lands on their existing contact. A phone search can return more than one contact; the code above takes the newest. Anyone can type someone else's email into a form, so don't show the visitor anything from the contact you found.
 - **No customer message.** API-created orders don't trigger the shop's notification rules, so send your own confirmation email from the website if you want one.
 - **Validation.** Check your form against the [limits](03-requests-and-errors.md#validation-limits) (name up to 200 characters, a valid email), or show the `422` field errors to the visitor.
-- **Never call Tekly from the browser.** The form posts to your server, and your server calls Tekly. The key must not reach the page.
+- **Never call Teckli from the browser.** The form posts to your server, and your server calls Teckli. The key must not reach the page.
 - **Spam.** Put a CAPTCHA or rate limit on the form itself. Every call creates real records in the shop.
 
 ---
 
 ## Booking site → appointments
 
-Your own booking site, or a booking platform, puts appointments into the Tekly calendar.
+Your own booking site, or a booking platform, puts appointments into the Teckli calendar.
 
 **You need:** a key with **Read and write** access, the `location_id` ([`GET /api/v2/locations`](10-api-v2.md#locations)), and the `employee_id` of each bookable technician, if you book per technician ([`GET /api/v2/employees?active=true`](10-api-v2.md#employees); show customers each one's `public_name`).
 
@@ -123,18 +123,18 @@ export async function book({ bookingId, startLocal, minutes, customer, technicia
     const { detail } = await res.json();
     return { ok: false, reason: detail };
   }
-  if (!res.ok) throw new Error(`Tekly ${res.status}: ${await res.text()}`);
+  if (!res.ok) throw new Error(`Teckli ${res.status}: ${await res.text()}`);
   return { ok: true, appointment: (await res.json()).data };
 }
 ```
 
 ### What to know
 
-- **Time zones.** Send `scheduled_for` as the shop's local time, without an offset. If your system works in UTC, send it with `Z` and Tekly converts it to the location's clock.
-- **Double-booking.** With an `employee_id`, Tekly refuses an overlapping `booked` or `confirmed` appointment for that employee with `409`. Show the visitor another time. Without an `employee_id`, nothing is checked.
+- **Time zones.** Send `scheduled_for` as the shop's local time, without an offset. If your system works in UTC, send it with `Z` and Teckli converts it to the location's clock.
+- **Double-booking.** With an `employee_id`, Teckli refuses an overlapping `booked` or `confirmed` appointment for that employee with `409`. Show the visitor another time. Without an `employee_id`, nothing is checked.
 - **Linking the customer.** To link the appointment to a contact, look the customer up first ([`GET /api/v2/contacts?phone=…`](10-api-v2.md#get-contacts) or `?email=…`), create them if they're new (`POST /contacts`), and pass the `client_id`. Otherwise `client_name` is enough for the calendar.
 - **Status.** API appointments are created as `confirmed`.
-- **Hearing about other bookings.** Subscribe to [`appointment.created`](06-events.md#appointmentcreated) to learn about appointments booked in Tekly itself, for example to block those times on your site. Its `scheduled_for` is wall-clock time, despite the `Z`.
+- **Hearing about other bookings.** Subscribe to [`appointment.created`](06-events.md#appointmentcreated) to learn about appointments booked in Teckli itself, for example to block those times on your site. Its `scheduled_for` is wall-clock time, despite the `Z`.
 
 **Not possible yet:**
 
@@ -142,7 +142,7 @@ export async function book({ bookingId, startLocal, minutes, customer, technicia
 - Rescheduling or cancelling through the API.
 - Fetching one appointment by id, or filtering appointments by date.
 
-If you need those, consider Tekly's own **Online booking** page, which handles slots, working hours and services for you.
+If you need those, consider Teckli's own **Online booking** page, which handles slots, working hours and services for you.
 
 ---
 
@@ -150,21 +150,21 @@ If you need those, consider Tekly's own **Online booking** page, which handles s
 
 No-code tools can use both halves of the platform: **webhooks as triggers** and **the API as actions**.
 
-### Trigger: something happened in Tekly
+### Trigger: something happened in Teckli
 
 1. In Zapier, add a **Webhooks by Zapier** trigger, and choose **Catch Raw Hook** so you get the exact body and headers. In Make, add a **Webhooks → Custom webhook** module.
-2. Copy the URL it gives you. It's a public `https://` address, so Tekly accepts it.
-3. In Tekly, **Settings → Integrations → Webhooks → Add endpoint**: paste the URL, and choose just the events you need, for example `invoice.paid`.
-4. Choose **Send test event**. You'll get a `webhook.test` delivery, which you can use to map fields in the tool. Then make a real change in Tekly to get a sample of the real event.
+2. Copy the URL it gives you. It's a public `https://` address, so Teckli accepts it.
+3. In Teckli, **Settings → Integrations → Webhooks → Add endpoint**: paste the URL, and choose just the events you need, for example `invoice.paid`.
+4. Choose **Send test event**. You'll get a `webhook.test` delivery, which you can use to map fields in the tool. Then make a real change in Teckli to get a sample of the real event.
 5. Map fields from the envelope's `data`, for example `data.invoice_number` and `data.total`. Filter on `event` if one endpoint receives several events.
 
 **Verify the signature.** Anyone who learns the URL can post to it. If your workflow does anything that matters, check `Tekly-Signature` before acting. In Zapier, a **Code by Zapier** step can run the [Python or JavaScript verifier](05-webhooks.md#verify-signatures) on the raw body and headers. If your tool can't compute an HMAC, put a small verifying relay in front of it, for example a serverless function.
 
-Zapier and Make answer webhooks immediately with a `2xx`, so Tekly will mark deliveries as sent even if a later step in your workflow fails. Check the tool's own run history for errors.
+Zapier and Make answer webhooks immediately with a `2xx`, so Teckli will mark deliveries as sent even if a later step in your workflow fails. Check the tool's own run history for errors.
 
-### Action: do something in Tekly
+### Action: do something in Teckli
 
-There's no native Tekly app in Zapier or Make yet. Use their generic HTTP steps:
+There's no native Teckli app in Zapier or Make yet. Use their generic HTTP steps:
 
 | Setting | Value |
 |---|---|
@@ -178,7 +178,7 @@ Use a dedicated key named after the tool (`Zapier`), with **Read only** unless t
 
 ### Example: new paid invoice → a row in a spreadsheet
 
-1. Trigger: catch hook, with the Tekly endpoint subscribed to `invoice.paid`.
+1. Trigger: catch hook, with the Teckli endpoint subscribed to `invoice.paid`.
 2. Optional: a custom request `GET {BASE_URL}/invoices/{data.id}` for `subtotal`, `tax` and `balance_due`.
 3. Action: add a spreadsheet row with `invoice_number`, `total`, `amount_paid` and `created_at`.
 
@@ -186,9 +186,9 @@ Use a dedicated key named after the tool (`Zapier`), with **Read only** unless t
 
 ## Sync invoices to accounting
 
-Push Tekly invoices into an accounting system: the books, a data warehouse, or an ERP.
+Push Teckli invoices into an accounting system: the books, a data warehouse, or an ERP.
 
-> If you use **QuickBooks Online** or **Xero**, look in **Settings → Integrations** first. Tekly has built-in connections for those. This recipe is for everything else.
+> If you use **QuickBooks Online** or **Xero**, look in **Settings → Integrations** first. Teckli has built-in connections for those. This recipe is for everything else.
 
 **You need:** a key with `invoices:read` (a key limited to **Invoices**, read only), and a webhook endpoint subscribed to `invoice.created` and `invoice.paid`. The calls below are [API v2](10-api-v2.md#invoices).
 
@@ -196,7 +196,7 @@ Push Tekly invoices into an accounting system: the books, a data warehouse, or a
 
 Use webhooks for speed and a scheduled sweep for completeness.
 
-1. **On `invoice.created` or `invoice.paid`:** fetch the invoice with `GET /api/v2/invoices/{data.id}` and upsert it in your system, keyed on Tekly's invoice `id`. Re-fetching matters: invoices are often created as `draft` and edited afterwards, and there's no `invoice.updated` event.
+1. **On `invoice.created` or `invoice.paid`:** fetch the invoice with `GET /api/v2/invoices/{data.id}` and upsert it in your system, keyed on Teckli's invoice `id`. Re-fetching matters: invoices are often created as `draft` and edited afterwards, and there's no `invoice.updated` event.
 2. **Every few minutes or hours:** page through `GET /api/v2/invoices?updated_since=<your last run>` and upsert each one. It returns invoices created, issued, paid or refunded since then.
 3. **Every night:** a wider sweep over the last 60 days, to catch other edits (a changed due date, a cancellation) and anything a webhook missed.
 4. **Credit notes:** page through v1 `GET /credit-notes` on the nightly schedule. There's no credit-note webhook.
@@ -228,7 +228,7 @@ Save `started` only after the run succeeds, so a failed run is retried from the 
 
 ### Mapping
 
-| Accounting field | Tekly field |
+| Accounting field | Teckli field |
 |---|---|
 | Invoice number | `number` |
 | Customer | `client_id`, read from `GET /api/v2/contacts/{id}` |

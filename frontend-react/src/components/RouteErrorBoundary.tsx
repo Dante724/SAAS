@@ -37,7 +37,7 @@ export class ErrorBoundary extends Component<Props, State> {
       <div className="min-h-[60vh] grid place-items-center p-10 text-center" role="alert">
         <div className="max-w-sm">
           <div className="text-sm font-semibold text-ink-primary">
-            {stale ? "A new version of Tekly is available" : "This screen hit a problem"}
+            {stale ? "A new version of Teckli is available" : "This screen hit a problem"}
           </div>
           <div className="text-xs text-ink-tertiary mt-1">
             {stale ? "Reload to get it. Nothing you saved is lost." : "Your saved work is safe. Reload the page, or go back and try again."}

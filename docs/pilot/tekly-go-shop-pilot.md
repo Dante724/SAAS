@@ -1,8 +1,8 @@
-# Tekly Go: two-day shop pilot runbook
+# Teckli Go: two-day shop pilot runbook
 
 ## Why we're running this
 
-The real Tekly Go is going to be a native Expo app. Before we build it, we test the riskiest
+The real Teckli Go is going to be a native Expo app. Before we build it, we test the riskiest
 assumption: **do bench techs actually pull out their phone to update jobs?** Or is Go really a
 counter-and-owner app?
 
@@ -18,7 +18,7 @@ The report works this out for you (see "Reading the report").
 
 ## 0. Before you go: what the shop needs
 
-> **The shop's phones must reach a deployed Tekly over HTTPS: staging or production.**
+> **The shop's phones must reach a deployed Teckli over HTTPS: staging or production.**
 > `localhost` and `http://192.168.x.x` won't work.
 >
 > - A phone can't reach your laptop's `localhost`.
@@ -47,7 +47,7 @@ Checklist on that deployment:
 
 ### 1.1 Staff accounts
 
-Every person in the pilot needs **their own** Tekly account. The report counts per person, so a
+Every person in the pilot needs **their own** Teckli account. The report counts per person, so a
 shared login makes the data useless.
 
 - **Settings → Staff:** add each tech and each counter person, using their own email.
@@ -67,14 +67,14 @@ Send everyone the link `https://<host>/go` (text it, or show it as a QR on your 
 
 1. Open the link in **Safari** and sign in.
 2. Tap the **Share** button, then **Add to Home Screen**, then **Add**.
-3. Open Tekly Go **from the home-screen icon** and sign in again. On iOS the home-screen app
+3. Open Teckli Go **from the home-screen icon** and sign in again. On iOS the home-screen app
    keeps its own sign-in, separate from Safari.
 4. Tap **Scan** once and allow camera access.
 
 > **iPhone caveat.** Pointing the iPhone **Camera app** at a label opens the job in **Safari**,
 > not in the home-screen app.
 >
-> - That works, but only if they are also signed in to Tekly in Safari.
+> - That works, but only if they are also signed in to Teckli in Safari.
 > - If they aren't, they'll be sent to sign-in, then back to the job.
 >
 > Tell iPhone techs to **scan from Go's own Scan tab**. It's faster, and it's what we're testing.
@@ -83,7 +83,7 @@ Send everyone the link `https://<host>/go` (text it, or show it as a QR on your 
 
 1. Open the link in **Chrome** and sign in.
 2. Tap **⋮**, then **Install app** (or **Add to Home screen**), then **Install**.
-3. Open Tekly Go from the home screen and tap **Scan**. Allow camera access.
+3. Open Teckli Go from the home screen and tap **Scan**. Allow camera access.
 4. On most Android phones, scanning a label with the camera app (or Google Lens) opens the
    installed Go app directly.
 
@@ -104,7 +104,7 @@ In the web app, go to **Work orders**. Then either:
 A PDF opens. The sheet is A4, or Letter if the browser is set to US/Canada.
 
 - Each label is 64 × 38 mm.
-- On the left of each label is a QR that opens the job in Tekly Go.
+- On the left of each label is a QR that opens the job in Teckli Go.
 - On the right are the WO number, the customer's first name and the device.
 
 Print at **100% / Actual size** ("Fit to page" shrinks the QR) on plain paper or label stock.
@@ -123,7 +123,7 @@ Developers can also print over the API:
 ### Techs (2 minutes at the bench)
 
 > "For the next two days, these 10 jobs have a QR sticker. When you change one of them (start
-> it, waiting for parts, ready), try doing it on your phone: open Tekly Go, tap **Scan**, point
+> it, waiting for parts, ready), try doing it on your phone: open Teckli Go, tap **Scan**, point
 > it at the sticker, and change the status there. Same for photos: take them from the job in Go.
 > If the phone is a pain (gloves, ESD, no pocket, battery), just use the computer like normal
 > and tell us why. That's exactly what we want to know. There's no right answer."
@@ -196,7 +196,7 @@ Also note:
 
 Compare your ticks with the report's **counter lookups** for the same 30 minutes.
 
-- The report only sees searches typed into Tekly. Your sheet also catches paper, browsing and
+- The report only sees searches typed into Teckli. Your sheet also catches paper, browsing and
   shouting.
 - The gap between the two tells you how much lookup happens **outside** the software.
 
@@ -232,7 +232,7 @@ Per person, on the **pilot jobs** in the range:
 
 | Column | Meaning |
 |---|---|
-| Status changes (phone / all) | Status changes (not job creation) made from Tekly Go vs from anywhere |
+| Status changes (phone / all) | Status changes (not job creation) made from Teckli Go vs from anywhere |
 | Photos (phone / all) | Photos added to the job: Go camera vs web upload, intake and feed photos |
 | Messages from Go | Customer messages sent from Go: portal thread, plus SMS/WhatsApp handoffs the person confirmed as sent |
 | Scans | Times this person scanned a code in Go (Scan tab, or opening a label link with the camera) |
@@ -277,7 +277,7 @@ summed over the people counted.
   of search (name / phone / ticket / last 4 / email / other) and whether anything matched.
   Scans record the kind of code (Go link, ticket number, part, asset), not the code itself.
 - **Labels carry no personal data in the QR.**
-  - The QR is a link containing only the job's internal id. Opening it requires a Tekly sign-in
+  - The QR is a link containing only the job's internal id. Opening it requires a Teckli sign-in
     for that shop. Another shop's staff can't open it.
   - The printed text shows the customer's **first name** and the device, as a paper ticket
     already does. Keep labels on tickets inside the shop. Don't put them on items that leave the
@@ -300,7 +300,7 @@ summed over the people counted.
 
 ## Appendix: how it works (for developers)
 
-- **Tekly Go marks its requests** with `X-Tekly-Client: go/<version>`.
+- **Teckli Go marks its requests** with `X-Tekly-Client: go/<version>`.
   - It sends the header from the shared api client: `setClientTag` in
     `frontend-react/src/api/client.ts`, called from `src/go/main.tsx`.
   - The offline queue (`src/go/lib/offlineQueue.ts`) sends it too.

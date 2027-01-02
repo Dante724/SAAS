@@ -1,4 +1,4 @@
-# Tekly on one server
+# Teckli on one server
 
 Everything on one small server for the beta: the app, Postgres, Redis, a Cloudflare Tunnel for the
 public address, and a backup service that copies the database off-site every night.
@@ -25,7 +25,7 @@ server to attack directly, and Cloudflare handles HTTPS certificates.
 | Sentry (free) | A Python project and a React project | `SENTRY_DSN`, `VITE_SENTRY_DSN` |
 | Email (Resend or Amazon SES) | SMTP credentials, sending domain verified | `SMTP_*` |
 | Heartbeat (healthchecks.io free) | One check, period 1 day, grace 2 hours | `BACKUP_HEARTBEAT_URL` |
-| Stripe (Tekly's own billing) | Products and prices for each plan; a webhook to `https://<domain>/api/billing/webhook`. **Required in production**: the app won't start without it, since shops couldn't pay once their trial ends. Test keys on staging | `STRIPE_BILLING_*` |
+| Stripe (Teckli's own billing) | Products and prices for each plan; a webhook to `https://<domain>/api/billing/webhook`. **Required in production**: the app won't start without it, since shops couldn't pay once their trial ends. Test keys on staging | `STRIPE_BILLING_*` |
 | Platform admin | Your team's email and a strong password for `/admin` (seeded once) | `PLATFORM_ADMIN_*` |
 
 Type secrets into the server's `.env` yourself. Don't paste them into chat, email or tickets.

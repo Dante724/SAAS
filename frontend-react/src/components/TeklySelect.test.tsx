@@ -4,7 +4,7 @@ import TeklySelect from "./TeklySelect";
 
 const hours = Array.from({ length: 24 }, (_, h) => h);
 
-describe("TeklySelect (the Tekly dropdown panel)", () => {
+describe("TeklySelect (the Teckli dropdown panel)", () => {
   it("shows the chosen option, opens a panel and picks with a click", () => {
     const onChange = vi.fn();
     render(<TeklySelect forcePanel aria-label="Send at" value="7" onChange={onChange}>

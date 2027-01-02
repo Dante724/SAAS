@@ -1,4 +1,4 @@
-"""Every barcode type Tekly can create, print and check (ii144b).
+"""Every barcode type Teckli can create, print and check (ii144b).
 
 One table of types; for each, `normalize(kind, value)` validates the value (check digits where the
 format has one) and returns the form that is stored and printed, and `svg(kind, value)` draws it.

@@ -1,4 +1,4 @@
-"""Load test: many shop staff using Tekly at once.
+"""Load test: many shop staff using Teckli at once.
 
 Creates SHOPS shops with USERS_PER_SHOP staff each (owner included), signs every one in, then
 each simulated person works like real front-desk / bench staff for DURATION seconds: open the

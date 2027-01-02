@@ -46,7 +46,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe("Tekly Sense", () => {
+describe("Teckli Sense", () => {
   it("suggests a line with its usual price, explains why, and adds it on tap", async () => {
     const u = userEvent.setup();
     const onAdd = vi.fn();

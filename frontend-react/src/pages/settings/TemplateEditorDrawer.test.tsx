@@ -88,7 +88,7 @@ describe("TemplateEditorDrawer", () => {
     expect(put.mock.calls[0][1].body_html).toBe(SEEDED_TEMPLATES["Credit note"]);
   });
 
-  it("opens in Design with Tekly's own blocks, one fields list and a simple style panel", async () => {
+  it("opens in Design with Teckli's own blocks, one fields list and a simple style panel", async () => {
     const { container } = render(<TemplateEditorDrawer initial={tpl("Estimate", { doc_type: "estimate" })} onClose={() => {}} />);
     const panel = within(await screen.findByRole("complementary", { name: "Blocks and fields" }, { timeout: 5000 }));
     for (const b of ["Text", "Heading", "Image", "Shop logo", "Divider", "Two columns", "Items table", "Totals", "Signature line"]) {

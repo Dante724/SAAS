@@ -10,7 +10,7 @@ describe("normalizeCode", () => {
 });
 
 describe("directTarget", () => {
-  it("opens Tekly Go and web-app job links without a lookup", () => {
+  it("opens Teckli Go and web-app job links without a lookup", () => {
     expect(directTarget("https://shop.tekly.app/go/job/abc-123")).toEqual({ kind: "job", path: "/job/abc-123" });
     expect(directTarget("/go/part/p1")).toEqual({ kind: "part", path: "/part/p1" });
     expect(directTarget("https://shop.tekly.app/orders?open=o-9")).toEqual({ kind: "job", path: "/job/o-9" });

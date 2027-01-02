@@ -29,7 +29,7 @@ Every event you can subscribe to. Each delivery wraps the event's payload in the
 | [`bundle.deleted`](#bundlecreated-bundleupdated-bundledeleted) | A bundle is deleted. |
 | [`product.created`](#productcreated-productupdated) | A product is added through API v2. |
 | [`product.updated`](#productcreated-productupdated) | A product is changed through API v2. |
-| [`task.created`](#task-events) | A task is made: in the app, through API v2, from Tekly Go or by an automation. |
+| [`task.created`](#task-events) | A task is made: in the app, through API v2, from Teckli Go or by an automation. |
 | [`task.assigned`](#task-events) | People are put on a task. |
 | [`task.status_changed`](#task-events) | A task moves to another status. |
 | [`task.completed`](#task-events) | A task is marked done. |
@@ -69,7 +69,7 @@ A work order was created, in the app or through `POST /orders`. Estimates don't 
 
 - **New order** in the app.
 - [`POST /orders`](04-resources.md#post-orders).
-- Converting an inquiry to a work order, in the app, in Tekly Go or with [`POST /api/v2/inquiries/{id}/convert`](10-api-v2.md#post-inquiriesidconvert).
+- Converting an inquiry to a work order, in the app, in Teckli Go or with [`POST /api/v2/inquiries/{id}/convert`](10-api-v2.md#post-inquiriesidconvert).
 
 Orders made in other ways don't fire it yet: by converting an appointment or a chat, by duplicating or splitting an order, or by an e-commerce order sync. Payloads are the same whichever source fires them.
 
@@ -190,7 +190,7 @@ An online payment succeeded.
 }
 ```
 
-`provider` is `stripe`, `square` or `sumup`. `intent_id` and `payment_id` are Tekly ids. `order_id` can be `null` for a payment not tied to a work order.
+`provider` is `stripe`, `square` or `sumup`. `intent_id` and `payment_id` are Teckli ids. `order_id` can be `null` for a payment not tied to a work order.
 
 ## `appointment.created`
 
@@ -303,7 +303,7 @@ A new inquiry was added to **Inquiries**. It used to be called `lead.created`, w
 
 **Sources:** every way an inquiry is made:
 
-- Staff, in the app, and Tekly Go.
+- Staff, in the app, and Teckli Go.
 - [`POST /api/v2/inquiries`](10-api-v2.md#post-inquiries).
 - A missed call (Twilio, Aircall or the generic call webhook), when the shop has **Missed calls become inquiries** on. A repeat call added to an open inquiry doesn't fire it again.
 - A chat turned into an inquiry.
@@ -338,7 +338,7 @@ A new inquiry was added to **Inquiries**. It used to be called `lead.created`, w
 
 An inquiry's details or status changed.
 
-**Sources:** an edit in the app or Tekly Go, or [`PATCH /api/v2/inquiries/{id}`](10-api-v2.md#patch-inquiriesid). A missed call added to an open inquiry doesn't fire it.
+**Sources:** an edit in the app or Teckli Go, or [`PATCH /api/v2/inquiries/{id}`](10-api-v2.md#patch-inquiriesid). A missed call added to an open inquiry doesn't fire it.
 
 The payload has the same shape as [`inquiry.created`](#inquirycreated), showing the inquiry after the change.
 
@@ -346,7 +346,7 @@ The payload has the same shape as [`inquiry.created`](#inquirycreated), showing 
 
 An inquiry became a work order or an estimate. Its `status` is now `won` and `converted_order_id` names the new record.
 
-**Sources:** **Convert** in the app or Tekly Go, or [`POST /api/v2/inquiries/{id}/convert`](10-api-v2.md#post-inquiriesidconvert).
+**Sources:** **Convert** in the app or Teckli Go, or [`POST /api/v2/inquiries/{id}/convert`](10-api-v2.md#post-inquiriesidconvert).
 
 The payload has the same shape as [`inquiry.created`](#inquirycreated). Converting to a work order also sends [`order.created`](#ordercreated); converting to an estimate doesn't.
 
@@ -468,7 +468,7 @@ The payload never has cost fields. Read the product with `GET /api/v2/products/{
 [task object](10-api-v2.md#the-task-object) **without `description`**: it's free text and can hold
 customer details, so read it with [`GET /api/v2/tasks/{id}`](10-api-v2.md#tasks) (scope `tasks:read`)
 when you need it. They are sent from the one place tasks change, so a task
-made or changed in the app, through [API v2](10-api-v2.md#tasks), from Tekly Go or by an automation
+made or changed in the app, through [API v2](10-api-v2.md#tasks), from Teckli Go or by an automation
 sends the same events, each once.
 
 | Event | When | Extra field |

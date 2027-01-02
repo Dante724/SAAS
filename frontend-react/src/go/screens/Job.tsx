@@ -155,7 +155,7 @@ export default function Job() {
       setPending(false);
       haptic();
       if (r.data?.converted_order_id) { toast({ title: "Converted to a work order" }); nav(`/job/${encodeURIComponent(r.data.converted_order_id)}`, { replace: true }); return; }
-      toast({ title: `Moved to ${s.name}`, body: r.data?.triggers_payment ? "Take the payment in Tekly on the counter." : undefined });
+      toast({ title: `Moved to ${s.name}`, body: r.data?.triggers_payment ? "Take the payment in Teckli on the counter." : undefined });
       load();
     } else if (r.kind === "queued") {
       toast(r.held
@@ -497,7 +497,7 @@ export default function Job() {
           {!isClosed && <button onClick={() => { setOpen(null); setPartName(""); }} className="w-full min-h-[3.25rem] flex items-center gap-3 rounded-xl px-3 text-left text-go-body text-ink-primary active:bg-slate-100"><PackageSearch size={20} className="text-ink-tertiary" />Ask for a part to be ordered</button>}
           {mayPay && owes && <button onClick={() => openPay(false)} className="w-full min-h-[3.25rem] flex items-center gap-3 rounded-xl px-3 text-left text-go-body text-ink-primary active:bg-slate-100"><Plus size={20} className="text-ink-tertiary" />Take a payment ({fmt(balance)} owed)</button>}
           <button onClick={() => { setOpen(null); setSheet(true); }} className="w-full min-h-[3.25rem] flex items-center gap-3 rounded-xl px-3 text-left text-go-body text-ink-primary active:bg-slate-100"><Check size={20} className="text-ink-tertiary" />Change status</button>
-          <a href={`/orders?open=${encodeURIComponent(order.id)}`} className="w-full min-h-[3.25rem] flex items-center gap-3 rounded-xl px-3 text-go-body text-ink-primary active:bg-slate-100"><ExternalLink size={20} className="text-ink-tertiary" />Open the full job in Tekly</a>
+          <a href={`/orders?open=${encodeURIComponent(order.id)}`} className="w-full min-h-[3.25rem] flex items-center gap-3 rounded-xl px-3 text-go-body text-ink-primary active:bg-slate-100"><ExternalLink size={20} className="text-ink-tertiary" />Open the full job in Teckli</a>
         </div>
       </Sheet>
 

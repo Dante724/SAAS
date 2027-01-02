@@ -1,4 +1,4 @@
-"""What Tekly prints, a scanner reads, and the scan opens the right thing: each code is drawn at the
+"""What Teckli prints, a scanner reads, and the scan opens the right thing: each code is drawn at the
 size and dots of a 203 dpi label printer, read back by a barcode reader, and looked up like a scan."""
 import os
 import re

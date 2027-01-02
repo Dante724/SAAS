@@ -1,4 +1,4 @@
-"""Authentication for the /admin platform portal (Tekly's own back office).
+"""Authentication for the /admin platform portal (Teckli's own back office).
 
 Platform admins operate the whole SaaS and belong to no shop. Sprint 1 hardening:
 

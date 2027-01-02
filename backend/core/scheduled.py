@@ -381,7 +381,7 @@ async def sweep_superseded_charges() -> None:
 
 @job_runner.every(900, "sense-brief-sweep")
 async def sweep_morning_briefs() -> None:
-    """Tekly Sense: send each shop's morning brief once a day, after the owner's chosen hour
+    """Teckli Sense: send each shop's morning brief once a day, after the owner's chosen hour
     in the shop's time zone. Only shops that turned email or push on have anything to send;
     send_briefs claims the day before sending, so a restart never sends twice."""
     from backend.db.database import AsyncSessionLocal
@@ -402,7 +402,7 @@ async def sweep_morning_briefs() -> None:
 
 @job_runner.every(3600, "sense-agents-sweep")
 async def sweep_sense_agents() -> None:
-    """Tekly Sense agents: draft (or schedule) collections, quote follow-up and win-back
+    """Teckli Sense agents: draft (or schedule) collections, quote follow-up and win-back
     messages for shops that turned an agent on. Sending happens in notification-sweep, which
     re-checks consent, opening hours and the switches at the moment of sending."""
     from backend.db.database import AsyncSessionLocal

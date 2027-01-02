@@ -1,4 +1,4 @@
-"""How a receiver verifies a Tekly webhook (reference for the public docs; tested).
+"""How a receiver verifies a Teckli webhook (reference for the public docs; tested).
 
 Every delivery is an HTTPS POST with a JSON body and these headers:
 

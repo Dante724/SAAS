@@ -265,7 +265,7 @@ class RuleIn(BaseModel):
 
 class RulePatch(BaseModel):
     """Full-edit an existing rule. Every field optional — only supplied keys change.
-    (Orderry only lets you swap template/channel inline; Tekly allows a full edit.)"""
+    (Orderry only lets you swap template/channel inline; Teckli allows a full edit.)"""
     module: Optional[str] = None
     event: Optional[str] = None
     scope: Optional[str] = None

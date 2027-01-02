@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { goPath, pushTag } from "./push";
 
 describe("goPath (where a notification opens)", () => {
-  it("opens jobs in Tekly Go", () => {
+  it("opens jobs in Teckli Go", () => {
     expect(goPath("/tech#/order/abc-1")).toBe("/go/job/abc-1");
     expect(goPath("https://shop.tekly.app/tech#/order/abc-1")).toBe("/go/job/abc-1");
     expect(goPath("/orders?open=o9")).toBe("/go/job/o9");
