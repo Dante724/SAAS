@@ -6,7 +6,16 @@ import json
 import pytest
 from sqlalchemy import select, update
 
-from backend.models import Device, SerializedItem, StockMovement, StorageBin, Warehouse
+from backend.models import (
+    Device,
+    SerializedItem,
+    StockItemBatch,
+    StockLevel,
+    StockMovement,
+    StorageBin,
+    Warehouse,
+    WarehouseAccess,
+)
 from backend.tests.inventory_helpers import branch, limited_role, purchase_order, supplier
 from backend.tests.secfix_c_helpers import product, shop, staff
 
@@ -109,7 +118,7 @@ ONE = [
 
 # asked only about the other place: what they do at home has tests of its own
 AWAY = [(f"POST /api/inventory/po/{{po_id}}/{end}", lambda x, end=end: f"/api/inventory/po/{x.po}/{end}", lambda x, body=body: body)
-        for end, body in (("send", {}), ("cancel", {}), ("status", {"status": "ordered"}), ("reject", {"reason": "x"}),
+        for end, body in (("send", {}), ("cancel", {}), ("status", {"status": "ordered"}), ("reject", {"reason": "x"}), ("approve", {}),
                           ("workflow", {"workflow_status": "po_draft"}), ("recost", {"shipment_freight": 5}),
                           ("invoice", {"supplier_invoice_total": 5}), ("receive", {}))] + [
     (f"POST /api/inventory/po/{end}", lambda x, end=end: f"/api/inventory/po/{end}", lambda x: {"po_ids": [x.po, x.po_home]})
@@ -497,3 +506,64 @@ async def test_search_reaches_past_the_newest_page(client, db, two):
             got |= {i["id"] for i in r["items"]}
             total = r["total"]
         assert len(got) == total >= 206, path
+
+
+async def test_someone_named_on_a_warehouse_elsewhere_works_in_that_one_only(client, db):
+    """The role has location A; Settings › Warehouses names the person on B's second warehouse."""
+    H, org, a = await shop(client)
+    b, c = await branch(client, H, "B"), await branch(client, H, "C")
+    second = (await client.post("/api/settings/warehouses", headers=H, json={
+        "name": "B back room", "kind": "product", "scope": "location", "location_id": b})).json()["id"]
+    main = (await db.execute(select(Warehouse.id).where(
+        Warehouse.location_id == b, Warehouse.kind == "product", Warehouse.id != second))).scalars().one()
+    pid = await product(client, H, a, qty=5)
+    from backend.services import stock_rows
+    for wid in (main, second):
+        await stock_rows.add(db, pid, b, 5, warehouse_id=wid)
+        db.add(StockItemBatch(org_id=org, part_id=pid, location_id=b, warehouse_id=wid, unit_cost=10, qty_received=5, qty_remaining=5))
+    await db.commit()
+    S, eid = await staff(client, H, await limited_role(db, org, ("can_manage_inventory", "can_view_purchase_price"),
+                                                       location_scope="selected", location_ids=[a]), location_id=a)
+    work = [("/api/stock-docs/write-offs", {"lines": [{"part_id": pid, "qty": 1}]}), ("/api/stocktake", {})]
+
+    async def tries(**where):
+        return [(await client.post(u, headers=S, json={**where, **body})).status_code for u, body in work]
+    assert await tries(warehouse_id=second) == [403, 403]                  # not named yet
+    db.add(WarehouseAccess(warehouse_id=second, employee_id=eid, org_id=org,
+                           actions=["post", "writeoff", "transfer", "stocktake"]))
+    await db.commit()
+    assert await tries(warehouse_id=second) == [201, 201]
+    assert await tries(warehouse_id=main) == [403, 403]
+    assert await tries(location_id=b) == [403, 403]                        # B's default one isn't theirs
+    assert await tries(location_id=c) == [403, 403]
+    docs = (await client.get("/api/stock-docs/write-offs", headers=S)).json()["items"]
+    assert len(docs) == 1
+    r = await client.delete(f"/api/stock-docs/write-offs/{docs[0]['id']}", headers=S)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    assert dict((await db.execute(select(StockLevel.warehouse_id, StockLevel.qty_available).where(
+        StockLevel.part_id == pid, StockLevel.location_id == b))).all()) == {main: 5, second: 5}
+
+
+async def test_someone_named_on_a_locations_own_warehouse_posts_adjusts_and_moves_there(client, db):
+    H, org, a = await shop(client)
+    b = await branch(client, H, "B")
+    pid = await product(client, H, a, qty=5)
+    S, eid = await staff(client, H, await limited_role(db, org, ("can_manage_inventory", "can_view_purchase_price"),
+                                                       location_scope="selected", location_ids=[a]), location_id=a)
+    wid = (await db.execute(select(Warehouse.id).where(Warehouse.location_id == b, Warehouse.kind == "product"))).scalars().one()
+    db.add(WarehouseAccess(warehouse_id=wid, employee_id=eid, org_id=org,
+                           actions=["post", "writeoff", "transfer", "stocktake"]))
+    await db.commit()
+    for path, body, want in (
+            (f"/api/inventory/parts/{pid}/adjust", {"location_id": b, "qty": 5, "movement_type": "receive"}, 200),
+            ("/api/inventory/postings", {"location_id": b, "lines": [{"part_id": pid, "qty": 1, "purchase_price": 5}]}, 201),
+            ("/api/stock-docs/write-offs", {"location_id": b, "lines": [{"part_id": pid, "qty": 1}]}, 201),
+            ("/api/stocktake", {"location_id": b}, 201)):
+        r = await client.post(path, headers=S, json=body)
+        assert r.status_code == want, (path, r.text)
+    t = await client.post("/api/transfers", headers=S, json={
+        "from_location_id": b, "to_location_id": a, "lines": [{"part_id": pid, "qty": 2}]})
+    assert t.status_code == 201, t.text
+    r = await client.patch(f"/api/transfers/{t.json()['id']}/status", headers=S, json={"status": "ready"})
+    assert r.status_code == 200, r.text
