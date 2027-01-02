@@ -32,6 +32,8 @@ import StockDocForm from "./StockDocForm";
 import StockLevel from "./StockLevel";
 import History, { HISTORY, type HistoryTab } from "./history";
 import { OrderStrip, StockStrip, useSummary, type PoView } from "./strip";
+import StockBarDrawer from "./StockBarDrawer";
+import { saveMine, shownIn, type FigureId, type Side } from "./bar";
 import { productsById } from "./products";
 import { Lines, MAYBE_SAVED, NumberLink, OpenList, Said, SheetDrawer, homePlace, saveError, warehouseName } from "./ui";
 import { LABEL, Segments } from "../orders/jobSheet";
@@ -208,11 +210,12 @@ export default function InventoryHub() {
   const [linkSp, setLinkSp] = useSearchParams();
   const linkLow = linkSp.get("avail") === "low";
   const linkWorth = linkSp.get("avail") === "worth" && can("can_view_purchase_price");   // the strip's "Stock worth"
-  const sideView = linkLow ? "low" as const : linkWorth ? "worth" as const : null;
+  const linkSide = (["idle", "held"] as const).find((v) => v === linkSp.get("avail"));     // figures only Customize puts there
+  const sideView: Side | null = linkLow ? "low" : linkWorth ? "worth" : linkSide || null;
   const clearLink = () => setLinkSp((p) => { p.delete("avail"); return p; }, { replace: true });
   useEffect(() => { if (sideView) setTab("stock"); }, [sideView]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const avail = linkLow ? "low" : linkWorth ? "in" : ownAvail;
-  const showSide = (v: "low" | "worth") => setLinkSp((p) => { p.set("avail", v); return p; }, { replace: true });
+  const avail = linkLow ? "low" : sideView ? "in" : ownAvail;
+  const showSide = (v: Side) => setLinkSp((p) => { p.set("avail", v); return p; }, { replace: true });
   // "Low stock" is the server's list (what Home and the strip count); choosing anything else ends the link's filter.
   const setAvail = (v: "all" | "in" | "low" | "out") => { if (v === "low") { showSide("low"); return; } setOwnAvail(v); if (sideView) clearLink(); };
   const [cat, setCat] = useState("");   // selected category_id ("" = all)
@@ -284,10 +287,11 @@ export default function InventoryHub() {
   // One page of stock, and only while its tab is open. The server searches ("scrip12" finds SCR-IP12), filters
   // and sorts the whole list. The low-stock link shows the server's own list of what Home counts as low.
   const dpq = useDebounced(pq.trim());
-  const nameSort = useClientSort<Product>({ field: "name", dir: "asc" }), worthSort = useClientSort<Product>({ field: "stock_value", dir: "desc" });
-  const pSort = linkWorth ? worthSort : nameSort;   // "Stock worth" opens with the most money first
+  const nameSort = useClientSort<Product>({ field: "name", dir: "asc" }), worthSort = useClientSort<Product>({ field: "stock_value", dir: "desc" }), heldSort = useClientSort<Product>({ field: "qty_reserved", dir: "desc" });
+  const byWorth = linkWorth || (linkSide === "idle" && can("can_view_purchase_price"));
+  const pSort = byWorth ? worthSort : linkSide === "held" ? heldSort : nameSort;   // "Stock worth" opens with the most money first
   const pFilter = { search: dpq, category_id: cat, warehouse_id: wh, bin_id: cfg.enable_bins ? bin : "",
-    low_stock: linkLow ? "true" : "", in_stock: linkWorth ? "true" : "", avail: sideView || avail === "all" ? "" : avail };
+    low_stock: linkLow ? "true" : "", in_stock: linkWorth ? "true" : "", side: linkSide || "", avail: sideView || avail === "all" ? "" : avail };
   const pl = useServerPage<Product, { matches?: number }>("/catalog/products",
     { ...pFilter, sort: pSort.sort.field || "name", dir: pSort.sort.dir || "asc" }, { pageSize: PAGE_SIZE, enabled: tab === "stock" });
   // deep-open from a scan (?open=<part id>, or ?tab=bins&open=<bin id>), also when already on this page; then clear the params
@@ -315,7 +319,20 @@ export default function InventoryHub() {
   }, [tab]);
 
   const poList = useServerPage<PO>("/inventory/po", { show: poView || undefined, search: dpo || undefined }, { pageSize: PAGE_SIZE, enabled: tab === "purchase-orders" && canPOs });
-  const { sum, failed: sumFailed } = useSummary(changed, tab === "stock" || tab === "purchase-orders");
+  const { sum, failed: sumFailed, bar: savedBar, reload: reloadBar } = useSummary(changed, tab === "stock" || tab === "purchase-orders", me?.id);
+  const [barOpen, setBarOpen] = useState(false);
+  const mayShow = (id: FigureId) => (id === "open" || id === "late" ? canPOs : id === "worth" ? can("can_view_purchase_price") : id === "held" ? cfg.enable_reservations !== false : true);
+  const figures = shownIn(savedBar, mayShow);
+  const [covering, setCovering] = useState<boolean | null>(null);       // the eye, pressed on this page
+  const covered = covering ?? !!savedBar?.covered;
+  const cover = async (v: boolean) => {
+    setCovering(v);
+    try { await saveMine({ covered: v }); }
+    catch (e: any) { await alertDialog(`${v ? "The amount is covered" : "The amount shows"} for now, but that didn't save. ${e?.message || "Check your connection and try again."}`); }
+  };
+  // A figure taken out of the bar can't be clicked again to end its filter, so the filter ends with it
+  // (Running out is also a link from Home and a choice under Availability, where it can be ended).
+  useEffect(() => { if (sideView && sideView !== "low" && savedBar && !figures.includes(sideView)) clearLink(); }, [savedBar, sideView]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** Stock moved or a document was saved: the products, the strip and the open list all load again. */
   const moved = () => { pl.reload(); setChanged((n) => n + 1); poList.reload(); };
   const catName = Object.fromEntries(cats.map((c) => [c.id, c.name]));
@@ -434,7 +451,7 @@ export default function InventoryHub() {
   const poCols = 6 + (canCreatePOs ? 1 : 0) + (canCost ? 1 : 0);
   const nFilters = [cat, warehouses.length > 1 && wh, cfg.enable_bins && bin].filter(Boolean).length;
   // A figure in the strip opens exactly the list it counts, so the search and filters are cleared first.
-  const openSide = (v: "low" | "worth") => {
+  const openSide = (v: Side) => {
     if (sideView === v) { clearLink(); return; }
     setPq(""); setCat(""); setWh(""); setBin(""); showSide(v);
   };
@@ -481,7 +498,7 @@ export default function InventoryHub() {
       const shown = <StockLevel p={p} />;
       return cfg.enable_bins && p.bins?.some((b) => b.bin_id) ? <StockBinsPeek name={p.name} bins={p.bins} locName={placeOf} locationId={whLoc}>{shown}</StockBinsPeek> : shown;
     } },
-    ...(linkWorth ? [{ key: "worth", label: "Worth", sortField: "stock_value", num: true, width: 110, render: (p: Product) => <span className="font-medium text-ink-primary">{money(p.stock_value)}</span> }] : []),
+    ...(byWorth ? [{ key: "worth", label: "Worth", sortField: "stock_value", num: true, width: 110, render: (p: Product) => <span className="font-medium text-ink-primary">{covered ? "••••" : money(p.stock_value)}</span> }] : []),
     ...(cfg.enable_reservations ? [{ key: "reserved", label: "Reserved", sortField: "qty_reserved", num: true, width: 96, render: (p: Product) => p.qty_reserved ? <span className="font-medium text-amber-800">{p.qty_reserved}</span> : <span className="text-ink-tertiary">—</span> }] : []),
     { key: "actions", label: <span className="sr-only">Actions</span>, width: 56, resizable: false, draggable: false, render: (p) => <span onClick={(e) => e.stopPropagation()}><RowMenu label={`More actions for ${p.name}`} items={[
       { label: "Open", icon: "edit", onClick: () => setDrawer({ kind: "product", id: p.id }) },
@@ -490,7 +507,7 @@ export default function InventoryHub() {
     ]} /></span> },
   ];
   // A phone shows the name and how many: the rest is one tap away, and nothing scrolls sideways.
-  const pColPrefs = useColumnPrefs("inventory-stock", phone ? stockColDefs.filter((c) => c.key === "name" || c.key === (linkWorth ? "worth" : "stock")) : stockColDefs);
+  const pColPrefs = useColumnPrefs("inventory-stock", phone ? stockColDefs.filter((c) => c.key === "name" || c.key === (byWorth ? "worth" : linkSide === "held" && cfg.enable_reservations ? "reserved" : "stock")) : stockColDefs);
 
   const assetColDefs: ColumnDef<Asset>[] = [
     { key: "sel", label: <input type="checkbox" aria-label="Select all" checked={!!assets?.length && assets.every((a) => asel.has(a.id))} onChange={(e) => setAsel((s) => { const n = new Set(s); (assets || []).forEach((a) => (e.target.checked ? n.add(a.id) : n.delete(a.id))); return n; })} />, width: 48, resizable: false, draggable: false,
@@ -597,10 +614,12 @@ export default function InventoryHub() {
               <div className="my-1 border-t border-hairline" />
               <div className="form-sheet flex items-center justify-between gap-2 px-2.5 py-1.5"><span className="text-sm text-ink-secondary">Rows</span>
                 <Segments label="Row height" value={density} options={[{ v: "comfortable", t: "Roomy" }, { v: "compact", t: "Compact" }]} onChange={(v) => setDens(v as "comfortable" | "compact")} /></div>
+              {sum?.bar && act("tune", "Customize the bar", () => setBarOpen(true))}
             </FloatingMenu>
           )}
-          <StockStrip sum={sum} failed={sumFailed} view={sideView} orders={canPOs} worth={canCost}
-            onLow={() => openSide("low")} onWorth={() => openSide("worth")} onOrders={() => { setPoQ(""); setPoView("open"); setTab("purchase-orders"); }} />
+          <StockStrip sum={sum} failed={sumFailed} view={sideView} figures={figures} covered={covered} onCover={cover} onSide={openSide}
+            onOrders={(v) => { setPoQ(""); setPoView(v); setTab("purchase-orders"); }} onCustomize={sum?.bar ? () => setBarOpen(true) : undefined} />
+          {barOpen && sum?.bar && <StockBarDrawer bar={sum.bar} onSaved={reloadBar} onClose={() => setBarOpen(false)} />}
           {mergedMsg && (
             <div role="status" className="flex items-center gap-2 rounded-md bg-emerald-50 py-1 pl-3 pr-1 text-sm text-emerald-800">
               <span className="flex-1">{mergedMsg}</span>
@@ -649,6 +668,9 @@ export default function InventoryHub() {
               emptyState={linkLow ? (
                   <EmptyState icon={<M n="check_circle" c="text-lg" />} title={narrowed ? "No low-stock products match these filters" : "Nothing is low on stock"}
                     body={narrowed ? "Change the search, category or location, or show all your stock." : "Every product with a reorder level has enough on hand."}
+                    action={<ControlButton onClick={clearLink}>Show all stock</ControlButton>} />
+                ) : linkSide && !narrowed ? (
+                  <EmptyState icon={<M n="check_circle" c="text-lg" />} title={linkSide === "idle" ? "Everything in stock sold in the last 90 days" : "Nothing is reserved for a job"}
                     action={<ControlButton onClick={clearLink}>Show all stock</ControlButton>} />
                 ) : matches === 0 && !narrowed ? (
                   canManageInventory ? (

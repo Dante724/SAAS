@@ -13,7 +13,7 @@ from backend.core import paging as _paging
 from backend.db.database import get_db
 from backend.models import Employee, Part, SerializedItem, StockLevel, StockMovement, _uuid as _new_id
 from backend.services import bin_picks
-from backend.services import product_codes, stock_layers, stock_locks, stock_places, stock_posting, stock_rows
+from backend.services import product_codes, stock_bar, stock_layers, stock_locks, stock_places, stock_posting, stock_rows
 from backend.services.currency import group_amount
 from backend.services.serial_intake import SerialStr
 from backend.services.auth import get_current_employee, has_perm, require_perm, require_perm_any
@@ -1871,11 +1871,31 @@ async def inventory_summary_strip(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    """The strip over Inventory: running out, on its way, stock worth. `worth` only for people who
-    may see what things cost; each figure equals the list it opens."""
+    """The bar over Inventory: the figures this person has in it (by default running out, on its way,
+    stock worth). Amounts only for people who may see what things cost; each figure equals the list it opens."""
+    from backend.models import Organisation
     from backend.services.inventory_summary import summary
     may_order = any([await has_perm(db, current, p) for p in _PO_READ])
-    return await summary(db, current, purchasing=may_order, worth=await can_see_costs(db, current))
+    holds = (await db.execute(select(Organisation.inv_enable_reservations).where(
+        Organisation.id == current.org_id))).scalar_one_or_none()
+    return await summary(db, current, purchasing=may_order, worth=await can_see_costs(db, current),
+                         holds=holds is not False, decides=await has_perm(db, current, "can_manage_settings"))
+
+
+class StockBarIn(BaseModel):
+    staff: dict[stock_bar.Figure, bool]       # only the switches that changed
+
+
+@router.put("/bar")
+async def put_stock_bar(data: StockBarIn, db: AsyncSession = Depends(get_db),
+                        current: Employee = Depends(require_perm("can_manage_settings"))):
+    """The figures the staff don't get in the bar over Stock (whoever may change shop settings keeps them)."""
+    from backend.services import audit
+    was, off = await stock_bar.set_shop(db, current.org_id, data.staff)
+    await audit.record(db, org_id=current.org_id, actor_id=current.id, action="inventory.bar.update",
+                       entity_type="organisation", entity_id=current.org_id, diff={"hidden_figures": [was, off]})
+    await db.commit()
+    return {"off": off}
 
 
 @router.post("/po", status_code=201)
