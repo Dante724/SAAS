@@ -24,11 +24,11 @@ export default function PaymentBox({ pay, picked, onPick, due, disabled, onEnter
           {pay.canSplit && <button type="button" disabled={disabled} onClick={pay.addRow} className={LINK}>{pay.rows.length ? "Add another payment" : "Split payment"}</button>}</div>
         {pay.accounts.length > 4
           ? <TeklySelect aria-label="Paid by" value={picked} disabled={disabled} onChange={(e) => pick(e.target.value)} className="glass-input w-full">{options(pay.accounts)}</TeklySelect>
-          : <div role="radiogroup" aria-labelledby="paid-by" className="flex flex-wrap gap-2">
+          : <div role="radiogroup" aria-labelledby="paid-by" className={`grid gap-2 ${pay.accounts.length % 2 === 0 ? "grid-cols-2" : "grid-cols-3"}`}>
               {pay.accounts.map((a) => (
                 <button key={a.id} type="button" role="radio" aria-checked={a.id === picked} title={a.name} aria-label={short(a) === a.name ? a.name : `${short(a)}, ${a.name}`} disabled={disabled} onClick={() => pick(a.id)}
-                  className={`hit44 inline-flex h-[34px] min-w-0 max-w-full items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-colors disabled:opacity-60 max-sm:h-11 ${a.id === picked ? "bg-primary/10 text-primary shadow-[0_0_0_1px_rgb(var(--c-primary-text))]" : "bg-white text-ink-primary shadow-control hover:bg-slate-50"}`}>
-                  <M n={ICON[a.payment_option || "cash"] || "payments"} c="text-base" /><span className="truncate">{short(a)}</span>
+                  className={`flex min-h-[56px] min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-label font-medium transition-colors disabled:opacity-60 ${a.id === picked ? "bg-primary/10 text-primary shadow-[0_0_0_1px_rgb(var(--c-primary-text))]" : "bg-white text-ink-primary shadow-control hover:bg-slate-50"}`}>
+                  <M n={ICON[a.payment_option || "cash"] || "payments"} c="text-lg" /><span className="line-clamp-2 w-full break-words text-center leading-4">{short(a)}</span>
                 </button>))}
             </div>}
       </div>

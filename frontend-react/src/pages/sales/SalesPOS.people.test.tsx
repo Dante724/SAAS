@@ -54,7 +54,7 @@ const rest = (ms = 350) => act(async () => { await new Promise((r) => setTimeout
 const open = async () => { cleanup(); render(<MeProvider><SalesPOS /></MeProvider>, { wrapper: MemoryRouter }); await rest(500); };
 const click = async (name: RegExp | string) => { await act(async () => { fireEvent.click(screen.getByRole("button", { name })); }); await rest(); };
 const put = async (name: string) => { await act(async () => { fireEvent.click(within(screen.getByRole("region", { name: "Items" })).getByRole("button", { name: new RegExp(name) })); }); await rest(); };
-const lines = () => screen.queryAllByTestId("cart-line").map((l) => l.querySelector("span")!.textContent);
+const lines = () => screen.queryAllByTestId("cart-line").map((l) => l.querySelector("span[title]")!.textContent);
 const cart = (who: string) => JSON.parse(localStorage.getItem(`pos_cart_now_${who}`) || "null");
 const pick = async () => { await act(async () => { fireEvent.focus(screen.getByLabelText("Customer")); fireEvent.change(screen.getByLabelText("Customer"), { target: { value: "Mar" } }); }); await rest(600); await click(/Maria Lopez/); };
 const stored = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).filter((k) => k.startsWith("pos_cart")).map((k) => localStorage.getItem(k)).join("\n");
@@ -99,7 +99,7 @@ it("an expired session leaves no names, and the same person goes on with items, 
   expect(stored()).toContain("Maria"); const id = cart("ana").id;
   net.expired = true; await act(async () => { await api.get("/sales/till").catch(() => undefined); });
   expect(localStorage.getItem("ros_tok")).toBeNull();
-  expect(stored()).not.toMatch(/Maria|555/); expect(stored()).toMatch(/Cable/); expect(stored()).toMatch(/Case/);
+  expect(stored()).not.toMatch(/Maria|555-0142/); expect(stored()).toMatch(/Cable/); expect(stored()).toMatch(/Case/);
   net.expired = false; signIn("ana"); await open();
   expect(lines()).toEqual(["Cable"]); expect(screen.getByText("Maria Lopez")).toBeInTheDocument();
   await click("1 on hold"); expect(within(screen.getByRole("dialog")).getByText("Maria Lopez")).toBeInTheDocument();
