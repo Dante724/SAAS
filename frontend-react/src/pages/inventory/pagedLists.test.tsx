@@ -85,3 +85,11 @@ it("purchase orders aren't offered to a role the server refuses", async () => {
   expect(screen.queryByRole("tab", { name: "Purchase orders" })).toBeNull();
   expect(screen.queryByRole("button", { name: /On its way/ })).toBeNull();
 });
+
+it("a role that can't see costs gets no margin, not 100%", async () => {
+  perms.deny = new Set(["can_view_purchase_price"]);
+  await hub(); await screen.findByText("Part 000");
+  expect(screen.getByText("Sell price")).toBeInTheDocument();
+  expect(screen.queryByText("Margin")).toBeNull();
+  expect(screen.queryByTestId("margin")).toBeNull();
+});

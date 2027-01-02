@@ -472,7 +472,7 @@ export default function InventoryHub() {
     { key: "unit", label: "Unit", width: 64, render: (p) => <span className="text-ink-tertiary">{p.uom || "pcs"}</span> },
     ...(canCost ? [{ key: "cost", label: "Cost", sortField: "cost_price", num: true, width: 100, render: (p) => money(p.unit_cost ?? (p.avg_cost || p.cost_price)) } as ColumnDef<Product>] : []),
     ...(canPrice ? [{ key: "sell", label: "Sell price", sortField: "sell_price", num: true, width: 104, render: (p) => <span className="font-medium text-ink-primary">{money(p.sell_price)}</span> } as ColumnDef<Product>] : []),
-    ...(canPrice ? [{ key: "margin", label: "Margin", sortField: "margin", num: true, width: 84, render: (p) => { const m = marginOf(p); return <span data-testid="margin" className={m == null ? "text-ink-tertiary" : m < 0 ? "text-rose-600 font-semibold" : "text-ink-secondary"}>{m != null ? `${m < 0 ? "−" : ""}${Math.abs(m)}%` : ""}</span>; } } as ColumnDef<Product>] : []),
+    ...(canPrice && canCost ? [{ key: "margin", label: "Margin", sortField: "margin", num: true, width: 84, render: (p) => { const m = marginOf(p); return <span data-testid="margin" className={m == null ? "text-ink-tertiary" : m < 0 ? "text-rose-600 font-semibold" : "text-ink-secondary"}>{m != null ? `${m < 0 ? "−" : ""}${Math.abs(m)}%` : ""}</span>; } } as ColumnDef<Product>] : []),
     { key: "stock", label: "In stock", sortField: "qty_available", num: true, width: 130, render: (p) => {
       if (p.track_inventory === false) return <span className="text-ink-tertiary">Not tracked</span>;
       const shown = <StockLevel p={p} />;
