@@ -23,7 +23,7 @@ from backend.models import (
     StockMovement,
     Supplier,
 )
-from backend.routers import cash, sales
+from backend.routers import cash
 from backend.services import stock_locks
 from backend.tests.inventory_helpers import branch, supplier
 from backend.tests.secfix_c_helpers import account, product, shop
@@ -248,10 +248,8 @@ KINDS = [k for k in vars(Shop) if not k.startswith("_") and k not in ("ok", "go"
 # Work that changes a till or a balance, too: raced with each other and with what shares one with it.
 MONEY = ["supplier_return_cash", "supplier_return_undone", "receive_on_credit", "posting_on_credit", "job_prepaid",
          "job_close", "bought_for_cash", "bought_for_credit", "pay_supplier", "prepay_job"]
-BESIDE = ["supplier_return", "undo_posting", "job_archive"]
-if hasattr(sales, "_lock_sale_accounts"):      # counter sales take the till and the customer before the stock
-    BESIDE += ["sale", "sale_void", "sale_return", "sale_with_points"]
-STOCK = [k for k in KINDS if k not in (*MONEY, "sale_with_points")]
+BESIDE = ["supplier_return", "undo_posting", "job_archive", "sale", "sale_void", "sale_return", "sale_with_points"]
+STOCK = [k for k in KINDS if k not in MONEY]
 
 
 @pytest.fixture

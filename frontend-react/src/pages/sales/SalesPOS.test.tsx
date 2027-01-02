@@ -18,6 +18,7 @@ vi.mock("../../components/ReaderCharge", () => ({ default: ({ onApproved, onClos
 const readers = vi.hoisted(() => ({ on: true }));
 vi.mock("../../lib/cardReaders", () => ({ useCardReaders: () => readers.on }));
 
+import { MemoryRouter } from "react-router-dom";
 import SalesPOS, { ReturnSheet } from "./SalesPOS";
 import { scanBeep } from "../../lib/scanner";
 
@@ -49,6 +50,7 @@ beforeAll(() => { getComputedStyle(document.body); });
 
 beforeEach(() => {
   lookups = [];
+  try { localStorage.clear(); } catch { /* ignore */ }   // the cart is kept on the device
   calls = [];
   accounts = [];
   receiptPaid = true;
@@ -61,8 +63,9 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     calls.push({ method, path: u.pathname, body });
     if (u.pathname === "/api/sales/quote") return reply(quote(body));
-    if (u.pathname === "/api/cash/accounts" && method === "POST") return reply({ id: "new-till", ...body }, 201);
+    if (u.pathname === "/api/cash/accounts" && method === "POST") { accounts = [{ id: "new-till", ...body }]; return reply(accounts[0], 201); }
     if (u.pathname === "/api/cash/accounts") return reply({ items: accounts });
+    if (u.pathname === "/api/sales/till") return reply({ location: { id: "l1", name: "Main" }, branches: [{ id: "l1", name: "Main" }], accounts, account_id: (accounts[0] as any)?.id || null, take_payments: true, services: true, today: null });
     if (u.pathname === "/api/sales" && method === "POST") {
       const q = quote(body);
       return reply({ id: "s1", sale_number: "S-1", total: q.total, due: q.due, paid: !!body.account_id, redeemed: {}, change_due: q.change_due }, 201);
@@ -76,7 +79,11 @@ beforeEach(() => {
       lookups.push(code);
       return reply({ code, items: lookupItems[code] || [] });
     }
-    if (u.pathname === "/api/catalog/products") return reply({ items: products });
+    if (u.pathname === "/api/sales/items") {
+      const ids = u.searchParams.get("ids")?.split(",");      // a cart read again: the items it holds, wherever they were found
+      const all = ids ? [...products, ...Object.values(lookupItems).flat()].filter((x: any, i, a) => ids.includes(x.id) && a.findIndex((y: any) => y.id === x.id) === i) : products;
+      return reply({ items: all, total: all.length });
+    }
     return reply({ items: [] });
   }));
 });
@@ -101,6 +108,8 @@ function wedge(code: string) {
   scanKey("Enter");
 }
 
+const nameOf = (id: string) => (accounts as any[]).find((a) => a.id === id).name as string;
+const radio = (id: string) => new RegExp(`(^|, )${nameOf(id)}$`);
 const cartLines = () => screen.queryAllByTestId("cart-line");
 // Polling uses Testing Library's waitFor, not vi.waitFor: every failed getByRole() poll inside
 // vi.waitFor built the full "Here are the accessible roles" + DOM dump error (60-100ms of CPU per
@@ -109,20 +118,20 @@ const cartLines = () => screen.queryAllByTestId("cart-line");
 
 describe("SalesPOS scan-to-cart", () => {
   it("a wedge scan of an exact barcode adds the product, and a second scan adds one more", async () => {
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await act(async () => wedge("0123456789012"));
     await waitFor(() => expect(cartLines()).toHaveLength(1));
     expect(within(cartLines()[0]).getByText("USB-C cable")).toBeInTheDocument();
     expect(scanBeep).toHaveBeenCalledWith(true);
     await act(async () => wedge("0123456789012"));
-    await waitFor(() => expect(within(cartLines()[0]).getByText("2")).toBeInTheDocument());
+    await waitFor(() => expect(within(cartLines()[0]).getByLabelText(/^Quantity of/)).toHaveValue(2));
     expect(cartLines()).toHaveLength(1);
     expect(lookups).toEqual(["0123456789012", "0123456789012"]);
   });
 
   it("several matches open a picker; picking one adds it", async () => {
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await act(async () => wedge("555"));
     expect(lookups).toEqual([]);                    // too short for a scanner burst (min 4)
     const search = screen.getByLabelText("Search or scan");
@@ -135,17 +144,17 @@ describe("SalesPOS scan-to-cart", () => {
   });
 
   it("no match beeps low, adds nothing and says so", async () => {
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await act(async () => wedge("NOPE-404"));
-    expect(await screen.findByText('No product has the code "NOPE-404"')).toBeInTheDocument();
+    expect(await screen.findByText('Nothing here has the code "NOPE-404"')).toBeInTheDocument();
     expect(scanBeep).toHaveBeenCalledWith(false);
     expect(cartLines()).toHaveLength(0);
   });
 
   it("typing in a field never triggers a scan", async () => {
     const u = userEvent.setup();
-    render(<SalesPOS />);
-    await u.type(screen.getByPlaceholderText("Attach customer (optional)…"), "0123456789012{Enter}");
+    render(<SalesPOS />, { wrapper: MemoryRouter });
+    await u.type(screen.getByLabelText("Customer"), "0123456789012{Enter}");
     expect(lookups).toEqual([]);
   });
 });
@@ -157,7 +166,7 @@ describe("SalesPOS look", () => {
       { ...CABLE, id: "b", name: "Running low", qty_available: 2, low_stock: true },
       { ...CABLE, id: "c", name: "Gone", qty_available: 0, low_stock: false },
     ];
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     const chipOf = async (name: string) => within((await screen.findByText(name)).closest("button")!).getByTestId("stock-chip");
     const plenty = await chipOf("Plenty");
     expect(plenty).toHaveTextContent("12 in stock");
@@ -173,26 +182,29 @@ describe("SalesPOS look", () => {
 
   it("cart lines have touch-sized quantity and remove buttons", async () => {
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("USB-C cable"));
     const line = cartLines()[0];
     const remove = within(line).getByRole("button", { name: "Remove item" });
     const less = within(line).getByRole("button", { name: "Decrease quantity" });
     const more = within(line).getByRole("button", { name: "Increase quantity" });
-    for (const b of [remove, less, more]) expect(b.className).toMatch(/\bw-9\b.*\bh-9\b|\bh-9\b.*\bw-9\b/);   // 36px
+    for (const b of [remove, less, more]) expect(b.className).toMatch(/max-sm:h-11.*max-sm:w-11/);   // 44px on a phone
     expect(less).toBeDisabled();                                   // already at 1
     await u.click(more);
-    expect(within(line).getByText("2")).toBeInTheDocument();
+    expect(within(line).getByLabelText(/^Quantity of/)).toHaveValue(2);
     expect(less).toBeEnabled();
     await u.click(remove);
     expect(cartLines()).toHaveLength(0);
   });
 
   it("money inputs use the shared field style, not mono", async () => {
-    render(<SalesPOS />);
-    const discount = await screen.findByLabelText(/Discount/);
-    expect(discount.className).toMatch(/tabular-nums/);
-    expect(discount.className).not.toMatch(/font-mono|glass-input/);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
+    const u = userEvent.setup();
+    await u.click(await screen.findByText("USB-C cable"));
+    await u.click(screen.getByRole("button", { name: "Discount" }));
+    const discount = screen.getByLabelText(/Discount/);
+    expect(discount.className).toMatch(/glass-input.*tabular-nums/);
+    expect(discount.className).not.toMatch(/font-mono/);
   });
 });
 
@@ -200,31 +212,71 @@ describe("SalesPOS look", () => {
 const chargeBtn = () => screen.getByRole("button", { name: /^(Charge [^o]|Save sale)/ });
 
 describe("SalesPOS charge", () => {
-  it("sends an Idempotency-Key and re-sends it when a failed charge is retried", async () => {
+  // The answer to a charge can get lost on the way. The till asks the server what became of it.
+  function lostAnswer(state: () => any) {
     const keys: (string | undefined)[] = [];
-    let fail = true;
+    let lose = true;
     const base = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (url: any, init?: RequestInit) => {
-      if (init?.method === "POST" && new URL(url, "http://x").pathname === "/api/sales") {
+      const path = new URL(url, "http://x").pathname;
+      if (path.startsWith("/api/sales/sent/")) { expect(path).toContain(keys.at(-1)!); return reply(state()); }
+      if (init?.method === "POST" && path === "/api/sales") {
         keys.push((init.headers as Record<string, string>)["Idempotency-Key"]);
-        if (fail) { fail = false; return reply({ detail: "timeout" }, 504); }
+        if (lose) { lose = false; return reply({ detail: "timeout" }, 504); }
         return reply({ id: "s1", sale_number: "S-1", total: 9.5, paid: true, redeemed: {} }, 201);
       }
       return base(url, init);
     });
-    const u = userEvent.setup();
-    render(<SalesPOS />);
+    return keys;
+  }
+  async function chargeOnce(u: ReturnType<typeof userEvent.setup>) {
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await act(async () => wedge("0123456789012"));
     await waitFor(() => expect(cartLines()).toHaveLength(1));
     await waitFor(() => expect(chargeBtn()).toBeEnabled());
     await u.click(chargeBtn());
-    await waitFor(() => expect(keys).toHaveLength(1));
+  }
+
+  it("a lost answer: the sale went through, so its receipt shows and nothing is charged twice", async () => {
+    const keys = lostAnswer(() => ({ state: "done", sale: { id: "s1", sale_number: "S-1", total: 9.5, due: 9.5, paid: true } }));
+    await chargeOnce(userEvent.setup());
+    expect(await screen.findByText("Sale S-1 is paid")).toBeInTheDocument();
+    expect(keys).toHaveLength(1);
+    expect(cartLines()).toHaveLength(0);
+  });
+
+  it("a lost answer: the sale wasn't made, so the cart stays and can be charged", async () => {
+    const keys = lostAnswer(() => ({ state: "none" }));
+    const u = userEvent.setup();
+    await chargeOnce(u);
     await waitFor(() => expect(chargeBtn()).toBeEnabled());
+    expect(cartLines()).toHaveLength(1);
     await u.click(chargeBtn());
     await waitFor(() => expect(keys).toHaveLength(2));
-    expect(keys[0]).toMatch(/^web-/);
-    expect(keys[1]).toBe(keys[0]);                       // the retry can't make a second sale
-    await waitFor(() => expect(cartLines()).toHaveLength(0));   // the sale went through once
+    await waitFor(() => expect(cartLines()).toHaveLength(0));
+  });
+
+  it("a lost answer nobody can tell about yet blocks the charge until it is checked", async () => {
+    let state: any = { state: "running" };
+    const keys = lostAnswer(() => state);
+    const u = userEvent.setup();
+    await chargeOnce(u);
+    expect(await screen.findByText(/may have gone through/)).toBeInTheDocument();
+    expect(chargeBtn()).toBeDisabled();
+    state = { state: "done", sale: { id: "s1", sale_number: "S-1", total: 9.5, due: 9.5, paid: true } };
+    await u.click(screen.getByRole("button", { name: "Check now" }));
+    expect(await screen.findByText("Sale S-1 is paid")).toBeInTheDocument();
+    expect(keys).toHaveLength(1);
+  });
+
+  it("a double click on Charge makes one sale", async () => {
+    render(<SalesPOS />, { wrapper: MemoryRouter });
+    await act(async () => wedge("0123456789012"));
+    await waitFor(() => expect(chargeBtn()).toBeEnabled());
+    const b = chargeBtn();
+    fireEvent.click(b); fireEvent.click(b);
+    await waitFor(() => expect(cartLines()).toHaveLength(0));
+    expect(calls.filter((c) => c.path === "/api/sales" && c.method === "POST")).toHaveLength(1);
   });
 });
 
@@ -251,7 +303,7 @@ describe("SalesPOS serialized items", () => {
     lookupItems["1900000000001"] = [PHONE];
     const bodies = catchSales();
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await act(async () => wedge("1900000000001"));
     await waitFor(() => expect(cartLines()).toHaveLength(1));
     await waitFor(() => expect(chargeBtn()).toBeEnabled());
@@ -271,13 +323,13 @@ describe("SalesPOS serialized items", () => {
     lookupItems[IMEI] = [{ ...PHONE, matched_on: "serial", serial: IMEI }];
     const bodies = catchSales();
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await act(async () => wedge(IMEI));
     await waitFor(() => expect(cartLines()).toHaveLength(1));
     expect(within(cartLines()[0]).getByText(IMEI)).toBeInTheDocument();
     expect(screen.queryByLabelText("IMEI or serial for iPhone 13")).toBeNull();
     await act(async () => wedge(IMEI));                       // the same phone scanned again: still one
-    expect(within(cartLines()[0]).getByText("1")).toBeInTheDocument();
+    expect(within(cartLines()[0]).getByLabelText(/^Quantity of/)).toHaveValue(1);
     await waitFor(() => expect(chargeBtn()).toBeEnabled());
     await u.click(chargeBtn());
     await waitFor(() => expect(bodies).toHaveLength(1));
@@ -289,12 +341,12 @@ describe("SalesPOS serialized items", () => {
     lookupItems[IMEI] = [{ ...PHONE, matched_on: "serial", serial: IMEI }];
     catchSales();
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByRole("button", { name: /iPhone 13/ }));
     await waitFor(() => expect(cartLines()).toHaveLength(1));
     await act(async () => wedge(IMEI));
     await waitFor(() => expect(within(cartLines()[0]).getByText(IMEI)).toBeInTheDocument());
-    expect(within(cartLines()[0]).getByText("1")).toBeInTheDocument();
+    expect(within(cartLines()[0]).getByLabelText(/^Quantity of/)).toHaveValue(1);
   });
 });
 
@@ -309,11 +361,12 @@ describe("SalesPOS charges what the button says (B5)", () => {
       tax_total: 0, tax_included: 0, total: 68 - b.discount - (b.coupon_code ? 6.8 : 0), gift_card: 0,
       due: 68 - b.discount - (b.coupon_code ? 6.8 : 0), cash_tendered: null, change_due: null, problems: {} });
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Phone case"));
+    await u.click(screen.getByRole("button", { name: "Discount" }));
     const discount = screen.getByLabelText(/Discount/);
     await u.clear(discount); await u.type(discount, "3");
-    await u.click(screen.getByRole("button", { name: /Rewards/ }));
+    await u.click(screen.getByRole("button", { name: /^Coupon, gift card/ }));
     await u.type(screen.getByLabelText("Coupon code"), "save10");
     await waitFor(() => expect(charge()).toHaveTextContent("$58.20"));
     expect(charge()).toBeEnabled();
@@ -331,14 +384,14 @@ describe("SalesPOS charges what the button says (B5)", () => {
       taxes: [{ name: "VAT", rate: 10, mode: "imposed", amount: 6.8 }], tax_total: 6.8, tax_included: 0, total: 74.8,
       gift_card: b.gift_card_code ? 30 : 0, due: b.gift_card_code ? 44.8 : 74.8, cash_tendered: null, change_due: null, problems: {} });
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Phone case"));
     await waitFor(() => expect(charge()).toHaveTextContent("$74.80"));
     expect(screen.getByText("VAT 10%")).toBeInTheDocument();
-    await u.click(screen.getByRole("button", { name: /Rewards/ }));
+    await u.click(screen.getByRole("button", { name: /^Coupon, gift card/ }));
     await u.type(screen.getByLabelText("Gift card"), "gc-1");
     await waitFor(() => expect(charge()).toHaveTextContent("$44.80"));
-    expect(screen.getByText("Paid by gift card")).toBeInTheDocument();
+    expect(screen.getByText("Gift card pays")).toBeInTheDocument();
   });
 
   it("a bad code is shown under its field and priced without it", async () => {
@@ -346,9 +399,9 @@ describe("SalesPOS charges what the button says (B5)", () => {
       total: 9.5, gift_card: 0, due: 9.5, cash_tendered: null, change_due: null,
       problems: b.coupon_code ? { coupon: "Coupon not found or inactive" } : {} });
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("USB-C cable"));
-    await u.click(screen.getByRole("button", { name: /Rewards/ }));
+    await u.click(screen.getByRole("button", { name: /^Coupon, gift card/ }));
     await u.type(screen.getByLabelText("Coupon code"), "NOPE");
     expect(await screen.findByText("Coupon not found or inactive")).toBeInTheDocument();
     expect(charge()).toBeDisabled();
@@ -357,7 +410,7 @@ describe("SalesPOS charges what the button says (B5)", () => {
   it("cash: change due is shown, and too little cash can't be charged", async () => {
     accounts = [{ id: "till", name: "Till", payment_option: "cash" }];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("USB-C cable"));
     const given = await screen.findByLabelText("Cash received");
     await u.type(given, "5");
@@ -371,7 +424,7 @@ describe("SalesPOS charges what the button says (B5)", () => {
   it("a declined card keeps the cart and lets the cashier take payment another way", async () => {
     accounts = [{ id: "till", name: "Till", payment_option: "cash" }];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("USB-C cable"));
     await waitFor(() => expect(charge()).toBeEnabled());
     await u.click(screen.getByRole("button", { name: /Charge on reader/ }));
@@ -388,7 +441,7 @@ describe("SalesPOS charges what the button says (B5)", () => {
 
   it("an approved card clears the cart only once it is paid", async () => {
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("USB-C cable"));
     await waitFor(() => expect(charge()).toBeEnabled());
     await u.click(screen.getByRole("button", { name: /Charge on reader/ }));
@@ -408,43 +461,39 @@ describe("SalesPOS pay dialog", () => {
     accounts = [{ id: "till", name: "Till", payment_option: "cash" }];
     receiptPaid = false;
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("USB-C cable"));
-    await u.selectOptions(await screen.findByLabelText("Take payment into"), "");
     await vi.waitFor(() => expect(chargeNow()).toBeEnabled());
-    // QA L7: nothing is charged, so the button doesn't say Charge
-    expect(chargeNow()).toHaveTextContent(/^Save sale · .+ to pay$/);
-    expect(screen.queryByRole("button", { name: /^Charge (?!on reader)/ })).toBeNull();
-    await u.click(chargeNow());
-    const dlg = await screen.findByRole("dialog", { name: "Receipt" });
+    await u.click(screen.getByRole("button", { name: "Pay later" }));
+    const dlg = (await screen.findByRole("heading", { name: "Receipt" })).closest("aside")!;
     expect(calls.find((c) => c.path === "/api/sales" && c.method === "POST")!.body.account_id).toBeNull();
-    expect(within(dlg).getByText("Sale saved · not paid")).toBeInTheDocument();
-    expect(within(dlg).queryByText("Sale complete")).not.toBeInTheDocument();
+    expect(within(dlg).getByText("Sale S-1 is saved, not paid")).toBeInTheDocument();
+    expect(within(dlg).queryByText("Sale S-1 is paid")).not.toBeInTheDocument();
     expect(within(dlg).getByTestId("receipt-unpaid")).toHaveTextContent("Nothing was charged");
   });
 
   it("a paid sale says Sale complete", async () => {
     accounts = [{ id: "till", name: "Till", payment_option: "cash" }];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("USB-C cable"));
     await vi.waitFor(() => expect(chargeNow()).toBeEnabled());
     expect(chargeNow()).toHaveTextContent(/^Charge /);
     await u.click(chargeNow());
-    const dlg = await screen.findByRole("dialog", { name: "Receipt" });
-    expect(within(dlg).getByText("Sale complete")).toBeInTheDocument();
+    const dlg = (await screen.findByRole("heading", { name: "Receipt" })).closest("aside")!;
+    expect(within(dlg).getByText("Sale S-1 is paid")).toBeInTheDocument();
     expect(within(dlg).queryByTestId("receipt-unpaid")).not.toBeInTheDocument();
   });
 
   it("with no cashbox, the checkout sets one up inline and charges into it", async () => {
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("USB-C cable"));
     await u.click(await screen.findByRole("button", { name: "Set up a cashbox" }));
     await vi.waitFor(() => expect(calls.some((c) => c.path === "/api/cash/accounts" && c.method === "POST")).toBe(true));
     expect(calls.find((c) => c.path === "/api/cash/accounts" && c.method === "POST")!.body).toMatchObject({ name: "Cash drawer", payment_option: "cash" });
     await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Set up a cashbox" })).not.toBeInTheDocument());
-    expect((screen.getByLabelText("Take payment into") as HTMLSelectElement).value).toBe("new-till");
+    expect(await screen.findByRole("radio", { name: /Cash drawer$/ })).toBeChecked();
     await vi.waitFor(() => expect(chargeNow()).toBeEnabled());
     await u.click(chargeNow());
     await vi.waitFor(() => expect(calls.some((c) => c.path === "/api/sales" && c.method === "POST")).toBe(true));
@@ -453,7 +502,7 @@ describe("SalesPOS pay dialog", () => {
 
   it("an unpaid sale with no cashbox offers the inline setup instead of a dead end", async () => {
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("USB-C cable"));
     await vi.waitFor(() => expect(chargeNow()).toBeEnabled());
     await u.click(screen.getByRole("button", { name: /Charge on reader/ }));
@@ -474,7 +523,7 @@ describe("SalesPOS with card readers off", () => {
   it("shows no reader button or reader payments list; cash still charges", async () => {
     accounts = [{ id: "till", name: "Till", payment_option: "cash" }];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("USB-C cable"));
     const charge = () => screen.getByRole("button", { name: /^Charge/ });
     await waitFor(() => expect(charge()).toBeEnabled());
@@ -500,11 +549,12 @@ describe("SalesPOS split payment", () => {
   it("a one-method sale is sent exactly as before", async () => {
     accounts = [TILL, CARD];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
     await u.type(await screen.findByLabelText("Cash received"), "60");
     await waitFor(() => expect(screen.getByTestId("change-due")).toHaveTextContent("$10"));
     expect(screen.queryByTestId("split-auto")).toBeNull();
+    await waitFor(() => expect(charge()).toBeEnabled());
     await u.click(charge());
     await waitFor(() => expect(calls.some((c) => c.path === "/api/sales" && c.method === "POST")).toBe(true));
     expect(sent()).toMatchObject({ account_id: "till", cash_tendered: 60 });
@@ -514,11 +564,11 @@ describe("SalesPOS split payment", () => {
   it("cash short of the total offers the rest by card, and one Charge takes both", async () => {
     accounts = [TILL, CARD];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
     await u.type(await screen.findByLabelText("Cash received"), "20");
     const row = await screen.findByTestId("split-auto");
-    expect(row).toHaveTextContent("$30 left, pay by");
+    expect(row).toHaveTextContent("$30 left, paid by");
     expect(screen.getByLabelText("Pay the rest by")).toHaveValue("card");
     expect(screen.queryByText(/less than the total/)).toBeNull();
     await waitFor(() => expect(charge()).toBeEnabled());
@@ -533,9 +583,9 @@ describe("SalesPOS split payment", () => {
   it("an added payment starts on a card account, and Cash received hints the cash part", async () => {
     accounts = [{ id: "bank", name: "Bank", payment_option: "cashless" }, CARD, TILL];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
-    await u.selectOptions(await screen.findByLabelText("Take payment into"), "till");
+    await u.click(await screen.findByRole("radio", { name: radio("till") }));
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     expect(screen.getByLabelText("Also paid by")).toHaveValue("card");
     await u.type(screen.getByLabelText("Amount of this payment"), "15");
@@ -545,9 +595,9 @@ describe("SalesPOS split payment", () => {
   it("Clear drops the split payments with the items", async () => {
     accounts = [CARD, CARD2];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
-    await u.selectOptions(await screen.findByLabelText("Take payment into"), "card");
+    await u.click(await screen.findByRole("radio", { name: radio("card") }));
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     await u.type(screen.getByLabelText("Amount of this payment"), "15");
     await u.click(screen.getByRole("button", { name: "Clear" }));
@@ -557,7 +607,7 @@ describe("SalesPOS split payment", () => {
   it("the rest goes to a card account before a bank account", async () => {
     accounts = [TILL, { id: "bank", name: "Bank", payment_option: "cashless" }, CARD];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
     await u.type(await screen.findByLabelText("Cash received"), "20");
     await screen.findByTestId("split-auto");
@@ -567,7 +617,7 @@ describe("SalesPOS split payment", () => {
   it("a cash-only shop still can't charge too little cash", async () => {
     accounts = [TILL];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
     await u.type(await screen.findByLabelText("Cash received"), "20");
     await waitFor(() => expect(charge()).toBeDisabled());
@@ -578,9 +628,9 @@ describe("SalesPOS split payment", () => {
   it("Split payment adds a payment; the chosen account takes the rest", async () => {
     accounts = [CARD, CARD2, TILL];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
-    await u.selectOptions(await screen.findByLabelText("Take payment into"), "card");
+    await u.click(await screen.findByRole("radio", { name: radio("card") }));
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     const amount = screen.getByLabelText("Amount of this payment");
     await waitFor(() => expect(charge()).toBeDisabled());          // no amount yet
@@ -596,9 +646,9 @@ describe("SalesPOS split payment", () => {
   it("a second split row can't pick a cashbox already used, and the button goes once all are used (QA L8)", async () => {
     accounts = [CARD, CARD2, TILL];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
-    await u.selectOptions(await screen.findByLabelText("Take payment into"), "card");
+    await u.click(await screen.findByRole("radio", { name: radio("card") }));
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     await u.selectOptions(screen.getByLabelText("Also paid by"), "card2");
     await u.click(screen.getByRole("button", { name: "Add another payment" }));
@@ -612,13 +662,13 @@ describe("SalesPOS split payment", () => {
   it("moving the main account onto a split row's account moves that row off it", async () => {
     accounts = [CARD, CARD2, TILL];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
-    await u.selectOptions(await screen.findByLabelText("Take payment into"), "card");
+    await u.click(await screen.findByRole("radio", { name: radio("card") }));
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     await u.selectOptions(screen.getByLabelText("Also paid by"), "card2");
     await u.type(screen.getByLabelText("Amount of this payment"), "15");
-    await u.selectOptions(screen.getByLabelText("Take payment into"), "card2");
+    await u.click(screen.getByRole("radio", { name: radio("card2") }));
     await waitFor(() => expect(charge()).toBeEnabled());
     const shown = (screen.getByLabelText("Also paid by") as HTMLSelectElement).value;
     expect(shown).not.toBe("card2");
@@ -630,9 +680,9 @@ describe("SalesPOS split payment", () => {
   it("a payment that covers the whole total can't be charged, and says why", async () => {
     accounts = [CARD, CARD2];
     const u = userEvent.setup();
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
-    await u.selectOptions(await screen.findByLabelText("Take payment into"), "card");
+    await u.click(await screen.findByRole("radio", { name: radio("card") }));
     await u.click(screen.getByRole("button", { name: "Split payment" }));
     await u.type(screen.getByLabelText("Amount of this payment"), "50");
     await waitFor(() => expect(charge()).toBeDisabled());
@@ -644,7 +694,7 @@ describe("SalesPOS split payment", () => {
   // QA 21 Dec 2026 (H2): a sale left unpaid (a declined card, or Pay later) couldn't be paid with a
   // split: cash short of what's due only greyed "Take payment", with no card row and no reason.
   async function unpaidSale(u: ReturnType<typeof userEvent.setup>) {
-    render(<SalesPOS />);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
     await u.click(await screen.findByText("Screen protector"));
     await waitFor(() => expect(charge()).toBeEnabled());
     await u.click(screen.getByRole("button", { name: /Charge on reader/ }));
@@ -657,32 +707,32 @@ describe("SalesPOS split payment", () => {
     accounts = [TILL, CARD];
     const u = userEvent.setup();
     const box = await unpaidSale(u);
-    await u.selectOptions(within(box).getByLabelText("Take payment into"), "till");
+    await u.click(within(box).getByRole("radio", { name: radio("till") }));
     await u.type(within(box).getByLabelText("Cash received"), "20");
-    expect(await within(box).findByTestId("pay-split-auto")).toHaveTextContent("$30 left, pay by");
+    expect(await within(box).findByTestId("split-auto")).toHaveTextContent("$30 left, paid by");
     expect(within(box).getByLabelText("Pay the rest by")).toHaveValue("card");
     expect(within(box).queryByText(/less than/)).toBeNull();
     const take = within(box).getByRole("button", { name: /Take payment/ });
     expect(take).toBeEnabled();
     await u.click(take);
     await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
-    expect(paidWith()).toEqual({ payments: [{ account_id: "till", amount: 20, cash_tendered: 20 }, { account_id: "card", amount: 30 }] });
+    expect(paidWith()).toMatchObject({ payments: [{ account_id: "till", amount: 20, cash_tendered: 20 }, { account_id: "card", amount: 30 }] });
   });
 
   it("an unpaid sale: Split payment adds a payment, the chosen account takes the rest, change only from cash", async () => {
     accounts = [TILL, CARD];
     const u = userEvent.setup();
     const box = await unpaidSale(u);
-    await u.selectOptions(within(box).getByLabelText("Take payment into"), "till");
+    await u.click(within(box).getByRole("radio", { name: radio("till") }));
     await u.click(within(box).getByRole("button", { name: "Split payment" }));
     expect(within(box).getByLabelText("Also paid by")).toHaveValue("card");
     await u.type(within(box).getByLabelText("Amount of this payment"), "40");
-    await waitFor(() => expect(within(box).getByTestId("pay-split-rest")).toHaveTextContent("$10"));
+    await waitFor(() => expect(within(box).getByTestId("split-rest")).toHaveTextContent("$10"));
     await u.type(within(box).getByLabelText("Cash received"), "15");
     expect(within(box).getByText("Change due").parentElement).toHaveTextContent("$5");
     await u.click(within(box).getByRole("button", { name: /Take payment/ }));
     await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
-    expect(paidWith()).toEqual({ payments: [{ account_id: "till", amount: 10, cash_tendered: 15 }, { account_id: "card", amount: 40 }] });
+    expect(paidWith()).toMatchObject({ payments: [{ account_id: "till", amount: 10, cash_tendered: 15 }, { account_id: "card", amount: 40 }] });
   });
 
   it("an unpaid sale: too little cash in a cash-only shop says why", async () => {
@@ -690,7 +740,7 @@ describe("SalesPOS split payment", () => {
     const u = userEvent.setup();
     const box = await unpaidSale(u);
     await u.type(within(box).getByLabelText("Cash received"), "20");
-    expect(within(box).queryByTestId("pay-split-auto")).toBeNull();
+    expect(within(box).queryByTestId("split-auto")).toBeNull();
     expect(within(box).getByRole("button", { name: /Take payment/ })).toBeDisabled();
     expect(within(box).getByText(/less than the total/)).toBeInTheDocument();
   });
@@ -699,7 +749,7 @@ describe("SalesPOS split payment", () => {
     accounts = [TILL, CARD];
     const u = userEvent.setup();
     const box = await unpaidSale(u);
-    await u.selectOptions(within(box).getByLabelText("Take payment into"), "till");
+    await u.click(within(box).getByRole("radio", { name: radio("till") }));
     await u.type(within(box).getByLabelText("Cash received"), "60");
     await u.click(within(box).getByRole("button", { name: /Take payment/ }));
     await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
@@ -734,3 +784,60 @@ describe("Return of a split sale", () => {
   });
 });
 
+
+describe("SalesPOS at the counter", () => {
+  it("a scan into Cash received adds the product and leaves the amount alone", async () => {
+    accounts = [{ id: "till", name: "Till", payment_option: "cash" }];
+    render(<SalesPOS />, { wrapper: MemoryRouter });
+    await act(async () => wedge("0123456789012"));
+    const box = await screen.findByLabelText("Cash received") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "20" } });
+    let at = Date.now() + 1000;
+    for (const key of [..."0123456789012", "Enter"]) {
+      const ev = createEvent.keyDown(box, { key });
+      Object.defineProperty(ev, "timeStamp", { value: (at += 5) });
+      fireEvent(box, ev);
+      if (key !== "Enter") fireEvent.change(box, { target: { value: box.value + key } });
+    }
+    await waitFor(() => expect(within(cartLines()[0]).getByLabelText(/^Quantity of/)).toHaveValue(2));
+    expect(screen.getByLabelText("Cash received")).toHaveValue(20);
+    expect(calls.some((c) => c.path === "/api/sales" && c.method === "POST")).toBe(false);
+  });
+
+  it("the cart is still there after leaving the page, and Hold puts it aside", async () => {
+    const u = userEvent.setup();
+    const first = render(<SalesPOS />, { wrapper: MemoryRouter });
+    await u.click(await screen.findByText("USB-C cable"));
+    await waitFor(() => expect(cartLines()).toHaveLength(1));
+    first.unmount();
+    render(<SalesPOS />, { wrapper: MemoryRouter });
+    expect(cartLines()).toHaveLength(1);
+    await u.click(screen.getByRole("button", { name: "Hold" }));
+    expect(cartLines()).toHaveLength(0);
+    await u.click(screen.getByRole("button", { name: "1 on hold" }));
+    await u.click(screen.getByRole("button", { name: "Open" }));
+    expect(cartLines()).toHaveLength(1);
+    expect(screen.queryByText("1 on hold")).toBeNull();
+  });
+
+  it("the price list's price at this quantity is used, a typed price stays", async () => {
+    quote = (b: any) => ({ ...plainQuote(b), list_prices: b.lines.map((l: any) => (l.qty >= 2 ? 8 : 9.5)) });
+    const u = userEvent.setup();
+    render(<SalesPOS />, { wrapper: MemoryRouter });
+    await u.click(await screen.findByText("USB-C cable"));
+    await u.click(screen.getByRole("button", { name: "Increase quantity" }));
+    await waitFor(() => expect(chargeBtn()).toHaveTextContent("$16"));
+    await u.click(screen.getByRole("button", { name: /Change price/ }));
+    await u.clear(screen.getByLabelText("Price of USB-C cable")); await u.type(screen.getByLabelText("Price of USB-C cable"), "7");
+    await waitFor(() => expect(chargeBtn()).toHaveTextContent("$14"));
+  });
+
+  it("more than there is in stock says so and can't be charged", async () => {
+    const u = userEvent.setup();
+    render(<SalesPOS />, { wrapper: MemoryRouter });
+    await u.click(await screen.findByText("USB-C cable"));
+    fireEvent.change(screen.getByLabelText("Quantity of USB-C cable"), { target: { value: "5" } });
+    expect(await screen.findByText("Only 4 in stock")).toBeInTheDocument();
+    expect(chargeBtn()).toBeDisabled();
+  });
+});

@@ -4,6 +4,7 @@
 // Endpoints are the existing FastAPI ones (see inventory/endpoints.txt).
 
 import { forgetHome } from "../pages/home/landing";
+import { forgetCartNames } from "../lib/savedCarts";
 
 const BASE = "/api";
 
@@ -97,6 +98,7 @@ async function request<T>(method: string, path: string, body?: unknown, extra?: 
         /* ignore */
       }
       forgetHome();   // whoever signs in next lands on their own page
+      forgetCartNames();
       if (typeof window !== "undefined" && window.location.pathname !== "/login") {
         // Tekly Go comes back to itself after signing in; the web app lands on its home page.
         const p = window.location.pathname;

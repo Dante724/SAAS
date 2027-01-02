@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from backend.models import CommissionRule, EmployeeBalanceLedger, Organisation, Role
 from backend.services.dates import today_in
+from backend.tests.home_shop import freeze
 
 PAST = "2026-06"
 
@@ -164,7 +165,8 @@ async def test_my_earnings_breaks_commissions_down_by_rule_order_and_line(client
 
 
 @pytest.mark.asyncio
-async def test_my_earnings_shows_accrual_status_and_period(client, db):
+async def test_my_earnings_shows_accrual_status_and_period(client, db, monkeypatch):
+    freeze(monkeypatch, datetime(2026, 7, 10, 12))        # a bonus can go back a year at most
     H, org, _ = await _register(client)
     tech, T = await _person(client, H, "Paz", (await _role(client, H, "T2", template="Specialist"))["id"], wage=900)
     await _bonus(client, H, tech, 100, month=PAST)

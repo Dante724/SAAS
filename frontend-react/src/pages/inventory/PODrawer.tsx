@@ -46,7 +46,7 @@ type PODetail = {
   subtotal?: number; charges_total?: number; total?: number; editable?: boolean;
   lines: Line[]; supplier?: { id: string; name?: string; balance?: number };
   // H-37 — spend-approval state (only meaningful when the limit is on)
-  approval?: { /** left out for a role that can't see costs */ limit?: number; over: boolean; needs: boolean; pending: boolean; /** what a delivery waiting for approval makes the order cost */ on_receipt?: number | null; requested_by?: string | null; can_approve: boolean };
+  approval?: { /** left out for a role that can't see costs */ limit?: number; over: boolean; needs: boolean; pending: boolean; /** what a delivery waiting for approval makes the order cost */ on_receipt?: number | null; /** shipping typed with the delivery that had to be approved */ freight?: number; requested_by?: string | null; can_approve: boolean };
 };
 
 // A bare shop date as-is; a timestamp in the viewer's clock. Always "Oct 29, 2026".
@@ -90,6 +90,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       if (fresh) {
         setInv(p.supplier_invoice_total != null ? String(p.supplier_invoice_total) : "");
         setRecv(left); setSerials({}); setSerState({});
+        setShipFreight(p.approval?.freight ? String(p.approval.freight) : "");
       } else setRecv((r) => Object.fromEntries(Object.entries(left).map(([id, n]) => [id, r[id] === undefined || r[id] === before[id] ? n : Math.min(r[id], n)])));
     }).catch(() => setLoadErr(true));
     api.get<any>(`/inventory/po/${poId}/receipts`).then((r) => setReceipts(r.items || [])).catch(loadFailed("purchase order receipts"));
@@ -242,6 +243,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       const body: any = { lines: source, ...(recvBin ? { bin_id: recvBin.id } : {}) };
       const sf = Number(shipFreight);
       if (sf > 0) { body.shipment_freight = sf; body.shipment_freight_to_cost = true; }  // 144ar
+      else if (po.approval?.freight) body.shipment_freight = 0;      // taken out again on purpose
       const r = await api.postOnce<any>(`/inventory/po/${po.id}/receive`, body, recvKey.current);
       recvKey.current = idempotencyKey();
       flash(r.status === "received" ? "Fully received. Stock posted." : "Part received. Stock posted.");
@@ -549,8 +551,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
             </dl>
           )}
           {canReceive && canCost && (
-            <label className="mt-4 flex items-center gap-2.5 text-sm text-ink-secondary" title="Shipping billed with this delivery is added to the cost of the products received now">Shipping on this delivery
-              <input type="number" min={0} value={shipFreight} onChange={(e) => setShipFreight(e.target.value)} placeholder="0.00" className="glass-input w-28 text-right tabular-nums" /></label>
+            <label className="mt-4 flex flex-wrap items-center gap-2.5 text-sm text-ink-secondary" title="Shipping billed with this delivery is added to the cost of the products received now">Shipping on this delivery
+              <input type="number" min={0} value={shipFreight} onChange={(e) => setShipFreight(e.target.value)} placeholder="0.00" className="glass-input w-28 text-right tabular-nums" />
+              {!!po.approval?.freight && Number(shipFreight) === po.approval.freight && <span className="text-xs text-ink-tertiary">From the request</span>}</label>
           )}
         </section>
 

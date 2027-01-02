@@ -159,3 +159,44 @@ async def test_only_a_role_that_sees_the_limit_changes_it(e):
     assert r.status_code == 403, r.text
     assert (await e.go(manager, "PUT", "/api/staff/inventory-settings", {"enable_bins": False})).status_code == 200
     assert (await e.go(e.H, "GET", "/api/staff/inventory-settings")).json()["po_approval_threshold"] == 100
+
+
+async def _asked(e, who, po):
+    return (await e.go(who, "GET", f"/api/inventory/po/{po}")).json()["approval"].get("freight")
+
+
+async def test_the_freight_typed_with_the_request_is_kept_until_the_goods_are_in(e):
+    """Whoever approves or receives doesn't have to ask for it or type it again."""
+    po, part, body = await _freight_in_cost(e)
+    assert await _asked(e, e.H, po) is None
+    assert (await e.receive(e.buyer, po, body)).status_code == 403
+    assert await _asked(e, e.H, po) == await _asked(e, e.buyer, po) == 9000
+    assert await _asked(e, e.blind, po) is None                # a cost, like the limit
+    assert (await e.receive(e.buyer, po, {"lines": [], "shipment_freight": 8000})).status_code == 403
+    assert await _asked(e, e.H, po) == 8000                    # corrected
+    assert (await e.go(e.H, "POST", f"/api/inventory/po/{po}/approve", {})).status_code == 200
+    assert await _asked(e, e.buyer, po) == 8000
+    assert (await e.receive(e.buyer, po, {"lines": [], "shipment_freight": 8000})).status_code == 200
+    assert await _asked(e, e.H, po) is None
+    e.db.expire_all()
+    assert await e.shelf(part) == 9
+
+
+async def test_freight_of_a_declined_or_cheaper_delivery_is_not_offered(e):
+    po, _part, body = await _freight(e)
+    assert (await e.receive(e.buyer, po, body)).status_code == 403
+    assert (await e.go(e.H, "POST", f"/api/inventory/po/{po}/reject", {})).status_code == 200
+    assert await _asked(e, e.H, po) is None
+    assert (await e.receive(e.buyer, po, body)).status_code == 403
+    assert await _asked(e, e.H, po) == 9000
+    assert (await e.receive(e.buyer, po, {"lines": [], "shipment_freight": 0})).status_code == 200
+    assert await _asked(e, e.H, po) is None
+
+
+async def test_someone_who_sees_no_costs_receives_it_with_the_freight_that_was_asked_for(e):
+    """Their screen has no box for it, so it can't be left out without a word."""
+    nocost, _ = await staff(e.client, e.H, await limited_role(e.db, e.org, (*BLIND, "can_approve_purchase_orders")))
+    po, part, body = await _freight_in_cost(e)
+    assert (await e.receive(e.buyer, po, body)).status_code == 403
+    assert (await e.receive(nocost, po)).status_code == 200
+    assert (await e.go(e.H, "GET", f"/api/inventory/po/{po}")).json()["shipment_freight"] == 9000

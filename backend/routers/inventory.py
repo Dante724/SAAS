@@ -2062,11 +2062,13 @@ async def get_po(
     pending = await _po_pending_request(db, current.org_id, po.id) if over or thr and placed else None
     from backend.services.redact import can_see_costs
     costs = await can_see_costs(db, current)
+    asked = await _asked_freight(db, current.org_id, po.id, lines) if thr and placed and costs else None
     out["approval"] = {
         **({"limit": thr} if costs else {}),
         "over": over,
         "needs": over and (po.status or "").lower() == "draft",
         "on_receipt": float(pending.amount or 0) if pending and placed and costs else None,
+        **({"freight": asked["amount"]} if asked else {}),
         "pending": bool(pending),
         "requested_by": pending.requested_by_id if pending else None,
         "can_approve": await has_perm(db, current, "can_approve_purchase_orders"),
@@ -2585,6 +2587,23 @@ async def _approved_worth(db, current, po: PurchaseOrder) -> float:
                                      for d in await _po_log(db, current, po, "po.approve", "po.group"))])
 
 
+async def _asked_freight(db, org_id: str, po_id: str, lines) -> Optional[dict]:
+    """The freight typed with a delivery that had to be approved first ({"amount", "to_cost"}), so nobody
+    types it twice. Kept in the activity log beside the request; None once something was received or the
+    request was declined."""
+    from backend.models import AuditLog
+    status = (await db.execute(select(ApprovalRequest.status).where(
+        ApprovalRequest.org_id == org_id, ApprovalRequest.ref_type == "purchase_order", ApprovalRequest.ref_id == po_id)
+        .order_by(ApprovalRequest.created_at.desc()).limit(1))).scalar()
+    if status not in ("pending", "approved"):
+        return None
+    kept = (await db.execute(select(AuditLog.diff).where(
+        AuditLog.org_id == org_id, AuditLog.entity_type == "purchase_order", AuditLog.entity_id == po_id,
+        AuditLog.action == "po.delivery_asked").order_by(AuditLog.created_at.desc()).limit(1))).scalar() or {}
+    here = sum(float(ln.qty_received or 0) for ln in lines)
+    return kept if kept.get("amount") and abs(float(kept.get("received") or 0) - here) < 1e-6 else None
+
+
 async def _guard_delivery(db, current, po: PurchaseOrder, lines, data) -> None:
     """Receiving can cost more than what was ordered: freight billed with the delivery, or a line without a
     price whose product got dearer (or was merged into a dearer one) since. What has arrived counts at what
@@ -2619,6 +2638,11 @@ async def _guard_delivery(db, current, po: PurchaseOrder, lines, data) -> None:
         db.add(ApprovalRequest(org_id=current.org_id, kind="po", amount=worth, ref_type="purchase_order", ref_id=po.id,
                                requested_by_id=current.id,
                                reason=f"Receiving purchase order {po.po_number} goes over the approval limit"))
+    from backend.services.audit import record as _audit
+    await _audit(db, org_id=current.org_id, actor_id=current.id, action="po.delivery_asked",
+                 entity_type="purchase_order", entity_id=po.id,
+                 diff={"po_number": po.po_number, "amount": float(q2(max(float(data.shipment_freight or 0), 0))),
+                       "to_cost": data.shipment_freight_to_cost, "received": sum(float(ln.qty_received or 0) for ln in lines)})
     await db.commit()
     from backend.services.redact import can_see_costs
     figures = (f" ({group_amount(worth)}, and the limit is {group_amount(thr)})"
@@ -3145,6 +3169,10 @@ async def _receive_po(po_id: str, data: ReceiveIn, db: AsyncSession, current: Em
         checked_serials[pl.id] = await serial_intake.validate_intake(
             db, current.org_id, part, recv, rline.serials if rline else None, seen_serials)
 
+    if data.shipment_freight is None and not await can_see_costs(db, current):
+        asked = await _asked_freight(db, current.org_id, po.id, po_lines)      # no box for it on their screen
+        if asked:
+            data.shipment_freight, data.shipment_freight_to_cost = asked["amount"], bool(asked.get("to_cost"))
     await _guard_delivery(db, current, po, po_lines, data)
 
     # ── 144ar per-shipment freight: spread this delivery's freight across only the units

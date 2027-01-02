@@ -10,6 +10,7 @@ vi.mock("../../context/Me", async (orig) => {
   return { ...real, useMe: () => ({ ...real.useMe(), me: { ...(real.useMe().me || {}), currency_code: "INR" }, can: () => true }) };
 });
 
+import { MemoryRouter } from "react-router-dom";
 import SalesPOS from "./SalesPOS";
 
 const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
@@ -26,13 +27,12 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("Recent sales", () => {
   it("marks a refunded sale, fully or partly, with the amount", async () => {
-    render(<SalesPOS />);
-    fireEvent.click(screen.getByRole("button", { name: "Recent sales" }));
-    const full = (await screen.findByText("S-1")).parentElement!;
-    expect(full).toHaveTextContent(/Refunded \D?200/);
-    expect(full).not.toHaveTextContent(/Paid/);
-    expect(screen.getByText("S-2").parentElement!).toHaveTextContent(/Partly refunded · \D?50/);
-    expect(screen.getByText("S-3").parentElement!).toHaveTextContent(/Paid/);
-    expect(screen.getByText("S-3").parentElement!).not.toHaveTextContent(/refunded/i);
+    render(<SalesPOS />, { wrapper: MemoryRouter });
+    fireEvent.click(screen.getByRole("tab", { name: "Recent sales" }));
+    const row = async (n: string) => (await screen.findByText(n)).closest("tr")!;
+    expect(await row("S-1")).toHaveTextContent(/Refunded.*200.*−\D?200/);
+    expect(await row("S-2")).toHaveTextContent(/Partly refunded.*200.*−\D?50/);
+    expect(await row("S-3")).toHaveTextContent(/Paid/);
+    expect(await row("S-3")).not.toHaveTextContent(/refunded/i);
   });
 });
