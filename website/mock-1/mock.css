@@ -676,4 +676,4 @@ main{overflow-x:clip}
 /* Country pages */
 .kv-p{padding-bottom:1.5rem}
 @media(max-width:479px){.cstep output{min-width:3rem}.cstep output span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
-@media(max-width:359px){.cstep>div{gap:.25rem}.cstep output{min-width:2.25rem}.cbill button{padding-inline:.625rem;font-size:.875rem}}
+@media(max-width:359px){.cstep>div{gap:.25rem}.cstep output{min-width:2.25rem}.cbill button{padding-inline:.375rem;font-size:.875rem}}
