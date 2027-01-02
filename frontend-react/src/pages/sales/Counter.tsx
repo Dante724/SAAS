@@ -21,7 +21,7 @@ import { currencySymbol } from "../orders/types";
 import { api, getLocationScope, idempotencyKey } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { useClientSearchState } from "../../hooks/useClientSearch";
-import { useCategories } from "../../hooks/useCategories";
+import { useCategories, type FlatCategory } from "../../hooks/useCategories";
 import { useDebounced, useServerPage } from "../../hooks/useServerPage";
 import { useBinsEnabled } from "../../hooks/useBins";
 import { autoPrintForSale } from "../../lib/autoPrint";
@@ -103,8 +103,8 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
 
   // ── what is for sale ──
   const [group, setGroup] = useState("");            // "service", or a category of products or services
-  const cats = useCategories("product").cats, work = useCategories("service").cats;
-  const template = useTerminology().key, trade = useMemo(() => shopTrade(template, [...cats, ...work].map((c) => c.name)), [template, cats, work]);
+  const cats = useCategories("product").cats, [{ work, template }, setLater] = useState<Read>({ work: [], template: "" });
+  const trade = useMemo(() => shopTrade(template, [...cats, ...work].map((c) => c.name)), [template, cats, work]);
   const kind: Kind = group === "service" || work.some((c) => c.id === group) ? "service" : group ? "product" : "", cat = group === "service" ? "" : group;
   const [view, setView] = useState<View>(() => cachedPref<{ view?: View }>(VIEW, {}).view || "tiles");
   useEffect(() => { void loadPref<{ view?: View }>(VIEW, {}).then((p) => { if (alive.current && p.view) setView(p.view); }); }, []);
@@ -112,6 +112,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const [q, setQ] = useState("");
   const words = useDebounced(q.trim(), 200);
   const list = useServerPage<Item>("/sales/items", { q: words, kind, category_id: cat, location_id: here }, { pageSize: PAGE, enabled: !!here });
+  const shownOnce = useRef(false); if (list.rows || list.err) shownOnce.current = true;
   const itemsBox = useRef<HTMLDivElement>(null), insideBox = useCallback(() => itemsBox.current, []);
   const card = usePictureCard(list.rows || []);
   // Pictures of the items in the sale: read with them, never stored with the cart.
@@ -460,7 +461,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const main = !canPay || free ? `Save sale${quote ? ` ${cash(quote.due)}` : ""}` : quote ? `Charge ${cash(quote.due)}` : "Charge";
   const mainOff = busy || locked || blocked || (canPay && !free && (!accountId || pay.short || pay.bad));
 
-  return (<TradeContext.Provider value={trade}>
+  return (<TradeContext.Provider value={trade}>{shownOnce.current && <Later onRead={setLater} />}
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
         <div ref={itemsBox} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4 max-sm:px-4">
@@ -665,6 +666,14 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
       {adding && <NewClientDrawer asks prefillName={clientQ.trim()} onClose={() => setAdding(false)} onUse={(c) => { setClient(c); setAdding(false); setClientQ(""); }} onCreated={(c) => { setClient(c); setAdding(false); setClientQ(""); flash(`${c.name} added to the sale`); }} />}
     </div>
   </TradeContext.Provider>);
+}
+
+// The groups of services and the shop's trade: the first list doesn't wait for them, they are read after it.
+type Read = { work: FlatCategory[]; template: string };
+function Later({ onRead }: { onRead: (x: Read) => void }) {
+  const work = useCategories("service").cats, template = useTerminology().key;
+  useEffect(() => { onRead({ work, template }); }, [work, template, onRead]);
+  return null;
 }
 
 // Several products share the scanned code: let the cashier pick the right one.
