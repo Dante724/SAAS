@@ -573,6 +573,11 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
         if not sup:
             raise HTTPException(404, "Supplier not found")
 
+    if data.settlement == "cash":      # the cashbox before the stock: see cash.lock_accounts
+        from backend.routers.cash import lock_accounts
+        await lock_accounts(db, current.org_id, [data.account_id])
+    else:
+        await stock_locks.hold_balances(db, supplier_id=data.supplier_id)
     from backend.services.numbering import next_number
     try:
         number = await next_number(db, current.org_id, "purchase_return")
@@ -585,8 +590,6 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
         account_id=data.account_id, note=data.note, created_by_id=current.id)
     db.add(doc)
     await db.flush()
-    await stock_locks.hold_money(db, account_ids=[data.account_id] if data.settlement == "cash" else (),
-                                 supplier_id=data.supplier_id if data.settlement == "balance" else None)
     await _lock_for_doc(db, (ln.part_id for ln in data.lines), w.location_id)
 
     total = Decimal("0")
@@ -681,7 +684,7 @@ async def delete_return(
         PurchaseReturnLine.return_id == doc.id))).scalars().all()
     # Lock in the same order the create paths and a bulk adjust use, BEFORE putting stock back —
     # otherwise undoing a return beside a bulk adjust on the same products can deadlock (500).
-    await stock_locks.hold_money(db, supplier_id=doc.supplier_id if doc.settlement == "balance" else None)
+    await stock_locks.hold_balances(db, supplier_id=doc.supplier_id if doc.settlement == "balance" else None)
     await _lock_for_doc(db, (ln.part_id for ln in lines), w.location_id)
     for ln in lines:
         unit = None

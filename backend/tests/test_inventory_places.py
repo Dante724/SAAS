@@ -2,6 +2,7 @@
 printing and changing. The table names every route; a new one fails `test_every_route_is_in_the_table`
 until somebody says which place it belongs to."""
 import json
+from datetime import datetime
 
 import pytest
 from sqlalchemy import select, update
@@ -506,6 +507,25 @@ async def test_search_reaches_past_the_newest_page(client, db, two):
             got |= {i["id"] for i in r["items"]}
             total = r["total"]
         assert len(got) == total >= 206, path
+
+
+@pytest.mark.parametrize("state,counts", [({}, True), ({"active": False}, False), ({"deleted_at": datetime(2026, 1, 2)}, False),
+                                          ({"kind": "asset"}, False)])
+async def test_a_branch_counts_when_an_open_product_warehouse_in_it_is_reached(client, db, two, state, counts):
+    """The counter's rule (services/till): a closed room, or one for customers' items, opens no branch."""
+    H, org, mine, theirs = two
+    room = (await client.post("/api/settings/warehouses", headers=H, json={
+        "name": "Room", "kind": "product", "scope": "location", "location_id": theirs.loc})).json()["id"]
+    if state:
+        await db.execute(update(Warehouse).where(Warehouse.id == room).values(**state))
+        await db.commit()
+    S, _ = await staff(client, H, await limited_role(
+        db, org, RIGHTS, warehouse_scope="selected", warehouse_ids=json.dumps([mine.warehouse, room])))
+    assert (await client.get(f"/api/inventory/po/{mine.po}", headers=S)).status_code == 200
+    assert (await client.get(f"/api/inventory/po/{theirs.po}", headers=S)).status_code == (200 if counts else 403)
+    assert (theirs.po in (await client.get("/api/inventory/po", headers=S)).text) is counts
+    places = (await client.get("/api/staff/locations?reachable=true", headers=S)).json()["items"]
+    assert (theirs.loc in [x["id"] for x in places]) is counts
 
 
 async def test_someone_named_on_a_warehouse_elsewhere_works_in_that_one_only(client, db):

@@ -2191,7 +2191,9 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
     # (ii144c) taken from the bin the line names first.
     from backend.services import stock_locks
     if data.prepayment is not None:      # posted last, below, but its rows are locked before the stock
-        await stock_locks.hold_money(db, account_ids=[data.prepayment.account_id], client_id=order.client_id)
+        from backend.routers.cash import lock_accounts
+        await lock_accounts(db, current.org_id, [data.prepayment.account_id])
+        await stock_locks.hold_balances(db, client_id=order.client_id)
     await stock_locks.hold(db, [(w[0], order.location_id) for w in stock_writeoffs])
     # Lines whose bins somebody chose go first, so a prefilled line can't use those bins up.
     for part_id, qty, line_obj, line_picks in sorted(stock_writeoffs, key=lambda w: not bin_picks.is_chosen(w[3])):
@@ -3026,6 +3028,9 @@ async def _apply_status_change(db, current, order, new_status, note=None, reason
     _prev_group = await _status_group(db, current.org_id, _rt, order.status)
     _was_dropped = _prev_group == "dropped"
     leaving_drop = _drop_rt and _was_dropped and not (target and (target.status_group or "") == "dropped")
+    if (leaving_drop or is_closing or is_dropping) and not order.is_estimate and not check_only:
+        from backend.services import stock_locks
+        await stock_locks.hold_balances(db, client_id=order.client_id)      # charged below, after the stock moved
     if leaving_drop:     # before the pending-stock gate: closing it straight away needs them back
         await _retake_parts_on_reopen(db, current, order)
         await db.refresh(order, ["lines"])

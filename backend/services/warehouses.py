@@ -185,7 +185,7 @@ class Reach(frozenset):
     row) reaches that warehouse only (`warehouses`), never the other warehouses at its location.
     Stock rows with no warehouse tag (older data) are the location's default product warehouse,
     so they are reached through it (`default_locs`). `wh_locs` = locations where at least one
-    warehouse is reached. The frozenset itself is every id above (callers only test membership
+    open product warehouse is reached, the rule the counter sells by (services/till). The frozenset itself is every id above (callers only test membership
     through `reachable` / `reach_clause`).
 
     H-14: a per-employee access row with **no actions** is an explicit deny that beats the role's
@@ -208,7 +208,7 @@ class Reach(frozenset):
         self.locations = frozenset(locations)
         self.warehouses = frozenset(warehouses)
         self.default_locs = frozenset(default_locs)
-        self.wh_locs = frozenset(wh_locs) | self.default_locs
+        self.wh_locs = frozenset(wh_locs)
         self.denied = frozenset(denied)
         self.denied_default_locs = frozenset(denied_default_locs)
         self.all_access = bool(all_access)
@@ -245,7 +245,7 @@ async def reach(db: AsyncSession, employee: Optional[Employee] = None) -> Option
         return None
     role = await scoping.role_for(db, emp)
     allowed = scoping.allowed_warehouses(role)
-    from sqlalchemy import or_
+    from sqlalchemy import and_, or_
 
     from backend.models import Location
 
@@ -253,13 +253,14 @@ async def reach(db: AsyncSession, employee: Optional[Employee] = None) -> Option
     # a row with **no actions** is an authoritative deny (like `guard_action`'s layer 2), even when
     # the role's warehouse scope is 'all'. Gather both before deciding.
     denied, denied_default_locs = set(), set()
-    granted = []   # (wid, lid, is_default, kind) from rows that grant an action
-    for wid, lid, dflt, kind, acts in (await db.execute(
-            select(Warehouse.id, Warehouse.location_id, Warehouse.is_default, Warehouse.kind, WarehouseAccess.actions)
+    is_open = and_(Warehouse.active == True, Warehouse.deleted_at.is_(None))  # noqa: E712
+    granted = []   # (wid, lid, is_default, kind, open) from rows that grant an action
+    for wid, lid, dflt, kind, opened, acts in (await db.execute(
+            select(Warehouse.id, Warehouse.location_id, Warehouse.is_default, Warehouse.kind, is_open, WarehouseAccess.actions)
             .join(WarehouseAccess, WarehouseAccess.warehouse_id == Warehouse.id)
             .where(WarehouseAccess.employee_id == emp.id))).all():
         if isinstance(acts, list) and acts:
-            granted.append((wid, lid, dflt, kind))
+            granted.append((wid, lid, dflt, kind, opened))
         else:
             denied.add(wid)
             if lid and dflt and kind == "product":
@@ -279,30 +280,32 @@ async def reach(db: AsyncSession, employee: Optional[Employee] = None) -> Option
         Location.org_id == emp.org_id, Location.id.in_(listed or [""])))).scalars().all())
     warehouses, default_locs, wh_locs = set(), set(), set()
 
-    def _take(wid, lid, is_default, kind):
+    def _take(wid, lid, is_default, kind, opened):
         warehouses.add(wid)
-        if lid:
-            wh_locs.add(lid)
-            if is_default and kind == "product":
+        if lid and kind == "product":
+            if opened:
+                wh_locs.add(lid)
+            if is_default:
                 default_locs.add(lid)
 
-    for wid, lid, dflt, kind in (await db.execute(select(
-            Warehouse.id, Warehouse.location_id, Warehouse.is_default, Warehouse.kind).where(
+    for row in (await db.execute(select(
+            Warehouse.id, Warehouse.location_id, Warehouse.is_default, Warehouse.kind, is_open).where(
             Warehouse.org_id == emp.org_id,
             or_(Warehouse.id.in_(listed or [""]), Warehouse.location_id.in_(locations or [""]))))).all():
-        _take(wid, lid, dflt, kind)
-    for wid, lid, dflt, kind in granted:
-        _take(wid, lid, dflt, kind)
+        _take(*row)
+    for row in granted:
+        _take(*row)
     cache[actor_id] = Reach(locations, warehouses, default_locs, wh_locs,
                             denied=denied, denied_default_locs=denied_default_locs)
     return cache[actor_id]
 
 
 async def named(db: AsyncSession, emp: Employee) -> list:
-    """[(warehouse id, its location, is it the location's default product one)] this person is named on
+    """[(warehouse id, its location, is it the location's open default product one)] this person is named on
     with at least one action (Settings › Warehouses)."""
-    return [(wid, lid, bool(dflt) and kind == "product") for wid, lid, dflt, kind, acts in (await db.execute(
-        select(Warehouse.id, Warehouse.location_id, Warehouse.is_default, Warehouse.kind, WarehouseAccess.actions)
+    return [(wid, lid, bool(dflt and opened) and kind == "product") for wid, lid, dflt, kind, opened, acts in (await db.execute(
+        select(Warehouse.id, Warehouse.location_id, Warehouse.is_default, Warehouse.kind, Warehouse.active,
+               WarehouseAccess.actions)
         .join(WarehouseAccess, WarehouseAccess.warehouse_id == Warehouse.id)
         .where(WarehouseAccess.employee_id == emp.id, Warehouse.deleted_at.is_(None)))).all()
         if isinstance(acts, list) and acts]

@@ -12,8 +12,18 @@ from sqlalchemy import event, func, select, update
 from sqlalchemy.engine import Engine
 
 from backend.core import deadlock_retry
-from backend.models import OrderLine, Posting, PurchaseOrder, StockItemBatch, StockLevel, StockMovement, Supplier
-from backend.routers import cash
+from backend.models import (
+    LoyaltyLedger,
+    OrderLine,
+    Organisation,
+    Posting,
+    PurchaseOrder,
+    StockItemBatch,
+    StockLevel,
+    StockMovement,
+    Supplier,
+)
+from backend.routers import cash, sales
 from backend.services import stock_locks
 from backend.tests.inventory_helpers import branch, supplier
 from backend.tests.secfix_c_helpers import account, product, shop
@@ -52,6 +62,10 @@ class Shop:
 
     async def sale(self, *ids):
         return self.go("POST", "/api/sales", self._sale_body(ids))
+
+    async def sale_with_points(self, *ids):
+        """The customer's row is locked while their points are spent."""
+        return self.go("POST", "/api/sales", {**self._sale_body(ids), "client_id": self.cid, "redeem_points": 1}, once=True)
 
     async def sale_void(self, *ids):
         s = await self.ok("POST", "/api/sales", self._sale_body(ids))
@@ -161,6 +175,13 @@ class Shop:
     async def job_archive(self, *ids):
         return self.go("DELETE", f"/api/orders/{await self._job(ids)}")
 
+    async def job_close(self, *ids):
+        """What is still held for the job is let go, and the customer is charged."""
+        o = await self._job(ids)
+        for x in ids:
+            await self.ok("POST", "/api/inventory/reserve", {"part_id": x, "location_id": self.loc, "qty": 1, "order_id": o})
+        return self.go("PATCH", f"/api/orders/{o}/status", {"status": "closed"})
+
     async def job_hold(self, *ids):
         o = (await self.ok("POST", "/api/orders", {"location_id": self.loc, "client_id": self.cid, "complaint": "x",
                                                    "is_estimate": True}))["id"]
@@ -226,11 +247,11 @@ class Shop:
 KINDS = [k for k in vars(Shop) if not k.startswith("_") and k not in ("ok", "go")]
 # Work that changes a till or a balance, too: raced with each other and with what shares one with it.
 MONEY = ["supplier_return_cash", "supplier_return_undone", "receive_on_credit", "posting_on_credit", "job_prepaid",
-         "bought_for_cash", "bought_for_credit", "pay_supplier", "prepay_job"]
+         "job_close", "bought_for_cash", "bought_for_credit", "pay_supplier", "prepay_job"]
 BESIDE = ["supplier_return", "undo_posting", "job_archive"]
-if hasattr(cash, "lock_accounts"):      # counter sales take the till before the stock
-    BESIDE += ["sale", "sale_void", "sale_return"]
-STOCK = [k for k in KINDS if k not in MONEY]
+if hasattr(sales, "_lock_sale_accounts"):      # counter sales take the till and the customer before the stock
+    BESIDE += ["sale", "sale_void", "sale_return", "sale_with_points"]
+STOCK = [k for k in KINDS if k not in (*MONEY, "sale_with_points")]
 
 
 @pytest.fixture
@@ -241,6 +262,8 @@ async def s(client, db, monkeypatch):
     sup = await supplier(client, H)
     # the supplier is the customer, too: buying on credit and a job then move one balance
     await db.execute(update(Supplier).where(Supplier.id == sup).values(client_id=cid))
+    await db.execute(update(Organisation).where(Organisation.id == org).values(loyalty_point_value=1))
+    db.add(LoyaltyLedger(org_id=org, client_id=cid, points=10_000, ref_type="manual", note="Start"))
     await db.commit()
     return Shop(client, db, H, org, loc, await branch(client, H, "B"), await account(client, H, "Box"), sup, cid)
 
@@ -301,11 +324,12 @@ async def test_a_till_and_a_balance_are_locked_before_the_stock(s, kind, monkeyp
         monkeypatch.setattr(module, name, noted)
 
     noting(stock_locks, "hold_parts", "stock")
-    noting(stock_locks, "hold_money", "money")
-    if hasattr(cash, "lock_accounts"):
-        noting(cash, "lock_accounts", "money")
+    noting(stock_locks, "hold_balances", "money")
+    noting(cash, "lock_accounts", "money")
 
     def moved(conn, cursor, sql, params, context, many):
+        if sql.startswith("SELECT clients.id \nFROM"):      # a customer's row locked on its own
+            held.append("money")
         if sql.startswith(("UPDATE accounts", "UPDATE clients", "UPDATE suppliers")):
             if "stock" in held and "money" not in held[:held.index("stock")]:
                 late.append(sql)
