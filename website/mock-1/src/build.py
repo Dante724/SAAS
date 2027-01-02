@@ -39,7 +39,7 @@ def header(cur):
     ind = ' data-on' if cur == "industries" or cur in C.TRADES else ""
     return f'''<header class="hdr" id="top">
   <div class="hdr-in">
-    <a href="index.html" class="wordmark" aria-label="Teckli home"><svg viewBox="0 0 3640 1040" aria-hidden="true"><use href="#logo-ink"/></svg></a>
+    <a href="index.html" class="wordmark" aria-label="Teckli home"><svg viewBox="0 0 4693 1040" aria-hidden="true"><use href="#logo-ink"/></svg></a>
     <nav class="nav" id="nav" aria-label="Primary">
       <ul>
         <li><a href="product.html"{on("product")}>Product</a></li>
@@ -113,7 +113,7 @@ def page(name, main):
 <title>{e(title)}</title>
 <meta name="description" content="{q(desc)}">
 {og}<meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="{A}icon-32.png">
+<link rel="icon" href="brand/teckli-favicon.svg" type="image/svg+xml">
 <link rel="preload" href="{A}fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="mock.css">
 <script type="application/ld+json">{schema(name, title, desc, main)}</script>
