@@ -7,7 +7,7 @@ vi.mock("../../lib/cardReaders", () => ({ useCardReaders: () => false }));
 import { MemoryRouter } from "react-router-dom";
 import SalesPOS from "./SalesPOS";
 
-const THUMB = "data:image/jpeg;base64,c21hbGw=", FULL = "data:image/jpeg;base64,d2hvbGU=";
+const THUMB = "data:image/jpeg;base64,c21hbGw=", FULL = "data:image/jpeg;base64,d2hvbGU=", SHARP = "data:image/jpeg;base64,c2hhcnA=";
 const reply = (b: unknown, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => b, text: async () => JSON.stringify(b) }) as Response;
 let goods: any[], places: any[], accounts: any[], asked: string[], cantSell: Record<string, any>, elsewhere: Record<string, any>, listPrice: number | null, stored: Record<string, any>;
 beforeEach(() => {
@@ -20,6 +20,8 @@ beforeEach(() => {
     const u = new URL(url, "http://x"), p = u.pathname, at = u.searchParams.get("location_id"), b = init?.body ? JSON.parse(String(init.body)) : null;
     asked.push(`${init?.method || "GET"} ${p}${at ? ` at ${at}` : ""}`);
     if (p === "/api/sales/till") return reply({ location: places.find((x) => x.id === at) || places[0], branches: places, not_here: (at && cantSell[at]) || null, accounts, account_id: "c1", take_payments: true, services: true, today: null });
+    if (p === "/api/sales/items/photos") return reply({ photos: Object.fromEntries((u.searchParams.get("ids") || "").split(",").map((id) => [id, SHARP])) });
+    if (p === "/api/settings/industry-template") return reply({ current: "small_engine", describe: {} });
     if (p.endsWith("/photo")) return reply({ image_data: FULL });
     if (p === "/api/sales/items") { const ids = u.searchParams.get("ids")?.split(","), all = goods.filter((x) => !ids || ids.includes(x.id)).map((x) => (at === "l2" && elsewhere[x.id] ? { ...x, ...elsewhere[x.id] } : x)); return reply({ items: all, total: all.length }); }
     if (p === "/api/sales/quote") { const t = b.lines.reduce((s: number, l: any) => s + l.qty * l.unit_price, 0); return reply({ subtotal: t, discount: 0, coupon: 0, loyalty: 0, discount_total: 0, taxes: [], tax_total: 0, tax_included: 0, total: t, gift_card: 0, due: t, problems: {}, list_prices: b.lines.map(() => (b.location_id === "l2" ? listPrice : null)) }); }
@@ -123,5 +125,35 @@ describe("paying", () => {
     await open(); await put("Blue thing"); expect(screen.getAllByRole("radio").map((x) => x.textContent)).toEqual(["Cash", "Card"]); cleanup();
     accounts = Array.from({ length: 5 }, (_, i) => ({ id: `x${i}`, name: `Counter drawer number ${i}`, payment_option: "cash" })); await open();
     expect(screen.queryAllByRole("radio")).toHaveLength(0); expect(screen.getByLabelText("Paid by")).toBeInTheDocument();
+  });
+});
+
+describe("the tiles' photos", () => {
+  const asks = () => asked.filter((x) => x.includes("/items/photos")).length;
+  it("show the small one at once, then a sharper one, asked for once for all that have a photo", async () => {
+    goods[1].image_data = THUMB.replace("c21h", "dGls"); await open(); await rest(100);
+    expect(asks()).toBe(1); expect(item("Blue thing").querySelector("img")).toHaveAttribute("src", SHARP);
+    await put("Blue thing"); expect(screen.getByTestId("cart-line").querySelector("img")).toHaveAttribute("src", goods[1].image_data);
+  });
+  it("aren't asked for when nothing has a photo", async () => { goods[1].image_data = null; await open(); await rest(100); expect(asks()).toBe(0); });
+});
+
+describe("the sale panel", () => {
+  it("counts the items beside the title, and lights up the line just added in blue", async () => {
+    await open(); expect(screen.queryByTestId("sale-count")).toBeNull();
+    await act(async () => { fireEvent.click(button("iPhone 13 Battery")); }); expect(screen.getByTestId("sale-count").textContent).toBe("1 item");
+    expect(screen.getByTestId("cart-line").className).toContain("bg-blue-50"); await rest(1000); expect(screen.getByTestId("cart-line").className).not.toContain("bg-blue-50");
+    await put("iPhone 13 Battery"); expect(screen.getByTestId("sale-count").textContent).toBe("2 items"); expect(screen.getByRole("heading", { name: "Sale" })).toBeTruthy();
+  });
+  it("offers quick amounts of cash: one tap fills it in and shows the change, another takes it out", async () => {
+    accounts[0].currency_code = "USD"; goods[0].sell_price = 37.42; await open(); await put("iPhone 13 Battery");
+    const quick = screen.getByRole("group", { name: "Cash received, quick amounts" }); expect([...quick.children].map((x) => x.textContent)).toEqual(["$37.42", "$40", "$50"]);
+    await act(async () => { fireEvent.click(quick.children[2]); });
+    expect(screen.getByLabelText("Cash received", { selector: "input" })).toHaveValue(50); expect(screen.getByTestId("change-due").textContent).toBe("Change$12.58"); expect(quick.children[2]).toHaveAttribute("aria-pressed", "true");
+    await act(async () => { fireEvent.click(quick.children[2]); }); expect(screen.queryByTestId("change-due")).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole("radio", { name: /Card/ })); }); expect(screen.queryByRole("group", { name: "Cash received, quick amounts" })).toBeNull();
+  });
+  it("draws what a word means in the shop's trade", async () => {
+    goods[0].name = "Chain"; goods[0].category = null; await open(); await rest(100); expect(item("Chain").querySelector("[data-symbol=sawchain]")).toBeTruthy();
   });
 });

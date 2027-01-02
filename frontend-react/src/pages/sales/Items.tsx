@@ -1,5 +1,6 @@
 // What is for sale: groups as a row of chips, and the items as tiles or as a list.
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api } from "../../api/client";
 import TeklySelect from "../../components/TeklySelect";
 import ProductPicture from "../../components/ProductPicture";
 import { tintOf } from "../../lib/productSymbol";
@@ -47,10 +48,29 @@ const TILE_GRID = "grid grid-cols-[repeat(auto-fill,minmax(144px,1fr))] gap-3";
 const LIST_GRID = "grid grid-cols-1 gap-px bg-[rgb(var(--c-hairline))] sm:grid-cols-2 min-[1700px]:grid-cols-3";
 const FOCUS = "focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
+// Photos in the size of a tile, by the small one of the list that they stand for.
+const sharp = new Map<string, string>();
+/** The list brings small photos, quickly; the tiles' sharper ones follow in one request. */
+function useSharpPhotos(rows: Item[] | null, tiles: boolean) {
+  const [, drawn] = useState(0);
+  useEffect(() => {
+    const need = tiles ? (rows || []).filter((r) => r.kind !== "service" && r.image_data && !sharp.has(r.image_data)) : [];
+    if (!need.length) return;
+    let here = true;
+    api.get<{ photos: Record<string, string> }>(`/sales/items/photos?ids=${need.map((r) => r.id).join(",")}`).then((got) => {
+      if (sharp.size > 200) sharp.clear();
+      for (const r of need) { const p = got?.photos?.[r.id]; if (p) sharp.set(r.image_data!, p); }
+      if (here) drawn((n) => n + 1);
+    }, () => undefined);                               // the small ones stay
+    return () => { here = false; };
+  }, [rows, tiles]);
+  return (it: Item) => (it.image_data ? sharp.get(it.image_data) : undefined);
+}
+
 export default function Items({ rows, view, count, place, onAdd }: {
   /** null = still loading. */ rows: Item[] | null; view: View; count: (it: Item) => number; place: string; onAdd: (it: Item) => void;
 }) {
-  const tiles = view === "tiles";
+  const tiles = view === "tiles", photo = useSharpPhotos(rows, tiles);
   if (!rows) return tiles
     ? <div className={TILE_GRID}>{Array.from({ length: 10 }, (_, i) => <div key={i} className="h-[190px] animate-pulse rounded-lg bg-white shadow-control"><div className="h-[84px] rounded-t-lg bg-slate-100" /></div>)}</div>
     : <div className={LIST_GRID}>{Array.from({ length: 8 }, (_, i) => <div key={i} className="h-[60px] bg-white p-4"><div className="h-3 w-2/3 animate-pulse rounded bg-slate-100" /></div>)}</div>;
@@ -67,7 +87,7 @@ export default function Items({ rows, view, count, place, onAdd }: {
           <div key={it.id} data-item={it.id} className="grid select-none [-webkit-touch-callout:none]">
             <button {...act} className={`relative flex flex-col overflow-hidden rounded-lg bg-white text-left transition-[transform,box-shadow] duration-150 disabled:cursor-not-allowed enabled:hover:-translate-y-px enabled:active:translate-y-0 ${FOCUS}
               ${n > 0 ? "shadow-[0_0_0_1px_rgb(var(--c-primary-text))]" : "shadow-[0_0_0_1px_rgb(var(--c-hairline))] enabled:hover:shadow-[0_0_0_1px_rgb(var(--c-primary-text))]"}`}>
-              <span className="block h-[84px] w-full"><ProductPicture of={it} size="fill" muted={gone} plain={TILES === "white"} /></span>
+              <span className="block h-[84px] w-full"><ProductPicture of={it} photo={photo(it)} size="fill" muted={gone} plain={TILES === "white"} /></span>
               {n > 0 && <span className="absolute right-1.5 top-1.5 grid h-[22px] min-w-[22px] place-items-center rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-white">{qtyText(n)}<span className="sr-only"> added</span></span>}
               <span className={`block w-full flex-1 px-3 pb-2.5 ${TILES === "white" ? "pt-1.5" : "pt-2.5"}`}>
                 <span className={`line-clamp-2 h-10 text-sm font-medium leading-5 ${ink}`}>{it.name}</span>

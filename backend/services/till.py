@@ -217,6 +217,13 @@ async def product_rows(db, org_id: str, parts: list, location_id: str) -> list[d
              "image_data": thumbs.get(p.id), "has_image": p.id in thumbs} for p, price in zip(parts, cost)]
 
 
+async def tile_photos(db, org_id: str, ids: list[str]) -> dict:
+    """{product id: photo} in the size of a tile, for this shop's products that have one."""
+    from backend.routers.catalog_products import _thumbnails
+    mine = (await db.execute(select(Part.id).where(Part.id.in_(ids), Part.org_id == org_id))).scalars().all()
+    return await _thumbnails(db, list(mine), tiles=True)
+
+
 async def service_rows(db, org_id: str, services: list, location_id: str) -> list[dict]:
     cost = await prices(db, org_id, location_id, [("service", s, 1) for s in services])
     return [{"id": s.id, "kind": "service", "name": s.name, "category": s.category, "price": price, "sell_price": price}

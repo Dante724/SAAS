@@ -38,6 +38,37 @@ async def test_the_list_carries_the_group_and_only_a_small_picture(client, db):
 
 
 @pytest.mark.asyncio
+async def test_tiles_get_a_sharper_photo_after_the_list(client, db):
+    from backend.routers import catalog_products as cp
+
+    def size(url):
+        return Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))).size
+    H, org, loc = await C.shop(client)
+    pid, other, bare = [await C.product(client, H, loc, qty=5, name=n) for n in ("Keyboard", "Glue", "Case")]
+    img = await with_photo(db, pid)
+    await with_photo(db, other)
+    row = next(x for x in ok(await client.get("/api/sales/items", headers=H))["items"] if x["id"] == pid)
+
+    async def photos(h, *ids):
+        return ok(await client.get(f"/api/sales/items/photos?ids={','.join(ids)}", headers=h))["photos"]
+    got = await photos(H, pid, other, bare, "nothing")
+    assert set(got) == {pid, other}
+    assert size(row["image_data"]) == (96, 96) and size(got[pid]) == (320, 320)
+    assert len(got[pid]) < len(img) / 2
+    assert await photos(H, pid) == {pid: got[pid]}
+    # a changed photo is made again, and a full store is emptied without losing this answer
+    cp._TILES.update({str(n): ((0, ""), None) for n in range(1_600)})
+    await with_photo(db, pid)
+    again = await photos(H, pid, other)
+    assert set(again) == {pid, other} and again[pid] != got[pid] and len(cp._TILES) < 1_600
+    # not another shop's, and only for who may sell
+    theirs, _, _ = await C.shop(client, "Other")
+    assert await photos(theirs, pid) == {}
+    h, _ = await C.staff(client, H, await C.role(db, org, **{**SELL, "can_create_sales": False}), location_id=loc)
+    assert (await client.get(f"/api/sales/items/photos?ids={pid}", headers=h)).status_code == 403
+
+
+@pytest.mark.asyncio
 async def test_a_photo_is_shown_to_who_may_sell_in_that_shop(client, db):
     H, org, loc = await C.shop(client)
     pid, bare = await C.product(client, H, loc, qty=5), await C.product(client, H, loc, qty=5, name="Case")

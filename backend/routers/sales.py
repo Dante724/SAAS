@@ -477,6 +477,16 @@ async def till_items(
                             ids=[x for x in ids.split(",") if x][:200] if ids is not None else None, limit=_paging.clamp(limit))
 
 
+@router.get("/items/photos")
+async def item_photos(
+    ids: str = Query(max_length=8000),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_create_sales")),
+):
+    """The photos of a page of tiles, sharper than the list's own; asked for after the list is shown."""
+    return {"photos": await till.tile_photos(db, current.org_id, [x for x in ids.split(",") if x][:100])}
+
+
 @router.get("/items/{item_id}/photo")
 async def item_photo(
     item_id: str = Path(max_length=64),

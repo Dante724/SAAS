@@ -2,10 +2,12 @@
 import { M } from "../../components/Shell";
 import TeklySelect from "../../components/TeklySelect";
 import type { Payment } from "./usePayment";
+import { quickCash } from "./quickCash";
 import { cash, type Account } from "./types";
 
 const ICON: Record<string, string> = { cash: "payments", card: "credit_card", cashless: "account_balance" };
 const LINK = "hit44 text-label font-medium text-primary hover:underline";
+const CHOSEN = "bg-blue-50 text-primary shadow-[0_0_0_1px_rgb(var(--c-primary-text))]", CHOICE = "bg-white text-ink-primary shadow-control hover:bg-slate-50";
 const AMOUNT = "glass-input w-28 text-right tabular-nums";
 
 export default function PaymentBox({ pay, picked, onPick, due, disabled, onEnter }: {
@@ -16,6 +18,7 @@ export default function PaymentBox({ pay, picked, onPick, due, disabled, onEnter
   // One cash drawer and one card machine read "Cash" and "Card"; the cashbox's own name is in the tip.
   const only = (a: Account) => pay.accounts.filter((x) => x.payment_option === a.payment_option).length === 1;
   const short = (a: Account) => (a.payment_option === "cash" && only(a) ? "Cash" : a.payment_option === "card" && only(a) ? "Card" : a.name || "");
+  const toPay = pay.rows.length ? pay.rest : due;
   const options = (list: Account[]) => list.map((a) => <option key={a.id} value={a.id}>{a.name}</option>);
   return (
     <div className="form-sheet space-y-2.5">
@@ -27,7 +30,7 @@ export default function PaymentBox({ pay, picked, onPick, due, disabled, onEnter
           : <div role="radiogroup" aria-labelledby="paid-by" className={`grid gap-2 ${pay.accounts.length % 2 === 0 ? "grid-cols-2" : "grid-cols-3"}`}>
               {pay.accounts.map((a) => (
                 <button key={a.id} type="button" role="radio" aria-checked={a.id === picked} title={a.name} aria-label={short(a) === a.name ? a.name : `${short(a)}, ${a.name}`} disabled={disabled} onClick={() => pick(a.id)}
-                  className={`flex min-h-[56px] min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-label font-medium transition-colors disabled:opacity-60 ${a.id === picked ? "bg-primary/10 text-primary shadow-[0_0_0_1px_rgb(var(--c-primary-text))]" : "bg-white text-ink-primary shadow-control hover:bg-slate-50"}`}>
+                  className={`flex min-h-[56px] min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-label font-medium transition-colors disabled:opacity-60 ${a.id === picked ? CHOSEN : CHOICE}`}>
                   <M n={ICON[a.payment_option || "cash"] || "payments"} c="text-lg" /><span className="line-clamp-2 w-full break-words text-center leading-4">{short(a)}</span>
                 </button>))}
             </div>}
@@ -38,6 +41,14 @@ export default function PaymentBox({ pay, picked, onPick, due, disabled, onEnter
           <input id="pay-cash" type="number" min={0} step="any" inputMode="decimal" value={pay.cashGiven} disabled={disabled} className={AMOUNT}
             onChange={(e) => pay.setCashGiven(e.target.value)} placeholder={cash(pay.split ? Math.max(pay.rest, 0) : due)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented) { e.preventDefault(); onEnter?.(); } }} />
+        </div>)}
+      {pay.isCash && toPay > 0 && (
+        <div role="group" aria-label="Cash received, quick amounts" className="flex gap-2">
+          {quickCash(toPay, pay.account?.currency_code).map((n, i) => {
+            const on = pay.cashGiven !== "" && Number(pay.cashGiven) === n;
+            return <button key={n} type="button" aria-pressed={on} title={i ? undefined : "Exact amount"} disabled={disabled} onClick={() => pay.setCashGiven(on ? "" : String(n))}
+              className={`hit44 h-[34px] min-w-0 flex-1 truncate rounded-md px-2 text-sm font-medium tabular-nums transition-colors disabled:opacity-60 max-sm:h-11 ${on ? CHOSEN : CHOICE}`}>{cash(n)}</button>;
+          })}
         </div>)}
       {pay.auto && (
         <div data-testid="split-auto" className="flex items-center justify-between gap-3">
@@ -61,7 +72,7 @@ export default function PaymentBox({ pay, picked, onPick, due, disabled, onEnter
           {pay.dup && <p role="alert" className="text-label text-rose-600">{name(pay.dup)} is chosen twice. Put that amount on one line, or pick another cashbox.</p>}
         </div>)}
       {pay.short && !pay.auto && <p role="alert" className="text-label text-rose-600">{pay.split ? `Cash received is less than the cash part (${cash(pay.rest)}).` : "Cash received is less than the total."}</p>}
-      {pay.change != null && pay.change > 0 && <div data-testid="change-due" className="flex items-baseline justify-between"><span className="text-sm font-medium text-ink-primary">Change due</span><span className="text-lg font-semibold tabular-nums text-emerald-700">{cash(pay.change)}</span></div>}
+      {pay.change != null && pay.change > 0 && <div data-testid="change-due" className="flex items-baseline justify-between"><span className="text-sm font-medium text-ink-primary">Change</span><span className="text-xl font-semibold tabular-nums text-emerald-700">{cash(pay.change)}</span></div>}
       {pay.account?.drawer_closed && <p className="text-label text-amber-800">The cash drawer is closed, so its count won't include this cash. Open it on the Cash page first.</p>}
     </div>
   );
