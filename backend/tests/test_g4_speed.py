@@ -15,12 +15,13 @@ compare two checkouts).
 import json
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import event, select
 
 from backend.tests.big_shop import seed_big_shop
 from backend.tests.g4_reference import use_reference
+from backend.tests.home_shop import freeze
 
 # 6,000 jobs: past the 5,000-id chunk on the all-time endpoints, and quick enough for every CI run
 JOBS = int(os.environ.get("G4_JOBS", "6000"))
@@ -60,8 +61,11 @@ ENDPOINTS = [
 # profitability): the endpoint reads the caller's record scope (scoping.scope_for) so a role
 # limited to its own jobs/contacts only sees its own rows (and the shop-money reports are refused).
 # For this test's owner that is one more statement (an unrestricted, no-op scope).
+# home: 34 on most days. The parts a dropped job never took are read on their own (they aren't a cost
+# of the job, so the month's profit leaves them out), only when a dropped job was earned this month or
+# last: on the first days of a month there is often none, and 33 was measured on one of those.
 CEILING = {
-    "home": 33, "home_feed": 17, "reports_dashboard": 40, "finance_summary": 52, "pnl_month": 31,
+    "home": 34, "home_feed": 17, "reports_dashboard": 40, "finance_summary": 52, "pnl_month": 31,
     "pnl_year": 31, "job_profitability_30d": 22, "job_profitability_year": 22, "total_profit_month": 72,
     "total_profit_year": 72, "wo_profit_year": 24, "profit_by_type_year": 24, "lost_money_year": 25,
     "dropped_jobs_year": 27, "technicians_year": 14, "lead_sources_year": 12, "location_comparison": 46,
@@ -71,6 +75,9 @@ CEILING = {
 # guard against a return to minutes, not a benchmark, so a slow CI runner doesn't fail it.
 BUDGET_MS = 20_000
 TOTAL_BUDGET_MS = 90_000
+# The last day of a month that follows a full one: this month's and last month's windows both hold
+# every kind of job, so every statement is asked. Whatever the date of the run, this is what is counted.
+NOW = datetime(2026, 12, 31)
 
 
 class _Count:
@@ -141,7 +148,8 @@ async def _measure(client, tenant, db, now, runs=RUNS) -> dict:
 
 async def test_big_shop_reports_fast_and_unchanged(client, tenant, db, monkeypatch):
     me = (await client.get("/api/auth/me", headers=tenant)).json()
-    now = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    now = NOW
+    freeze(monkeypatch, now + timedelta(hours=23))
     t0 = time.perf_counter()
     counts = await seed_big_shop(db, me["org_id"], jobs=JOBS, now=now)
     seeded = time.perf_counter() - t0
@@ -159,16 +167,9 @@ async def test_big_shop_reports_fast_and_unchanged(client, tenant, db, monkeypat
     assert sum(v["ms"] for v in res.values()) < TOTAL_BUDGET_MS
 
     # the same answers as the code before the speed work, to the cent and in the same order
-    for _ in range(2):
-        day = datetime.utcnow().date()
-        with monkeypatch.context() as m:
-            use_reference(m)
-            ref = await _measure(client, tenant, db, now, runs=0)
-        if datetime.utcnow().date() == day and day == now.date():
-            break
-        # the passes straddled midnight (the default 30-day windows moved): both again, same day
-        now = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-        res = await _measure(client, tenant, db, now, runs=0)
+    with monkeypatch.context() as m:
+        use_reference(m)
+        ref = await _measure(client, tenant, db, now, runs=0)
     for k in res:
         assert _steady(res[k]["body"]) == _steady(ref[k]["body"]), k
     snap = os.environ.get("G4_SNAPSHOT")

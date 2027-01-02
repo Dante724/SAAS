@@ -16,6 +16,7 @@ Every report and dashboard must read that day the same way.
 """
 import csv
 import io
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -25,7 +26,8 @@ from backend.tests.shop_day import shop_today_for
 from backend.tests.test_b5_pos_quote import _sales_tax
 from backend.tests.test_report_figures_agree import _product, _setup, _status, _total_profit
 
-RANGE = "?date_from=2026-01-01&date_to=2100-01-01"
+START = (datetime.utcnow() - timedelta(days=365)).date().isoformat()      # reports take two years at most
+RANGE = f"?date_from={START}&date_to=2100-01-01"
 REVENUE, TAX, COGS = 276.0, 27.6, 50.0
 CASH_IN, CASH_BACK = 468.6, 165.0
 
@@ -183,7 +185,7 @@ async def test_every_money_report_reads_the_fixture_day_the_same(client, db):
 async def test_total_profit_csv_matches_the_page_and_dates_the_other_row_in_range(client, db):
     from backend.services.dates import now_utc
     H, acc, _ = await _fixture_day(client, db)
-    r = await client.get("/api/reports/total-profit.csv?date_from=2026-01-01", headers=H)
+    r = await client.get(f"/api/reports/total-profit.csv?date_from={START}", headers=H)
     assert r.status_code == 200, r.text
     rows = list(csv.reader(io.StringIO(r.text)))
     head, total = rows[0], rows[-1]
