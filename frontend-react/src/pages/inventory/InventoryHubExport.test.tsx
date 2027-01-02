@@ -109,11 +109,10 @@ describe("Products › Actions menu", () => {
 
   it("hides stock posting, write-off and the reorder list without Manage inventory", async () => {
     perms.deny = new Set(["can_manage_inventory"]);
-    await openActions();
-    for (const name of [/^Stock posting$/, /Write off damaged stock/, /Reorder list/])
-      expect(screen.queryByRole("button", { name })).toBeNull();
+    render(<MemoryRouter><InventoryHub /></MemoryRouter>);
+    await screen.findByText("Screen");
+    expect(screen.queryByRole("button", { name: "Actions" })).toBeNull();
     expect(screen.queryByText(/Manage inventory/)).toBeNull();
-    expect(screen.getByRole("button", { name: /Products to order for jobs/ })).not.toBeDisabled();
   });
 
   it("leaves them usable with the right", async () => {

@@ -28,6 +28,7 @@ from backend.models import (
     PurchaseOrder,
     Supplier,
 )
+from backend.services import stock_places
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.redact import can_see_costs
 from backend.services.currency import group_amount
@@ -430,7 +431,7 @@ async def delete_supplier(
             409, f"This supplier has a balance of {group_amount(float(s.balance))}. Settle it first.")
     open_po = (await db.execute(select(PurchaseOrder.id).where(
         PurchaseOrder.supplier_id == supplier_id,
-        PurchaseOrder.status.notin_(["received", "canceled", "cancelled"])))).scalars().first()
+        PurchaseOrder.status.notin_(["received", "canceled", "cancelled", "grouped"])))).scalars().first()
     if open_po:
         raise HTTPException(409, "This supplier has open purchase orders")
     await db.delete(s)
@@ -557,6 +558,7 @@ async def reserve_po_line(
         PurchaseOrder.id == po_id, Supplier.org_id == current.org_id))).scalar_one_or_none()
     if not po:
         raise HTTPException(404, "Purchase order not found")
+    await stock_places.require(db, current, po.location_id)
     ln = (await db.execute(select(POLine).where(
         POLine.id == line_id, POLine.po_id == po_id))).scalar_one_or_none()
     if not ln:
@@ -566,7 +568,7 @@ async def reserve_po_line(
     if not order:
         raise HTTPException(404, "Work order not found")
     if po.status == "received":
-        raise HTTPException(409, "These goods have already arrived — reserve from stock instead")
+        raise HTTPException(409, "These goods have already arrived. Reserve from stock instead")
     from backend.services import stock_rows
     await stock_rows.require_tracked(db, await db.get(Part, ln.part_id), doing="there is nothing to reserve")
 
@@ -586,6 +588,7 @@ async def unreserve_po_line(
         PurchaseOrder.id == po_id, Supplier.org_id == current.org_id))).scalar_one_or_none()
     if not po:
         raise HTTPException(404, "Purchase order not found")
+    await stock_places.require(db, current, po.location_id)
     ln = (await db.execute(select(POLine).where(
         POLine.id == line_id, POLine.po_id == po_id))).scalar_one_or_none()
     if not ln:
@@ -615,7 +618,8 @@ async def incoming_stock(
     q = (select(PurchaseOrder)
          .join(Supplier, PurchaseOrder.supplier_id == Supplier.id)
          .where(Supplier.org_id == current.org_id,
-                PurchaseOrder.status.notin_(["received", "canceled", "cancelled"])))
+                PurchaseOrder.status.notin_(["received", "canceled", "cancelled", "grouped"]),
+                *(await stock_places.places_for(db, current)).conds(PurchaseOrder.location_id)))
     pos = (await db.execute(q)).scalars().all()
     today = await shop_today(db, current.org_id)
 

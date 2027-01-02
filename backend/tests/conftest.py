@@ -52,6 +52,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.db.database import Base, get_db
 from backend.models import all_models  # noqa: F401 — registers tables
+from backend.services import stock_locks
 from backend.services.money import json_dumps  # same JSON-column serializer as the app engine
 from main import app
 
@@ -103,6 +104,9 @@ def _is_xdist_worker(config) -> bool:
 
 def _needs_db(config) -> bool:
     return not (_is_xdist_controller(config) or config.option.collectonly)
+
+
+stock_locks.STRICT = True      # a route that locks its products out of order fails here, not in a shop
 
 
 def pytest_configure(config):

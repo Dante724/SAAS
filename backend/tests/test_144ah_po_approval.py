@@ -2,7 +2,7 @@
 import pytest
 from sqlalchemy import select
 
-from backend.models import Employee, Organisation, Role, Supplier
+from backend.models import ApprovalRequest, Employee, Organisation, Role, Supplier
 from backend.services.auth import hash_password
 
 
@@ -11,10 +11,11 @@ async def _login(client, email, pw):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
-async def _po(client, tenant, sid, loc, cost):
+async def _po(client, tenant, sid, loc, cost, draft=True):
     pid = (await client.post("/api/inventory/parts", json={"name": f"P{cost}", "sku": f"S{cost}"}, headers=tenant)).json()["id"]
     return (await client.post("/api/inventory/po", headers=tenant, json={
-        "supplier_id": sid, "location_id": loc, "lines": [{"part_id": pid, "qty_ordered": 1, "unit_cost": cost}]})).json()["po_id"]
+        "supplier_id": sid, "location_id": loc, "draft": draft,
+        "lines": [{"part_id": pid, "qty_ordered": 1, "unit_cost": cost}]})).json()["po_id"]
 
 
 @pytest.mark.asyncio
@@ -45,6 +46,8 @@ async def test_over_threshold_needs_manager(client, tenant, db):
     # H-37: the over-limit PO is parked for approval, not dead-ended; this buyer can see prices,
     # so the total is named in the refusal.
     assert "approval limit" in detail and "250" in detail
+    asked = (await db.execute(select(ApprovalRequest).where(ApprovalRequest.ref_id == big))).scalars().all()
+    assert [(a.status, float(a.amount)) for a in asked] == [("pending", 250)]
     assert (await client.post(f"/api/inventory/po/{small}/send", headers=bh, json={"channel": "email"})).status_code == 200
     # admin (no restricted role) can send the big one
     assert (await client.post(f"/api/inventory/po/{big}/send", headers=tenant, json={"channel": "email"})).status_code == 200
@@ -75,11 +78,12 @@ async def test_over_threshold_refusal_hides_the_total_from_a_no_price_role(clien
     detail = r.json()["detail"]
     assert "over the approval limit" in detail       # still told why it's blocked
     assert "PO total" not in detail and "250" not in detail   # but the cost figure is withheld
+    assert (await db.execute(select(ApprovalRequest.status).where(ApprovalRequest.ref_id == big))).scalars().all() == ["pending"]
 
 
 @pytest.mark.asyncio
 async def test_sent_message_to_supplier_omits_the_po_total(client, tenant, db):
-    """392: the message written into the supplier's inbox thread states the item count only. The PO
+    """392: the message written into the supplier's inbox thread lists the parts and quantities only. The PO
     total is kept out of it, since staff without the purchase-price right can read the thread."""
     import re
 
@@ -96,8 +100,8 @@ async def test_sent_message_to_supplier_omits_the_po_total(client, tenant, db):
     sent = await client.post(f"/api/inventory/po/{po}/send", headers=tenant, json={"channel": "email"})
     assert sent.status_code == 200 and sent.json()["logged"] is True
     msg = (await db.execute(select(InboxMessage).where(InboxMessage.org_id == org.id))).scalars().all()[-1]
-    assert "item(s)" in msg.body
-    assert "250" not in msg.body and not re.search(r"\d+[.,]\d{2}", msg.body)   # no total / money figure
+    assert "1 x P250" in msg.body
+    assert not re.search(r"\b250\b", msg.body) and not re.search(r"\d+[.,]\d{2}", msg.body)   # no total / money figure
 
 
 @pytest.mark.asyncio

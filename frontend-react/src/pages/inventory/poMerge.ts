@@ -4,8 +4,6 @@ import type { PO } from "./types";
 // location and says so if not). What's greyed says why, in a sentence, instead of hiding.
 export const isDraftPO = (po: PO) => (po.status || "draft").toLowerCase() === "draft";
 
-export const NOT_DRAFT_REASON = "Only draft POs can be merged. This one has been placed.";
-
 export function poMergeBlock(selected: PO[]): string | null {
   if (selected.length < 2) return "Select two or more draft POs from the same supplier to merge them.";
   if (selected.some((p) => !isDraftPO(p))) return "Only draft POs can be merged.";

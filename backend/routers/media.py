@@ -162,6 +162,10 @@ async def _assert_may_open_unbound(db: AsyncSession, current: Employee, blob: Me
     if kind == "po_invoice":
         if not await has_perm(db, current, "can_view_purchase_price"):
             raise scoping.forbid(PO_FILE_MEDIA)
+        from backend.models import PurchaseOrder
+        from backend.services import stock_places
+        await stock_places.require(db, current, (await db.execute(select(PurchaseOrder.location_id).where(
+            PurchaseOrder.id == rec))).scalar())
         return
     if kind == "lead_file":
         from backend.routers.feed import _verify_entity

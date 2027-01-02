@@ -73,13 +73,13 @@ export default function Drawer({ title, sub, label, onClose, children, footer, t
               <h2 className={form ? "truncate text-[22px] font-semibold leading-8 tracking-tight text-ink-primary" : "text-title font-semibold text-ink-primary truncate"}>{title}</h2>
               {sub && <div className={`mt-0.5 text-ink-tertiary ${form ? "text-label" : "text-xs"}`}>{sub}</div>}
             </div>
-            <IconButton label="Close" onClick={onClose} icon={<X size={18} aria-hidden />} />
+            <IconButton label="Close" onClick={onClose} className={form ? "max-sm:-my-1 max-sm:h-11 max-sm:w-11" : ""} icon={<X size={18} aria-hidden />} />
           </div>
         )}
         {tabs && <div className={`flex-shrink-0 ${form ? "px-7 pb-5 max-sm:px-4" : "px-5"}`}>{tabs}</div>}
         <div className={`flex-1 overflow-y-auto ${flush ? "" : form ? "px-7 pb-6 pt-1 max-sm:px-4" : "p-5 space-y-4"}`}>{children}</div>
         {/* A soft edge above the footer, so content scrolling underneath reads as "more below". */}
-        {footer && <div className={`relative flex flex-wrap items-center border-t bg-white ${form ? "gap-2.5 border-hairline px-7 py-3.5 max-sm:px-4" : "gap-2 border-slate-200 px-5 py-4 shadow-[0_-6px_12px_-8px_rgb(15_23_42/0.12)]"}`}>{footer}</div>}
+        {footer && <div className={`drawer-foot relative flex flex-wrap items-center border-t bg-white ${form ? "gap-2.5 border-hairline px-7 py-3.5 max-sm:px-4" : "gap-2 border-slate-200 px-5 py-4 shadow-[0_-6px_12px_-8px_rgb(15_23_42/0.12)]"}`}>{footer}</div>}
       </div>
       {aside}
       </div>

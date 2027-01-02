@@ -172,16 +172,19 @@ async def check_order_tender(db, current, order, acc, amount: float, approval_id
                                      actions=("refund.other_tender",), refuse=other_tender(msg, amount, room))
 
 
-async def check_sale_tender(db, current, sale, acc, amount: float, lines, approval_id: str | None):
-    """A sale's cash goes back in cash; a sale paid another way needs a manager to refund in cash."""
+async def check_sale_tender(db, current, sale, acc, amount: float, lines, approval_id: str | None,
+                            paid_by: str | None = None):
+    """A sale's cash goes back in cash; a sale paid another way needs a manager to refund in cash.
+    `paid_by`: how the part given back was paid, when that isn't the whole sale (a split payment)."""
     from backend.models import Account
     if tender_of(acc) != "cash" or amount <= 0:
         return None
-    paid_into = (await db.execute(select(Account).where(Account.id == sale.account_id))).scalar_one_or_none() \
-        if sale.account_id else None
-    if paid_into is None or tender_of(paid_into) == "cash":
+    if paid_by is None and sale.account_id:
+        paid_into = (await db.execute(select(Account).where(Account.id == sale.account_id))).scalar_one_or_none()
+        paid_by = tender_of(paid_into) if paid_into else None
+    if paid_by in (None, "cash"):
         return None
-    msg = (f"This sale was paid {TENDER_WORD.get(tender_of(paid_into), 'another way')}. Refund it the same way, "
+    msg = (f"This sale was paid {TENDER_WORD.get(paid_by, 'another way')}. Refund it the same way, "
            "or ask a manager to approve a cash refund with their PIN.")
     from backend.services import till_rights
     return await till_rights.consume(db, current, approval_id=approval_id,

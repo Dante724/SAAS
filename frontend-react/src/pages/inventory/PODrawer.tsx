@@ -1,14 +1,16 @@
 import { humanize } from "../../lib/humanize";
 import TeklySelect from "../../components/TeklySelect";
-import { buttonClass } from "../../components/Button";
-import Drawer from "../../components/Drawer";
-import { Fragment, useEffect, useState } from "react";
+import ControlButton from "../../components/ControlButton";
+import FloatingMenu from "../../components/FloatingMenu";
+import { BODY, HEAD, LoadFailed } from "../../components/Sheet";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { M } from "../../components/Shell";
-import { api, openAuthedDoc } from "../../api/client";
+import { api, idempotencyKey, openAuthedDoc } from "../../api/client";
 import DateField from "../../components/DateField";
-import { Product, money } from "./types";
+import { money } from "./types";
 import { confirmDialog } from "../../lib/dialog";
-import { fmtDay, fmtServerTime } from "../../lib/serverTime";
+import { fmtDay } from "../../lib/serverTime";
+import { useShopTz } from "../../lib/shopTime";
 import { loadFailed } from "../../lib/notice";
 import SerialEntry from "../../components/SerialEntry";
 import PasteImport, { ImportedLine } from "./PasteImport";
@@ -18,13 +20,13 @@ import BinScanField, { ScannedBin } from "../../components/BinScanField";
 import { BinSelect } from "../../components/BinPicker";
 import { useBinsEnabled, useLocationBins } from "../../hooks/useBins";
 import { Badge, type BadgeTone } from "../../components/Card";
-import { theadRowClass } from "../../components/Table";
+import { Fact, INPUT, LABEL, SheetSection } from "../orders/jobSheet";
+import { TEXT_BTN } from "../timesheets/parts";
+import { ProductSelect, useProducts } from "./products";
+import { Facts, Lines, MissedScans, Said, SheetDrawer, maybeSaved, shopDay, type Missed } from "./ui";
 import { fileForUpload } from "../../lib/media";
 
-/** PO detail + the missing Receive action. Receiving posts to the ONE real path
- * (`/inventory/po/{id}/receive`) that lands stock, moving-average cost, FIFO layers,
- * landed cost, supplier balance and honours reservations. Before this the whole
- * pipeline was unreachable and POs stayed open forever. */
+/** One purchase order: what was ordered, what has arrived, and the next step. */
 type Line = { id: string; part_id: string; part?: string; qty_ordered: number; qty_received: number; unit_cost: number; serialized?: boolean };
 type Charge = { label: string; amount: number };
 type Match = {
@@ -44,15 +46,17 @@ type PODetail = {
   subtotal?: number; charges_total?: number; total?: number; editable?: boolean;
   lines: Line[]; supplier?: { id: string; name?: string; balance?: number };
   // H-37 — spend-approval state (only meaningful when the limit is on)
-  approval?: { limit: number; over: boolean; needs: boolean; pending: boolean; requested_by?: string | null; can_approve: boolean };
+  approval?: { /** left out for a role that can't see costs */ limit?: number; over: boolean; needs: boolean; pending: boolean; /** asked while receiving (else: to send it) */ delivery?: boolean; /** what that delivery makes the order cost */ on_receipt?: number | null; /** shipping typed with the delivery that had to be approved */ freight?: number; requested_by?: string | null; can_approve: boolean };
 };
 
 // A bare shop date as-is; a timestamp in the viewer's clock. Always "Oct 29, 2026".
-const d = (s?: string | null) => (!s ? "" : (s.length <= 10 ? fmtDay(s) : fmtServerTime(s, { month: "short", day: "numeric", year: "numeric" })) || "");
+const d = shopDay;
 
 export default function PODrawer({ poId, onClose, onChanged }: { poId: string; onClose: () => void; onChanged: () => void }) {
+  useShopTz();                   // its dates are the shop's days
   const [po, setPo] = useState<PODetail | null>(null);
   const [recv, setRecv] = useState<Record<string, number>>({});
+  const now = useRef(recv); now.current = recv;
   // 16b: serial-tracked lines are received by scanning each unit's serial / IMEI
   const [serials, setSerials] = useState<Record<string, string[]>>({});
   const [serState, setSerState] = useState<Record<string, { blocked: number; checking: boolean }>>({});
@@ -66,27 +70,34 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   // edit mode + send
   const [editing, setEditing] = useState(false);
   const [ed, setEd] = useState<any>(null);           // editable working copy
-  const [pool, setPool] = useState<Product[]>([]);
-  const [sendMenu, setSendMenu] = useState(false);
-  const [statusMenu, setStatusMenu] = useState(false);
+  const pool = useProducts([], { on: editing });
+  const [menu, setMenu] = useState<"" | "send" | "stage">("");
+  const [loadErr, setLoadErr] = useState(false);
+  const recvKey = useRef(idempotencyKey());      // one delivery: a double click or a retry lands it once
   const [pipeline, setPipeline] = useState<WfStatus[]>([]);   // configurable PO workflow stages
-  const [receipts, setReceipts] = useState<{ id: string; part: string; qty: number; unit_cost: number; by?: string | null; at: string }[]>([]);
+  const [receipts, setReceipts] = useState<{ id: string; part: string; qty: number; unit_cost: number | null; by?: string | null; at: string }[]>([]);
   const [scan, setScan] = useState("");
 
-  function load() {
+  /** Read the order again. What was typed to receive stays, except on the first load and once it has been received (`fresh`). */
+  const was = useRef<Record<string, number>>({});        // what was still to come on each line, last time
+  function load(fresh = false) {
+    setLoadErr(false);
     api.get<PODetail>(`/inventory/po/${poId}`).then((p) => {
       setPo(p);
-      setInv(p.supplier_invoice_total != null ? String(p.supplier_invoice_total) : "");
-      // default each line's receive qty to the outstanding remainder
-      setRecv(Object.fromEntries(p.lines.map((l) => [l.id, l.serialized ? 0 : Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0)])));
-      setSerials({}); setSerState({});
-    }).catch(() => setToast("Could not load PO"));
+      // each line starts at what is still to come
+      const left: Record<string, number> = Object.fromEntries(p.lines.map((l) => [l.id, l.serialized ? 0 : Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0)]));
+      const before = was.current; was.current = left;
+      if (fresh) {
+        setInv(p.supplier_invoice_total != null ? String(p.supplier_invoice_total) : "");
+        setRecv(left); setSerials({}); setSerState({});
+        setShipFreight(p.approval?.freight ? String(p.approval.freight) : "");
+      } else setRecv((r) => Object.fromEntries(Object.entries(left).map(([id, n]) => [id, r[id] === undefined || r[id] === before[id] ? n : Math.min(r[id], n)])));
+    }).catch(() => setLoadErr(true));
     api.get<any>(`/inventory/po/${poId}/receipts`).then((r) => setReceipts(r.items || [])).catch(loadFailed("purchase order receipts"));
   }
-  useEffect(load, [poId]);
-  useEffect(() => { api.get<any>("/catalog/products").then((r) => setPool(r.items || [])).catch(loadFailed("products")); }, []);
+  useEffect(() => load(true), [poId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { api.get<any>("/statuses?record_type=purchase_order").then((r) => setPipeline(r.items || [])).catch(loadFailed("statuses")); }, []);
-  const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2200); };
+  const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 4000); };
   // A refusal the user must read and act on: red, persistent, announced to screen readers.
   const fail = (m: string) => { setErr(m); setToast(null); };
 
@@ -94,7 +105,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     if (!po) return;
     setEd({
       supplier_invoice_no: po.supplier_invoice_no || "", supplier_invoice_date: po.supplier_invoice_date || "",
-      expected_at: po.expected_at || "", notes: po.notes || "", on_credit: !!po.on_credit,
+      expected_at: (po.expected_at || "").slice(0, 10), notes: po.notes || "", on_credit: !!po.on_credit,
       charges_to_cost: !!po.charges_to_cost, alloc_basis: po.alloc_basis || "value",
       charges: (po.charges || []).map((c) => ({ ...c })),
       lines: po.lines.map((l) => ({ id: l.id, part_id: l.part_id, qty_ordered: l.qty_ordered, unit_cost: l.unit_cost, qty_received: l.qty_received })),
@@ -107,9 +118,11 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   // B6: a role that can't see prices never sends a cost, so editing just a quantity can't wipe the
   // stored price (the server keeps it when the field is omitted).
   const canCost = can("can_view_purchase_price");
+  // The server's rights: changing and receiving an order is "Manage inventory", sending one is "Create purchase orders".
+  const canManage = can("can_manage_inventory"), canSend = can("can_create_purchase_orders");
   const [pasting, setPasting] = useState(false);   // 13b: paste the supplier's sheet into this PO
   function edImport(lines: ImportedLine[]) {
-    setPool((xs) => [...xs, ...lines.filter((l) => l.created && !xs.some((x) => x.id === l.part_id)).map((l) => ({ id: l.part_id, name: l.name, cost_price: l.cost } as any))]);
+    pool.add(lines.filter((l) => !pool.get(l.part_id)).map((l) => ({ id: l.part_id, name: l.name, cost_price: l.cost ?? undefined })));
     setEd((e: any) => ({ ...e, lines: [...e.lines.filter((l: any) => l.part_id), ...lines.map((l) => ({ part_id: l.part_id, qty_ordered: l.qty, unit_cost: l.cost }))] }));
     setPasting(false);
   }
@@ -121,7 +134,9 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
 
   async function saveEdit() {
     if (!po || !ed) return;
-    const lines = ed.lines.filter((l: any) => l.part_id && l.qty_ordered > 0)
+    const odd = ed.lines.find((l: any) => l.part_id && !(Number(l.qty_ordered) > 0));
+    if (odd) { fail(`Type a quantity of ${nameOf(odd)} above zero, or remove the line.`); return; }
+    const lines = ed.lines.filter((l: any) => l.part_id)
       // B6: a blank line cost stays blank (null) so the server falls back to the product's average
       // cost on receipt — never coerced to 0, which would book the goods as free. A typed 0 is a free line.
       .map((l: any) => {
@@ -141,60 +156,68 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
         supplier_invoice_no: ed.supplier_invoice_no || null,
         supplier_invoice_date: ed.supplier_invoice_date || null,
         expected_at: ed.expected_at || null, notes: ed.notes || null,
-        on_credit: ed.on_credit, charges_to_cost: ed.charges_to_cost, alloc_basis: ed.alloc_basis,
-        charges: (ed.charges || []).filter((c: any) => (c.label || "").trim() || c.amount).map((c: any) => ({ label: c.label || "Charge", amount: Number(c.amount) || 0 })),
+        on_credit: ed.on_credit,
+        // Charges are prices: a role that doesn't see them doesn't send them, and they stay as they are.
+        ...(canCost ? { charges_to_cost: ed.charges_to_cost, alloc_basis: ed.alloc_basis, charges: (ed.charges || []).filter((c: any) => (c.label || "").trim() || c.amount).map((c: any) => ({ label: c.label || "Charge", amount: Number(c.amount) || 0 })) } : {}),
         lines,
       });
       flash("Saved"); setEditing(false); setEd(null); onChanged(); load();
     } catch (e: any) { fail(e.message || "Couldn't save"); } finally { setBusy(false); }
   }
 
+  const sendKeys = useRef<Record<string, string>>({});      // a second press after a lost reply sends nothing twice
   async function sendPo(channel: string) {
     if (!po) return;
-    setSendMenu(false); setBusy(true);
+    setMenu(""); setErr(null); setBusy(true);
+    const key = (sendKeys.current[channel] ||= idempotencyKey());
     try {
-      const r = await api.post<any>(`/inventory/po/${po.id}/send`, { channel });
-      // H-16: the server refuses when there's no address, so success always means it went out; never
-      // claim "Sent" otherwise. (`delivered` is the honest flag; `logged` kept for older servers.)
-      if (r.delivered ?? r.logged) flash(`Sent to supplier by ${channel}${r.to ? ` (${r.to})` : ""}`);
-      else fail(`Couldn't send by ${channel} — the supplier has no contact details on file.`);
-    } catch (e: any) { fail(e.message || "Couldn't send"); } finally { setBusy(false); }
+      const r = await api.postOnce<any>(`/inventory/po/${po.id}/send`, { channel }, key);
+      delete sendKeys.current[channel];          // answered: the next press is a new message
+      // The server says what really happened (sent | not_set_up | failed), in words to show as they are.
+      if (r.status === "sent") { flash(r.message || `Sent to the supplier${r.to ? ` (${r.to})` : ""}.`); onChanged(); load(); }
+      else fail(r.message || "It wasn't sent. Try again.");
+    } catch (e: any) {
+      fail(e.message || "Couldn't send");
+      if (e?.status === 403) load();      // sent for approval: show that
+    } finally { setBusy(false); }
   }
 
-  const prodName = (id: string) => pool.find((p) => p.id === id)?.name || id;
+  const prodName = (id: string) => pool.get(id)?.name || po?.lines.find((l) => l.part_id === id)?.part || "Product";
+  const nameOf = (l: { part_id: string; part?: string }) => l.part || prodName(l.part_id);
 
-  // barcode receiving: scan a code → match a PO line by the product's sku/barcode/code → +1 to receive
+  // barcode receiving: scan a code, the server says what it is (SKU, barcodes, UPC / EAN forms), +1 on that line
+  const [missed, setMissed] = useState<Missed[]>([]), missId = useRef(0);
+  const clearMissed = (id: number) => setMissed((m) => m.filter((x) => x.id !== id));
   async function onScan(code: string) {
-    const c = code.trim().toLowerCase();
-    if (!c || !po) return;
-    const p: any = pool.find((x: any) => [x.sku, x.barcode, x.code].some((v: any) => (v || "").toLowerCase() === c));
-    let line = p && po.lines.find((l) => l.part_id === p.id);
-    if (!line) {
-      // the server also knows extra barcodes, UPC / EAN forms and scanner prefixes
-      const hit = await api.post<any>("/scan/resolve", { code: code.trim() }).catch(() => null);
-      if (hit?.type === "product") line = po.lines.find((l) => l.part_id === hit.id);
-      // ii144c: a bin label says where this delivery is being put away
-      if (hit?.type === "bin" && (!(po as any).location_id || hit.location_id === (po as any).location_id)) {
-        setRecvBin({ id: hit.id, name: hit.label }); flash(`Putting away into bin ${hit.label}`); setScan(""); return;
-      }
-      if (!line) { flash(`No line on this PO matches "${code}"`); setScan(""); return; }
+    if (!code.trim() || !po) return;
+    setScan("");                                  // at once, so the next scan starts in an empty box
+    let hit: any;
+    try { hit = await api.post<any>("/scan/resolve", { code: code.trim() }); }
+    catch (e: any) {      // no answer isn't "no such product": keep the scan until it is tried again or cleared
+      setMissed((m) => [...m, { id: ++missId.current, code: code.trim(), why: e?.status ? "Couldn't look it up." : e?.message || "Couldn't look it up." }]);
+      return;
     }
-    if (line.serialized) { flash(`${prodName(line.part_id)} is tracked by serial. Scan each unit's serial in the box under it.`); setScan(""); return; }
+    // ii144c: a bin label says where this delivery is being put away
+    if (hit?.type === "bin" && (!(po as any).location_id || hit.location_id === (po as any).location_id)) {
+      setRecvBin({ id: hit.id, name: hit.label }); flash(`Putting away into bin ${hit.label}`); return;
+    }
+    const line = hit?.type === "product" && po.lines.find((l) => l.part_id === hit.id);
+    if (!line) { flash(`No line on this PO matches "${code}"`); return; }
+    if (line.serialized) { flash(`${nameOf(line)} is tracked by serial. Scan each unit's serial in the box under it.`); return; }
     const remain = Math.max((line.qty_ordered || 0) - (line.qty_received || 0), 0);
-    const cur = recv[line.id] ?? 0;
-    if (cur >= remain) { flash(`${prodName(line.part_id)} already at max (${remain})`); setScan(""); return; }
-    setRecv({ ...recv, [line.id]: cur + 1 });
-    flash(`+1 ${prodName(line.part_id)}`); setScan("");
+    const cur = now.current[line.id] ?? 0;        // not `recv`: another scan may have come in since this one was read
+    if (cur >= remain) { flash(`${nameOf(line)} already at max (${remain})`); return; }
+    setRecv(now.current = { ...now.current, [line.id]: cur + 1 });
+    flash(`+1 ${nameOf(line)}`);
   }
 
   const outstanding = (po?.lines || []).reduce((n, l) => n + Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0), 0);
   const qtyFor = (l: Line) => l.serialized ? (serials[l.id] || []).length : (recv[l.id] || 0);
   const toReceive = (po?.lines || []).reduce((n, l) => n + qtyFor(l), 0);
-  const received = (po?.status === "received");
+  const received = (po?.status === "received"), canceled = ["cancelled", "canceled"].includes((po?.status || "").toLowerCase());
   const st = (po?.status || "").toLowerCase();
-  // Receiving is only open once the PO is placed (Ordered) and while stock is still
-  // outstanding — mirrors ShopMonkey/ServiceTitan: a Draft is edited, an Ordered PO is received.
-  const canReceive = (st === "ordered" || st === "partial") && outstanding > 0;
+  // Receiving is open once the order is placed and something is still to come: a draft is edited, an order is received.
+  const canReceive = canManage && (st === "ordered" || st === "partial") && outstanding > 0;
 
   const [shipFreight, setShipFreight] = useState("");
   const [recvBin, setRecvBin] = useState<ScannedBin | null>(null);   // ii144c: put this delivery away into a bin
@@ -204,6 +227,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   async function receive(all = false) {
     if (!po) return;
     setErr(null);
+    if (!all && missed.length) { fail("Some scans weren't added. Try them again or clear them first."); return; }
     const remainOf = (l: Line) => Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0);
     if (all) {
       const short = po.lines.find((l) => l.serialized && remainOf(l) > 0 && (serials[l.id] || []).length < remainOf(l));
@@ -222,19 +246,39 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       const body: any = { lines: source, ...(recvBin ? { bin_id: recvBin.id } : {}) };
       const sf = Number(shipFreight);
       if (sf > 0) { body.shipment_freight = sf; body.shipment_freight_to_cost = true; }  // 144ar
-      const r = await api.post<any>(`/inventory/po/${po.id}/receive`, body);
-      flash(r.status === "received" ? "Fully received. Stock posted." : "Partially received. Stock posted.");
-      setShipFreight(""); onChanged(); load();
-    } catch (e: any) { fail(e.message || "Couldn't receive this delivery. Try again."); } finally { setBusy(false); }
+      else if (po.approval?.freight) body.shipment_freight = 0;      // taken out again on purpose
+      const r = await api.postOnce<any>(`/inventory/po/${po.id}/receive`, body, recvKey.current);
+      recvKey.current = idempotencyKey();
+      flash(r.status === "received" ? "Fully received. Stock posted." : "Part received. Stock posted.");
+      setShipFreight(""); onChanged(); load(true);
+    } catch (e: any) {
+      if (maybeSaved(e)) {          // an earlier try, its reply lost, may have brought some of it in
+        recvKey.current = idempotencyKey();
+        fail("This delivery may already be received. Check the Received column, then receive only what is missing."); load();
+      } else {
+        fail(e.message || "Couldn't receive this delivery. Try again.");
+        if (e?.status === 403) load();      // sent for approval: show that, with what was typed still here
+      }
+    } finally { setBusy(false); }
   }
 
   async function setStatus(status: string) {
     if (!po) return;
-    setStatusMenu(false); setBusy(true);
+    setMenu(""); setErr(null); setBusy(true);
     try {
       const r = await api.post<any>(`/inventory/po/${po.id}/status`, { status });
-      flash(`Status: ${humanize(r.status)}`); onChanged(); load();
+      flash(r.status === "ordered" ? "Ordered. Receive it here when it arrives." : `${humanize(r.status)}.`); onChanged(); load();
     } catch (e: any) { fail(e.message || "Couldn't change status"); } finally { setBusy(false); }
+  }
+
+  /** A delivery that takes a placed order over the limit: whoever asked can receive it then. */
+  async function approveReceipt() {
+    if (!po) return;
+    setBusy(true); setErr(null);
+    try {
+      await api.post(`/inventory/po/${po.id}/approve`, {});
+      flash(po.approval?.delivery === false ? "Approved. The order can be sent now." : "Approved. The goods can be received now."); onChanged(); load();
+    } catch (e: any) { fail(e.message || "Couldn't approve this"); } finally { setBusy(false); }
   }
 
   // H-37 — decline a PO that was parked over the spend-approval limit; it stays a draft.
@@ -243,14 +287,14 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     setBusy(true);
     try {
       await api.post(`/inventory/po/${po.id}/reject`, {});
-      flash("Approval declined — the order is back to draft."); onChanged(); load();
+      flash(st === "draft" ? "Declined. The order is a draft again." : "Declined. The order stays as it was placed."); onChanged(); load();
     } catch (e: any) { fail(e.message || "Couldn't decline this"); } finally { setBusy(false); }
   }
 
   // 144an — manual, configurable workflow stage (Orderry parity). Independent of receipt state.
   async function setWorkflow(key: string) {
     if (!po) return;
-    setStatusMenu(false); setBusy(true);
+    setMenu(""); setErr(null); setBusy(true);
     try {
       await api.post(`/inventory/po/${po.id}/workflow`, { workflow_status: key });
       onChanged(); load();
@@ -294,425 +338,279 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   }
 
   async function cancelPo() {
-    if (!po || !(await confirmDialog(`Cancel ${po.po_number}? This can't be undone.`, { danger: true, confirmLabel: "Cancel PO" }))) return;
+    if (!po || !(await confirmDialog("Nothing more can be received on it. This can't be undone.", { title: `Cancel ${po.po_number}?`, danger: true, confirmLabel: "Cancel PO", cancelLabel: "Keep it" }))) return;
     setBusy(true);
     try {
       await api.post(`/inventory/po/${po.id}/cancel`, {});
-      flash("Purchase order cancelled"); onChanged(); load();
+      flash("Purchase order canceled."); onChanged(); load();
     } catch (e: any) { fail(e.message || "Couldn't cancel"); } finally { setBusy(false); }
   }
 
-  const MATCH: Record<string, { label: string; tone: BadgeTone; icon: string }> = {
-    pending: { label: "Awaiting receipt", tone: "neutral", icon: "schedule" },
-    unbilled: { label: "Awaiting invoice", tone: "info", icon: "request_quote" },
-    matched: { label: "3-way matched", tone: "success", icon: "verified" },
-    variance: { label: "Variance", tone: "danger", icon: "report" },
-  };
+  const TONE: Record<string, BadgeTone> = { received: "success", partial: "warning", ordered: "info" };
+  const WORD: Record<string, string> = { draft: "Draft", ordered: "Ordered", partial: "Part received", received: "Received", cancelled: "Canceled", canceled: "Canceled", grouped: "Merged" };
+  const stage = pipeline.find((s) => s.key === po?.workflow_status);
+  const anyRecvd = (po?.lines || []).some((l) => (l.qty_received || 0) > 0);
+  const coming = (po?.lines || []).reduce((n, l) => n + Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0) * (l.unit_cost || 0), 0);
+  const menuRow = "flex min-h-[34px] w-full items-center gap-2 rounded-md px-2.5 py-1 text-left text-sm font-medium text-ink-primary outline-none hover:bg-slate-50 focus:bg-slate-50 max-sm:min-h-[44px]";
+  const open = po && !received && !canceled && st !== "grouped";
+  const needsOk = st === "draft" && po?.approval?.needs;
+  const waits = (st === "ordered" || st === "partial") && !!po?.approval?.pending;      // asked while receiving
+  const amount = canCost && po ? `${money(po.total || 0)}, over the ${money(po.approval?.limit || 0)} approval limit` : "over the approval limit";
 
-  const stTone = (s?: string): BadgeTone => s === "received" ? "success"
-    : s === "partial" ? "warning"
-      : s === "ordered" ? "info"
-        : s === "cancelled" || s === "canceled" ? "danger"
-          : "neutral";
-  const stLabel: Record<string, string> = {
-    draft: "Draft", ordered: "Ordered", partial: "Partially received",
-    received: "Received", cancelled: "Cancelled", canceled: "Cancelled", grouped: "Grouped",
-  };
+  const footer = po && (<>
+    {/* A refusal sits above the buttons, so it is never hidden behind them. */}
+    {err && <div className="-mb-2 w-full"><Said err={err} /></div>}
+    {editing ? <>
+      <ControlButton variant="main" onClick={saveEdit} busy={busy}>{busy ? "Saving…" : "Save changes"}</ControlButton>
+      <ControlButton onClick={() => { setEditing(false); setEd(null); setErr(null); }}>Cancel</ControlButton>
+    </> : <>
+      {canReceive && <>
+        <ControlButton variant="main" onClick={() => receive(false)} busy={busy} disabled={toReceive === 0}>{busy ? "Receiving…" : `Receive ${toReceive || ""}`.trim()}</ControlButton>
+        {toReceive < outstanding && <ControlButton onClick={() => receive(true)} disabled={busy}>Receive all</ControlButton>}
+      </>}
+      {waits && po.approval?.can_approve && <>
+        <ControlButton onClick={approveReceipt} disabled={busy}>Approve</ControlButton>
+        <ControlButton onClick={rejectPo} disabled={busy}>Decline</ControlButton>
+      </>}
+      {canManage && needsOk && po.approval?.can_approve && <>
+        <ControlButton variant="main" onClick={() => setStatus("ordered")} busy={busy}>Approve and order</ControlButton>
+        {po.approval.pending && <ControlButton onClick={rejectPo} disabled={busy}>Decline</ControlButton>}
+      </>}
+      {canManage && st === "draft" && !needsOk && <ControlButton variant="main" onClick={() => setStatus("ordered")} busy={busy}>Mark as ordered</ControlButton>}
+      <ControlButton onClick={onClose}>Close</ControlButton>
+      {canReceive && <span className="ml-auto text-label text-ink-tertiary">{toReceive} of {outstanding} still to come</span>}
+    </>}
+  </>);
 
   return (
-    <Drawer label={po?.po_number ? `Purchase order ${po.po_number}` : "Purchase order"} onClose={onClose} size="lg"
-      header={<>
-        {/* On a phone Close stays beside the number and the other buttons get their own line below. */}
-        <div className="px-6 pt-5 pb-3 border-b border-slate-100 flex items-start justify-between max-sm:flex-wrap max-sm:justify-start max-sm:gap-1 max-sm:pr-3">
-          <div className="flex items-center gap-2.5 max-sm:flex-1 max-sm:basis-[calc(100%-3rem)]">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold text-ink-primary leading-tight font-mono">{po?.po_number || "Purchase order"}</h2>
-                {/* 144an — manual, configurable WORKFLOW stage (primary). Set from the pipeline. */}
-                {po && (() => {
-                  const wf = pipeline.find((s) => s.key === po.workflow_status);
-                  const editable2 = !editing && st !== "cancelled" && st !== "canceled";
-                  return (
-                    <div className="relative">
-                      <button onClick={() => { if (editable2) setStatusMenu((v) => !v); }} disabled={busy}
-                        className={`hit44 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold border ${editable2 ? "hover:brightness-95" : "cursor-default"}`}
-                        style={wf ? { backgroundColor: wf.color + "22", color: wf.color, borderColor: wf.color + "55" } : undefined}>
-                        {wf?.name || po.workflow_status || "Draft"}
-                        {editable2 && <M n="expand_more" c="text-xs" />}
-                      </button>
-                      {statusMenu && (
-                        <div className="absolute left-0 top-8 z-20 w-52 max-h-72 overflow-y-auto bg-raised rounded-xl shadow-clay-card border border-slate-200/80 py-1 text-xs">
-                          <div className="px-3 py-1.5 text-xs font-semibold text-ink-tertiary">Set status</div>
-                          {pipeline.map((s) => (
-                            <button key={s.key} onClick={() => setWorkflow(s.key)}
-                              className={`w-full text-left px-3 py-2 hover:bg-slate-100 font-semibold flex items-center gap-2 ${s.key === po.workflow_status ? "text-ink-primary" : "text-ink-secondary"}`}>
-                              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: s.color }} />{s.name}
-                              {s.key === po.workflow_status && <M n="check" c="text-sm text-primary ml-auto" />}
-                            </button>
-                          ))}
-                          {pipeline.length === 0 && <div className="px-3 py-2 text-ink-tertiary">Configure stages in Settings → Statuses → Purchase orders.</div>}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-                {/* Receipt state (auto, read-only) — never hand-set; driven by actual receiving. */}
-                {po && st !== "draft" && (
-                  <span title="Receipt state. Updates as you receive stock."><Badge tone={stTone(st)} size="sm" className="gap-1">
-                    <M n={st === "received" ? "check_circle" : "local_shipping"} c="text-xs" />{stLabel[st] || po.status}</Badge></span>
-                )}
-                {po?.match && MATCH[po.match.status] && (
-                  <Badge tone={MATCH[po.match.status].tone} size="sm" className="gap-1">
-                    <M n={MATCH[po.match.status].icon} c="text-xs" />{MATCH[po.match.status].label}</Badge>
-                )}
-              </div>
-              <span className="text-xs text-ink-tertiary">{[po?.supplier?.name, po?.ordered_at && `ordered ${d(po.ordered_at)}`, po?.expected_at && `expected ${d(po.expected_at)}`].filter(Boolean).join(" · ")}</span>
-            </div>
-          </div>
-          <div className="flex items-center gap-1 max-sm:contents">
-            {po?.editable && !editing && <button aria-label="Edit PO" onClick={startEdit} disabled={busy} title="Edit PO" className="w-8 h-8 max-sm:order-1 max-sm:w-11 max-sm:h-11 rounded-lg grid place-items-center text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="edit" c="text-base" /></button>}
-            {po && !received && po.status !== "cancelled" && !editing && (
-              <div className="relative max-sm:order-1">
-                <button aria-label="Send to supplier" onClick={() => setSendMenu((v) => !v)} disabled={busy} title="Send to supplier" className="w-8 h-8 max-sm:w-11 max-sm:h-11 rounded-lg grid place-items-center text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="send" c="text-base" /></button>
-                {sendMenu && (
-                  <div className="absolute right-0 top-9 max-sm:right-auto max-sm:left-0 max-sm:top-11 z-10 w-40 bg-raised rounded-xl shadow-clay-card border border-slate-200/80 py-1 text-xs">
-                    {[["email", "Email"], ["sms", "SMS"], ["whatsapp", "WhatsApp"]].map(([c, l]) => (
-                      <button key={c} onClick={() => sendPo(c)} className="w-full text-left px-3 py-2 hover:bg-slate-100 text-ink-secondary font-semibold">{l}</button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            {po?.editable && !editing && <button aria-label="Cancel PO" onClick={cancelPo} disabled={busy} title="Cancel PO" className="w-8 h-8 max-sm:order-1 max-sm:w-11 max-sm:h-11 rounded-lg grid place-items-center text-ink-tertiary hover:text-rose-600 hover:bg-rose-50"><M n="cancel" c="text-base" /></button>}
-            <button aria-label="Print / PDF" onClick={() => openAuthedDoc(`/print/purchase-order/${poId}`).catch(() => flash("Could not open PDF"))} title="Print / PDF" className="w-8 h-8 max-sm:order-1 max-sm:w-11 max-sm:h-11 rounded-lg grid place-items-center text-ink-tertiary hover:text-primary hover:bg-slate-100"><M n="print" c="text-base" /></button>
-            <button aria-label="Close" onClick={onClose} className="w-8 h-8 max-sm:w-11 max-sm:h-11 rounded-full grid place-items-center text-ink-tertiary hover:text-ink-primary hover:bg-slate-100"><M n="close" c="text-lg" /></button>
-          </div>
+    <SheetDrawer label={po?.po_number ? `Purchase order ${po.po_number}` : "Purchase order"} onClose={onClose} footer={footer || undefined}
+      title={<span className="flex flex-wrap items-center gap-2">{po?.po_number || "Purchase order"}{po && <Badge tone={canceled ? "danger" : TONE[st] || "neutral"}>{WORD[st] || humanize(po.status)}</Badge>}</span>}
+      sub={po?.supplier?.name}>
+      {loadErr && !po ? <LoadFailed what="this purchase order" onRetry={() => load(true)} /> : !po ? <p role="status" className="text-sm text-ink-tertiary">Loading…</p> : editing && ed ? (<>
+        <div className="grid grid-cols-2 gap-x-5 gap-y-4 max-sm:grid-cols-1">
+          <label className="block"><span className={LABEL}>Supplier invoice number</span>
+            <input value={ed.supplier_invoice_no} onChange={(e) => edSet({ supplier_invoice_no: e.target.value })} className={INPUT} /></label>
+          <div><span className={LABEL}>Invoice date</span><DateField value={ed.supplier_invoice_date} onChange={(v) => edSet({ supplier_invoice_date: v })} /></div>
+          <div><span className={LABEL}>Expected</span><DateField value={ed.expected_at} onChange={(v) => edSet({ expected_at: v })} /></div>
+          <label className="flex items-center gap-2 self-end text-sm text-ink-primary sm:h-[34px]"><input type="checkbox" checked={ed.on_credit} onChange={(e) => edSet({ on_credit: e.target.checked })} />On credit (adds to the supplier's balance)</label>
         </div>
-      </>}
-      footer={po && (editing || canReceive || received || st === "cancelled" || st === "canceled" || err) ? <>
-        {/* A refusal sits here, above the buttons, in full width so it wraps to as many lines as it
-            needs and is never hidden behind the footer the way the old foot-of-drawer toast was. */}
-        {err && <div role="alert" className="w-full flex items-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
-          <M n="error" c="text-sm mt-px shrink-0" /><span className="min-w-0">{err}</span>
-        </div>}
-        {/* edit action bar */}
-        {editing && (<>
-            <button onClick={saveEdit} disabled={busy} className={buttonClass("primary", "md")}><M n="check" c="text-sm" />{busy ? "Saving…" : "Save changes"}</button>
-            <button onClick={() => { setEditing(false); setEd(null); }} className="hit44 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50">Cancel</button>
-        </>)}
-        {/* receive action bar */}
-        {canReceive && !editing && (<>
-            <div className="flex items-center gap-2">
-              <button onClick={() => receive(false)} disabled={busy || toReceive === 0}
-                className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50 flex items-center gap-1.5">
-                <M n="inventory" c="text-sm" />{busy ? "Receiving…" : `Receive ${toReceive || ""}`.trim()}
-              </button>
-              <button onClick={() => receive(true)} disabled={busy}
-                className="hit44 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 flex items-center gap-1.5">
-                <M n="done_all" c="text-sm" />Receive all
-              </button>
-            </div>
-            <div className="ml-auto flex items-center gap-3">
-              <span className="text-xs text-ink-tertiary">{outstanding} outstanding · receiving {toReceive}</span>
-              {/* 144ar — freight billed with THIS delivery, capitalised into these units' cost */}
-              <label className="flex items-center gap-2 text-xs text-ink-secondary" title="Shipping billed with this delivery is added to the cost of the products received now">
-                <span className="flex items-center gap-1"><M n="local_shipping" c="text-sm text-ink-tertiary" />Shipping on this delivery</span>
-                <input type="number" min={0} value={shipFreight} onChange={(e) => setShipFreight(e.target.value)}
-                  placeholder="0.00" className="glass-input h-9 rounded-xl px-3 w-28 text-right tabular-nums text-xs" />
+
+        <section aria-label="Products" className="border-t border-hairline pt-5">
+          <h3 className="mb-1 text-base font-semibold text-ink-primary">Products</h3>
+          <Lines stack>
+            <thead><tr className={HEAD}><th>Product</th><th className="w-24 text-right">Qty</th><th className="w-28 text-right">Unit cost</th><th className="w-10"><span className="sr-only">Remove</span></th></tr></thead>
+            <tbody className={BODY}>
+              {ed.lines.map((l: any, i: number) => (
+                <tr key={i}>
+                  <td>
+                    {(l.qty_received || 0) > 0 ? (
+                      <span className="font-medium text-ink-primary">{nameOf(l)} <span className="text-xs font-normal text-ink-tertiary">{l.qty_received} received, so it stays</span></span>
+                    ) : (
+                      <ProductSelect pool={pool} label={`Product, line ${i + 1}`} value={l.part_id} name={l.part_id ? nameOf(l) : undefined} className={INPUT}
+                        onPick={(id) => edLine(i, { part_id: id, part: undefined, unit_cost: !l.part_id && l.unit_cost !== "" ? l.unit_cost : knownCost(pool.get(id)) })} />
+                    )}
+                  </td>
+                  <td data-label="Qty"><input type="number" aria-label={`Quantity, line ${i + 1}`} min={0} value={l.qty_ordered} onChange={(e) => edLine(i, { qty_ordered: e.target.value })} className={`${INPUT} text-right tabular-nums`} /></td>
+                  <td data-label="Unit cost" className="text-right">{(canCost || !l.id)
+                    /* A role that can't see prices still types the cost of a NEW line; an existing line's stays hidden. */
+                    ? <input type="number" aria-label={`Unit cost, line ${i + 1}`} min={0} value={l.unit_cost ?? ""} disabled={(l.qty_received || 0) > 0} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; edLine(i, { unit_cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className={`${INPUT} text-right tabular-nums`} />
+                    : <span className="text-ink-tertiary" title="Your role doesn't see prices">—</span>}</td>
+                  <td>{(l.qty_received || 0) === 0 && <button type="button" aria-label="Remove line" onClick={() => edDelLine(i)} className="hit44 grid h-8 w-8 place-items-center rounded-md text-ink-tertiary hover:bg-rose-50 hover:text-rose-600"><M n="close" c="text-base" /></button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Lines>
+          <div className="mt-2 flex items-center gap-5">
+            <button type="button" onClick={edAddLine} className={TEXT_BTN}>+ Add line</button>
+            <button type="button" onClick={() => setPasting((v) => !v)} className={TEXT_BTN}>Paste from Excel</button>
+          </div>
+        </section>
+        {pasting && <PasteImport onAdd={edImport} onClose={() => setPasting(false)} canCreate={can("can_create_products")} />}
+
+        {canCost && (
+          <section aria-label="Charges" className="space-y-3 border-t border-hairline pt-5">
+            <h3 className="text-base font-semibold text-ink-primary">Shipping and other charges</h3>
+            {(ed.charges || []).map((c: any, i: number) => (
+              <div key={i} className="flex items-center gap-2.5">
+                <input value={c.label} aria-label={`Charge ${i + 1}`} onChange={(e) => edCharge(i, { label: e.target.value })} placeholder="Label" className={`${INPUT} flex-1`} />
+                <input type="number" min={0} aria-label={`Amount of charge ${i + 1}`} value={c.amount} onChange={(e) => edCharge(i, { amount: Number(e.target.value) || 0 })} className="glass-input w-28 text-right tabular-nums" />
+                <button type="button" aria-label="Remove charge" onClick={() => edDelCharge(i)} className="hit44 grid h-8 w-8 place-items-center rounded-md text-ink-tertiary hover:bg-rose-50 hover:text-rose-600"><M n="close" c="text-base" /></button>
+              </div>
+            ))}
+            <button type="button" onClick={edAddCharge} className={TEXT_BTN}>+ Add charge</button>
+            <label className="flex items-center gap-2 text-sm text-ink-primary"><input type="checkbox" checked={ed.charges_to_cost} onChange={(e) => edSet({ charges_to_cost: e.target.checked })} />Add these charges to the cost of each product when the order is received</label>
+            {ed.charges_to_cost && (
+              <label className="flex items-center gap-2.5 text-sm text-ink-secondary">Spread by
+                <TeklySelect value={ed.alloc_basis || "value"} onChange={(e) => edSet({ alloc_basis: e.target.value })} className="glass-input w-44">
+                  <option value="value">What each line costs</option>
+                  <option value="qty">Number of units</option>
+                  <option value="weight">Weight</option>
+                </TeklySelect>
               </label>
-            </div>
-        </>)}
-        {po && received && <div className="text-xs text-emerald-700 font-semibold flex items-center gap-1.5"><M n="check_circle" c="text-sm" />Fully received {d(po.received_at)}. Stock added to inventory.</div>}
-        {po && (st === "cancelled" || st === "canceled") && <div className="text-xs text-rose-600 font-semibold flex items-center gap-1.5"><M n="cancel" c="text-sm" />This purchase order was cancelled.</div>}
-      </> : undefined}>
-          {!po ? <div className="text-sm text-ink-tertiary">Loading…</div> : editing && ed ? (
-            /* ── EDIT MODE (PATCH /po) ── */
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Supplier invoice #</label>
-                  <input value={ed.supplier_invoice_no} onChange={(e) => edSet({ supplier_invoice_no: e.target.value })} className="glass-input h-9 rounded-xl px-3 w-full" /></div>
-                <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Invoice date</label>
-                  <DateField value={ed.supplier_invoice_date} onChange={(v) => edSet({ supplier_invoice_date: v })} /></div>
-                <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Expected</label>
-                  <DateField value={ed.expected_at} onChange={(v) => edSet({ expected_at: v })} /></div>
-                <label className="flex items-end gap-2 pb-2 text-ink-secondary cursor-pointer"><input type="checkbox" checked={ed.on_credit} onChange={(e) => edSet({ on_credit: e.target.checked })} />On credit</label>
-              </div>
-
-              {/* editable lines */}
-              <div className="rounded-2xl border border-slate-200/80 overflow-hidden">
-                <table className="stack-lines w-full text-left text-xs">
-                  <thead>
-                    <tr className={theadRowClass}><th className="py-2 px-3">Product</th><th className="py-2 px-2 text-right w-20">Qty</th><th className="py-2 px-2 text-right w-24">Unit cost</th><th className="w-8" /></tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {ed.lines.map((l: any, i: number) => (
-                      <tr key={i}>
-                        <td className="py-2 px-3">
-                          {(l.qty_received || 0) > 0 ? (
-                            <span className="font-semibold text-ink-primary">{prodName(l.part_id)} <span className="text-xs text-ink-tertiary">· {l.qty_received} received, locked</span></span>
-                          ) : (
-                            <TeklySelect value={l.part_id} onChange={(e) => { const p: any = pool.find((x) => x.id === e.target.value); edLine(i, { part_id: e.target.value, unit_cost: knownCost(p) }); }} className="glass-input h-9 rounded-xl px-3 w-full">
-                              <option value="">Select product…</option>{pool.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` · ${p.sku}` : ""}</option>)}
-                            </TeklySelect>
-                          )}
-                        </td>
-                        <td data-label="Qty" className="py-2 px-2"><input type="number" aria-label={`Quantity, line ${i + 1}`} min={0} value={l.qty_ordered} onChange={(e) => edLine(i, { qty_ordered: Math.max(0, Number(e.target.value) || 0) })} className="glass-input h-9 rounded-xl px-3 w-full text-right font-mono" /></td>
-                        <td data-label="Unit cost" className="py-2 px-2">{(canCost || !l.id)
-                          /* A role that can't see prices still gets a cost box on a NEW line (added by
-                             hand or brought in by paste) — matching New PO — so it can see and set the
-                             cost it just pasted. An EXISTING line's cost stays hidden ("—"). */
-                          ? <input type="number" aria-label={`Unit cost, line ${i + 1}`} min={0} value={l.unit_cost ?? ""} placeholder="avg" title="Leave blank to use the product's average cost on receipt; type 0 for a free line" onChange={(e) => { const v = e.target.value; edLine(i, { unit_cost: v === "" ? "" : Math.max(0, Number(v) || 0) }); }} className="glass-input h-9 rounded-xl px-3 w-full text-right font-mono" />
-                          : <span className="block sm:text-right text-ink-tertiary" title="You don't have permission to see or set prices">—</span>}</td>
-                        <td className="py-2 px-1 text-center">{(l.qty_received || 0) === 0 && <button aria-label="Remove line" onClick={() => edDelLine(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <div className="flex items-center gap-4">
-                <button onClick={edAddLine} className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"><M n="add" c="text-sm" />Add line</button>
-                <button onClick={() => setPasting((v) => !v)} className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"><M n="content_paste" c="text-sm" />Paste from Excel</button>
-              </div>
-              {pasting && <PasteImport onAdd={edImport} onClose={() => setPasting(false)} canCreate={can("can_create_products")} />}
-
-              {/* charges / landed cost */}
-              <div className="rounded-2xl border border-slate-200/80 p-3 space-y-2">
-                <div className="flex items-center justify-between"><span className="text-xs font-semibold text-ink-tertiary">Charges (shipping / customs)</span>
-                  <button onClick={edAddCharge} className="text-xs font-semibold text-primary hover:underline">+ Add charge</button></div>
-                {(ed.charges || []).length === 0 && <div className="text-xs text-ink-tertiary">No charges. Add freight/customs to include them in the PO total.</div>}
-                {(ed.charges || []).map((c: any, i: number) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <input value={c.label} onChange={(e) => edCharge(i, { label: e.target.value })} placeholder="Label" className="glass-input h-9 rounded-xl px-3 text-xs flex-1" />
-                    <input type="number" min={0} value={c.amount} onChange={(e) => edCharge(i, { amount: Number(e.target.value) || 0 })} className="glass-input h-9 rounded-xl px-3 text-xs w-28 text-right font-mono" />
-                    <button aria-label="Remove charge" onClick={() => edDelCharge(i)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>
-                  </div>
-                ))}
-                <label className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer pt-1"><input type="checkbox" checked={ed.charges_to_cost} onChange={(e) => edSet({ charges_to_cost: e.target.checked })} />Add these charges to the cost of each product when the order is received</label>
-                {ed.charges_to_cost && (
-                  <div className="flex items-center gap-2 pt-1 text-xs text-ink-secondary">
-                    <span>Spread by</span>
-                    <TeklySelect value={ed.alloc_basis || "value"} onChange={(e) => edSet({ alloc_basis: e.target.value })} className="glass-input h-9 rounded-xl px-3 text-xs">
-                      <option value="value">Value (cost-weighted)</option>
-                      <option value="qty">Quantity (per unit)</option>
-                      <option value="weight">Weight (per kg)</option>
-                    </TeklySelect>
-                  </div>
-                )}
-              </div>
-
-              <div><label className="block text-xs font-semibold text-ink-tertiary mb-1">Notes</label>
-                <textarea value={ed.notes} onChange={(e) => edSet({ notes: e.target.value })} rows={2} className="glass-input rounded-xl px-3 py-2 text-xs w-full" /></div>
-            </div>
-          ) : <>
-            {/* supplier doc row */}
-            <div className="grid grid-cols-3 gap-3 text-xs">
-              {[["Supplier invoice", po.supplier_invoice_no || ""], ["Invoice date", d(po.supplier_invoice_date)],
-                ["Terms", po.on_credit ? "On credit" : "Paid / cash"]].filter(([, v]) => v).map(([l, v]) => (
-                <div key={l} className="rounded-xl bg-slate-50/70 border border-slate-200/70 px-3 py-2">
-                  <div className="text-xs font-semibold text-ink-tertiary">{l}</div>
-                  <div className="text-ink-primary font-semibold mt-0.5">{v}</div>
-                </div>
-              ))}
-            </div>
-
-            {/* draft prompt — receiving opens once the PO is placed. H-37: an over-limit draft
-                needs a manager's approval before it can be ordered. */}
-            {st === "draft" && po.approval?.needs ? (
-              po.approval.can_approve ? (
-                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5">
-                  <div className="flex items-start gap-2">
-                    <M n="gavel" c="text-base text-amber-700 mt-0.5" />
-                    <span className="text-xs text-ink-secondary flex-1">This order is {money(po.total || 0)} — at or above your {money(po.approval.limit)} approval limit. Approve it to place the order.</span>
-                  </div>
-                  <div className="mt-2.5 flex items-center gap-2">
-                    <button onClick={() => setStatus("ordered")} disabled={busy} className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Approve &amp; order</button>
-                    <button onClick={rejectPo} disabled={busy} className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-ink-primary text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">Decline</button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5">
-                  <M n="hourglass_empty" c="text-base text-amber-700 mt-0.5" />
-                  <span className="text-xs text-ink-secondary flex-1">This order is {money(po.total || 0)} — at or above the {money(po.approval.limit)} approval limit{po.approval.pending ? " and has been sent for approval" : ""}. A manager with the “Approve purchase orders” permission must approve it before it can be ordered.</span>
-                </div>
-              )
-            ) : st === "draft" ? (
-              <div className="flex items-center gap-2 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5">
-                <M n="edit_note" c="text-base text-ink-tertiary" />
-                <span className="text-xs text-ink-secondary flex-1">This PO is a draft. Edit it freely, then mark it as ordered to start receiving.</span>
-                <button onClick={() => setStatus("ordered")} disabled={busy} className="hit44 h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container disabled:opacity-50">Mark as ordered</button>
-              </div>
-            ) : null}
-
-            {/* barcode receiving */}
-            {canReceive && (
-              <div className="flex items-center gap-2 rounded-xl bg-blue-50/60 border border-blue-100 px-3 py-2">
-                <M n="barcode_scanner" c="text-base text-primary" />
-                <input value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onScan(scan); }}
-                  placeholder="Scan or type a barcode / SKU to add 1 to receive" className="glass-input h-9 rounded-xl px-3 text-xs flex-1 font-mono" />
-              </div>
             )}
-            {canReceive && binsOn && (
-              <div className="rounded-xl border border-slate-200 px-3 py-2">
-                <div className="text-xs font-semibold text-ink-tertiary mb-1">Put away into a bin (optional, otherwise the location's default bin)</div>
-                <BinScanField label="Into" current={recvBin} locationId={(po as any)?.location_id} onBin={setRecvBin} onClear={() => setRecvBin(null)} />
-              </div>
-            )}
+          </section>
+        )}
+        <label className="block border-t border-hairline pt-5"><span className={LABEL}>Notes</span>
+          <textarea value={ed.notes} onChange={(e) => edSet({ notes: e.target.value })} rows={2} className={INPUT} /></label>
+      </>) : (<>
+        {/* What you can do with it, then the facts. */}
+        <div className="flex flex-wrap items-center gap-2">
+          {canManage && po.editable && <ControlButton className="max-sm:h-11" aria-label="Edit PO" onClick={startEdit} disabled={busy}>Edit</ControlButton>}
+          {canSend && open && <ControlButton className="max-sm:h-11" data-po-menu="send" aria-label="Send to supplier" aria-haspopup="menu" aria-expanded={menu === "send"} onClick={() => setMenu((m) => (m === "send" ? "" : "send"))} disabled={busy}>Send to supplier<M n="expand_more" c="text-base text-ink-tertiary" /></ControlButton>}
+          <ControlButton className="max-sm:h-11" onClick={() => openAuthedDoc(`/print/purchase-order/${poId}`).catch(() => fail("Couldn't open the PDF. Try again."))}>Print or PDF</ControlButton>
+          {canManage && po.editable && <ControlButton onClick={cancelPo} disabled={busy} className="max-sm:h-11 !text-rose-700">Cancel order</ControlButton>}
+          {menu === "send" && <FloatingMenu anchorSel='[data-po-menu="send"]' onClose={() => setMenu("")} width={180} label="Send to supplier">
+            {[["email", "Email"], ["sms", "SMS"], ["whatsapp", "WhatsApp"]].map(([c, l]) => <button key={c} type="button" onClick={() => sendPo(c)} className={menuRow}>{l}</button>)}
+          </FloatingMenu>}
+        </div>
+        {toast && <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{toast}</p>}
+        {needsOk && (
+          <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            {po.approval?.can_approve ? `This order is ${amount}. Approve it to place the order.`
+              : `This order is ${amount}${po.approval?.pending ? ", and has been sent for approval" : ""}. Someone with the “Approve purchase orders” permission has to approve it first.`}
+          </p>
+        )}
+        {waits && po.approval?.delivery === false && (
+          <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            {`This order is ${amount}. `}
+            {po.approval.can_approve ? "Approve it so it can be sent to the supplier." : "It can be sent to the supplier once it is approved."}
+          </p>
+        )}
+        {waits && po.approval?.delivery !== false && (
+          <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            {canCost && po.approval?.on_receipt ? `What arrived takes this order to ${money(po.approval.on_receipt)}, over the ${money(po.approval.limit || 0)} approval limit.` : "What arrived takes this order over the approval limit."}{" "}
+            {po.approval?.can_approve ? (canReceive ? "Approve it, or receive the goods yourself." : "Approve it so the goods can be received.") : "It has been sent for approval."}
+          </p>
+        )}
+        <Facts>
+          <Fact label="Expected" first>{po.expected_at ? fmtDay(po.expected_at) : "No date"}</Fact>
+          <Fact label="Ordered">{po.ordered_at ? d(po.ordered_at) : "Not yet"}</Fact>
+          <Fact label={received ? "Received" : "Still to come"}>{received ? d(po.received_at) : `${outstanding} unit${outstanding === 1 ? "" : "s"}${canCost && coming > 0 ? `, ${money(coming)}` : ""}`}</Fact>
+          <Fact label="Terms" first>{po.on_credit ? "On credit" : "Paid now"}</Fact>
+          <Fact label="Supplier invoice">{[po.supplier_invoice_no, d(po.supplier_invoice_date)].filter(Boolean).join(", ") || "None yet"}</Fact>
+          <Fact label="Stage">{canManage && !canceled && pipeline.length > 0
+            ? <button type="button" data-po-menu="stage" aria-label="Change stage" aria-haspopup="menu" aria-expanded={menu === "stage"} disabled={busy} onClick={() => setMenu((m) => (m === "stage" ? "" : "stage"))} className="hit44 inline-flex items-center gap-1.5 rounded hover:text-primary">
+                {stage && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: stage.color }} />}{stage?.name || "None"}<M n="expand_more" c="text-base text-ink-tertiary" /></button>
+            : <>{stage && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: stage.color }} />}{stage?.name || "None"}</>}</Fact>
+        </Facts>
+        {menu === "stage" && <FloatingMenu anchorSel='[data-po-menu="stage"]' align="end" onClose={() => setMenu("")} width={220} label="Stage">
+          {pipeline.map((x) => (
+            <button key={x.key} type="button" onClick={() => setWorkflow(x.key)} className={menuRow}><span className="h-2 w-2 rounded-full" style={{ backgroundColor: x.color }} />{x.name}{x.key === po.workflow_status && <M n="check" c="ml-auto text-base text-primary" />}</button>
+          ))}
+        </FloatingMenu>}
 
-            {/* lines + receive */}
-            <div className="rounded-2xl border border-slate-200/80 overflow-hidden">
-              <table className="stack-lines w-full text-left text-xs">
-                <thead>
-                  <tr className={theadRowClass}><th className="py-2.5 px-3">Product</th><th className="py-2.5 px-3 text-right">Ordered</th>
-                    <th className="py-2.5 px-3 text-right">Received</th><th className="py-2.5 px-3 text-right">Unit cost</th>
-                    {canReceive && <th className="py-2.5 px-3 text-right w-24">Receive now</th>}</tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {po.lines.map((l) => {
-                    const remain = Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0);
-                    const scanRow = canReceive && l.serialized && remain > 0;
-                    return (<Fragment key={l.id}>
-                      <tr className={scanRow ? "border-b-0" : undefined}>
-                        <td className="py-2.5 px-3 font-semibold text-ink-primary">{l.part || l.part_id}{l.serialized && <span className="ml-1.5 text-xs font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-ink-secondary">Serial-tracked</span>}
-                          {canReceive && remain > 0 && bins.length > 0 && (
-                            <div className="mt-1.5 flex items-center gap-2 font-normal max-sm:flex-col max-sm:items-stretch max-sm:gap-1">
-                              <label htmlFor={`po-bin-${l.id}`} className="shrink-0 text-ink-secondary">Into bin</label>
-                              <div className="min-w-[96px] max-w-[190px] flex-1"><BinSelect id={`po-bin-${l.id}`} aria-label={`Bin for ${l.part || "this line"}`} bins={bins} value={lineBin[l.id] || ""}
-                                onChange={(v) => setLineBin((m) => ({ ...m, [l.id]: v }))} auto={recvBin ? `${recvBin.name} (as above)` : undefined} /></div>
-                            </div>
-                          )}</td>
-                        <td data-label="Ordered" className="py-2.5 px-3 text-right tabular-nums">{l.qty_ordered}</td>
-                        <td data-label="Received" className="py-2.5 px-3 text-right tabular-nums">{l.qty_received || 0}{remain > 0 && (l.qty_received || 0) > 0 ? <span className="text-xs text-amber-600"> · {remain} left</span> : null}</td>
-                        <td data-label="Unit cost" className="py-2.5 px-3 text-right tabular-nums">{!canCost
-                          /* No price permission: the cost is redacted server-side (arrives null), which
-                             must read as "—", not "avg". "avg" means a truly blank line to a role that
-                             CAN see prices. */
-                          ? <span className="text-ink-tertiary" title="You don't have permission to see prices">—</span>
-                          : l.unit_cost == null ? <span className="text-ink-tertiary" title="No cost set — the average cost is used on receipt">avg</span> : money(l.unit_cost)}</td>
-                        {canReceive && <td data-label="Receive now" className="py-2.5 px-3 text-right">
-                          {l.serialized
-                            ? <span className="tabular-nums font-semibold text-ink-primary" title="One per scanned serial">{(serials[l.id] || []).length}</span>
-                            : <input type="number" min={0} max={remain} value={recv[l.id] ?? 0}
-                                onChange={(e) => { setErr(null); setRecv({ ...recv, [l.id]: Math.max(0, Math.min(remain, Number(e.target.value) || 0)) }); }}
-                                disabled={remain === 0} aria-label={`Receive now: ${l.part || "line"}`}
-                                className="glass-input h-9 rounded-xl px-3 w-20 max-sm:w-full text-right tabular-nums disabled:opacity-40" />}
-                        </td>}
-                      </tr>
-                      {scanRow && (
-                        <tr><td colSpan={5} className="px-3 pb-3 pt-0">
-                          <SerialEntry value={serials[l.id] || []} target={remain} partId={l.part_id}
-                            others={Object.entries(serials).flatMap(([id, v]) => id !== l.id ? v : [])}
-                            onChange={(v) => { setErr(null); setSerials((m) => ({ ...m, [l.id]: v })); }}
-                            onState={(st2) => setSerState((m) => ({ ...m, [l.id]: { blocked: st2.blocked, checking: st2.checking } }))} />
-                        </td></tr>
-                      )}
-                    </Fragment>);
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* charges + totals */}
-            <div className="ml-auto w-full max-w-[280px] text-xs space-y-1">
-              {/* A role that can't see prices sees "—" for every money figure, not a redacted ₹0. */}
-              <div className="flex justify-between text-ink-secondary"><span>Subtotal</span><span className="tabular-nums">{canCost ? money(po.subtotal) : "—"}</span></div>
-              {canCost && (po.charges || []).map((c, i) => (
-                <div key={i} className="flex justify-between text-ink-tertiary"><span>{c.label}</span><span className="tabular-nums">{money(c.amount)}</span></div>
-              ))}
-              {canCost && po.charges_to_cost && (po.charges_total || 0) > 0 && <div className="text-xs text-ink-tertiary italic">Charges added to the cost of each product</div>}
-              <div className="flex justify-between font-semibold text-ink-primary border-t border-slate-200 pt-1"><span>Total</span><span className="tabular-nums">{canCost ? money(po.total) : "—"}</span></div>
-            </div>
-
-            {/* 144ap — In transit ("on the water") + late-freight recost */}
-            {(() => {
-              const inTransitQty = (po.lines || []).reduce((n, l) => n + Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0), 0);
-              const inTransitVal = (po.lines || []).reduce((n, l) => n + Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0) * (l.unit_cost || 0), 0);
-              const anyRecvd = (po.lines || []).some((l) => (l.qty_received || 0) > 0);
-              if (!inTransitQty && !anyRecvd) return null;
-              return (
-                <div className="rounded-2xl border border-slate-200/80 p-4 space-y-3">
-                  {inTransitQty > 0 && (
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="text-ink-secondary font-semibold">On the water:</span>
-                      <span className="text-ink-primary font-semibold">{inTransitQty} unit{inTransitQty === 1 ? "" : "s"}</span>
-                      {canCost && <span className="tabular-nums text-ink-tertiary">· {money(inTransitVal)}</span>}
-                      {po.expected_at && <span className="text-ink-tertiary ml-auto">ETA {d(po.expected_at)}</span>}
-                    </div>
+        <section aria-label="Products" className="border-t border-hairline pt-5">
+          <div className="mb-1 flex flex-wrap items-center gap-3">
+            <h3 className="mr-auto text-base font-semibold text-ink-primary">Products</h3>
+            {canReceive && <input value={scan} aria-label="Scan to receive" onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onScan(scan); }}
+              placeholder="Scan or type a barcode to add 1" className="glass-input w-64 max-sm:w-full" />}
+          </div>
+          {canReceive && missed.length > 0 && <div className="my-3"><MissedScans list={missed} what="wasn't added" onClear={clearMissed}
+            onRetry={(id) => { const x = missed.find((m) => m.id === id); clearMissed(id); if (x) onScan(x.code); }} /></div>}
+          {canReceive && binsOn && (
+            <div className="my-3"><span className={LABEL}>Put away into a bin (optional, otherwise the location's default bin)</span>
+              <BinScanField label="Into" current={recvBin} locationId={(po as any)?.location_id} onBin={setRecvBin} onClear={() => setRecvBin(null)} /></div>
+          )}
+          <Lines stack>
+            <thead><tr className={HEAD}><th>Product</th><th className="text-right">Ordered</th><th className="text-right">Received</th>{canCost && <th className="text-right">Unit cost</th>}{canReceive && <th className="w-28 text-right">Receive now</th>}</tr></thead>
+            <tbody className={BODY}>
+              {po.lines.map((l) => {
+                const remain = Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0);
+                const scanRow = canReceive && l.serialized && remain > 0;
+                return (<Fragment key={l.id}>
+                  <tr className={scanRow ? "border-b-0" : undefined}>
+                    <td><span className="font-medium text-ink-primary">{nameOf(l)}</span>{l.serialized && <span className="block text-xs text-ink-tertiary">Serial-tracked</span>}
+                      {canReceive && remain > 0 && bins.length > 0 && (
+                        <div className="mt-1.5 flex items-center gap-2 text-label max-sm:flex-col max-sm:items-stretch max-sm:gap-1">
+                          <label htmlFor={`po-bin-${l.id}`} className="shrink-0 text-ink-secondary">Into bin</label>
+                          <div className="min-w-[96px] max-w-[190px] flex-1"><BinSelect id={`po-bin-${l.id}`} aria-label={`Bin for ${l.part || "this line"}`} bins={bins} value={lineBin[l.id] || ""}
+                            onChange={(v) => setLineBin((m) => ({ ...m, [l.id]: v }))} auto={recvBin ? `${recvBin.name} (as above)` : undefined} /></div>
+                        </div>
+                      )}</td>
+                    <td data-label="Ordered" className="text-right tabular-nums">{l.qty_ordered}</td>
+                    <td data-label="Received" className="text-right tabular-nums">{l.qty_received || 0}{remain > 0 && (l.qty_received || 0) > 0 && <span className="text-xs text-amber-800"> ({remain} left)</span>}</td>
+                    {canCost && <td data-label="Unit cost" className="text-right tabular-nums">{l.unit_cost == null ? <span className="text-ink-tertiary" title="No cost set: the average cost is used on receipt">avg</span> : money(l.unit_cost)}</td>}
+                    {canReceive && <td data-label="Receive now" className="text-right">
+                      {l.serialized
+                        ? <span className="font-medium tabular-nums text-ink-primary" title="One per scanned serial">{(serials[l.id] || []).length}</span>
+                        : <input type="number" min={0} max={remain} value={recv[l.id] ?? 0}
+                            onChange={(e) => { setErr(null); setRecv({ ...recv, [l.id]: Math.max(0, Math.min(remain, Number(e.target.value) || 0)) }); }}
+                            disabled={remain === 0} aria-label={`Receive now: ${l.part || "line"}`}
+                            className="glass-input w-20 text-right tabular-nums disabled:opacity-40 max-sm:w-full" />}
+                    </td>}
+                  </tr>
+                  {scanRow && (
+                    <tr><td colSpan={5}>
+                      <SerialEntry value={serials[l.id] || []} target={remain} partId={l.part_id}
+                        others={Object.entries(serials).flatMap(([id, v]) => id !== l.id ? v : [])}
+                        onChange={(v) => { setErr(null); setSerials((m) => ({ ...m, [l.id]: v })); }}
+                        onState={(st2) => setSerState((m) => ({ ...m, [l.id]: { blocked: st2.blocked, checking: st2.checking } }))} />
+                    </td></tr>
                   )}
-                  {anyRecvd && (
-                    <div className="flex items-end gap-2 pt-1 border-t border-slate-100">
-                      <div className="flex-1">
-                        <label className="block text-xs font-semibold text-ink-tertiary mb-1 flex items-center gap-1"><M n="paid" c="text-sm text-primary" />Freight bill arrived late?</label>
-                        <input type="number" min={0} value={freight} onChange={(e) => setFreight(e.target.value)} placeholder="Shipping / customs amount"
-                          className="glass-input h-9 rounded-xl px-3 text-xs w-full tabular-nums" />
-                      </div>
-                      <button onClick={addFreightRecost} disabled={busy || !freight} className={buttonClass("primary", "md")}>Add &amp; recost stock</button>
-                    </div>
-                  )}
-                  {anyRecvd && <div className="text-xs text-ink-tertiary">Spreads the freight into the cost of stock you've already received. Inventory value updates straight away.</div>}
-                </div>
-              );
-            })()}
+                </Fragment>);
+              })}
+            </tbody>
+          </Lines>
+          {canCost && (
+            <dl className="ml-auto mt-3 w-full max-w-[280px] space-y-1.5 text-sm">
+              <div className="flex justify-between text-ink-secondary"><dt>Subtotal</dt><dd className="tabular-nums">{money(po.subtotal)}</dd></div>
+              {(po.charges || []).map((c, i) => <div key={i} className="flex justify-between text-ink-secondary"><dt>{c.label}</dt><dd className="tabular-nums">{money(c.amount)}</dd></div>)}
+              <div className="flex justify-between border-t border-hairline pt-1.5 font-medium text-ink-primary"><dt>Total</dt><dd className="tabular-nums">{money(po.total)}</dd></div>
+              {po.charges_to_cost && (po.charges_total || 0) > 0 && <p className="text-xs text-ink-tertiary">The charges are part of each product's cost.</p>}
+            </dl>
+          )}
+          {canReceive && canCost && (
+            <label className="mt-4 flex flex-wrap items-center gap-2.5 text-sm text-ink-secondary" title="Shipping billed with this delivery is added to the cost of the products received now">Shipping on this delivery
+              <input type="number" min={0} value={shipFreight} onChange={(e) => setShipFreight(e.target.value)} placeholder="0.00" className="glass-input w-28 text-right tabular-nums" />
+              {!!po.approval?.freight && Number(shipFreight) === po.approval.freight && <span className="text-xs text-ink-tertiary">From the request</span>}</label>
+          )}
+        </section>
 
-            {/* three-way match: ordered vs received vs supplier-invoiced (all money → price permission) */}
-            {canCost && po.match && po.match.status !== "pending" && (
-              <div className="rounded-2xl border border-slate-200/80 p-4 space-y-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-tertiary ">
-                  <M n="rule" c="text-sm text-primary" />Three-way match
-                </div>
-                <div className="grid grid-cols-3 gap-2 text-xs">
-                  <div><div className="text-xs text-ink-tertiary ">Ordered</div><div className="tabular-nums font-semibold text-ink-primary">{po.match.ordered_qty}</div></div>
-                  <div><div className="text-xs text-ink-tertiary ">Received</div>
-                    <div className={`tabular-nums font-semibold ${po.match.qty_variance !== 0 ? "text-rose-600" : "text-ink-primary"}`}>{po.match.received_qty}{po.match.qty_variance !== 0 && <span className="text-xs"> ({po.match.qty_variance > 0 ? "+" : ""}{po.match.qty_variance})</span>}</div></div>
-                  <div><div className="text-xs text-ink-tertiary ">Expected cost</div><div className="tabular-nums font-semibold text-ink-primary">{money(po.match.expected_cost)}</div></div>
-                </div>
-                <div className="flex items-end gap-2 pt-1">
-                  <div className="flex-1">
-                    <label className="block text-xs font-semibold text-ink-tertiary mb-1">Supplier invoice total</label>
-                    <input type="number" min={0} value={inv} onChange={(e) => setInv(e.target.value)} placeholder="What they billed you"
-                      className="glass-input h-9 rounded-xl px-3 text-xs w-full tabular-nums" />
-                  </div>
-                  <button onClick={saveInvoice} disabled={busy} className="hit44 h-9 px-3.5 rounded-xl bg-slate-100 text-ink-primary text-xs font-semibold hover:bg-slate-200 disabled:opacity-50">Save</button>
-                </div>
-                <div className="flex items-center gap-2 pt-1">
-                  {po.supplier_invoice_file ? (
-                    <button onClick={() => openAuthedDoc(po.supplier_invoice_file!.url).catch(() => flash("Could not open file"))}
-                      className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"><M n="description" c="text-sm" />{po.supplier_invoice_file.name || "Supplier invoice"}</button>
-                  ) : <span className="text-xs text-ink-tertiary">No invoice file attached.</span>}
-                  <label className="ml-auto text-xs font-semibold text-primary hover:underline cursor-pointer flex items-center gap-1">
-                    <M n="attach_file" c="text-sm" />{po.supplier_invoice_file ? "Replace" : "Attach PDF"}
-                    <input type="file" accept="application/pdf,image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) attachInvoice(f); e.target.value = ""; }} />
-                  </label>
-                </div>
-                {po.match.price_variance != null && po.match.price_variance !== 0 && (
-                  <div className="text-xs text-rose-600 font-semibold flex items-center gap-1"><M n="report" c="text-sm" />
-                    Billed {money(po.match.invoiced_total || 0)}, {po.match.price_variance > 0 ? "over" : "under"} expected by {money(Math.abs(po.match.price_variance))}</div>
-                )}
-                {po.match.status === "matched" && <div className="text-xs text-emerald-700 font-semibold flex items-center gap-1"><M n="verified" c="text-sm" />Order, receipt and invoice all agree.</div>}
-              </div>
-            )}
+        {canManage && canCost && anyRecvd && (
+          <SheetSection title="Shipping bill came later">
+            <div className="flex items-end gap-2.5">
+              <label className="block w-44"><span className={LABEL}>Shipping or customs</span>
+                <input type="number" min={0} value={freight} onChange={(e) => setFreight(e.target.value)} placeholder="0.00" className={`${INPUT} text-right tabular-nums`} /></label>
+              <ControlButton onClick={addFreightRecost} disabled={busy || !freight}>Add to product cost</ControlButton>
+            </div>
+            <p className="mt-2 text-label text-ink-tertiary">It is shared out over what this order has brought in, and the value of your stock changes straight away.</p>
+          </SheetSection>
+        )}
 
-            {/* receipt timeline */}
-            {receipts.length > 0 && (
-              <div className="rounded-2xl border border-slate-200/80 p-4">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-tertiary mb-2"><M n="history" c="text-sm text-primary" />Receipt history</div>
-                <div className="divide-y divide-slate-100">
-                  {receipts.map((r) => (
-                    <div key={r.id} className="flex items-center gap-3 py-1.5 text-xs">
-                      <span className="tabular-nums text-ink-tertiary w-[92px] shrink-0">{d(r.at)}</span>
-                      <span className="text-ink-secondary flex-1 truncate">{r.part}{r.by ? ` · ${r.by}` : ""}</span>
-                      <span className="tabular-nums text-ink-primary">+{r.qty}</span>
-                      <span className="tabular-nums text-ink-tertiary w-16 text-right">{canCost ? money(r.unit_cost) : "—"}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+        {/* ordered vs received vs billed: all money, so only for a role that sees prices */}
+        {canCost && po.match && po.match.status !== "pending" && (
+          <SheetSection title="Supplier's invoice">
+            <p className={`mb-4 text-sm ${po.match.status === "variance" ? "text-rose-600" : po.match.status === "matched" ? "text-emerald-700" : "text-ink-secondary"}`}>
+              {po.match.price_variance ? `Billed ${money(po.match.invoiced_total || 0)}: ${money(Math.abs(po.match.price_variance))} ${po.match.price_variance > 0 ? "more" : "less"} than what arrived should cost (${money(po.match.expected_cost)}).`
+                : po.match.status === "matched" ? "The order, what arrived and the invoice all agree."
+                  : po.match.status === "variance" ? `${po.match.received_qty} of ${po.match.ordered_qty} ordered have arrived.`
+                    : `What arrived should cost ${money(po.match.expected_cost)}. Type what they billed to check it.`}</p>
+            <div className="flex flex-wrap items-end gap-2.5">
+              <label className="block w-44"><span className={LABEL}>Invoice total</span>
+                <input type="number" min={0} value={inv} disabled={!canManage} onChange={(e) => setInv(e.target.value)} placeholder="What they billed" className={`${INPUT} text-right tabular-nums`} /></label>
+              {canManage && <ControlButton onClick={saveInvoice} disabled={busy}>Save</ControlButton>}
+              {po.supplier_invoice_file && <ControlButton onClick={() => openAuthedDoc(po.supplier_invoice_file!.url).catch(() => fail("Couldn't open the file. Try again."))} icon={<M n="description" c="text-base" />}><span className="max-w-[180px] truncate">{po.supplier_invoice_file.name || "Invoice file"}</span></ControlButton>}
+              {canManage && <label className={`${TEXT_BTN} inline-flex h-[34px] cursor-pointer items-center`}>{po.supplier_invoice_file ? "Replace file" : "Attach a file"}
+                <input type="file" accept="application/pdf,image/*" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) attachInvoice(f); e.target.value = ""; }} /></label>}
+            </div>
+          </SheetSection>
+        )}
 
-            {po.notes && <div className="text-xs text-ink-secondary"><span className="font-semibold text-ink-tertiary text-xs block mb-0.5">Notes</span>{po.notes}</div>}
-          </>}
-        {/* Success/info toast: sticks to the bottom of the scrolling body, which ends where the footer
-            begins, so it floats just above the footer at any footer height — no fixed height, wraps if long. */}
-        {toast && <div className="sticky bottom-3 mx-auto w-fit max-w-[90%] bg-ink-primary text-white text-xs font-semibold px-3.5 py-2 rounded-xl shadow-clay-card text-center z-10">{toast}</div>}
-    </Drawer>
+        {receipts.length > 0 && (
+          <SheetSection title="Received so far">
+            <ul className="divide-y divide-[rgb(var(--c-hairline))]">
+              {receipts.map((r) => (
+                <li key={r.id} className="flex items-center gap-3 py-2 text-sm">
+                  <span className="min-w-0 flex-1"><span className="block truncate text-ink-primary">{r.part}</span><span className="block text-xs text-ink-tertiary">{[d(r.at), r.by].filter(Boolean).join(", ")}</span></span>
+                  <span className="tabular-nums text-ink-primary">+{r.qty}</span>
+                  {canCost && <span className="w-20 text-right tabular-nums text-ink-secondary">{r.unit_cost == null ? <span title="Its cost wasn't known">—</span> : money(r.unit_cost)}</span>}
+                </li>
+              ))}
+            </ul>
+          </SheetSection>
+        )}
+        {po.notes && <SheetSection title="Notes"><p className="whitespace-pre-wrap text-sm text-ink-primary">{po.notes}</p></SheetSection>}
+      </>)}
+    </SheetDrawer>
   );
 }

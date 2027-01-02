@@ -29,30 +29,40 @@ async def _po_text(db: AsyncSession, po: PurchaseOrder, supplier: Supplier) -> t
 
 
 async def email_po(db: AsyncSession, po: PurchaseOrder, supplier: Supplier, *, actor_id: str) -> dict:
+    return await send_po(db, po, supplier, channel="email", actor_id=actor_id)
+
+
+_CHANNEL = {"email": ("email", "Emailed to {to}.", "The email to {to} didn't go out."),
+            "sms": ("text messaging", "Texted to {to}.", "The text to {to} didn't go out."),
+            "whatsapp": ("WhatsApp", "Sent to {to} on WhatsApp.", "The WhatsApp message to {to} didn't go out.")}
+
+
+async def send_po(db: AsyncSession, po: PurchaseOrder, supplier: Supplier, *, channel: str, actor_id: str) -> dict:
     """Send the PO and keep a copy in the supplier's thread. Never raises on a provider failure; the
     caller commits, and must have saved the PO first so a failed email can't undo it."""
     from backend.services.customer_messages import transport
-    to = (supplier.email or "").strip()
+    to = ((supplier.email if channel == "email" else supplier.phone) or "").strip()
     if not to:
-        return {"status": "no_contact", "to": None,
-                "message": f"Nothing was sent: {supplier.name} has no email address."}
+        return {"status": "no_contact", "to": None, "message": f"Nothing was sent: {supplier.name} has no "
+                + ("email address." if channel == "email" else "phone number.")}
     subject, body = await _po_text(db, po, supplier)
-    status, error = await transport(db, po.org_id, "email", recipient=to, subject=subject, body=body)
+    status, error = await transport(db, po.org_id, channel, recipient=to, subject=subject, body=body)
     if status == "failed":
-        logger.warning("PO %s not emailed to its supplier: %s", po.id, error)
+        logger.warning("PO %s not sent to its supplier: %s", po.id, error)
     if supplier.client_id:
         thread = (await db.execute(select(InboxThread).where(
             InboxThread.org_id == po.org_id, InboxThread.client_id == supplier.client_id,
-            InboxThread.channel == "email").order_by(InboxThread.last_message_at.desc()))).scalars().first()
+            InboxThread.channel == channel).order_by(InboxThread.last_message_at.desc()))).scalars().first()
         if not thread:
-            thread = InboxThread(org_id=po.org_id, channel="email", client_id=supplier.client_id, handle=to,
+            thread = InboxThread(org_id=po.org_id, channel=channel, client_id=supplier.client_id, handle=to,
                                  status="open", unread=False, last_message_at=now_utc())
             db.add(thread)
             await db.flush()
         db.add(InboxMessage(org_id=po.org_id, thread_id=thread.id, direction="outbound",
                             body=f"{subject}\n\n{body}", author_id=actor_id, delivered=status == "sent"))
         thread.last_message_at = now_utc()
-    message = {"sent": f"Emailed to {to}.",
-               "not_set_up": "Nothing was sent: email isn't set up. Connect it in Settings › Integrations.",
-               "failed": f"The email to {to} didn't go out. Contact the supplier yourself."}[status]
+    name, done, failed = _CHANNEL[channel]
+    message = {"sent": done.format(to=to),
+               "not_set_up": f"Nothing was sent: {name} isn't set up. Connect it in Settings › Integrations.",
+               "failed": f"{failed.format(to=to)} Contact the supplier yourself."}[status]
     return {"status": status, "to": to, "message": message}

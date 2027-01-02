@@ -38,7 +38,7 @@ async def consume_fifo_lifo(db: AsyncSession, *, org_id: str, part_id: str,
     if have < qty:
         # Checked before any layer is touched: a caller that catches this must not be left with
         # layers half-drawn in its transaction (QA F2).
-        raise HTTPException(409, f"Insufficient cost-layered stock: short by {float(qty - have):g} unit(s)")
+        raise HTTPException(409, f"Not enough in stock: {float(qty - have):g} short")
 
     remaining = qty
     total_cost = Decimal("0")
@@ -58,7 +58,7 @@ async def consume_fifo_lifo(db: AsyncSession, *, org_id: str, part_id: str,
 
     if remaining > 0:
         # Not enough cost-layered stock — abort the whole transaction.
-        raise HTTPException(409, f"Insufficient cost-layered stock: short by {float(remaining):g} unit(s)")
+        raise HTTPException(409, f"Not enough in stock: {float(remaining):g} short")
 
     return {"qty": float(qty), "total_cost": float(_d(total_cost)),
             "avg_unit_cost": float(_d(total_cost / qty)) if qty else 0, "layers": breakdown}

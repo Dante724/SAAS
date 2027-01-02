@@ -197,7 +197,8 @@ async def seed_demo_data():
         # Opening stock, through the one inflow path (services/stock_posting): it sets the moving-average
         # cost and the FIFO cost layer like any receipt. Writing stock rows directly left avg_cost at 0,
         # so the product's Details showed "Avg cost 0 / Stock value 0" (design audit BUG-04).
-        from backend.services.stock_posting import apply_receipt_line
+        from backend.services.stock_posting import apply_receipt_line, lock_parts
+        await lock_parts(db, [p.id for p in parts])
         for p in parts:
             qty = 12 if p.category == "Screens" else 25
             await apply_receipt_line(db, org_id=org.id, part=p, location_id=loc.id, qty=qty,
