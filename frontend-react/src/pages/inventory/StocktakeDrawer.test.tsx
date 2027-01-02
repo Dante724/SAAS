@@ -141,3 +141,39 @@ it("says on the post page which scans and typed counts are missing, and asks", a
   await userEvent.click(btn("Post without them"));
   await waitFor(() => expect(at.posts).toHaveLength(1));
 });
+
+/* A new count: the locations arrive when the test says so. */
+function opening(places: (() => Promise<Response> | Response)[]) {
+  const posts: any[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const p = new URL(url, "http://x").pathname.replace("/api", "");
+    if (p === "/staff/locations") return places.length > 1 ? places.shift()!() : places[0]();
+    if (p === "/stocktake" && init?.method === "POST") { posts.push(JSON.parse(String(init.body))); return reply({ id: "st1" }, 201); }
+    if (p === "/stocktake/st1/lines") return reply({ id: "st1", status: "draft", kind: "full", blind: false, by_bin: false, items: [], summary: {} });
+    return reply({ items: [] });
+  }));
+  render(<StocktakeDrawer onClose={() => {}} onDone={() => {}} />);
+  return posts;
+}
+const SHOPS = () => reply({ items: [{ id: "a", name: "Main Shop" }] });
+
+it("lets nobody start a count before the locations are there", async () => {
+  let arrive = (_r: Response) => {};
+  const posts = opening([() => new Promise<Response>((ok) => { arrive = ok; })]);
+  expect(btn("Start count")).toBeDisabled();
+  arrive(SHOPS());
+  await waitFor(() => expect(btn("Start count")).toBeEnabled());
+  await userEvent.click(btn("Start count"));
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].location_id).toBe("a");
+  expect(screen.queryByText("Pick a location.")).toBeNull();
+});
+
+it("says when the locations didn't load, and tries again", async () => {
+  opening([() => reply({ detail: "down" }, 500), SHOPS]);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load your locations.");
+  expect(btn("Start count")).toBeDisabled();
+  await userEvent.click(btn("Try again"));
+  await waitFor(() => expect(btn("Start count")).toBeEnabled());
+  expect(screen.queryByRole("alert")).toBeNull();
+});
