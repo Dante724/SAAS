@@ -1,6 +1,6 @@
 // The strip's figures open the list they count; the product list the documents pick from stays whole.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 
@@ -80,5 +80,18 @@ describe("Inventory strip", () => {
     expect(screen.queryByRole("button", { name: /Stock worth/ })).toBeNull();
     await waitFor(() => expect(figure(/Running out/)).toHaveTextContent("—"));
     expect(figure(/Running out/)).toHaveTextContent("Didn't load");
+  });
+  it("On its way keeps its place between Stock and Purchase orders, also for a role without the worth", async () => {
+    // jsdom has no layout: the third of the strip a figure starts in
+    const thirdOf = (name: RegExp) => { const el = figure(name), strip = el.parentElement!; expect(strip.className).toContain("grid-cols-3"); return [...strip.children].indexOf(el); };
+    for (const deny of [[], ["can_view_purchase_price"]]) {
+      perms.deny = new Set(deny);
+      await hub();
+      expect(thirdOf(/On its way/)).toBe(1);
+      await userEvent.click(screen.getByRole("tab", { name: "Purchase orders" }));
+      expect(thirdOf(/On its way/)).toBe(1);
+      expect([...figure(/On its way/).parentElement!.children].map((c) => c.textContent)).toEqual([expect.stringMatching(/^Late/), expect.stringMatching(/^On its way/), expect.stringMatching(/^Drafts/)]);
+      cleanup();
+    }
   });
 });

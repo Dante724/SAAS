@@ -1,6 +1,6 @@
-// Phone widths (390 and 360): every button in the purchase order header, and the stock count's
-// Count button, is on the screen and can be tapped. On a desktop the header stays one row, with
-// the buttons in their usual order on the right.
+// Phone widths (390 and 360): every button at the top of a purchase order, and the stock count's
+// Count button, is on the screen and can be tapped. On a desktop the order's buttons stay one row,
+// in their usual order from the left, with Close in the corner above them.
 const { test, expect } = require('@playwright/test');
 const { demoAdminPassword } = require('./demo-credentials');
 
@@ -8,7 +8,7 @@ const EMAIL = process.env.E2E_ADMIN_EMAIL || 'admin@repairos.dev';
 const PASS = process.env.E2E_ADMIN_PASS || demoAdminPassword();
 const PHONES = [390, 360].map((width) => ({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true }));
 const DESKTOP = { viewport: { width: 1440, height: 900 }, isMobile: false, hasTouch: false };
-const PO_BUTTONS = ['Edit PO', 'Send to supplier', 'Cancel PO', 'Print / PDF', 'Close'];
+const PO_BUTTONS = ['Edit PO', 'Send to supplier', 'Print or PDF', 'Cancel order'];
 
 let token, po;
 test.beforeAll(async ({ request }) => {
@@ -37,8 +37,8 @@ async function open(browser, baseURL, device) {
 
 async function openPO(browser, baseURL, device) {
   const page = await open(browser, baseURL, device);
-  await page.getByRole('button', { name: 'Purchase orders', exact: true }).click();
-  await page.getByRole('cell', { name: po, exact: true }).click();
+  await page.getByRole('tab', { name: 'Purchase orders', exact: true }).click();
+  await page.getByRole('cell', { name: po }).getByRole('button', { name: po, exact: true }).click();
   const drawer = page.getByRole('dialog', { name: `Purchase order ${po}` });
   await expect(drawer.getByRole('button', { name: 'Edit PO' })).toBeAttached();
   await settled(drawer);
@@ -48,6 +48,9 @@ async function openPO(browser, baseURL, device) {
 // The panel slides in; wait for it to stop before measuring.
 const settled = (drawer) => drawer.evaluate((el) => Promise.all(el.getAnimations({ subtree: true })
   .filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished)));
+
+// The corner button; the other Close is in the bar at the bottom.
+const closeOf = (drawer) => drawer.getByRole('button', { name: 'Close', exact: true }).first();
 
 // On the screen, and nothing covers its middle.
 async function reachable(page, button, name) {
@@ -67,24 +70,24 @@ for (const device of PHONES) {
   const w = device.viewport.width;
   test(`purchase order header @ ${w}`, async ({ browser, baseURL }) => {
     const { page, drawer } = await openPO(browser, baseURL, device);
-    for (const name of PO_BUTTONS) {
-      const b = await reachable(page, drawer.getByRole('button', { name, exact: true }), name);
+    for (const name of [...PO_BUTTONS, 'Close']) {
+      const b = await reachable(page, name === 'Close' ? closeOf(drawer) : drawer.getByRole('button', { name, exact: true }), name);
       expect(Math.min(b.width, b.height), `${name} is too small to tap`).toBeGreaterThanOrEqual(44);
     }
     await drawer.getByRole('button', { name: 'Send to supplier' }).click();
-    for (const name of ['Email', 'SMS', 'WhatsApp']) await reachable(page, drawer.getByRole('button', { name, exact: true }), name);
-    await drawer.getByRole('button', { name: 'Close', exact: true }).click();
+    for (const name of ['Email', 'SMS', 'WhatsApp']) await reachable(page, page.getByRole('button', { name, exact: true }), name);   // a menu over the page
+    await closeOf(drawer).click();
     await expect(drawer).toBeHidden();
     await page.context().close();
   });
 
   test(`stock count row @ ${w}`, async ({ browser, baseURL }) => {
     const page = await open(browser, baseURL, device);
-    await page.locator('main.app-main nav').getByRole('button', { name: 'More' }).click();
+    await page.locator('main.app-main').getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('menuitem', { name: /^Stock takes/ }).click();
     await page.getByRole('button', { name: 'New stock take' }).click();
     const drawer = page.getByRole('dialog', { name: 'Stock take' });
-    await drawer.getByRole('button', { name: /Partial count/ }).click();
+    await drawer.getByRole('radio', { name: /Partial count/ }).check();
     await drawer.getByRole('button', { name: 'Start count' }).click();
     const box = drawer.getByLabel('Code to count');
     await expect(box).toBeVisible();
@@ -101,8 +104,10 @@ test('purchase order header stays one row on a desktop', async ({ browser, baseU
   const { page, drawer } = await openPO(browser, baseURL, DESKTOP);
   const boxes = [];
   for (const name of PO_BUTTONS) boxes.push(await reachable(page, drawer.getByRole('button', { name, exact: true }), name));
-  expect(boxes.map((b) => [b.width, b.height, b.y])).toEqual(boxes.map(() => [32, 32, boxes[0].y]));
+  expect(boxes.map((b) => [b.height, b.y])).toEqual(boxes.map(() => [34, boxes[0].y]));
   expect(boxes.map((b) => b.x)).toEqual([...boxes].map((b) => b.x).sort((x, y) => x - y));
-  expect(boxes[4].x + boxes[4].width).toBe(1440 - 24);
+  const close = await reachable(page, closeOf(drawer), 'Close');
+  expect([close.width, close.height]).toEqual([36, 36]);
+  expect(close.x + close.width).toBe(1440 - 28);
   await page.context().close();
 });

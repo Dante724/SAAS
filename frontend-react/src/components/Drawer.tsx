@@ -73,7 +73,7 @@ export default function Drawer({ title, sub, label, onClose, children, footer, t
               <h2 className={form ? "truncate text-[22px] font-semibold leading-8 tracking-tight text-ink-primary" : "text-title font-semibold text-ink-primary truncate"}>{title}</h2>
               {sub && <div className={`mt-0.5 text-ink-tertiary ${form ? "text-label" : "text-xs"}`}>{sub}</div>}
             </div>
-            <IconButton label="Close" onClick={onClose} icon={<X size={18} aria-hidden />} />
+            <IconButton label="Close" onClick={onClose} className={form ? "max-sm:-my-1 max-sm:h-11 max-sm:w-11" : ""} icon={<X size={18} aria-hidden />} />
           </div>
         )}
         {tabs && <div className={`flex-shrink-0 ${form ? "px-7 pb-5 max-sm:px-4" : "px-5"}`}>{tabs}</div>}

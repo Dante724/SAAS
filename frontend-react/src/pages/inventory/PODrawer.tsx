@@ -424,10 +424,10 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       </>) : (<>
         {/* What you can do with it, then the facts. */}
         <div className="flex flex-wrap items-center gap-2">
-          {canManage && po.editable && <ControlButton aria-label="Edit PO" onClick={startEdit} disabled={busy}>Edit</ControlButton>}
-          {canSend && open && <ControlButton data-po-menu="send" aria-label="Send to supplier" aria-haspopup="menu" aria-expanded={menu === "send"} onClick={() => setMenu((m) => (m === "send" ? "" : "send"))} disabled={busy}>Send to supplier<M n="expand_more" c="text-base text-ink-tertiary" /></ControlButton>}
-          <ControlButton aria-label="Print / PDF" onClick={() => openAuthedDoc(`/print/purchase-order/${poId}`).catch(() => fail("Couldn't open the PDF. Try again."))}>Print or PDF</ControlButton>
-          {canManage && po.editable && <ControlButton aria-label="Cancel PO" onClick={cancelPo} disabled={busy} className="!text-rose-700">Cancel order</ControlButton>}
+          {canManage && po.editable && <ControlButton className="max-sm:h-11" aria-label="Edit PO" onClick={startEdit} disabled={busy}>Edit</ControlButton>}
+          {canSend && open && <ControlButton className="max-sm:h-11" data-po-menu="send" aria-label="Send to supplier" aria-haspopup="menu" aria-expanded={menu === "send"} onClick={() => setMenu((m) => (m === "send" ? "" : "send"))} disabled={busy}>Send to supplier<M n="expand_more" c="text-base text-ink-tertiary" /></ControlButton>}
+          <ControlButton className="max-sm:h-11" onClick={() => openAuthedDoc(`/print/purchase-order/${poId}`).catch(() => fail("Couldn't open the PDF. Try again."))}>Print or PDF</ControlButton>
+          {canManage && po.editable && <ControlButton onClick={cancelPo} disabled={busy} className="max-sm:h-11 !text-rose-700">Cancel order</ControlButton>}
           {menu === "send" && <FloatingMenu anchorSel='[data-po-menu="send"]' onClose={() => setMenu("")} width={180} label="Send to supplier">
             {[["email", "Email"], ["sms", "SMS"], ["whatsapp", "WhatsApp"]].map(([c, l]) => <button key={c} type="button" onClick={() => sendPo(c)} className={menuRow}>{l}</button>)}
           </FloatingMenu>}
