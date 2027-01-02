@@ -153,6 +153,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const tz = useShopTz();
   const [extra, setExtra] = useState<null | "summary" | "share">(null);
   const [d, setD] = useState<Detail>(order as Detail);
+  const [noJob, setNoJob] = useState(false);     // the last load failed
   // Quick add (Tasks) offers the job you just looked at as a one-tap link: remember it here.
   const devName = [d.device?.brand, d.device?.model].filter(Boolean).join(" ") || null;
   useEffect(() => {
@@ -208,7 +209,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
 
   // WO-03: the job's version (updated_at) comes with every load; header saves send it back.
   const fetchJob = () => api.get<Detail>(`/orders/${order.id}`)
-    .then((x) => { rememberOrderVersion(order.id, (x as any)?.updated_at); setD(x); return x; }).catch((e) => { loadFailed("the job")(e); return undefined; });
+    .then((x) => { rememberOrderVersion(order.id, (x as any)?.updated_at); setD(x); return x; }).catch((e) => { setNoJob(true); loadFailed("the job")(e); return undefined; });
   const reload = () => { bump(); return fetchJob(); };
   // A header save refused because someone else saved the job first (409 stale_order): say so, and
   // show their version. Returns true when it handled the error.
@@ -494,7 +495,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     } catch (e: any) { flash(e.message || "Could not print the itemised copy"); }
   }
 
-  const woNum = d.order_number || order.order_number || order.id;
+  const jobNumber = d.order_number || order.order_number;     // a job opened from a link has none until it has loaded
+  const woNum = jobNumber || "this job";
   const urgent = (d.priority ?? 0) >= 1;
   const c = d.client || {}; const dev = d.device || {};
   const hasDevice = !!dev.id;
@@ -615,7 +617,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // The button goes once Activity is open, so the keyboard carries on from the tab.
   const openKnow = () => { setTab("activity"); requestAnimationFrame(() => document.getElementById("tab-activity")?.focus()); };
   const ALL_TABS: { id: Tab; label: string; sub?: string; warn?: string; mark?: { text: string; say: string } }[] = [
-    { id: "general", label: "Details", sub: !c.id ? "No customer yet" : `Customer${itemCard ? `, ${itemTerm.form ? itemTerm.asset.toLowerCase() : "asset"}` : ""}${wide || !itemCard ? ", notes" : ""}` },
+    { id: "general", label: "Details", sub: !c.id ? "No customer yet" : `Customer${itemCard ? `, ${!itemTerm.form ? "asset" : wide || phone ? itemTerm.asset.toLowerCase() : "item"}` : ""}${(wide || !itemCard) && !(itemCard && itemTerm.form) ? ", notes" : ""}` },
     { id: "services", label: "Work & parts", sub: lineCount ? `${plural(lineCount, "item")}${onOrder ? `, ${onOrder} on order` : ""}` : "Nothing yet" },
     { id: "checklists", label: "Checklists", sub: checks === null ? undefined : checkTotal ? `${checkDone} of ${checkTotal} done` : checks.length ? plural(checks.length, "checklist") : "None yet", warn: d.checklists_pending ? "a required check isn't done" : undefined },
     { id: "invoices", label: "Billing", warn: owedNow ? "still to pay" : undefined, sub: owedNow && Number(d.job_due) > 0.004 ? `${money(d.job_due || 0)} due`
@@ -760,7 +762,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
         <header className={`relative z-20 shrink-0 bg-white pt-5 ${SHEET}`}>
           <div className="flex items-start justify-between gap-3 max-sm:flex-wrap max-sm:items-center max-sm:gap-y-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 max-sm:contents">
-            <h2 className="whitespace-nowrap text-[22px] font-semibold leading-8 tracking-tight tabular-nums text-ink-primary">{woNum}</h2>
+            <h2 className="whitespace-nowrap text-[22px] font-semibold leading-8 tracking-tight tabular-nums text-ink-primary">{jobNumber || (noJob ? "Work order" : <><span className="sr-only">Loading work order</span><span aria-hidden="true" className="sk my-1.5 block h-5 w-[108px]" /></>)}</h2>
             <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:order-last max-sm:w-full">
               {viewOnly ? <StatusPill statuses={statuses} currentKey={d.status} /> : (
                 <StatusControl look="tag" statuses={statuses} currentKey={d.status} elapsedMin={timing?.elapsed_min}
