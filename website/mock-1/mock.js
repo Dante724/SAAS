@@ -533,6 +533,27 @@
     $$("[data-step]", box).forEach(b => b.addEventListener("click", () => { N[b.dataset.step[0]] += +b.dataset.step.slice(1); paint(); })); paint();
   });
 
+  /* ── Free tools. Nothing typed here is sent or stored ── */
+  part("#tkForm", form => {
+    const put = (k, v) => $$(`[data-tko="${k}"]`).forEach(o => { o.textContent = v; });
+    const day = v => v ? new Date(v + "T12:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+    const label = () => { $("#tkIdIn").textContent = $("#tkIdLab").textContent = $("#tkTrade").value; };
+    const all = () => { $$("[data-tk]", form).forEach(i => put(i.dataset.tk, i.type === "date" ? day(i.value) : i.value)); label(); };
+    form.addEventListener("input", all); form.addEventListener("reset", () => setTimeout(all)); form.addEventListener("submit", e => e.preventDefault());
+    $("#tkPrint").addEventListener("click", () => print()); all();
+  });
+  part("#pricer", () => {
+    const n = k => Math.max(0, parseFloat($("#pr" + k).value) || 0), set = (k, v) => { $("#pr" + k).textContent = v; };
+    const money = v => (v < 0 ? "-" : "") + $("#prCur").value + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const sum = () => {
+      const h = n("Min") / 60, part = n("Part") * (1 + n("Mark") / 100), labor = h * n("Rate"), price = part + labor, cost = n("Part") + h * n("Cost"), keep = price - cost;
+      set("Price", money(price)); set("P", money(part)); set("L", money(labor)); set("C", money(cost)); set("K", money(keep)); set("M", price ? Math.round(keep / price * 100) + "%" : "0%");
+      const hours = n("Hours") * Math.min(100, n("Bill")) / 100, hour = hours ? (n("Rent") + n("Wage")) / hours : 0;
+      set("B", Math.round(hours * 10) / 10 + ""); set("H", hours ? money(hour) : "Add your hours"); set("T", hours ? money(hour / .7) : "Add your hours");
+    };
+    $$(".pr form").forEach(f => { f.addEventListener("input", sum); f.addEventListener("submit", e => e.preventDefault()); }); sum();
+  });
+
   /* ── Reports: two real screens, one switch ── */
   part("#repPick", pick => {
     const btns = $$("button", pick), figs = $$(".rep-s"); let on = 0;
@@ -559,7 +580,7 @@
     /* Headlines rise word by word, blocks follow */
     const words = el => { [...el.childNodes].forEach(n => { if (n.nodeType !== 3 || !n.data.trim()) return; const f = document.createDocumentFragment(); n.data.split(/([ \n]+)/).forEach(t => { if (!t) return; if (/^[ \n]+$/.test(t)) return f.append(" "); const s = document.createElement("span"); s.className = "wd"; s.textContent = t; f.append(s); }); n.replaceWith(f); }); $$(".wd", el).forEach((s, i) => s.style.setProperty("--i", i)); };
     $$(".title,#indTitle,#startTitle").forEach(t => { words(t); t.classList.add("rw"); });
-    const groups = [".head .lede", "#industries>.wrap>.lede", ".pills", ".panels", ".bill", ".app-copy>*", ".pq-i", ".pcar", ".slab", ".icons li", ".trades li", ".plans article", ".proms li", ".end .lede", ".end .ctas", "#tracker", ".phead .lede", ".phead .ctas", ".phead-pic", ".intake", ".who li", ".feats li", ".five li", ".faq details", ".movein", ".both", ".draft", ".safe li", ".calc", ".wt", ".reps"];
+    const groups = [".head .lede", "#industries>.wrap>.lede", ".pills", ".panels", ".bill", ".app-copy>*", ".pq-i", ".pcar", ".slab", ".icons li", ".trades li", ".plans article", ".proms li", ".end .lede", ".end .ctas", "#tracker", ".phead .lede", ".phead .ctas", ".phead-pic", ".intake", ".who li", ".feats li", ".five li", ".faq details", ".movein", ".both", ".draft", ".safe li", ".calc", ".tk-s", ".wt", ".reps"];
     groups.forEach(g => $$(g).forEach((e, i) => { e.classList.add("rv"); e.style.setProperty("--i", g.includes(">*") || / (li|article)$/.test(g) || g === ".pq-i" ? i % 8 : 0); }));
     const ro = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting && e.boundingClientRect.top > 0) return; e.target.classList.add("in"); ro.unobserve(e.target); setTimeout(() => e.target.classList.remove("rv", "rw"), 2200); }), { rootMargin: "0px 0px -12% 0px" });
     $$(".rv,.rw").forEach(e => ro.observe(e));

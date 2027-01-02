@@ -66,11 +66,11 @@ def header(cur):
 
 def footer():
     t = read("footer.html").replace("{{A}}", A)
-    links = "".join(f'<li><a href="{s}.html">{e(n)}</a></li>' for n, s, _, _ in C.NAV)
+    links = "".join(f'<li><a href="{s}.html">{e(n)}</a></li>' for n, s in [x[:2] for x in C.NAV[:5]] + [("Tailoring", "tailor"), ("Watches & jewelry", "watch-repair"), ("Everything else", "general-repair")])
     cols = f'''<div><p class="foot-h">Product</p><ul><li><a href="product.html">Product tour</a></li><li><a href="pricing.html">Pricing</a></li><li><a href="switching.html">Switching to Teckli</a></li><li><a href="../changelog/">What's new</a></li></ul></div>
       <div><p class="foot-h">Industries</p><ul>{links}</ul></div>
-      <div><p class="foot-h">Resources</p><ul><li><a href="../compare/">Compare Teckli</a></li><li><a href="../guides/choose-repair-shop-software/">How to choose</a></li><li><a href="pricing.html#faq">Questions</a></li></ul></div>
-      <div><p class="foot-h">Company</p><ul><li><a href="about.html">About us</a></li><li><button type="button" data-demo>Book a demo</button></li><li><button type="button" data-live="sign-in">Sign in</button></li></ul></div>'''
+      <div><p class="foot-h">Resources</p><ul><li><a href="repair-ticket.html">Free repair ticket</a></li><li><a href="repair-price.html">Repair price calculator</a></li><li><a href="../compare/">Compare Teckli</a></li><li><a href="../guides/choose-repair-shop-software/">How to choose</a></li><li><a href="pricing.html#faq">Questions</a></li></ul></div>
+      <div><p class="foot-h">Company</p><ul><li><a href="about.html">About us</a></li><li><button type="button" data-demo>Book a demo</button></li><li><button type="button" data-live="sign-in">Sign in</button></li><li><a href="uae.html">UAE</a></li><li><a href="uk.html">UK</a></li><li><a href="australia.html">Australia</a></li></ul></div>'''
     i, j = t.index('      <div><p class="foot-h">Product'), t.index('    <div class="legal">')
     t = t[:i] + "      " + cols + "\n    </div>\n" + t[j:]
     t = t.replace('href="#top" class="wordmark" aria-label="Teckli, back to top"', 'href="index.html" class="wordmark" aria-label="Teckli home"')
@@ -84,11 +84,11 @@ def schema(name, title, desc, main):
     org = {"@type": "Organization", "@id": SITE + "#org", "name": "Teckli", "url": SITE, "logo": SITE + "assets/icon-512.png", "email": "hello@tekly.app"}
     g = [org, {"@type": "WebSite", "@id": SITE + "#website", "name": "Teckli", "url": SITE, "publisher": {"@id": SITE + "#org"}},
          {"@type": "WebPage", "@id": url + "#page", "url": url, "name": title, "description": desc, "inLanguage": "en", "isPartOf": {"@id": SITE + "#website"}}]
-    if name in ("index", "pricing") or name in C.TRADES:
+    if name in ("index", "pricing") or name in C.TRADES or name in C.PLACES:
         offers = [{"@type": "Offer", "name": n, "price": p, "priceCurrency": "USD", "url": SITE + "pricing/", "priceSpecification": {"@type": "UnitPriceSpecification", "price": p, "priceCurrency": "USD", "unitCode": "MON"}} for n, p in (("Solo", "29"), ("Shop", "69"), ("Pro", "129"))]
         g.append({"@type": "SoftwareApplication", "name": "Teckli", "applicationCategory": "BusinessApplication", "operatingSystem": "Web browser", "url": url, "description": desc, "publisher": {"@id": SITE + "#org"}, "offers": offers})
     if name != "index":
-        trail = [("Teckli", SITE)] + ([("Industries", SITE + C.SEO["industries"][0])] if name in C.TRADES else []) + [(C.TRADES[name]["name"] if name in C.TRADES else name.capitalize(), url)]
+        trail = [("Teckli", SITE)] + ([("Industries", SITE + C.SEO["industries"][0])] if name in C.TRADES else []) + [(C.TRADES[name]["name"] if name in C.TRADES else {"repair-ticket": "Repair ticket template", "repair-price": "Repair price calculator", **{k: v["name"] for k, v in C.PLACES.items()}}.get(name, name.capitalize()), url)]
         g.append({"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": n, "item": u} for i, (n, u) in enumerate(trail)]})
     shown = re.sub(r"<template.*?</template>", "", main, flags=re.S)
     qa = re.findall(r"<details[^>]*><summary>(.*?)<svg.*?</summary><p>(.*?)</p></details>", shown, flags=re.S)
@@ -102,6 +102,8 @@ def page(name, main):
     url = SITE + path
     og = "".join(f'<meta property="og:{k}" content="{q(v)}">\n' for k, v in (("type", "website"), ("site_name", "Teckli"), ("url", url), ("title", title), ("description", desc), ("image", SITE + "assets/og.jpg"), ("image:width", "1200"), ("image:height", "630")))
     robots = f'<meta name="robots" content="index, follow, max-image-preview:large">\n<link rel="canonical" href="{url}">' if LIVE else '<meta name="robots" content="noindex">'
+    if LIVE and (name == "index" or name in C.PLACES):  # tells search which home page is for which country
+        robots += "".join(f'\n<link rel="alternate" hreflang="{l}" href="{SITE}{C.SEO[n][0]}">' for l, n in (("x-default", "index"), ("en-AE", "uae"), ("en-GB", "uk"), ("en-AU", "australia")))
     doc = f'''<!DOCTYPE html>
 <html lang="en" data-assets="{A}">
 <head>
@@ -194,7 +196,7 @@ POS = {"phone-repair": "28% 50%", "auto-repair": "62% 50%", "small-engine-repair
 
 
 def trades(skip=None, lead=True):
-    li = "".join(f'<li><a href="{s}.html">{img(C.TRADES[s]["pic"], C.TRADES[s]["alt"], POS.get(s, ""))}<h3>{e(n)}</h3><p class="asks">{"<b>Starts from</b> a general template" if s == "general-repair" else "<b>Asks for</b> " + e(a[0] + a[1:] if a[:2].isupper() else a[0].lower() + a[1:])}</p></a></li>' for n, s, _, a in C.NAV if s != skip)
+    li = "".join(f'<li><a href="{s}.html">{img(C.TRADES[s]["pic"], C.TRADES[s]["alt"], POS.get(s, ""))}<h3>{e(n)}</h3><p class="asks">{"<b>Starts from</b> a general template" if s == "general-repair" else "<b>Asks for</b> " + e(a[0] + a[1:] if a[:2].isupper() else a[0].lower() + a[1:])}</p></a></li>' for n, s, _, a in C.NAV if s != ("general-repair" if skip in ("tailor", "watch-repair") else skip))
     if skip:
         return f'<section class="sec" aria-labelledby="otherTitle"><div class="wrap"><div class="head"><h2 class="title" id="otherTitle">We cover other benches too.</h2></div><ul class="trades five-up">{li}</ul></div></section>\n'
     h2 = f'''<h2 class="big mid" id="indTitle">Built for whatever <span class="faces" aria-hidden="true">{img("iphone-mat-600")}{img("boat-engine-600")}{img("bowling-balls-1280")}</span> comes through your&nbsp;door.</h2>
@@ -232,8 +234,8 @@ def switching_home():
 
 def strip():
     items = "".join(f'<li><a href="{s}.html">{img(p, lazy=False)}{e(n)}</a></li>' for n, s, p in [
-        ("Phones", "phone-repair", "iphone-mat-600"), ("Washers and dryers", "appliance-repair", "washer-600"), ("Cars and trucks", "auto-repair", "mechanic-stool-600"), ("Boats", "marine-repair", "boat-engine-600"), ("Suits and dresses", "general-repair", "tailor-fitting-1280"),
-        ("Generators and mowers", "small-engine-repair", "generator-yard-600"), ("Watches", "general-repair", "watch-bench-1280"), ("Motorcycles", "auto-repair", "motorcycle-600"), ("Power tools", "small-engine-repair", "tools-wall-600"), ("Jewelry", "general-repair", "gem-setting-1280"), ("Bowling balls", "general-repair", "bowling-balls-1280")])
+        ("Phones", "phone-repair", "iphone-mat-600"), ("Washers and dryers", "appliance-repair", "washer-600"), ("Cars and trucks", "auto-repair", "mechanic-stool-600"), ("Boats", "marine-repair", "boat-engine-600"), ("Suits and dresses", "tailor", "tailor-fitting-1280"),
+        ("Generators and mowers", "small-engine-repair", "generator-yard-600"), ("Watches", "watch-repair", "watch-bench-1280"), ("Motorcycles", "auto-repair", "motorcycle-600"), ("Power tools", "small-engine-repair", "tools-wall-600"), ("Jewelry", "watch-repair", "gem-setting-1280"), ("Bowling balls", "general-repair", "bowling-balls-1280")])
     return f'''<section class="strip" aria-labelledby="stripTitle"><h2 class="strip-h" id="stripTitle">One place for every kind of repair</h2><div class="strip-v"><ul class="strip-t">{items}</ul></div></section>
 '''
 
@@ -387,7 +389,7 @@ def trade(slug):
     right = f'''<div class="phead-pic">{img(t["pic"], t["alt"], t["pos"], lazy=False)}<div class="th-job"><div><b>{e(item)}</b><em data-id="{wo}">{wo}, ready for pickup</em></div><i class="st" data-s="ready">Ready</i></div><span class="tag">Sample job</span></div>'''
     tpl = "the general template" if t["tpl"] == "general" else f'the {t["tpl"]} template'
     ttl = "The details that matter, from the first minute." if t["tpl"] == "general" else "It asks for exactly what your trade needs."
-    note = "It keeps the item, its brand, model and serial number, and its history." if slug == "appliance-repair" else "Nothing is missing when the job reaches the bench."
+    note = "It keeps the item, its brand, model and serial number, and its history." if slug in ("appliance-repair", "watch-repair") else "Nothing is missing when the job reaches the bench."
     page(slug, phead(e(t["h1"]), t["lede"], right, '<a href="industries.html">Industries</a>', cls="t") + f'''<section class="sec grey" aria-labelledby="inTitle">
   <div class="wrap two-col">
     <div class="copy"><h2 class="title" id="inTitle">{ttl}</h2><p class="lede">Check-in starts from {e(tpl)}. {note}</p><ul class="who ticks">{who}</ul></div>
@@ -400,7 +402,84 @@ def trade(slug):
 <section class="sec tight" aria-labelledby="fTitle">
   <div class="wrap two-col top"><div><h2 class="title stick" id="fTitle">What you get at the bench.</h2></div><ul class="feats">{feats}</ul></div>
 </section>
-''' + reports(C.TRADE_JOB[slug]) + faq(t["faq"] + [C.COST, C.MOVE], f'{"Good questions" if slug == "general-repair" else t["name"] + ", answered"}.') + trades(skip=slug) + end(item=nb[0].lower() + nb[1:] if nb[0].isupper() else nb))
+''' + (own_page() if slug == "general-repair" else "") + reports(C.TRADE_JOB[slug]) + free_links(slug) + faq(t["faq"] + [C.COST, C.MOVE], f'{"Good questions" if slug == "general-repair" else t["name"] + ", answered"}.') + trades(skip=slug) + end(item=nb[0].lower() + nb[1:] if nb[0].isupper() else nb))
+
+
+def own_page():
+    li = "".join(f'<li><a href="{s}.html"><b>{n}</b>{ARR}</a></li>' for n, s in (("Tailoring and alterations", "tailor"), ("Watches and jewelry", "watch-repair"), ("Appliances", "appliance-repair")))
+    return f'''<section class="sec grey" aria-labelledby="ownTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="ownTitle">These have a page of their own.</h2></div><ul class="links">{li}</ul></div></section>
+'''
+
+
+def free_links(slug=""):
+    li = "".join(f'<li><a href="{s}.html"><b>{n}</b>{ARR}</a></li>' for n, s in (("Repair ticket to fill in and print", "repair-ticket"), ("Repair price calculator", "repair-price")) if s != slug)
+    return f'''<section class="sec grey" aria-labelledby="freeTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="freeTitle">{"Another one, also free." if slug.startswith("repair-") else "Still on paper? Take these."}</h2><p class="lede">Free to use, with no sign-up.</p></div><ul class="links">{li}</ul></div></section>
+'''
+
+
+def place(k):
+    t = C.PLACES[k]
+    kv = "".join(f"<div><dt>{e(a)}</dt><dd>{e(v)}</dd></div>" for a, v in t["setup"])
+    bill = "".join(f'<li{" class=sum" if i == 2 else ""}>{e(a)}<b>{e(v)}</b></li>' for i, (a, v) in enumerate(t["bill"]))
+    feats = "".join(f"<li><h3>{e(a)}</h3><p>{e(v)}</p></li>" for a, v in t["feats"])
+    right = f'''<div class="phead-pic">{img(t["pic"], t["alt"], lazy=False)}<div class="th-job"><div><b>{e(t["job"][0])}</b><em>{e(t["job"][1])}, approved</em></div><i class="st" data-s="ready">Ready</i></div><span class="tag">Sample job</span></div>'''
+    page(k, phead(e(t["h1"]), t["lede"], right, cls="t") + f'''<section class="sec grey" aria-labelledby="plTitle"><div class="wrap two-col">
+  <div class="copy"><h2 class="title" id="plTitle">Set for your country from the first job.</h2><p class="lede">{e(t.get("sign", "Pick the country when you sign up. The currency and the tax are filled in, and you can change either one."))}</p></div>
+  <div class="win"><div class="win-top"><b>New shop</b><span class="tag">Sample data</span></div><dl class="kv intake">{kv}</dl><ul class="pl-b">{bill}</ul></div>
+</div></section>
+<section class="sec" aria-labelledby="plfTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="plfTitle">What your shop gets.</h2></div><ul class="feats">{feats}</ul></div></section>
+''' + trades(lead=False) + free_links(k) + faq(t["faq"] + [C.MOVE], "Before you ask.") + end())
+
+
+# ── free tools ─────────────────────────────────────────────────────────
+
+CUR = '<select id="{}"><option value="$">US dollar, $</option><option value="₹">Indian rupee, ₹</option><option value="AED ">UAE dirham, AED</option><option value="£">British pound, £</option><option value="€">Euro, €</option></select>'
+
+
+def ticket():
+    opts = "".join(f'<option value="{q(i)}">{e(n)}</option>' for n, i in C.TICKET)
+    f = lambda k, lab, extra="": f'<label>{lab}<input data-tk="{k}" autocomplete="off"{extra}></label>'
+    row = lambda k, lab, c="": f'<div class="tk-r{c}"><dt{" id=tkIdLab" if k == "id" else ""}>{lab}</dt><dd data-tko="{k}"></dd></div>'
+    page("repair-ticket", phead("Free repair ticket template", "Fill it in here, then print it or save it as a PDF. You can also print it blank and write on it. Nothing you type leaves your browser.", ctas=False, cls="wide") + f'''<section class="sec tight" id="ticket" aria-label="Repair ticket"><div class="wrap tk">
+  <form class="tk-f" id="tkForm" autocomplete="off">
+    <label>What do you repair?<select id="tkTrade">{opts}</select></label>
+    {f("shop", "Shop name")}{f("phone", "Shop phone", ' type="tel"')}
+    <div class="tk-2">{f("no", "Ticket number")}{f("due", "Ready by", ' type="date"')}</div>
+    {f("who", "Customer")}{f("tel", "Customer phone", ' type="tel"')}{f("item", "Item, brand and model")}
+    <label><span id="tkIdIn">{e(C.TICKET[0][1])}</span><input data-tk="id" autocomplete="off"></label>
+    <label>What's wrong<textarea data-tk="bad" rows="2"></textarea></label>
+    <label>Condition and what came with it<textarea data-tk="cond" rows="2"></textarea></label>
+    <div class="tk-2">{f("est", "Estimate")}{f("dep", "Deposit paid")}</div>
+    <div class="ctas"><button class="btn btn-solid" type="button" id="tkPrint">Print or save as PDF</button><button class="btn btn-line" type="reset">Clear it</button></div>
+  </form>
+  <div class="win tk-s" id="tkSheet"><div class="tk-h"><div><b data-tko="shop"></b><span data-tko="phone"></span></div><p>Repair ticket<em>No. <span data-tko="no"></span></em></p></div>
+    <dl>{row("who", "Customer")}{row("tel", "Phone")}{row("item", "Item")}{row("id", e(C.TICKET[0][1]))}{row("bad", "What's wrong", " full tall")}{row("cond", "Condition and what came with it", " full tall")}{row("est", "Estimate")}{row("dep", "Deposit paid")}{row("due", "Ready by")}<div class="tk-r"><dt>Date in</dt><dd></dd></div></dl>
+    <p class="tk-t">I agree to the work described above. Please call me before doing any work that costs more than the estimate.</p>
+    <div class="tk-g"><span>Customer signature</span><span>Date</span></div></div>
+</div></section>
+<section class="sec grey" aria-labelledby="tkTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="tkTitle">What a repair ticket should record.</h2></div><ol class="feats one steps">{"".join(f"<li><h3>{e(a)}</h3><p>{e(b)}</p></li>" for a, b in C.TICKET_TIPS)}</ol></div></section>
+<section class="sec" aria-labelledby="tkIds"><div class="wrap"><div class="head"><h2 class="title" id="tkIds">The number to write down, by trade.</h2></div><div class="wt"><table><thead><tr><th scope="col">What you repair</th><th scope="col">Number</th><th scope="col">Where to find it</th></tr></thead><tbody>{"".join(f'<tr><th scope="row">{e(a)}</th><td>{e(b)}</td><td>{e(d)}</td></tr>' for a, b, d in C.TICKET_IDS)}</tbody></table></div></div></section>
+''' + free_links("repair-ticket") + faq(C.TICKET_FAQ, "About this ticket.", more=False) + end("When paper stops keeping up."))
+
+
+def pricer():
+    f = lambda k, lab, v, mx, unit="": f'<label>{lab}<span class="pr-i"><input id="pr{k}" type="number" inputmode="decimal" min="0" max="{mx}" step="any" value="{v}">{f"<i>{unit}</i>" if unit else ""}</span></label>'
+    out = lambda k, lab, v, c="": f'<div class="pr-o{c}"><dt>{lab}</dt><dd id="pr{k}">{v}</dd></div>'
+    page("repair-price", phead("Repair price calculator", "Work out what to charge for a repair, and what you keep. Put in your own numbers. Nothing you type leaves your browser.", ctas=False, cls="wide") + f'''<section class="sec tight" id="pricer" aria-label="Repair price calculator"><div class="wrap"><div class="calc pr">
+  <form class="tk-f" autocomplete="off"><label>Currency{CUR.format("prCur")}</label>
+    <div class="tk-2">{f("Part", "Part cost", 80, 1000000)}{f("Mark", "Part markup", 40, 1000, "%")}</div>
+    <div class="tk-2">{f("Min", "Time on the job", 45, 10000, "min")}{f("Rate", "Your labor rate, per hour", 90, 100000)}</div>
+    {f("Cost", "What an hour costs you, wages and overhead", 50, 100000)}</form>
+  <div aria-live="polite"><dl>{out("Price", "Charge the customer", "$179.50", " top")}{out("P", "Part, with markup", "$112.00")}{out("L", "Labor", "$67.50")}{out("C", "Your cost, part and time", "$117.50")}{out("K", "You keep", "$62.00")}{out("M", "Margin", "35%")}</dl><p class="cap">Before tax. The numbers filled in are an example, so replace them with yours.</p></div>
+</div></div></section>
+<section class="sec" aria-labelledby="hrTitle"><div class="wrap"><div class="calc pr" id="hourly">
+  <form class="tk-f" autocomplete="off"><h2 class="title" id="hrTitle">What does your hour cost?</h2><p class="lede">Add up a month, then divide by the hours you can bill.</p>
+    <div class="tk-2">{f("Rent", "Rent and bills, a month", 3000, 10000000)}{f("Wage", "Wages, a month", 6000, 10000000)}</div>
+    <div class="tk-2">{f("Hours", "Hours worked, all techs", 320, 100000)}{f("Bill", "Share you can bill", 60, 100, "%")}</div></form>
+  <div aria-live="polite"><dl>{out("H", "An hour costs you", "$46.88", " top")}{out("B", "Hours you can bill", "192")}{out("T", "To keep 30%, charge", "$66.96")}</dl><p class="cap">An example until you put in your own month.</p></div>
+</div></div></section>
+<section class="sec" aria-labelledby="prTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="prTitle">How to price a repair.</h2></div><ol class="feats one steps">{"".join(f"<li><h3>{e(a)}</h3><p>{e(b)}</p></li>" for a, b in C.PRICE_TIPS)}</ol></div></section>
+''' + free_links("repair-price") + faq(C.PRICE_FAQ, "Pricing questions.", more=False) + end("See what every job earns."))
 
 
 # ── pages ──────────────────────────────────────────────────────────────
@@ -468,6 +547,10 @@ def main():
 
     for s in C.TRADES:
         trade(s)
+    for k in C.PLACES:
+        place(k)
+    ticket()
+    pricer()
 
 
 main()
