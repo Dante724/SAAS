@@ -28,6 +28,26 @@ export function Said({ err, done, list }: { err?: string | null; done?: string |
   return null;
 }
 
+export type Missed = { id: number; code: string; why: string };
+/** Scans that didn't go through: one entry each, until it is tried again or cleared by hand, so a unit is never lost quietly. */
+export function MissedScans({ list, what, onRetry, onClear, busy }: {
+  list: Missed[]; /** "wasn't counted" */ what: string; onRetry: (id: number) => void; onClear: (id: number) => void; busy?: boolean;
+}) {
+  if (!list.length) return null;
+  return (
+    <ul role="alert" className="space-y-1 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">
+      {list.map((x) => (
+        <li key={x.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+          <span className="min-w-0 flex-1 basis-48"><span className="font-medium">{x.code} {what}.</span> {x.why}</span>
+          <span className="flex gap-4">
+            <button type="button" disabled={busy} aria-label={`Try ${x.code} again`} onClick={() => onRetry(x.id)} className="hit44 font-medium underline disabled:opacity-50">Try again</button>
+            <button type="button" aria-label={`Clear ${x.code}`} onClick={() => onClear(x.id)} className="hit44 font-medium underline">Clear</button>
+          </span>
+        </li>))}
+    </ul>
+  );
+}
+
 /** A table inside a drawer: thin lines on the drawer's own white, no box around it. */
 export function Lines({ children, min = "", stack }: { children: ReactNode; /** e.g. "sm:min-w-[620px]" */ min?: string; /** Each row becomes a small form on a phone. */ stack?: boolean }) {
   return <div className="sheet-table sheet-tight -mx-4 overflow-x-auto max-sm:mx-0"><table className={`w-full border-collapse text-left ${stack ? "stack-lines max-sm:[&_td]:!p-0 max-sm:[&_td]:!h-auto max-sm:[&_tr]:!px-0.5" : ""} ${min}`}>{children}</table></div>;
