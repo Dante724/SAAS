@@ -169,7 +169,9 @@ const INDUSTRIES: [string, string][] = [["general", "Generic — Assets"], ["aut
   ["powersports", "Powersports — Vehicles (VIN)"], ["marine", "Marine — Vessels (HIN)"],
   ["mobile_phone", "Phone repair — Devices (IMEI/Serial)"], ["computer", "Computer repair — Devices (Serial)"],
   ["small_engine", "Small engine — Equipment (Serial)"], ["tools", "Tool repair — Tools (Serial)"],
-  ["bike", "Bike / cycle — Bikes (Serial)"]];
+  ["bike", "Bike / cycle — Bikes (Serial)"], ["appliance", "Appliance repair — Appliances (Serial)"],
+  ["tailoring", "Tailoring and alterations — Garments"], ["watches", "Watch and clock repair — Timepieces (Serial)"],
+  ["jeweler", "Jewelry repair — Jewelry"]];
 
 // Sections the shop's plan includes (Settings › Single sign-on is Pro).
 const sectionsFor = (me: Me | null) => ALL_NAV.filter((n) => !SEC_FEATURE[n.id] || hasFeature(me, SEC_FEATURE[n.id]!));
@@ -2442,8 +2444,8 @@ export function AssetTrackingSwitch() {
   );
 }
 
-// Several items per job — only offered to tools, small engine / equipment, phone and computer
-// shops (the server enforces the same list: services/multi_asset.ELIGIBLE). Other industries never see it.
+// Several items per job — only offered to tools, small engine / equipment, phone, computer,
+// appliance, tailoring, watch and jewelry shops (the server enforces the same list: services/multi_asset.ELIGIBLE). Other industries never see it.
 function MultiAssetSwitch() {
   const [st, setSt] = useState<{ available: boolean; on: boolean } | null>(null);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);

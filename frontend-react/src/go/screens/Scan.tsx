@@ -6,6 +6,7 @@ import { Camera, CameraOff, Keyboard, Loader2, SearchX } from "lucide-react";
 import { api } from "../../api/client";
 import { useAssets } from "../../hooks/useAssets";
 import { Card, GoButton, Page, goField } from "../components/ui";
+import { useTerminology } from "../../lib/useTerminology";
 import { routeScan, type ScanResolve } from "../lib/scanRoute";
 import { cameraSupported, haptic, startScanner, type Stop } from "../lib/scanner";
 
@@ -13,6 +14,7 @@ type State = { kind: "idle" } | { kind: "camera" } | { kind: "looking"; code: st
 
 export default function Scan() {
   const assets = useAssets();
+  const term = useTerminology();
   const nav = useNavigate();
   const video = useRef<HTMLVideoElement>(null);
   const stopRef = useRef<Stop | null>(null);
@@ -56,7 +58,7 @@ export default function Scan() {
 
   const cameraOn = state.kind === "camera";
   return (
-    <Page title="Scan" subtitle={assets ? "Work order, part, or a device's serial, IMEI or VIN" : "Work order or part"}>
+    <Page title="Scan" subtitle={assets ? (term.form ? `Work order, part, or the number on ${/^[aeiou]/i.test(term.asset) ? "an" : "a"} ${term.asset.toLowerCase()}` : "Work order, part, or a device's serial, IMEI or VIN") : "Work order or part"}>
       <div className="relative aspect-[4/3] md:aspect-video w-full overflow-hidden rounded-xl bg-camera">
         <video ref={video} className={`h-full w-full object-cover ${cameraOn ? "" : "opacity-0"}`} playsInline muted />
         {cameraOn && (
@@ -95,7 +97,7 @@ export default function Scan() {
         <label htmlFor="go-code" className="mb-1.5 flex items-center gap-1.5 px-1 text-go-sub font-semibold text-ink-tertiary"><Keyboard size={14} />Type or use a scanner</label>
         <div className="flex gap-2">
           <input id="go-code" value={manual} onChange={(e) => setManual(e.target.value)} inputMode="text" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
-            enterKeyHint="search" placeholder={assets ? "WO-00123, SKU, serial…" : "WO-00123, SKU…"}
+            enterKeyHint="search" placeholder={assets ? (term.identifier.own ? "WO-00123, SKU, number…" : "WO-00123, SKU, serial…") : "WO-00123, SKU…"}
             className={goField("flex-1 min-w-0")} />
           <GoButton type="submit" variant="primary" className="px-6" disabled={!manual.trim() || state.kind === "looking"}>Go</GoButton>
         </div>

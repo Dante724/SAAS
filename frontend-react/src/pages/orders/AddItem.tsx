@@ -8,6 +8,7 @@ import { KeptLine } from "../../components/customerBox/parts";
 import TeklySelect from "../../components/TeklySelect";
 import { M } from "../../components/Shell";
 import { reqStar, useFormLayout } from "../../lib/formLayout";
+import { example, fieldName, hasPasscode } from "../../lib/itemForm";
 import { useTerminology } from "../../lib/useTerminology";
 import ItemPanel from "./create/ItemPanel";
 import { alsoSaved, blankItem, closed, discarded, extras, inGroup, isBlank, itemBody, itemDefaults, numberFields, numberProblem, shopNeeds, useNumberMoves, withDefaults, type ItemDraft } from "./create/items";
@@ -35,6 +36,7 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
   const box = numberFields(term, group)[0];
   useNumberMoves(d, box.kind, set);
   const { item } = d;
+  const coded = hasPasscode(term.form, item?.asset_type || group) || !!d.passcode;
   const [nameOnly, setNameOnly] = useState(!!kept.typed?.nameOnly);
   const [name, setName] = useState(kept.typed?.name || "");
   const more = useRef<HTMLButtonElement>(null);
@@ -49,7 +51,7 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
   }, []);
   const clear = () => { setFull(false); setD((was) => ({ ...withDefaults(blankItem(), defaults.current), id: was.id, full: was.full, group: was.group, wrong: was.wrong, passcode: was.passcode })); };
   const pick = (m: ItemMatch, p?: ItemDraft) => { clear(); set({ item: m, brand: m.brand || "", model: m.model || "", ...(p ? { newOwner: p.newOwner, passcode: p.passcode, full: p.full } : {}) }); };
-  const extra = extras(d, box.kind, layout), also = item ? [] : alsoSaved(d, numberFields(term, group), layout);
+  const extra = extras(d, box.kind, layout), also = item ? [] : alsoSaved(d, numberFields(term, group), layout, term.form);
 
   function problem(): string | null {
     if (nameOnly) return name.trim() ? null : "Type what it is";
@@ -60,7 +62,7 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
     if (busy) return false;
     const wrong = problem(); if (wrong) { setErr(wrong); return false; }
     setBusy(true); setErr(kept.err = null);
-    const { device_id: _on, ...fresh } = itemBody(d, group, true, layout);
+    const { device_id: _on, ...fresh } = itemBody(d, group, true, layout, box.own);
     const details = nameOnly ? { label: name.trim() }
       : item ? { asset_id: item.id, ...(d.newOwner ? { asset_new_owner: true } : {}), ...(d.passcode.trim() ? { device_passcode: d.passcode.trim() } : {}) } : fresh;
     const bad = await onAdd({ ...details, complaint: d.wrong.trim() || null });
@@ -69,7 +71,7 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
     if (bad) setErr(bad); else onClose();
     return !bad;
   }
-  const some = !isBlank(d) || !!name.trim();
+  const some = !isBlank(d, box.own) || !!name.trim();
   useEffect(() => {
     kept.typed = some ? { nameOnly, name, item: { ...d, waiting: false } } : null;
     onPending(some ? add : null);
@@ -82,26 +84,27 @@ export default function AddItem({ client, kept, onPending, onAdd, onClose }: {
           <input id="add-name" autoFocus value={name} maxLength={100} onChange={(e) => setName(e.target.value)} className={INPUT} placeholder="Charger" /></div>
           : <>
             <div className="col-span-full"><ItemNumberBox offer={full} label={box.label} kind={box.kind} placeholder={box.placeholder} value={d[box.kind]} onChange={(v) => set({ [box.kind]: v })} client={client}
-              picked={item} onPick={(m) => pick(m)} onClear={clear} given={d.serial.trim() ? "" : d.taken} onGiven={(n) => set({ taken: n })} type={group} newOwner={d.newOwner} onNewOwner={(on) => set({ newOwner: on })}
+              picked={item} onPick={(m) => pick(m)} onClear={clear} given={d.serial.trim() ? "" : d.taken} onGiven={(n) => set({ taken: n })} type={group} own={box.own} newOwner={d.newOwner} onNewOwner={(on) => set({ newOwner: on })}
               more={{ label: `Open the full ${term.asset.toLowerCase()} form`, open: () => setFull(true) }} /></div>
-            <div className="col-span-full sm:col-span-2"><label htmlFor="add-group" className={LABEL}>Group</label>
+            <div className={`col-span-full ${box.own ? "sm:col-span-3" : "sm:col-span-2"}`}><label htmlFor="add-group" className={LABEL}>Group</label>
               {item ? <input id="add-group" readOnly value={item.asset_type || group} className={INPUT} />
                 : <TeklySelect id="add-group" value={group} onChange={(e) => set(inGroup(d, term, group, e.target.value))} className={INPUT}>{groups.map((g) => <option key={g}>{g}</option>)}</TeklySelect>}</div>
-            <div className="min-w-0 sm:col-span-2"><label htmlFor="add-brand" className={LABEL}>Brand{!item && reqStar(layout, "brand")}</label>
-              {item ? <input id="add-brand" readOnly value={d.brand} className={INPUT} /> : <NameSuggestInput id="add-brand" field="brand" group={group} template={term.key} value={d.brand} onChange={(v) => set({ brand: v })} className={INPUT} placeholder="Samsung" />}</div>
-            <div className="min-w-0 sm:col-span-2"><label htmlFor="add-model" className={LABEL}>Model{!item && reqStar(layout, "model")}</label>
-              {item ? <input id="add-model" readOnly value={d.model} className={INPUT} /> : <NameSuggestInput id="add-model" field="model" brand={d.brand} group={group} template={term.key} value={d.model} onChange={(v) => set({ model: v })} className={INPUT} placeholder="Galaxy S24 Ultra" />}</div>
+            <div className={`min-w-0 ${box.own ? "col-span-full sm:col-span-3" : "sm:col-span-2"}`}><label htmlFor="add-brand" className={LABEL}>{fieldName(term.form, "brand", "Brand")}{!item && reqStar(layout, "brand")}</label>
+              {item ? <input id="add-brand" readOnly value={d.brand} className={INPUT} /> : <NameSuggestInput id="add-brand" field="brand" group={group} template={term.key} value={d.brand} onChange={(v) => set({ brand: v })} className={INPUT} placeholder={example(term.form, "brand", "Samsung")} />}</div>
+            <div className={`min-w-0 ${box.own ? "col-span-full" : "sm:col-span-2"}`}><label htmlFor="add-model" className={LABEL}>{fieldName(term.form, "model", "Model")}{!item && reqStar(layout, "model")}</label>
+              {item ? <input id="add-model" readOnly value={d.model} className={INPUT} />
+                : box.own ? <input id="add-model" autoComplete="off" maxLength={100} value={d.model} onChange={(e) => set({ model: e.target.value })} className={INPUT} placeholder={example(term.form, "model", "")} /> : <NameSuggestInput id="add-model" field="model" brand={d.brand} group={group} template={term.key} value={d.model} onChange={(v) => set({ model: v })} className={INPUT} placeholder={example(term.form, "model", "Galaxy S24 Ultra")} />}</div>
           </>}
-        <div className={`col-span-full ${nameOnly ? "" : "sm:col-span-4"}`}><label htmlFor="add-wrong" className={LABEL}>What's wrong with it</label>
-          <input id="add-wrong" value={d.wrong} maxLength={4000} onChange={(e) => set({ wrong: e.target.value })} className={INPUT} placeholder="Screen cracked" /></div>
-        {!nameOnly && <div className="col-span-full sm:col-span-2"><label htmlFor="add-passcode" className={LABEL}>Passcode</label>
+        <div className={`col-span-full ${nameOnly || !coded ? "" : "sm:col-span-4"}`}><label htmlFor="add-wrong" className={LABEL}>What's wrong with it</label>
+          <input id="add-wrong" value={d.wrong} maxLength={4000} onChange={(e) => set({ wrong: e.target.value })} className={INPUT} placeholder={example(term.form, "problem", "Screen cracked")} /></div>
+        {!nameOnly && coded && <div className="col-span-full sm:col-span-2"><label htmlFor="add-passcode" className={LABEL}>Passcode</label>
           <input id="add-passcode" type="password" autoComplete="off" value={d.passcode} onChange={(e) => set({ passcode: e.target.value })} title="Kept locked on the item. Only staff who are allowed can see it." className={INPUT} placeholder="Optional" /></div>}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
         {!nameOnly && !item && <button ref={more} type="button" onClick={() => setFull(true)} className="hit44 rounded text-sm font-medium text-primary hover:underline">More details</button>}
         {!nameOnly && !item && extra && !also.length && <span className="-ml-2 min-w-0 truncate text-label text-ink-tertiary">{extra}</span>}
         {!nameOnly && !!also.length && <KeptLine names={also} onDiscard={() => { set(discarded(d, numberFields(term, group))); more.current?.focus(); }} />}
-        <button type="button" onClick={() => { setNameOnly((v) => !v); setErr(null); }} className="hit44 rounded text-sm font-medium text-primary hover:underline">{nameOnly ? "It has a number" : "Add it by name only"}</button>
+        <button type="button" onClick={() => { setNameOnly((v) => !v); setErr(null); }} className="hit44 rounded text-sm font-medium text-primary hover:underline">{nameOnly ? (box.own ? `Describe the ${term.asset.toLowerCase()}` : "It has a number") : "Add it by name only"}</button>
       </div>
       {err && <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-rose-700"><M n="error" c="mt-0.5 text-base" />{err}</p>}
       <div className="mt-4 flex items-center gap-2.5">

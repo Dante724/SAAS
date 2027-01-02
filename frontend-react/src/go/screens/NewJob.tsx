@@ -11,6 +11,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { CalendarClock, Camera, Check, ChevronLeft, Loader2, PenLine, Plus, Search, Smartphone, UserPlus, X } from "lucide-react";
 import { api } from "../../api/client";
 import { useMe } from "../../context/Me";
+import { example, fieldName } from "../../lib/itemForm";
+import { useTerminology } from "../../lib/useTerminology";
 import { useAssets, useAssetsCheck } from "../../hooks/useAssets";
 import { Card, GoButton, IconButton, Page, PrimaryButton, goArea, goField } from "../components/ui";
 import Chip from "../components/Chip";
@@ -46,6 +48,9 @@ export default function NewJob() {
   const wide = useWide();
   const { me, can } = useMe();
   const assets = useAssets(), checkAssets = useAssetsCheck();
+  // A trade with its own item form (garments, watches…) is asked in its own words, and for its kind of item.
+  const words = useTerminology(), trade = words.form, own = !!words.identifier.own;
+  const itemWord = trade ? words.asset : "Device";
   const fmt = (n?: number | null) => money(me?.currency, n);
   const staff = useStaff();
   const mayEstimate = can("can_create_estimates");
@@ -184,14 +189,14 @@ export default function NewJob() {
     setMissing(new Set(gaps));
     if (gaps.length) { toast({ title: "A few check-in questions are needed", body: gaps.join(", "), tone: "warn" }); return; }
     if (!depositOk) { toast({ title: "Check the deposit amount", body: `"${deposit.trim()}" isn't an amount we can read exactly. Use digits, e.g. 1500 or 12.50.`, tone: "warn" }); return; }
-    if (asksItem && client && newDevice && !Object.values(newDevice).some((v) => v.trim())) {
-      toast({ title: "Add the device", body: "Enter its brand, model or number. No device on this job? Tap New device again to leave it out.", tone: "warn" }); return;
+    if (asksItem && client && newDevice && !Object.values(newDevice).some((v) => v?.trim())) {
+      toast({ title: `Add the ${itemWord.toLowerCase()}`, body: trade ? `Say what it is. Nothing on this job? Tap ${itemWord} again to leave it out.` : "Enter its brand, model or number. No device on this job? Tap New device again to leave it out.", tone: "warn" }); return;
     }
     setBusy("Creating…"); setTaken(null);
     try {
       const body = orderBody({
         isEstimate, clientId: client?.id, deviceId, newDevice, complaint, assignedToId: who === "me" ? me?.id : who || null,
-        priority, dueAt: dueAt || null, typeId, customData: values, codeKeys: fields.filter((f) => f.locked).map((f) => f.key), condition, lines,
+        priority, dueAt: dueAt || null, typeId, customData: values, codeKeys: fields.filter((f) => f.locked).map((f) => f.key), condition, lines, ownNumbers: own,
       });
       const o = await api.postOnce<{ id: string; order_number: string }>("/orders", body, jobKey.current);
       if (photos.length) {
@@ -326,15 +331,15 @@ export default function NewJob() {
 
       {client && assets && (
         <section className="mb-5">
-          <Label>Device</Label>
+          <Label>{itemWord}</Label>
           <div className="flex flex-wrap gap-2">
             {(client.devices || []).map((d) => (
-              <Chip key={d.id} on={deviceId === d.id} tick icon={<Smartphone size={16} />} onClick={() => { setDeviceId(d.id); setNewDevice(null); }}>
+              <Chip key={d.id} on={deviceId === d.id} tick icon={trade ? undefined : <Smartphone size={16} />} onClick={() => { setDeviceId(d.id); setNewDevice(null); }}>
                 {deviceLabel(d)}
               </Chip>
             ))}
             <Chip on={!!newDevice} icon={<Plus size={16} />} onClick={() => { setDeviceId(null); setTaken(null); setNewDevice(newDevice ? null : { brand: "", model: "", serial: "", imei: "" }); }}>
-              New device
+              {trade ? itemWord : `New ${itemWord.toLowerCase()}`}
             </Chip>
           </div>
           {taken && newDevice && (
@@ -348,17 +353,20 @@ export default function NewJob() {
             </div>
           )}
           {newDevice && (            <>
+              {trade && <div role="group" aria-label="Group" className="mt-3 flex flex-wrap gap-2">
+                {words.groups.map((g) => <Chip key={g.key} on={newDevice.group === g.label} onClick={() => setNewDevice({ ...newDevice, group: newDevice.group === g.label ? "" : g.label })}>{g.label}</Chip>)}
+              </div>}
               <div className="mt-2 grid grid-cols-2 gap-2">
-                <input value={newDevice.brand} onChange={(e) => setNewDevice({ ...newDevice, brand: e.target.value })} placeholder="Brand" aria-label="Brand" className={field} />
-                <input value={newDevice.model} onChange={(e) => setNewDevice({ ...newDevice, model: e.target.value })} placeholder="Model" aria-label="Model" className={field} />
-                <input value={newDevice.imei} onChange={(e) => setNewDevice({ ...newDevice, imei: e.target.value })} placeholder="IMEI" aria-label="IMEI" autoCapitalize="characters" autoCorrect="off" spellCheck={false} autoComplete="off" className={`${field} col-span-2 md:col-span-1`} />
-                <input value={newDevice.serial} onChange={(e) => setNewDevice({ ...newDevice, serial: e.target.value })} placeholder="Serial number" aria-label="Serial number" autoCapitalize="characters" autoCorrect="off" spellCheck={false} autoComplete="off" className={`${field} col-span-2 md:col-span-1`} />
-                {(newDevice.brand.trim() || newDevice.model.trim()) && !newDevice.imei.trim() && !newDevice.serial.trim() && <p className="col-span-2 text-go-sub text-ink-secondary">No number on it? Leave these empty and it gets one when you save.</p>}
+                <input value={newDevice.brand} onChange={(e) => setNewDevice({ ...newDevice, brand: e.target.value })} placeholder={trade ? `Brand, e.g. ${example(trade, "brand", "")}` : "Brand"} aria-label="Brand" className={field} />
+                <input value={newDevice.model} onChange={(e) => setNewDevice({ ...newDevice, model: e.target.value })} placeholder={fieldName(trade, "model", "Model")} aria-label={fieldName(trade, "model", "Model")} className={field} />
+                {!trade && <input value={newDevice.imei} onChange={(e) => setNewDevice({ ...newDevice, imei: e.target.value })} placeholder="IMEI" aria-label="IMEI" autoCapitalize="characters" autoCorrect="off" spellCheck={false} autoComplete="off" className={`${field} col-span-2 md:col-span-1`} />}
+                {!own && <input value={newDevice.serial} onChange={(e) => setNewDevice({ ...newDevice, serial: e.target.value })} placeholder="Serial number" aria-label="Serial number" autoCapitalize="characters" autoCorrect="off" spellCheck={false} autoComplete="off" className={`${field} col-span-2 ${trade ? "" : "md:col-span-1"}`} />}
+                {!own && (newDevice.brand.trim() || newDevice.model.trim() || newDevice.group) && !newDevice.imei.trim() && !newDevice.serial.trim() && <p className="col-span-2 text-go-sub text-ink-secondary">No number on it? Leave these empty and it gets one when you save.</p>}
               </div>
               <p className="mt-3 mb-2 px-1 text-go-sub font-semibold text-ink-tertiary">Condition at drop-off</p>
-              <input value={condition} onChange={(e) => setCondition(e.target.value)} placeholder="Marks, cracks, missing parts…" aria-label="Condition at drop-off" className={field} />
+              <input value={condition} onChange={(e) => setCondition(e.target.value)} placeholder={trade ? "Marks, damage, missing parts…" : "Marks, cracks, missing parts…"} aria-label="Condition at drop-off" className={field} />
               <div className="mt-2 flex flex-wrap gap-2">
-                {CONDITIONS.map((c) => <Chip key={c} onClick={() => setCondition((cur) => addProblem(cur, c))}>{c}</Chip>)}
+                {(trade?.marks || CONDITIONS).map((c) => <Chip key={c} onClick={() => setCondition((cur) => addProblem(cur, c))}>{c}</Chip>)}
               </div>
             </>
           )}
@@ -370,7 +378,7 @@ export default function NewJob() {
         <textarea value={complaint} onChange={(e) => setComplaint(e.target.value)} rows={3} placeholder="What's wrong?" aria-label="Problem"
           className={goArea("min-h-[5.5rem]")} />
         {assets && <div className="mt-2 flex flex-wrap gap-2">
-          {PROBLEMS.map((p) => <Chip key={p} onClick={() => setComplaint((c) => addProblem(c, p))}>{p}</Chip>)}
+          {(trade?.problems || PROBLEMS).map((p) => <Chip key={p} onClick={() => setComplaint((c) => addProblem(c, p))}>{p}</Chip>)}
         </div>}
       </section>
 
@@ -491,7 +499,7 @@ export default function NewJob() {
             <Card className="p-4 space-y-2.5 text-go-body">
               <p className="text-go-sub font-semibold text-ink-tertiary">Booking in</p>
               <Row k="Customer" v={client?.name || NO_CUSTOMER} />
-              {assets && <Row k="Device" v={deviceId ? deviceLabel((client?.devices || []).find((d) => d.id === deviceId) || { id: "" }) : newDevice && (newDevice.brand || newDevice.model) ? `${newDevice.brand} ${newDevice.model}`.trim() : "—"} />}
+              {assets && <Row k={itemWord} v={deviceId ? deviceLabel((client?.devices || []).find((d) => d.id === deviceId) || { id: "" }) : newDevice && (newDevice.brand || newDevice.model || newDevice.group) ? `${newDevice.brand} ${newDevice.model}`.trim() || newDevice.group || "—" : "—"} />}
               <Row k="Problem" v={complaint.trim() || "—"} />
               {types.length > 1 && <Row k="Type" v={types.find((t) => t.id === typeId)?.name || "—"} />}
               <Row k="Priority" v={PRIORITY_LABEL[priority]} warn={priority > 0} />

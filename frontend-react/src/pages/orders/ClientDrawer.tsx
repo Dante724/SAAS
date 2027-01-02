@@ -26,7 +26,7 @@ import CustomFields from "../../components/CustomFields";
 import AssetDrawer from "./AssetDrawer";
 import CreateOrderDrawer from "./CreateOrderDrawer";
 import SupplierPanel from "../clients/SupplierPanel";
-import { useTerminology } from "../../lib/useTerminology";
+import { numberWord, useTerminology } from "../../lib/useTerminology";
 import { useFormLayout, LayoutFields, reqStar, missingRequired, has } from "../../lib/formLayout";
 import { ClientCreditNotes } from "../invoices/CreditNotesList";
 import { loadFailed } from "../../lib/notice";
@@ -332,7 +332,7 @@ function DevicesTab({ devices, onOpen }: { devices?: any[]; onOpen: (id?: string
         <button type="button" key={dv.id} disabled={!dv.id} onClick={() => onOpen(dv.id)}
           className={`${sectionCard} w-full text-left p-3.5 flex items-center gap-3 transition-colors ${dv.id ? "hover:border-slate-300" : "cursor-default"}`}>
           <div className="flex-1"><div className="text-xs font-semibold text-ink-primary">{[dv.brand, dv.model].filter(Boolean).join(" ") || term.asset}</div>
-            {(dv.serial || dv.imei) && <div className="text-xs text-ink-tertiary font-mono">{[dv.serial ? `SN: ${dv.serial}` : "", dv.imei ? `IMEI: ${dv.imei}` : ""].filter(Boolean).join(" · ")}</div>}</div>
+            {(dv.serial || dv.imei) && <div className="text-xs text-ink-tertiary font-mono">{[dv.serial ? (numberWord(dv, term, "SN") === "SN" ? `SN: ${dv.serial}` : `Number ${dv.serial}`) : "", dv.imei ? `IMEI: ${dv.imei}` : ""].filter(Boolean).join(" · ")}</div>}</div>
           {dv.id && <M n="chevron_right" c="text-ink-tertiary text-base" />}
         </button>
       ))}

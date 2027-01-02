@@ -14,6 +14,7 @@ import { fileForUpload } from "../lib/media";
 
 export type Field = {
   key: string; label: string; type: string; required?: boolean; placeholder?: string; options?: string[];
+  groups?: string[];   // only for these kinds of item
   show_when?: { key: string; op: string; value?: string } | null;
 };
 export type Form = {
@@ -21,6 +22,7 @@ export type Form = {
   groups: { key: string; label: string; identifier: { primary: string; allowed: string[] } }[];
   fields: Field[]; reading: { key: string; label: string } | null;
   job_types: { id: string; name: string; fields: Field[] }[]; device_fields: Field[];
+  no_number?: boolean; trade?: boolean;   // garments and jewelry carry no number; these trades have their own words
   terms: string; require_photo: boolean; welcome_text: string;
 };
 type Page = {
@@ -265,7 +267,7 @@ export default function PublicCheckin({ token }: { token: string }) {
   const mustAsk = asked.filter((f) => f.required);
   const mayAsk = asked.filter((f) => !f.required);
   const core = form.fields.filter((f) => CORE.has(f.key));
-  const extra = form.fields.filter((f) => !CORE.has(f.key));
+  const extra = form.fields.filter((f) => !CORE.has(f.key) && (!f.groups?.length || f.groups.includes(group)));
   const setAnswer = (k: string, v: unknown) => setAnswers((a) => ({ ...a, [k]: v }));
   const asset = form.asset_label?.toLowerCase();
 
@@ -358,9 +360,9 @@ export default function PublicCheckin({ token }: { token: string }) {
           <Chips items={form.job_types.map((t) => ({ k: t.id, label: t.name }))} value={jobType} onPick={setJobType} accent={accent} />
           <div className="h-5" />
         </>)}
-        <label htmlFor="ci-issue" className={form.job_types.length > 1 ? "mb-2 block text-base font-semibold" : "mb-3 block text-title font-semibold"}>What's wrong?</label>
+        <label htmlFor="ci-issue" className={form.job_types.length > 1 ? "mb-2 block text-base font-semibold" : "mb-3 block text-title font-semibold"}>{form.no_number ? "What do you need done?" : "What's wrong?"}</label>
         <textarea id="ci-issue" value={issue} onChange={(e) => setIssue(e.target.value)} rows={3}
-          placeholder={jt ? `A few words about the ${jt.name.toLowerCase()} problem` : "A few words is plenty"}
+          placeholder={jt && !form.no_number ? `A few words about the ${jt.name.toLowerCase()} problem` : "A few words is plenty"}
           className={textareaCls} />
         {mustAsk.length > 0 && <div className="mt-3 space-y-3">{mustAsk.map((f) => <FieldInput key={f.key} f={f} value={answers[f.key]} onChange={(v) => setAnswer(f.key, v)} />)}</div>}
 
@@ -368,7 +370,7 @@ export default function PublicCheckin({ token }: { token: string }) {
           <div className="mt-3 grid grid-cols-2 gap-3">
             <Float id="ci-tag" label="Key tag number"><input id="ci-tag" value={keyTag} onChange={(e) => setKeyTag(e.target.value)} placeholder=" " className={inputCls} /></Float>
             <label className={buttonClass("secondary", "lg", "mt-6 w-full cursor-pointer text-center")}>
-              {photos.length ? `${photos.length} photo${photos.length > 1 ? "s" : ""} · add` : `${asset ? "Dashboard photo" : "Add a photo"}${form.require_photo ? "" : " (optional)"}`}
+              {photos.length ? `${photos.length} photo${photos.length > 1 ? "s" : ""} · add` : `${asset && !form.trade ? "Dashboard photo" : "Add a photo"}${form.require_photo ? "" : " (optional)"}`}
               <input id="ci-photo" type="file" accept="image/*" capture="environment" onChange={(e) => addPhoto(e.target.files)} className="sr-only" />
             </label>
           </div>
@@ -389,7 +391,7 @@ export default function PublicCheckin({ token }: { token: string }) {
             </div>
           ) : (<>
             {form.groups.length > 1 && <div className="mb-3"><Chips items={form.groups.map((x) => ({ k: x.key, label: x.label }))} value={group} onPick={setGroup} accent={accent} /></div>}
-            <div className="flex gap-2">
+            {!form.no_number && <><div className="flex gap-2">
               <div className="flex-1">
                 <Float id="ci-ident" label={`${idLabel} (optional)`}>
                   <input id="ci-ident" value={ident} onChange={(e) => setIdent(e.target.value)} onBlur={() => identify(ident)}
@@ -398,7 +400,7 @@ export default function PublicCheckin({ token }: { token: string }) {
               </div>
               <div className="flex h-11 items-center self-end"><ScanButton onScan={(code) => { setIdent(code); identify(code); }} title={`Scan the ${idLabel}`} /></div>
             </div>
-            <p className={`mt-1.5 text-sm ${hint ? "text-amber-700" : "text-ink-tertiary"}`}>{hint || `${ID_HINT[idKind] || ""}${ID_HINT[idKind] ? ". " : ""}No ${idLabel}? Just tell us below.`}</p>
+            <p className={`mt-1.5 text-sm ${hint ? "text-amber-700" : "text-ink-tertiary"}`}>{hint || `${form.trade ? "Usually on a label or on the back. " : `${ID_HINT[idKind] || ""}${ID_HINT[idKind] ? ". " : ""}`}No ${form.trade ? idLabel.toLowerCase() : idLabel}? Just tell us below.`}</p></>}
             {core.length > 0 && <div className="mt-3 grid grid-cols-2 gap-3">{core.map((f) => <FieldInput key={f.key} f={f} value={answers[f.key]} onChange={(v) => setAnswer(f.key, v)} />)}</div>}
           </>)}
           </> : <H2>Anything else?</H2>}

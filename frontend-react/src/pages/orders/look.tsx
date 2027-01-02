@@ -20,7 +20,7 @@ export function Avatar({ name, size = 28, personId }: { name?: string | null; si
   return <span className="rounded-full grid place-items-center font-semibold flex-shrink-0 leading-none" style={{ width: size, height: size, background: tint(hue), color: hueText(hue), fontSize: Math.max(11, Math.round(size * 0.4)) }}>{ini}</span>;
 }
 
-const DEVICE_ICON: [RegExp, string][] = [[/phone|iphone|galaxy|pixel|oneplus/i, "smartphone"], [/ipad|tab/i, "devices"], [/mac|laptop|book/i, "laptop"],
+const DEVICE_ICON: [RegExp, string][] = [[/phone|iphone|galaxy|pixel|oneplus/i, "smartphone"], [/ipad|tab(?!le)|tablet/i, "devices"], [/mac|laptop|book/i, "laptop"],
   [/watch/i, "devices"], [/boat|marine|engine|outboard|yacht/i, "sailing"], [/car|truck|vehicle|auto/i, "directions_car"], [/bike|cycle/i, "pedal_bike"]];
 export const deviceIcon = (d: Order["device"]) => {
   const t = `${d?.asset_type || ""} ${d?.brand || ""} ${d?.model || ""}`;

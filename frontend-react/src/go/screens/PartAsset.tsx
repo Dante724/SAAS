@@ -8,6 +8,7 @@ import { useAssets } from "../../hooks/useAssets";
 import { Card, Empty, Group, Page, Section, SkeletonRows, goButtonClass } from "../components/ui";
 import { JobRow } from "./Today";
 import { useStatuses } from "../lib/useGo";
+import { numberWord, useTerminology } from "../../lib/useTerminology";
 
 function useBack() {
   const nav = useNavigate();
@@ -65,7 +66,7 @@ export function Part() {
   );
 }
 
-type Asset = { id: string; brand?: string; model?: string; asset_label?: string; asset_type?: string; serial?: string; imei?: string; vin?: string; hin?: string; owner_name?: string;
+type Asset = { id: string; own_number?: boolean; template_key?: string; brand?: string; model?: string; asset_label?: string; asset_type?: string; serial?: string; imei?: string; vin?: string; hin?: string; owner_name?: string;
   history: { id: string; order_number: string; status: string; total?: number; created_at?: string }[] };
 
 export function AssetScreen() {
@@ -80,13 +81,15 @@ function AssetOnFile() {
   const back = useBack();
   const { byKey } = useStatuses();
   const { data, err } = useLoad<Asset>(`/assets/${encodeURIComponent(id)}`);
-  const noun = data?.asset_label || data?.asset_type || "Device";
-  if (err) return <Page title="Device" back={back}><Empty icon={<AlertTriangle size={22} />} title="Can't open this device" body={err} /></Page>;
-  if (!data) return <Page title="Device" back={back}><SkeletonRows n={2} /></Page>;
+  const term = useTerminology();
+  const word = term.form ? term.asset : "Device";
+  const noun = data?.asset_label || data?.asset_type || word;
+  if (err) return <Page title={word} back={back}><Empty icon={<AlertTriangle size={22} />} title={`Can't open this ${word.toLowerCase()}`} body={err} /></Page>;
+  if (!data) return <Page title={word} back={back}><SkeletonRows n={2} /></Page>;
   return (
     <Page title={[data.brand, data.model].filter(Boolean).join(" ") || noun} back={back} subtitle={data.owner_name ? `${noun} · ${data.owner_name}` : noun}>
       <Card className="p-4">
-        <Row k="Serial" v={data.serial} />
+        <Row k={numberWord(data, term)} v={data.serial} />
         <Row k="IMEI" v={data.imei} />
         <Row k="VIN" v={data.vin} />
         <Row k="HIN" v={data.hin} />
