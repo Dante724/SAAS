@@ -71,4 +71,30 @@ describe("TeklySelect (the Tekly dropdown panel)", () => {
     expect(onSearch).toHaveBeenLastCalledWith("");                   // closed: the full list again next time
     expect(screen.getByRole("combobox", { name: "Product" })).toHaveTextContent("Part 0");
   });
+
+  it("keeps an Enter that comes before the answer, and picks once it is here", () => {
+    const onChange = vi.fn();
+    const Scanned = ({ hits, searching, failed }: { hits: string[]; searching?: boolean; failed?: boolean }) => (
+      <TeklySelect forcePanel aria-label="Product" value="" onChange={onChange} onSearch={() => {}} searching={searching} searchFailed={failed} searchHint="Name, SKU or barcode">
+        <option value="">Select…</option>{hits.map((n) => <option key={n} value={n}>{n}</option>)}
+      </TeklySelect>);
+    const first = Array.from({ length: 20 }, (_, i) => `Part 59 ${i}`);
+    const view = render(<Scanned hits={first} />);
+    const scan = () => {
+      fireEvent.click(screen.getByRole("combobox", { name: "Product" }));
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "59" } });
+      view.rerender(<Scanned hits={first} searching />);
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+      expect(onChange).not.toHaveBeenCalled();                     // not one of the first few that happens to match
+    };
+    scan();
+    view.rerender(<Scanned hits={[]} failed />);                     // no answer: nothing is picked, and it says so
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't search. Try again");
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+    view.rerender(<Scanned hits={first} />);
+    scan();
+    view.rerender(<Scanned hits={["USB cable"]} />);
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ target: { value: "USB cable" } }));
+  });
 });
