@@ -25,6 +25,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import settings
 from backend.models import Client, ConsentLog, Invoice, NotificationLog, Order, Organisation
+from backend.services import revenue as money_rules
+from backend.services.dates import wall_now_for
+from backend.services.job_customer import CHANGED as CUSTOMER_CHANGED
+from backend.services.quick_filters import quote_open, quote_rested, quote_waiting
 
 log = logging.getLogger("tekly.sense.agents")
 
@@ -44,6 +48,13 @@ WINBACK_GAP = timedelta(days=180)
 QUOTE_MAX_AGE = timedelta(days=30)
 DRAFT_TTL = timedelta(days=7)                              # an unapproved draft goes stale after this
 INVOICE_MAX_AGE = timedelta(days=120)                      # collections leaves very old debts to people
+# Stopped because of something the shop did, not the customer: the message never counts as one of the
+# tries for that invoice or quote, so a right one can be written the same day.
+AMOUNT_CHANGED = "The amount owed changed since this was written"
+PAYER_CHANGED = "This is for someone else now"
+NOT_DUE_YET = "The day to pay was moved later since this was written"
+SENT_AGAIN = "The quote was sent again since this was written"
+NOT_A_TRY = (AMOUNT_CHANGED, PAYER_CHANGED, NOT_DUE_YET, SENT_AGAIN, CUSTOMER_CHANGED)
 CHANNELS = ("sms", "email")                                # WhatsApp needs approved templates: not yet
 MARKETING_CHANNELS = ("email",)                            # win-back: email only (US texts need written consent)
 
@@ -190,17 +201,32 @@ def _money(org, v) -> str:
     return format_money(v, getattr(org, "currency", None) or symbol_for(code, ""), code)
 
 
+_payer = func.coalesce(Invoice.payer_client_id, Invoice.client_id)     # who is asked to pay
+
+
+def _owed(inv) -> float:
+    """What is left to pay: total less payments less credit notes (revenue.invoice_owed)."""
+    return round(float(inv.total or 0) - float(inv.amount_paid or 0) - float(inv.credited or 0), 2)
+
+
+def _due_sentence(org, inv) -> str:
+    """What a reminder says is owed. send_check looks for the same words again, so a message whose
+    amount is no longer right is never sent, whatever the names around it contain."""
+    return f"invoice {inv.invoice_number} for {_money(org, _owed(inv))} is now due."
+
+
 async def _candidates(db: AsyncSession, org: Organisation, agent: str, cfg: dict, now: datetime) -> list[tuple]:
     """(entity id, client, order id or None, subject, body) for one agent, oldest need first."""
     out = []
     if agent == "collections":
-        owed = Invoice.total - func.coalesce(Invoice.amount_paid, 0)
         rows = (await db.execute(
             # the person who pays (when someone else pays for the job), else the customer
-            select(Invoice, Client).join(Client, Client.id == func.coalesce(Invoice.payer_client_id, Invoice.client_id))
+            select(Invoice, Client).join(Client, Client.id == _payer)
             .where(Invoice.org_id == org.id, Client.org_id == org.id,
-                   Invoice.status.notin_(("paid", "cancelled", "draft")), owed > 0,
-                   Invoice.due_at <= now - timedelta(days=int(cfg["wait_days"])),
+                   *money_rules.unpaid_invoice_conds(org.id, await money_rules.dropped_keys(db, org.id),
+                                                     every_job_live=True),
+                   # the day after the last day to pay is the first one late
+                   money_rules.invoice_overdue(await wall_now_for(db, org.id, now), int(cfg["wait_days"]) - 1),
                    Invoice.due_at >= now - INVOICE_MAX_AGE)
             .order_by(Invoice.due_at).limit(500))).all()
         locs = {}
@@ -209,19 +235,16 @@ async def _candidates(db: AsyncSession, org: Organisation, agent: str, cfg: dict
             locs = dict((await db.execute(select(Order.id, Order.location_id).where(
                 Order.org_id == org.id, Order.id.in_(oids)))).all())
         for inv, c in rows:
-            due = float(inv.total or 0) - float(inv.amount_paid or 0)
-            body = (f"Hi {_first(c.name)}, a friendly reminder from {org.name}: invoice {inv.invoice_number} "
-                    f"for {_money(org, due)} is now due. Reply here if you have any questions.")
+            body = (f"Hi {_first(c.name)}, a friendly reminder from {org.name}: {_due_sentence(org, inv)} "
+                    "Reply here if you have any questions.")
             out.append((inv.id, c, inv.order_id, f"Invoice {inv.invoice_number} from {org.name}", body,
                         locs.get(inv.order_id) or await only_location(db, org.id)))
     elif agent == "quote_followup":
         rows = (await db.execute(
             select(Order, Client).join(Client, Client.id == Order.client_id)
-            .where(Order.org_id == org.id, Client.org_id == org.id, Order.is_estimate == True,  # noqa: E712
-                   Order.archived == False, Order.estimate_approved_at.is_(None),  # noqa: E712
-                   Order.converted_order_id.is_(None),
-                   Order.created_at <= now - timedelta(days=int(cfg["wait_days"])),
-                   Order.created_at >= now - QUOTE_MAX_AGE)
+            .where(Order.org_id == org.id, Client.org_id == org.id,
+                   *quote_waiting(org.id, now, int(cfg["wait_days"]), QUOTE_MAX_AGE.days),
+                   quote_rested(org.id, now - timedelta(days=int(cfg["wait_days"]))))
             .order_by(Order.created_at).limit(500))).all()
         for o, c in rows:
             body = (f"Hi {_first(c.name)}, just checking in on your quote {o.order_number} from {org.name}. "
@@ -243,7 +266,7 @@ async def _candidates(db: AsyncSession, org: Organisation, agent: str, cfg: dict
         for c, _ in rows:
             body = (f"Hi {_first(c.name)}, it's been a while since we saw you at {org.name}. "
                     "If anything needs a look, reply here and we'll fit you in.")
-            out.append((c.id, c, None, f"It's been a while — {org.name}", body, await only_location(db, org.id)))
+            out.append((c.id, c, None, f"{org.name}: it's been a while", body, await only_location(db, org.id)))
     return out
 
 
@@ -275,13 +298,14 @@ async def run_agents(db: AsyncSession, org_id: str, now: Optional[datetime] = No
     # Earlier agent messages (discarded and expired ones count too, so a draft the owner threw
     # away isn't redrafted an hour later). Read once, 180 days back (the longest gap).
     prior = (await db.execute(select(NotificationLog.trigger_event, NotificationLog.client_id,
-                                     NotificationLog.created_at, NotificationLog.status).where(
+                                     NotificationLog.created_at, NotificationLog.status,
+                                     NotificationLog.error).where(
         NotificationLog.org_id == org_id, NotificationLog.trigger_event.like("agent.%"),
         NotificationLog.created_at >= now - WINBACK_GAP))).all()
     by_entity: dict[str, list] = {}
     by_client: dict[str, list] = {}
-    for ev, cid, when, status in prior:
-        if ":" in (ev or ""):
+    for ev, cid, when, status, why in prior:
+        if ":" in (ev or "") and not (status == "skipped" and why in NOT_A_TRY):
             by_entity.setdefault(ev, []).append(when)
         if cid and status in LIVE:
             by_client.setdefault(cid, []).append(when)
@@ -347,20 +371,42 @@ async def _config(db: AsyncSession, org_id: str) -> dict:
 
 
 # ── Send time ───────────────────────────────────────────────────────────────────
-async def _still_due(db: AsyncSession, org_id: str, agent: str, entity: str) -> tuple[bool, Optional[str]]:
-    """Is the reason for this message still true? Returns (yes/no, location for opening hours)."""
+NOT_NEEDED = "No longer needed (paid, answered or removed)"
+
+
+async def _still_due(db: AsyncSession, org: Organisation, agent: str, entity: str, msg: NotificationLog,
+                     wait_days: int, now: datetime) -> tuple[Optional[str], Optional[str]]:
+    """Is the reason for this message still true, and is it still for this person? Returns (None or why
+    not, location for opening hours)."""
+    org_id = org.id
     if agent == "collections":
-        inv = (await db.execute(select(Invoice).where(Invoice.id == entity, Invoice.org_id == org_id))).scalar_one_or_none()
-        if inv is None or inv.status in ("paid", "cancelled", "draft") or float(inv.total or 0) - float(inv.amount_paid or 0) <= 0:
-            return False, None
+        # the same rule it was written under: still owed after credit notes, no dropped or deleted job
+        inv = (await db.execute(select(Invoice).where(Invoice.id == entity, *money_rules.unpaid_invoice_conds(
+            org_id, await money_rules.dropped_keys(db, org_id), every_job_live=True)))).scalar_one_or_none()
+        if inv is None:
+            return NOT_NEEDED, None
+        if msg.client_id != (inv.payer_client_id or inv.client_id):
+            return PAYER_CHANGED, None
+        if _due_sentence(org, inv) not in (msg.body or ""):
+            return AMOUNT_CHANGED, None          # part of it was paid or credited since
+        if (await db.execute(select(Invoice.id).where(Invoice.id == inv.id, money_rules.invoice_overdue(
+                await wall_now_for(db, org_id, now))))).first() is None:
+            return NOT_DUE_YET, None
         loc = (await db.execute(select(Order.location_id).where(Order.id == inv.order_id))).scalar_one_or_none() if inv.order_id else None
-        return True, loc or await only_location(db, org_id)
+        return None, loc or await only_location(db, org_id)
     if agent == "quote_followup":
-        o = (await db.execute(select(Order).where(Order.id == entity, Order.org_id == org_id))).scalar_one_or_none()
-        if o is None or o.archived or o.estimate_approved_at or o.converted_order_id:
-            return False, None
-        return True, o.location_id
-    return True, await only_location(db, org_id)
+        # however old it is by now: only an answer, or closing the quote, ends the follow-up
+        o = (await db.execute(select(Order).where(
+            Order.id == entity, Order.org_id == org_id, *quote_open(org_id)))).scalar_one_or_none()
+        if o is None:
+            return NOT_NEEDED, None
+        if msg.client_id != o.client_id:
+            return PAYER_CHANGED, None
+        if (await db.execute(select(Order.id).where(Order.id == o.id, quote_rested(
+                org_id, now - timedelta(days=wait_days))))).first() is None:
+            return SENT_AGAIN, None
+        return None, o.location_id
+    return None, await only_location(db, org_id)
 
 
 async def send_check(db: AsyncSession, org_id: str, msg: NotificationLog, now: datetime) -> tuple[str, Optional[datetime]]:
@@ -374,10 +420,10 @@ async def send_check(db: AsyncSession, org_id: str, msg: NotificationLog, now: d
         return "stop", "The agent was turned off before this was sent"
     if agent == "win_back" and msg.client_id and not await marketing_ok(db, org_id, msg.client_id):
         return "stop", "No marketing consent"
-    still, location_id = await _still_due(db, org_id, agent, entity)
-    if not still:
-        return "stop", "No longer needed (paid, answered or removed)"
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one()
+    why, location_id = await _still_due(db, org, agent, entity, msg, int(cfg[agent].get("wait_days") or 0), now)
+    if why:
+        return "stop", why
     when = await next_open(db, org, now, location_id, marketing=agent == "win_back")
     if when > now:
         return "later", when
@@ -393,30 +439,38 @@ def email_headers(msg: NotificationLog) -> Optional[dict]:
 
 
 # ── Approving ───────────────────────────────────────────────────────────────────
-async def approve(db: AsyncSession, org_id: str, ids: list[str], now: Optional[datetime] = None) -> int:
+async def _picked(db: AsyncSession, org_id: str, ids: list[str], may: list) -> tuple:
+    """(the drafts among `ids` this person may send, what became of the others). `may`:
+    scoping.draft_conds. Somebody else can have sent or discarded one meanwhile: that one failed."""
+    waiting = [NotificationLog.org_id == org_id, NotificationLog.id.in_(ids), NotificationLog.status == "draft",
+               NotificationLog.trigger_event.like("agent.%")]
+    rows = (await db.execute(select(NotificationLog).where(*waiting, *may).with_for_update())).scalars().all()
+    there = set((await db.execute(select(NotificationLog.id).where(*waiting))).scalars()) if may else {r.id for r in rows}
+    return rows, {"failed": len(set(ids) - there), "expired": 0, "not_allowed": len(there) - len(rows)}
+
+
+async def approve(db: AsyncSession, org_id: str, ids: list[str], now: Optional[datetime] = None, *,
+                  may: list = ()) -> dict:
+    """Puts these drafts in line to go out: {"sent", "failed", "expired", "not_allowed", "send_at"}."""
     now = now or datetime.utcnow()
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one()
     when = await next_open(db, org, now)
-    rows = (await db.execute(select(NotificationLog).where(
-        NotificationLog.org_id == org_id, NotificationLog.id.in_(ids), NotificationLog.status == "draft",
-        NotificationLog.trigger_event.like("agent.%")))).scalars().all()
-    n = 0
+    rows, out = await _picked(db, org_id, ids, may)
     for r in rows:
         if r.created_at and now - r.created_at > DRAFT_TTL:
             r.status, r.error = "expired", "Not approved within 7 days"
-            continue
-        r.status, r.send_at = "scheduled", when
-        n += 1
-    return n
+            out["expired"] += 1
+        else:
+            r.status, r.send_at = "scheduled", when
+    return {"sent": len(rows) - out["expired"], **out, "send_at": when}
 
 
-async def discard(db: AsyncSession, org_id: str, ids: list[str]) -> int:
-    rows = (await db.execute(select(NotificationLog).where(
-        NotificationLog.org_id == org_id, NotificationLog.id.in_(ids), NotificationLog.status == "draft",
-        NotificationLog.trigger_event.like("agent.%")))).scalars().all()
+async def discard(db: AsyncSession, org_id: str, ids: list[str], *, may: list = ()) -> dict:
+    """{"discarded", "failed", "expired", "not_allowed"}."""
+    rows, out = await _picked(db, org_id, ids, may)
     for r in rows:
         r.status, r.error = "discarded", "Discarded by the shop"
-    return len(rows)
+    return {"discarded": len(rows), **out}
 
 
 async def unsubscribe(db: AsyncSession, org_id: str, client_id: str) -> bool:

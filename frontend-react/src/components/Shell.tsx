@@ -1,4 +1,5 @@
 import { buttonClass } from "./Button";
+import { forgetHome } from "../pages/home/landing";
 import { clockName, isJob, liveSec, pauseJob, startJob, useJobClock, type ClockEntry } from "../lib/jobClock";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import TeklySelect from "./TeklySelect";
@@ -461,7 +462,7 @@ async function signOut() {
     try { await fetch("/api/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${tok}` } }); }
     catch { /* offline: still sign out here */ }
   }
-  try { localStorage.removeItem("ros_tok"); } catch { /* ignore */ }
+  try { localStorage.removeItem("ros_tok"); } catch { /* ignore */ } forgetHome();
   clearCurrencySymbol();   // F12: the next shop must not inherit this one's symbol
   window.location.replace("/login");
 }

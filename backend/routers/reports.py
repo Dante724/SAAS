@@ -11,12 +11,16 @@ from backend.models import Order, Client, Invoice, Part, StockLevel, Task, Emplo
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.role_limits import report_allowed
 from backend.services.dates import (
-    day_start_utc, now_utc, range_edge, report_edge, shop_today, shop_tzname, today_in, utc_to_wall,
+    day_start_utc, now_utc, range_edge, report_edge, shop_today, shop_tzname, today_in, utc_iso, utc_to_wall,
 )
 # The money figures and low stock are defined once, in services/revenue (read its docstring).
 from backend.services import revenue as money_rules, stock_rows
 from backend.services.currency import home_rates, to_home
+from backend.services.home import (
+    NO_LOCATIONS, account_balances, at_places, last_moment, low_stock_for, open_work, places_for,
+)
 from backend.services.revenue import low_stock_query, line_net
+from backend.services.sales_mix import item_rows
 from backend.services.task_visibility import assigned_sql, visibility_conds
 
 # Product photos (parts.image_data, up to 400 KB each) are never needed to print a report row
@@ -124,7 +128,6 @@ async def _dash_put(oid: str, out: dict, *, key=None, redis_key=None, ttl: int =
 # A role limited to some locations (location_scope="selected") or some warehouses (warehouse_scope)
 # sees only those places' figures on every dashboard and report. "Selected" with no location
 # ticked means no location at all, never "all of them" (the role editor refuses to save one).
-NO_LOCATIONS = "Your role has no locations. Ask the owner to give it at least one."
 
 
 async def _caller_role(db, current):
@@ -165,18 +168,8 @@ def _stock_conds(model, location_ids: Optional[set] = None, reach=None) -> list:
 
 
 def _low_stock(oid: str, conds: list):
-    """services/revenue.low_stock_query counted over the caller's stock rows only (`conds` on
-    StockLevel); a part with none of its stock in reach counts as having none."""
-    if not conds:
-        return low_stock_query(oid)
-    on_hand = (select(StockLevel.part_id, func.sum(StockLevel.qty_available).label("qty"))
-               .join(Part, Part.id == StockLevel.part_id).where(Part.org_id == oid, *conds)
-               .group_by(StockLevel.part_id).subquery())
-    qty = func.coalesce(on_hand.c.qty, 0)
-    return (select(Part.id, Part.name, Part.min_stock, qty.label("qty"))
-            .outerjoin(on_hand, on_hand.c.part_id == Part.id)
-            .where(Part.org_id == oid, Part.active == True, stock_rows.TRACKED,  # noqa: E712
-                   func.coalesce(Part.min_stock, 0) > 0, qty <= Part.min_stock))
+    """services/revenue.low_stock_query counted over the caller's stock rows only (`conds`)."""
+    return low_stock_query(oid, conds)
 
 
 @router.get("/dashboard", dependencies=[Depends(report_allowed("summary"))])
@@ -427,7 +420,7 @@ def _scope_limited(scope) -> bool:
 # so a role limited to its own jobs/contacts is refused rather than shown the whole shop (B-06).
 SHOPWIDE_REFUSED = ("This report covers the whole shop's money and customers. Your role only sees "
                     "its own work, so it can't open it. Ask the owner for broader access.")
-SHOPWIDE_LIMITED_REPORTS = {"lead_sources"}
+SHOPWIDE_LIMITED_REPORTS = {"lead_sources", "payments_received"}
 SHOPWIDE_LIMITED_PAGES = {"total_profit", "wo_profitability"}
 
 
@@ -449,8 +442,10 @@ def _loc_filter(q, kw):
 
 
 async def _rep_work_orders_created(db, org, df, dt, **kw):
+    # jobs only, as Home's New jobs and the work-order list count them: no estimates, no deleted jobs
     _q = _loc_filter(select(Order).where(
-        Order.org_id == org, Order.created_at >= df, Order.created_at <= dt), kw)
+        Order.org_id == org, Order.is_estimate == False, Order.archived == False,  # noqa: E712
+        Order.created_at >= df, Order.created_at <= dt), kw)
     rows = (await db.execute(_q
         .options(selectinload(Order.client), selectinload(Order.assigned_to))
         .order_by(Order.created_at.desc()))).scalars().all()
@@ -462,8 +457,12 @@ async def _rep_work_orders_created(db, org, df, dt, **kw):
 
 
 async def _rep_work_orders_closed(db, org, df, dt, **kw):
+    # finished jobs, as Home counts them: dropped ones have their own report, and estimates and
+    # deleted jobs were never finished work
+    dropped = await money_rules.dropped_keys(db, org)
     _q = _loc_filter(select(Order).where(
-        Order.org_id == org, Order.closed_at != None, Order.closed_at >= df, Order.closed_at <= dt), kw)  # noqa: E711
+        Order.org_id == org, Order.is_estimate == False, Order.archived == False,  # noqa: E712
+        Order.status.notin_(sorted(dropped) or [""]), Order.closed_at >= df, Order.closed_at <= dt), kw)
     if kw.get("hide_zero"):
         _q = _q.where(func.coalesce(Order.total, 0) != 0)
     rows = (await db.execute(_q
@@ -658,6 +657,13 @@ async def _rep_technicians(db, org, df, dt, **kw):
     database, grouped by technician; only lines that carry a split are read, and split in Python
     by payroll's own `_line_splits`. A dropped job earned only the money it kept
     (services/revenue), not its lines."""
+    if kw.get("basis") == "earned":
+        from backend.services.sales_mix import by_technician
+        agg = (await by_technician(db, org, [(df, dt)], kw.get("location_id"), _order_scope_conds(kw)))[0]
+        emp = dict((await db.execute(select(Employee.id, Employee.name).where(Employee.org_id == org))).all())
+        data = [["Unassigned" if tid is None else emp.get(tid, "—"), a["jobs"], q2(a["revenue"]),
+                 q2(a["revenue"] - a["cost"])] for tid, a in agg.items()]
+        return ["Technician", "Orders", "Revenue", "Profit"], sorted(data, key=lambda r: (-r[2], str(r[0])))
     from sqlalchemy import String, cast, distinct, not_, or_
     from backend.services.payroll import _line_splits
     dropped = await money_rules.dropped_keys(db, org)
@@ -801,12 +807,16 @@ def _profit_rows(agg):
 async def _rep_provided_services(db, org, df, dt, **kw):
     """Services on Ready+Closed orders and at the counter. Ex tax. Gross profit + markup."""
     cols = ["Service", "Qty", "Revenue", "Cost", "Gross profit", "Markup %"]
+    if kw.get("basis") == "earned":
+        return cols, _profit_rows(await item_rows(db, org, df, dt, "labour", kw.get("location_id"), _order_scope_conds(kw)))
     return cols, _profit_rows(await _line_sales(db, org, df, dt, "service", kw.get("location_id"), kw.get("scope")))
 
 
 async def _rep_sold_products(db, org, df, dt, **kw):
     """Products on Ready+Closed orders (less returns) and at the counter. Ex tax."""
     cols = ["Product", "Qty sold", "Revenue", "Cost", "Gross profit", "Markup %"]
+    if kw.get("basis") == "earned":
+        return cols, _profit_rows(await item_rows(db, org, df, dt, "parts", kw.get("location_id"), _order_scope_conds(kw)))
     return cols, _profit_rows(await _line_sales(db, org, df, dt, "product", kw.get("location_id"), kw.get("scope")))
 
 
@@ -859,6 +869,39 @@ async def _rep_cash_flow(db, org, df, dt, **kw):
         # the stored rate is today's: a past movement isn't at the rate of its own day
         data.append(["Note: amounts in other currencies use the current exchange rate"] + [""] * (len(cols) - 1))
     return cols, data
+
+
+async def _rep_payments_received(db, org, df, dt, **kw):
+    """Every payment that brought money in during the period: on jobs and invoices, and paid counter
+    sales. The amounts add up to Home's Paid (services/revenue.cash_collected): paying from a
+    customer's balance or a gift card brings in nothing new and isn't listed, and refunds are not
+    taken off."""
+    from sqlalchemy.orm import aliased
+
+    from backend.models import Sale
+    lid = kw.get("location_id")
+    by, billed, paid_by = aliased(Client), aliased(Client), aliased(Client)
+    rows = [[at, number or inv or "—", "Invoice" if inv and not number else "Work order" if number else "Payment",
+             who or job_who or inv_who or "—", (method or "—").replace("_", " ").capitalize(), q2(amount)]
+            for at, number, inv, who, job_who, inv_who, method, amount in (await db.execute(
+                select(Payment.paid_at, Order.order_number, Invoice.invoice_number, paid_by.name, by.name,
+                       billed.name, Payment.method, Payment.amount)
+                .outerjoin(Order, Order.id == Payment.order_id).outerjoin(by, by.id == Order.client_id)
+                .outerjoin(Invoice, Invoice.id == Payment.invoice_id).outerjoin(billed, billed.id == Invoice.client_id)
+                .outerjoin(paid_by, paid_by.id == Payment.client_id)
+                .where(money_rules.shop_payments(org, lid), money_rules.money_in_payment(),
+                       func.coalesce(Payment.kind, "payment") != "refund",
+                       Payment.paid_at >= df, Payment.paid_at <= dt))).all()]
+    rows += [[at, number, "Counter sale", who or "—", till or "—", q2(total)]
+             for at, number, who, till, total in (await db.execute(
+                 select(Sale.created_at, Sale.sale_number, Client.name, Account.name, Sale.total)
+                 .outerjoin(Client, Client.id == Sale.client_id).outerjoin(Account, Account.id == Sale.account_id)
+                 .where(Sale.org_id == org, Sale.paid == True, Sale.voided_at.is_(None),  # noqa: E712
+                        Sale.created_at >= df, Sale.created_at <= dt,
+                        *([Sale.location_id == lid] if lid else []))))]
+    rows.sort(key=lambda r: r[0], reverse=True)
+    return (["Date", "Number", "From", "Customer", "Paid with", "Amount"],
+            [[_local(r[0], kw), *r[1:]] for r in rows])
 
 
 async def _rep_total_money(db, org, df, dt, **kw):
@@ -1544,6 +1587,7 @@ REPORT_PERMS = {
     "lost_money_jobs": ("can_see_profit", "can_view_purchase_price"),
     "profit_by_type": ("can_see_profit", "can_view_purchase_price"),
     "cash_flow": "can_view_cashflow", "total_money": "can_view_balance",
+    "payments_received": "can_view_finance",       # Home's Paid, payment by payment
     "stock_valuation": "can_view_purchase_price",
 }
 
@@ -1644,14 +1688,37 @@ async def _build_report(db, current, report_key: str, location_id, role_id, empl
 class ReportFilters:
     """Optional report filters; each builder reads only the ones it understands, unknown values
     are dropped. movement: product turnover (with | without | all); hide_zero: closed jobs;
-    type_id / status: unsuccessful jobs."""
-    def __init__(self, movement: Optional[str] = Query(None), hide_zero: Optional[str] = Query(None, max_length=10),
+    type_id / status: unsuccessful jobs; basis: BASIS_REPORTS, which day puts a job in the period."""
+    def __init__(self, basis: Optional[str] = Query(None, pattern="^(created|earned)$"),
+                 movement: Optional[str] = Query(None), hide_zero: Optional[str] = Query(None, max_length=10),
                  type_id: Optional[str] = Query(None, max_length=64),
                  status: Optional[str] = Query(None, max_length=60)):
         self.kw = {k: v for k, v in {
             "movement": movement if movement in ("with", "without", "all") else None,
             "hide_zero": (hide_zero or "").lower() in ("1", "true", "yes", "on"),
-            "type_id": type_id, "status": status}.items() if v}
+            "type_id": type_id, "status": status, "basis": basis}.items() if v}
+
+
+# Reports that can go by the day a job was earned instead of the day it came in, so a figure on Home
+# opens a report that adds up to it. What the period means is returned with the rows and printed
+# under an export's title.
+BASIS_REPORTS = {
+    "provided_services": ("Work orders taken in during these dates that are ready or closed, and counter sales.",
+                          "Work orders closed or first billed in these dates, whichever came first, after refunds "
+                          "and credit notes. Counter sales are not included."),
+    "technicians": ("Work orders taken in during these dates, credited line by line to whoever did the work.",
+                    "Work orders closed or first billed in these dates, whichever came first, under the person "
+                    "each one is assigned to."),
+}
+BASIS_REPORTS["sold_products"] = BASIS_REPORTS["provided_services"]
+
+
+def _basis(report_key: str, filters) -> dict:
+    """{"basis", "basis_note"} of a report that has a choice, else nothing."""
+    if report_key not in BASIS_REPORTS:
+        return {}
+    basis = filters.kw.get("basis", "created")
+    return {"basis": basis, "basis_note": BASIS_REPORTS[report_key][basis == "earned"]}
 
 
 async def _builder_kw(db, current, report_key: str, location_id, role_id, employee_id,
@@ -1707,6 +1774,7 @@ REPORTS = {
     "sold_products":    ("Assortment", "Products sold", _rep_sold_products),
     "cash_flow":        ("Finance", "Cash flow statement", _rep_cash_flow),
     "total_money":      ("Finance", "Total money (accounts)", _rep_total_money),
+    "payments_received":("Finance", "Payments received", _rep_payments_received),
     "product_turnover": ("Inventory", "Product turnover", _rep_product_turnover),
     "inventory_writeoffs":("Inventory", "Inventory write-offs", _rep_inventory_writeoffs),
     "stock_levels":     ("Inventory", "Stock levels", _rep_stock_levels),
@@ -1812,7 +1880,8 @@ async def run_report(
     _df, _dt, cols, rows = await _build_report(db, current, report_key, location_id, role_id, employee_id,
                                                filters, date_from, date_to)
     return {"key": report_key, "title": title, "tab": tab,
-            "columns": cols, "rows": rows, "row_count": len(rows)}
+            "columns": cols, "rows": rows, "row_count": len(rows), **_basis(report_key, filters),
+            **({"total": q2(sum(r[-1] for r in rows))} if report_key == "payments_received" else {})}
 
 
 @router.get("/export/{report_key}")
@@ -1854,7 +1923,8 @@ async def export_report(
         top.font = Font(bold=True, size=14)
         ws.append([top])
         ws.append([f"{df.strftime('%Y-%m-%d')} → {dt.strftime('%Y-%m-%d')}"])
-        ws.append([])
+        ws.append([_basis(report_key, filters)["basis_note"]] if filters.kw.get("basis") == "earned"
+                  and report_key in BASIS_REPORTS else [])
         head = []
         for col in cols:
             cell = WriteOnlyCell(ws, value=col)
@@ -1926,6 +1996,45 @@ async def export_report_csv(
                              headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
+def _home_key(db, name: str, oid: str, places, scope, *extra) -> tuple:
+    """(in-process key, Redis key) for a Home payload. Everything that changes the figures is in it:
+    the branches (services/home.places_for), whose jobs the role sees and which statuses are hidden from it, and the cashboxes
+    it may use (balances are summed over those). Two callers share an entry only when all of them
+    are the same; what money each may see is decided after the cache."""
+    import hashlib
+    import json
+
+    from backend.services.scoping import session_allowed_accounts
+    accounts = session_allowed_accounts(db)
+    parts = [places, scope.employee_id if (scope.own_orders or scope.own_contacts) else None,
+             scope.own_orders, scope.own_contacts, sorted(scope.hidden_statuses),
+             None if scope.locations is None else sorted(scope.locations),
+             None if accounts is None else sorted(accounts), *extra]
+    tag = hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()[:24]
+    return (name, oid, tag), f"{name}:{oid}:{tag}"
+
+
+async def _home_scope(db, current):
+    """(scope, conditions on Order) of the jobs Home counts for this caller: exactly the ones its
+    work-order list shows, which goes by the role even for an owner who was given one."""
+    from backend.services import scoping
+    scope = scoping.scope_of_role(await scoping.role_for(db, current), current.id)
+    return scope, scoping.order_conds(scope)
+
+
+async def _home_cached(db, oid: str, keys: tuple, build, keep=lambda out: True):
+    """A Home payload from the short cache, or `await build()` put in it when `keep` says so."""
+    from backend.config import settings
+    ttl = int(getattr(settings, "HOME_DASHBOARD_CACHE_S", 0) or 0)
+    ckey, rkey = keys
+    out = await _dash_get(oid, key=ckey, redis_key=rkey) if ttl > 0 else None
+    if out is None:
+        out = {**await build(), "checked_at": utc_iso(now_utc())}
+        if ttl > 0 and keep(out):
+            await _dash_put(oid, out, key=ckey, redis_key=rkey, ttl=ttl)
+    return out
+
+
 @router.get("/company-dashboard")
 async def company_dashboard(
     location_id: Optional[str] = None,        # build 137: scope the dashboard to one branch
@@ -1936,26 +2045,16 @@ async def company_dashboard(
     orders-by-assignee, account balances, and monthly KPIs. Optionally scoped to a
     single location via ?location_id=.
 
-    PERF-07: the figures are the same for everyone who opens Home in this shop (and branch), so
-    they are kept for HOME_DASHBOARD_CACHE_S seconds (Redis when set, so every worker shares
+    PERF-07: the figures are the same for everyone with the same reach who opens Home in this shop,
+    so they are kept for HOME_DASHBOARD_CACHE_S seconds (Redis when set, so every worker shares
     them); what money a caller may see is decided per request, after the cache."""
-    from backend.config import settings
-    from backend.services import scoping
     oid = current.org_id
-    location_id = await _scoped_location(db, current, location_id)
+    places = await places_for(db, current, location_id)
     # QA 21 Dec 2026 (M3): a role that sees only its own jobs (or not every status) counts only the
-    # jobs its work-order list shows, and its "by assignee" holds no one else's workload. Those
-    # figures are that person's, so they are kept under their own key.
-    jobs_scope = await scoping.scope_for(db, current)
-    job_conds = scoping.order_conds(jobs_scope) if (jobs_scope.own_orders or jobs_scope.hidden_statuses) else []
-    who = f":{current.id}" if job_conds else ""
-    ttl = int(getattr(settings, "HOME_DASHBOARD_CACHE_S", 0) or 0)
-    ckey, rkey = ("home", oid, location_id or "", who), f"home:{oid}:{location_id or ''}{who}"
-    out = await _dash_get(oid, key=ckey, redis_key=rkey) if ttl > 0 else None
-    if out is None:
-        out = await _company_figures(db, oid, location_id, job_conds)
-        if ttl > 0:
-            await _dash_put(oid, out, key=ckey, redis_key=rkey, ttl=ttl)
+    # jobs its work-order list shows, and its workload holds no one else's.
+    scope, job_conds = await _home_scope(db, current)
+    out = await _home_cached(db, oid, _home_key(db, "home", oid, places, scope),
+                             lambda: _company_figures(db, oid, places, job_conds))
 
     # Money on Home follows the role: balances need "see balance", takings and amounts owed
     # need finance access. Counts stay visible to everyone (the work-order list has no right).
@@ -1968,18 +2067,39 @@ async def company_dashboard(
     # attributed to one person, so a role that sees only its own work gets none of it even when it
     # holds finance perms — its job counts above are already its own. (The dedicated Finance/P&L
     # pages are a separate surface, governed by finance perms, and are left alone.)
-    see_fin = may["can_view_finance"] and not _scope_limited(jobs_scope)
+    see_fin = may["can_view_finance"] and not _scope_limited(scope)
     see_bal = see_fin and may["can_view_balance"]
     see_sales = see_fin and may["can_view_reports"]
     see_owed = see_fin and may["can_view_invoices"]
+    # contact balances belong to no branch: they are the whole shop's, not a branch-limited role's
+    see_books = see_fin and scope.locations is None
     hide = {"today": (("paid", "refunds", "cash_collected") if not see_fin else ())
                      + (("revenue", "net_sales") if not see_sales else ()),
-            "kpis": (("ar", "ap") if not see_fin else ())
+            "kpis": (("ar", "ap") if not see_books else ())
                     + (("receivables", "outstanding") if not see_owed else ())
                     + (("total_money", "cash", "cashless", "unconverted") if not see_bal else ()),
             "monthly": ("revenue", "paid", "cash_collected", "net_sales", "avg_work_order") if not see_fin else ()}
-    return {k: ({f: (None if f in hide.get(k, ()) else v) for f, v in val.items()} if isinstance(val, dict) else val)
-            for k, val in out.items()}
+    out = {k: ({f: (None if f in hide.get(k, ()) else v) for f, v in val.items()} if isinstance(val, dict) else val)
+           for k, val in out.items()}
+    out["covers"] = ("own" if scope.own_orders else "branches" if isinstance(places, list)
+                     else "branch" if places else "shop")
+    out["reports"] = await _home_reports(db, current, may, _scope_limited(scope))
+    return out
+
+
+async def _home_reports(db, current, may: dict, limited: bool) -> list:
+    """The reports Home's numbers open, as far as this person may open them: the reports right, the
+    report's own right, the role's Reports list and, for shop-wide ones, a role that isn't limited
+    to its own work. The plan isn't looked at (the app knows it)."""
+    if not may["can_view_reports"]:
+        return []
+    from backend.services.role_limits import allowed_report_keys
+    allowed = await allowed_report_keys(db, current)
+    ok = {"wo_created": True, "wo_closed": True,
+          "payments_received": may["can_view_finance"] and not limited,
+          "total_money": may["can_view_balance"], "total_profit": not limited,
+          "business_analytics": not limited, "feedback": True}
+    return [k for k, yes in ok.items() if yes and (allowed is None or k in allowed)]
 
 
 async def _perm_set(db, current: Employee, codes: tuple) -> dict:
@@ -1998,134 +2118,67 @@ async def _perm_set(db, current: Employee, codes: tuple) -> dict:
     return {c: bool(role) and role_allows(role, c) for c in codes}
 
 
-async def _company_figures(db, oid: str, location_id: Optional[str], job_conds: list = ()) -> dict:
-    """Home's figures for the whole shop (or one branch), before any role hides money.
-    `job_conds` narrows the job counts to the jobs the caller's role may see (scoping.order_conds)."""
-    from backend.models import Account, OrderStatus
+async def _company_figures(db, oid: str, places=None, job_conds: list = ()) -> dict:
+    """Home's figures for the whole shop, one branch (`places` an id) or several (a list), before any
+    role hides money. `job_conds` narrows the jobs to those the caller's role may see
+    (scoping.order_conds)."""
+    from backend.models import Appointment
     from backend.services.dates import wall_now_for
-    from backend.services.quick_filters import is_late
+    from backend.services.quick_filters import OPEN_GROUPS, booked_today
     at = await wall_now_for(db, oid)
-    tz = at.shop_tz                   # today/this month start on the shop's clock, not UTC's
+    # today and this month start on the branch's clock when one is chosen, else the shop's: the same
+    # days as that branch's (or the shop's) reports
+    tz = await shop_tzname(db, oid, places) if isinstance(places, str) else at.shop_tz
     today = today_in(tz)
-    today0 = day_start_utc(today, tz)
+    today0, tonight = day_start_utc(today, tz), last_moment(today, tz)
     month0 = day_start_utc(today.replace(day=1), tz)
-    # late on each branch's own clock, the same rule as the Late filter on the work orders
-    late = is_late(at)
 
-    # Everything below is aggregated in the database, per status (a shop has a handful): Home
-    # used to load every work order the shop ever had, and ten opens on a 30k-order shop took
-    # both workers to 4.8 GB. The status groups are applied to those few rows in Python.
-    from sqlalchemy import case
-    scope = [Order.org_id == oid, Order.is_estimate == False]  # noqa: E712
-    if location_id:
-        scope.append(Order.location_id == location_id)
-    scope.extend(job_conds)
-    statuses = (await db.execute(select(OrderStatus).where(OrderStatus.org_id == oid, OrderStatus.record_type == "work_order"))).scalars().all()
-    grp = {s.key: s.status_group for s in statuses}
-    closed_groups = {"closed", "dropped"}
-    # the shop's dropped keys (revenue.dropped_keys), read once here for every figure below
+    in_month = (Order.closed_at >= month0) & (Order.closed_at <= tonight)
+    rows, grp, jobs, workload = await open_work(db, oid, places, job_conds, at, {
+        "made_today": (Order.created_at >= today0) & (Order.created_at <= tonight),
+        "made_month": (Order.created_at >= month0) & (Order.created_at <= tonight),
+        "closed_month": in_month})
+    # the shop's dropped keys (revenue.dropped_keys), read once there for every figure below
     dropped = {k for k, g in grp.items() if g == "dropped"}
+    wo_today = sum(r.made_today for r in rows)
+    wo_month = sum(r.made_month for r in rows)
+    # finished this month: by the day the job closed, whenever it came in; a dropped job isn't finished
+    dropped_month = sum(r.closed_month for r in rows if r.status in dropped)
+    won_month = sum(r.closed_month for r in rows) - dropped_month
 
-    def is_open(status): return grp.get(status) not in closed_groups
-
-    def n_if(cond): return func.coalesce(func.sum(case((cond, 1), else_=0)), 0)
-
-    live = Order.archived == False  # noqa: E712  (an archived job is in no list, so no open figure counts it)
-    per_status = (await db.execute(select(
-        Order.status, func.count(),
-        n_if(Order.created_at >= today0),
-        n_if(live & (Order.priority >= 1)),
-        n_if(live & late),
-        n_if(Order.created_at >= month0),
-        n_if(live),
-    ).where(*scope).group_by(Order.status))).all()
-    open_rows = [r for r in per_status if is_open(r[0])]
-    closed_rows = [r for r in per_status if grp.get(r[0]) in closed_groups]
-
-    wo_today = sum(r[2] for r in per_status)
     # Two different measures, both labelled (services/revenue): "revenue" is net sales (ex tax,
     # after returns — the same figure as the dashboard, finance summary and P&L); "paid" is the
-    # money that came in ("Paid today"), with refunds and cash_collected beside it.
-    cash_today, cash_month = await money_rules.cash_collected_windows(
-        db, oid, [(today0, None), (month0, None)], location_id)
-    sales_today = (await money_rules.net_sales(db, oid, today0, None, location_id, dropped=dropped))["revenue"]
+    # money that came in ("Paid today"), with refunds and cash_collected beside it. Today and this
+    # month are read in one pass.
+    windows = [(today0, tonight), (month0, tonight)]
+    cash_today, cash_month = await money_rules.cash_collected_windows(db, oid, windows, places)
+    month_jobs: dict = {}
+    sales_today, sales_month = (w["revenue"] for w in await money_rules.net_sales_windows(
+        db, oid, windows, places, dropped=dropped, jobs=[{}, month_jobs]))
+    receivables = await money_rules.receivables(db, oid, places, dropped=dropped, job_conds=job_conds)
 
-    new_count = sum(r[6] for r in per_status if grp.get(r[0]) == "new")
-    urgent = sum(r[3] for r in open_rows)
-    overdue = sum(r[4] for r in open_rows)
-    receivables = await money_rules.receivables(db, oid, location_id, dropped=dropped, job_conds=job_conds)
+    booked = (await db.execute(select(func.count()).select_from(Appointment).where(
+        Appointment.org_id == oid, booked_today(at),
+        *at_places(Appointment.location_id, places, or_none=True)))).scalar() or 0
 
     # accounts (cash vs cashless), and Build 124's true A/R and A/P from the unified ledger's
     # running balances (ar = what clients owe us, the positive contact balances; ap = what we owe
     # suppliers), summed in the database in one statement
     from backend.models import Client, Supplier
-    acct = [Account.org_id == oid, Account.active == True]  # noqa: E712
-    from backend.services.scoping import session_allowed_accounts
-    _allowed = session_allowed_accounts(db)   # SEC-02 (re-review N3): only this role's cashboxes
-    if _allowed is not None:
-        acct.append(Account.id.in_(sorted(_allowed)))
     ar_q = select(func.coalesce(func.sum(Client.balance), 0)).where(
         Client.org_id == oid, Client.balance > 0).scalar_subquery()
     ap_q = select(func.coalesce(func.sum(Supplier.balance), 0)).where(
         Supplier.org_id == oid, Supplier.balance > 0).scalar_subquery()
-    # QA 12-13 bug 22: tills summed per currency in the database (A/R and A/P ride along in the same
-    # statement), then each foreign currency converted with its stored rate; one with no rate is
-    # listed apart (`unconverted`), never added 1:1. The registry is read only if a till has a
-    # currency of its own.
-    groups = (await db.execute(
-        select(Account.payment_option, Account.currency_code,
-               func.coalesce(func.sum(Account.balance), 0), ar_q, ap_q).where(*acct)
-        .group_by(Account.payment_option, Account.currency_code))).all()
-    if groups:
-        ar, ap = float(groups[0][3] or 0), float(groups[0][4] or 0)
-    else:
-        ar, ap = (float(x or 0) for x in (await db.execute(select(ar_q, ap_q))).one())
-    base, rates = (await home_rates(db, oid)) if any(g[1] for g in groups) else ("", {})
-    cash_bal = cashless_bal = 0.0
-    unconverted: dict = {}
-    for option, code, total, _ar, _ap in groups:
-        home = to_home(total, code, base, rates)
-        if home is None:
-            unconverted[code.upper()] = unconverted.get(code.upper(), 0.0) + float(total or 0)
-        elif option == "cash":
-            cash_bal += float(home)
-        else:
-            cashless_bal += float(home)
+    cash_bal, cashless_bal, unconverted, beside = await account_balances(db, oid, (ar_q, ap_q))
+    ar, ap = (float(x or 0) for x in beside or (await db.execute(select(ar_q, ap_q))).one())
 
-    # status mix (open orders only, by group)
-    mix = {}
-    for r in open_rows:
-        if not r[6]:
-            continue
-        g = grp.get(r[0], "new")
-        mix[g] = mix.get(g, 0) + r[6]
-
-    # orders by assignee (open)
-    by_assignee = {}
-    for name, status, n in (await db.execute(
-            select(Employee.name, Order.status, func.count())
-            .select_from(Order).outerjoin(Employee, Employee.id == Order.assigned_to_id)
-            .where(*scope, live).group_by(Employee.name, Order.status))).all():
-        if not is_open(status):
-            continue
-        b = by_assignee.setdefault(name or "Unassigned", {"new": 0, "in_progress": 0})
-        b["new" if grp.get(status) == "new" else "in_progress"] += n
-    assignee_rows = sorted(
-        [{"name": k, "new": v["new"], "in_progress": v["in_progress"], "total": v["new"] + v["in_progress"]}
-         for k, v in by_assignee.items()], key=lambda r: -r["total"])[:8]
-
-    # monthly KPIs
-    wo_month = sum(r[5] for r in per_status)
-    won_month = sum(r[5] for r in closed_rows)
-    month_jobs: dict = {}
-    sales_month = (await money_rules.net_sales(db, oid, month0, None, location_id, dropped=dropped,
-                                               jobs=month_jobs))["revenue"]
     # RPT-08: the average job finished THIS MONTH (it averaged every closed job ever): the jobs
     # earned this month, ex tax after refunds and credit notes, dropped jobs left out — the same
     # jobs and figures as this month's revenue above (services/revenue)
     finished = [f["revenue"] for f in month_jobs.values() if not f["dropped"]]
     avg_wo = q2(sum(finished) / len(finished)) if finished else 0
-    conversion = round(won_month / wo_month * 100, 0) if wo_month else 0
+    ended = won_month + dropped_month
+    conversion = round(won_month / ended * 100, 0) if ended else None
 
     return {
         "today": {
@@ -2137,7 +2190,7 @@ async def _company_figures(db, oid: str, location_id: Optional[str], job_conds: 
             "net_sales": sales_today,                   # revenue, ex tax
         },
         "kpis": {
-            "new": new_count, "urgent": urgent, "overdue": overdue,
+            "new": jobs["new"], "urgent": jobs["urgent"], "overdue": jobs["overdue"],
             "receivables": receivables,
             "outstanding": receivables,                 # same figure as Reports/Finance
             # client balances from the contact ledger — a different measure from receivables
@@ -2145,10 +2198,16 @@ async def _company_figures(db, oid: str, location_id: Optional[str], job_conds: 
             "total_money": q2(cash_bal + cashless_bal),
             "cash": q2(cash_bal), "cashless": q2(cashless_bal),
             # foreign tills with no exchange rate, in their own currency, left out of the figures above
-            "unconverted": [{"code": c, "amount": q2(v)} for c, v in sorted(unconverted.items())],
+            "unconverted": unconverted,
         },
-        "status_mix": [{"group": g, "count": c} for g, c in mix.items()],
-        "by_assignee": assignee_rows,
+        "jobs": jobs,
+        "workload": workload,
+        "appointments": {"today": booked},
+        # the same stages and people in their older shapes
+        "status_mix": [{"group": g, "count": n} for g in OPEN_GROUPS
+                       if (n := jobs["waiting" if g == "pending" else g])],
+        "by_assignee": [{"name": w["name"], "new": w["new"], "in_progress": w["open"] - w["new"],
+                         "total": w["open"]} for w in workload][:8],
         "monthly": {
             "work_orders_created": wo_month,
             "work_orders_won": won_month,
@@ -2411,88 +2470,81 @@ def _hide_profit_figures(obj):
 
 @router.get("/home-feed")
 async def home_feed(
+    location_id: Optional[str] = None,        # the branch picker: jobs, invoices and inquiries of one branch
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
     """The Home 'needs you' feed — real, org-scoped signals assembled from existing data.
-    Each item is a group with a count and a deep link to the filtered list behind it.
-    Deterministic (no AI); the order is roughly by urgency. Returns ok=True when the
-    shop is all caught up."""
+    Each item is a group with a count and a deep link to the filtered list behind it; the count is
+    the number of rows that list shows this person. Deterministic (no AI); the order is roughly by
+    urgency. Returns ok=True when the shop is all caught up.
+
+    Every line is returned, also the ones this person put away (prefs, listview:home), marked
+    `snoozed`: hidden until the moment they chose, or until the count passes what it was then.
+
+    Low stock and tasks don't follow the picker: a minimum is set for the whole shop, and a task
+    belongs to people, not to a branch."""
     from backend.models import Lead
+    from backend.services import scoping
+    from backend.services.auth import check_location_access
+    from backend.services.dates import wall_now_for
+    from backend.services.quick_filters import OPEN_GROUPS, in_groups, is_late
+    from backend.services.rights import actor_role
     oid = current.org_id
+    if location_id:
+        await check_location_access(db, current, location_id)
 
-    # Role shapes the feed: order_scope="own" limits order/task signals to what's
-    # assigned to this person; home_feed_sources (owner-set, in the roles section)
-    # limits which signals show at all. Null/empty source list = show all.
-    from backend.services.scoping import role_for
-    role = await role_for(db, current)   # a roleless invitee gets the narrowest scope (launch B10)
-    own = bool(role and role.order_scope == "own")
+    # Role shapes the feed: the same jobs, invoices and inquiries its lists show (scoping), and
+    # home_feed_sources (owner-set, in the roles section) limits which signals show at all.
+    # Null/empty source list = show all.
+    role = await scoping.role_for(db, current)   # a roleless invitee gets the narrowest scope (launch B10)
+    scope = await scoping.scope_for(db, current)
+    jobs, job_conds = await _home_scope(db, current)
     sources = set(role.home_feed_sources) if role and role.home_feed_sources else None
-    # SEC-04: a location-limited role counts only its own branches' jobs, invoices and stock (an
-    # empty "selected" list = no branch, so no job counts at all)
-    from backend.services import warehouses
-    allow = await _allowed_for(db, current)
-    at = _in_allowed(Order.location_id, allow)
+    here = [Order.location_id == location_id] if location_id else []
 
-    statuses = (await db.execute(select(OrderStatus).where(OrderStatus.org_id == oid))).scalars().all()
-    closed_keys = {s.key for s in statuses if s.record_type == "work_order" and s.status_group in ("closed", "dropped")}
-    ready_keys = {s.key for s in statuses if (s.status_group or "") == "ready"}
+    statuses = (await db.execute(select(OrderStatus.key, OrderStatus.status_group).where(
+        OrderStatus.org_id == oid, OrderStatus.record_type == "work_order"))).all()
+    ready_keys = [k for k, g in statuses if g == "ready"]
+    dropped = {k for k, g in statuses if g == "dropped"}
+
+    def n_if(cond): return func.coalesce(func.sum(case((cond, 1), else_=0)), 0)
 
     # open as on the work orders page: no estimates, no archived jobs, no status hidden from the role
-    open_conds = [Order.org_id == oid, Order.is_estimate == False, Order.archived == False,  # noqa: E712
-                  Order.closed_at == None, *at]  # noqa: E711
-    hidden = list(role.hidden_status_keys or []) if role else []
-    if closed_keys or hidden:
-        open_conds.append(Order.status.notin_([*closed_keys, *hidden]))
-    # "Only work orders assigned to them": technician or manager (scoping.own_order_cond)
-    from backend.services.scoping import own_order_cond
-    if own:
-        open_conds.append(own_order_cond(current.id))
+    overdue, unread, urgent, ready = (await db.execute(select(
+        n_if(is_late(await wall_now_for(db, oid))), n_if(Order.client_msg_unread > 0),
+        n_if(Order.priority >= 1), n_if(Order.status.in_(ready_keys or [""]))).where(
+        Order.org_id == oid, Order.archived == False, *in_groups(oid, OPEN_GROUPS),  # noqa: E712
+        *job_conds, *here))).one()
 
-    async def count(*conds) -> int:
-        return (await db.execute(select(func.count()).select_from(Order).where(*conds))).scalar() or 0
-
-    mine = ([own_order_cond(current.id)] if own else []) + at
-    from backend.services.dates import wall_now_for
-    from backend.services.quick_filters import is_late
-    overdue = await count(*open_conds, is_late(await wall_now_for(db, oid)))
-    unread = await count(Order.org_id == oid, Order.closed_at == None, Order.client_msg_unread > 0, *mine)  # noqa: E711
-    urgent = await count(*open_conds, Order.priority >= 1)
-    ready = await count(Order.org_id == oid, Order.closed_at == None, Order.status.in_(ready_keys), *mine) if ready_keys else 0  # noqa: E711
-
-    # a dropped job's open invoice isn't owed any more (its balance was written off)
-    dropped_jobs = select(Order.id).where(Order.org_id == oid, Order.status.in_(await money_rules.dropped_keys(db, oid)))
+    # issued, not fully paid, and not only for dropped jobs (their balance was written off)
     unpaid_n = (await db.execute(select(func.count()).select_from(Invoice).where(
-        Invoice.org_id == oid, Invoice.status.in_(["draft", "partial", "issued"]),
-        (Invoice.total - Invoice.amount_paid - Invoice.credited) > 0,
-        Invoice.order_id.is_(None) | ~Invoice.order_id.in_(dropped_jobs),
-        *([Invoice.order_id.in_(select(Order.id).where(Order.org_id == oid, *at))] if at else [])))).scalar() or 0
+        *money_rules.unpaid_invoice_conds(oid, dropped), *scoping.invoice_conds(scope, oid),
+        *money_rules.invoice_at(scope.places(location_id))))).scalar() or 0
 
     # the same rule as the dashboard tile and the low-stock report (services/revenue)
-    low_q = _low_stock(oid, _stock_conds(StockLevel, allow, await warehouses.reach(db, current)))
-    low = (await db.execute(select(func.count()).select_from(low_q.subquery()))).scalar() or 0
+    low = (await db.execute(select(func.count()).select_from(
+        (await low_stock_for(db, current)).subquery()))).scalar() or 0
 
-    task_conds = [Task.org_id == oid, Task.status.notin_(("done", "cancelled")), Task.archived_at.is_(None)]
-    if own:
-        task_conds.append(assigned_sql(current.id))
-    else:   # tk02: staff who don't assign work count only the tasks they can see
-        task_conds += await visibility_conds(db, current)
-    open_tasks = (await db.execute(select(func.count()).select_from(Task).where(*task_conds))).scalar() or 0
+    # tk02: staff who don't assign work count only the tasks they can see
+    may_see = [assigned_sql(current.id)] if jobs.own_orders else await visibility_conds(db, current)
+    open_tasks = (await db.execute(select(func.count()).select_from(Task).where(
+        Task.org_id == oid, Task.status.notin_(("done", "cancelled")), Task.archived_at.is_(None),
+        *may_see))).scalar() or 0
     inquiries = (await db.execute(select(func.count()).select_from(Lead).where(
-        Lead.org_id == oid, Lead.status.in_(["new", "in_progress"]),
-        *([Lead.location_id.is_(None) | Lead.location_id.in_(sorted(allow) or [""])] if allow is not None else [])))
+        Lead.org_id == oid, Lead.status.in_(["new", "in_progress"]), *scoping.lead_conds(scope),
+        *([Lead.location_id.is_(None) | (Lead.location_id == location_id)] if location_id else [])))
     ).scalar() or 0
 
     items = []
+    from backend.routers.prefs import home_snoozes
+    put_away = await home_snoozes(db, current.id)
     # Re-check 24 Dec 2026: an item links to a page; someone who can't open that page doesn't get it
     # (a payroll-only role was sent to Inquiries). Same rights as the menu (frontend NAV_PERM).
-    # The role is already loaded (Home's statement budget): the owner check runs only if it says no.
-    from backend.services.auth import is_shop_owner
     from backend.services.permissions import role_allows
-    need = {"unpaid": "can_view_invoices", "inquiries": "can_view_leads"}
-    denied = {c for c in set(need.values()) if role is not None and not role_allows(role, c)}
-    if denied and await is_shop_owner(db, current):
-        denied = set()
+    need = {"unpaid": "can_view_invoices", "inquiries": "can_view_leads", "messages": "can_view_chats"}
+    _, owner = await actor_role(db, current)
+    denied = set() if owner or role is None else {c for c in need.values() if not role_allows(role, c)}
 
     def add(key, kind, icon, n, title, to):
         if sources is not None and key not in sources:
@@ -2500,15 +2552,18 @@ async def home_feed(
         if need.get(key) in denied:
             return
         if n and n > 0:
-            items.append({"key": key, "kind": kind, "icon": icon, "count": int(n), "title": title, "to": to})
+            away = put_away.get(key)
+            items.append({"key": key, "kind": kind, "icon": icon, "count": int(n), "title": title, "to": to,
+                          "snoozed": bool(away and (away.get("never") or int(n) <= away["count"]))})
 
     add("overdue", "danger", "warning", overdue, f"{overdue} work order{'s' if overdue != 1 else ''} overdue", "/orders?quick=late")
-    add("messages", "danger", "chat", unread, f"{unread} customer message{'s' if unread != 1 else ''} waiting", "/orders")
-    add("ready", "success", "local_shipping", ready, f"{ready} order{'s' if ready != 1 else ''} ready for pickup", "/orders")
-    add("urgent", "warning", "priority_high", urgent, f"{urgent} urgent order{'s' if urgent != 1 else ''} open", "/orders?priority=urgent")
-    add("unpaid", "info", "request_quote", unpaid_n, f"{unpaid_n} unpaid invoice{'s' if unpaid_n != 1 else ''}", "/invoices")
-    add("lowstock", "warning", "inventory_2", low, f"{low} item{'s' if low != 1 else ''} low or out of stock", "/inventory")
-    add("tasks", "info", "task_alt", open_tasks, f"{open_tasks} open task{'s' if open_tasks != 1 else ''}", "/tasks")
+    add("messages", "danger", "chat", unread, f"{unread} job{'s' if unread != 1 else ''} with unread customer messages", "/orders?quick=messages")
+    add("ready", "success", "local_shipping", ready, f"{ready} order{'s' if ready != 1 else ''} ready for pickup", "/orders?group=ready")
+    add("urgent", "warning", "priority_high", urgent, f"{urgent} urgent order{'s' if urgent != 1 else ''} open", "/orders?quick=urgent")
+    add("unpaid", "info", "request_quote", unpaid_n, f"{unpaid_n} unpaid invoice{'s' if unpaid_n != 1 else ''}", "/invoices?status=unpaid")
+    add("lowstock", "warning", "inventory_2", low, f"{low} item{'s' if low != 1 else ''} low or out of stock", "/inventory?avail=low")
+    add("tasks", "info", "task_alt", open_tasks, f"{open_tasks} open task{'s' if open_tasks != 1 else ''}",
+        "/tasks" if may_see else "/tasks?assignee=all")
     add("inquiries", "info", "mail", inquiries, f"{inquiries} inquir{'ies' if inquiries != 1 else 'y'} awaiting response", "/inquiries")
 
-    return {"items": items, "ok": len(items) == 0}
+    return {"items": items, "ok": len(items) == 0, "snoozed": put_away, "checked_at": utc_iso(now_utc())}

@@ -1,5 +1,9 @@
 """Build 144i — payroll report + the two clocks (labour hours / shop attendance)."""
+from datetime import datetime
+
 import pytest
+
+from backend.tests.home_shop import freeze
 
 
 async def _emp(client, h, name, email, **extra):
@@ -80,7 +84,8 @@ async def test_attendance_clock_pays_from_shifts(client, tenant, db):
 
 
 @pytest.mark.asyncio
-async def test_payroll_report_lists_employee_totals(client, tenant):
+async def test_payroll_report_lists_employee_totals(client, tenant, monkeypatch):
+    freeze(monkeypatch, datetime(2026, 7, 10, 12))        # a bonus can go back a year at most
     eid = await _emp(client, tenant, "Rep Rita", "rita-rep@test.dev", wage_type="fixed", wage_value=0)
     await client.post("/api/payroll/adjustment", json={
         "employee_id": eid, "kind": "bonus", "amount": 300, "month": "2026-06"}, headers=tenant)

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import Shell, { M } from "../../components/Shell";
 import Tabs from "../../components/Tabs";
 import DateField from "../../components/DateField";
@@ -60,7 +60,14 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   const navigate = useNavigate();
   const tabIds = financeTabs(can, hasFeature(me, "payroll"));
   const financeOk = can("can_view_finance");
-  const [pickedTab, setTab] = useState<Tab>(initialTab || (financeOk ? "overview" : "payroll"));
+  // A link can name the tab and, for Profit & loss, the dates (/finance?tab=pnl&from=&to=): Home's
+  // profit opens here on the same period, so the two show the same number.
+  const [sp] = useSearchParams();
+  const [asked] = useState(() => {
+    const t = sp.get("tab") || "", a = sp.get("from") || "", b = sp.get("to") || "", day = /^\d{4}-\d{2}-\d{2}$/;
+    return { tab: (Object.keys(TAB_LABEL) as Tab[]).find((k) => k === t), ...(day.test(a) && day.test(b) && a <= b ? { from: a, to: b } : {}) };
+  });
+  const [pickedTab, setTab] = useState<Tab>(asked.tab || initialTab || (financeOk ? "overview" : "payroll"));
   // A tab this role can't use (an old link, or payroll off on the plan) falls back to the first it can.
   const tab: Tab = tabIds.includes(pickedTab) ? pickedTab : tabIds[0] ?? pickedTab;
   const [exFrom, setExFrom] = useState("");   // accountant export range (blank = current month)
@@ -111,8 +118,8 @@ export default function FinanceHub({ initialTab }: { initialTab?: Tab } = {}) {
   // QA 2026-12-18 M2: Profit & loss opens on this month so far on the shop's clock (the browser's
   // only if the shop's timezone can't be loaded), as soon as that clock is known. When Overview's
   // period from the server arrives and differs, it moves to that, unless dates were picked.
-  const [pFromPick, setPFrom] = useState("");
-  const [pToPick, setPTo] = useState("");
+  const [pFromPick, setPFrom] = useState(asked.tab === "pnl" ? asked.from || "" : "");
+  const [pToPick, setPTo] = useState(asked.tab === "pnl" ? asked.to || "" : "");
   const shopNow = shopTz ? shopToday(shopTz) : isoDate();
   const pFrom = pFromPick || fin?.profit_period?.date_from || `${shopNow.slice(0, 7)}-01`;
   const pTo = pToPick || fin?.profit_period?.date_to || shopNow;

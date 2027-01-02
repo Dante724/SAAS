@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import AutomationSetting, Device, Order, OrderLine, Recommendation
 from backend.services.currency import format_money, group_amount
+from backend.services.dates import day_start_utc, now_utc, utc_iso, utc_to_wall, zone
 
 log = logging.getLogger("tekly.sense")
 
@@ -342,84 +343,103 @@ async def brief_readers(db: AsyncSession, org_id: str) -> list:
         Employee.org_id == org_id, Employee.id.in_(ids), Employee.active == True))).scalars().all())  # noqa: E712
 
 
+async def _brief_scope(db: AsyncSession, org_id: str, reader) -> tuple:
+    """(conditions on jobs, scope for invoices) for the person the brief is for: the jobs and
+    invoices their lists show. No reader = the whole shop."""
+    from backend.services import scoping
+    if reader is None:
+        return [], scoping.UNRESTRICTED
+    role = await scoping.role_for(db, reader)
+    return scoping.order_conds(scoping.scope_of_role(role, reader.id)), await scoping.scope_for(db, reader)
+
+
 async def build_brief(db: AsyncSession, org_id: str, *, show_money: bool, now: Optional[datetime] = None,
-                      owner: bool = False) -> dict:
-    """`owner`: the reader is the shop owner, the only person the Watchdog line is for."""
-    from backend.models import Invoice, Organisation, Payment
-    from backend.services.revenue import money_in_payment
-    now = now or datetime.utcnow()
+                      owner: bool = False, reader=None, places=None, show_invoices: bool = True,
+                      with_watchdog: bool = True) -> dict:
+    """`owner`: the reader is the shop owner, the only person the Watchdog line is for. `reader`: the
+    employee it is for; it counts only what their lists show, and no shop money when they see only
+    their own work. `places`: one branch, a list of them, or None for the whole shop
+    (services/home.places_for); a day is the branch's day when it is about one branch."""
+    from backend.models import Invoice, Organisation
+    from backend.services import home, quick_filters, scoping
+    from backend.services import revenue as money_rules
+    from backend.services.dates import wall_now_for
+    now = now or now_utc()
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one()
-    tz = _tz(org)
+    tz = _tz(org) if places is None else zone(await home.clock(db, org_id, places))
     y0, y1 = _local_day_utc(tz, now, 1)
-    t0, t1 = _local_day_utc(tz, now, 0)
-    live = (Order.org_id == org_id, Order.archived == False, Order.is_estimate == False)  # noqa: E712
+    job_conds, scope = await _brief_scope(db, org_id, reader)
+    show_money = show_money and not scoping.scope_limited(scope)
+    mine = [Order.org_id == org_id, Order.archived == False,  # noqa: E712
+            *home.at_places(Order.location_id, places), *job_conds]
+    at = await wall_now_for(db, org_id, now)
+    dropped = await money_rules.dropped_keys(db, org_id)
+    opened = quick_filters.open_job(org_id)
 
-    closed = (await db.execute(select(func.count(Order.id)).where(
-        *live, Order.closed_at >= y0, Order.closed_at < y1))).scalar_one()
-    yesterday = {"jobs_closed": closed}
+    def n_if(cond): return func.coalesce(func.sum(case((cond, 1), else_=0)), 0)
+
+    # finished yesterday (a dropped job isn't finished work), due today and stuck: the rules of
+    # Home's counts and the work-order filters these lines open
+    done = and_(Order.is_estimate == False, Order.archived == False,  # noqa: E712
+                Order.closed_at >= y0, Order.closed_at < y1, Order.status.notin_(sorted(dropped) or [""]))
+    closed, due_today, stuck = (await db.execute(select(
+        n_if(done), n_if(and_(opened, quick_filters.is_due_today(at))),
+        n_if(and_(opened, quick_filters.is_stuck(now)))).where(*mine, or_(opened, done)))).one()
+    yesterday = {"jobs_closed": int(closed)}
     if show_money:
-        paid = (await db.execute(
-            select(func.coalesce(func.sum(Payment.amount), 0))
-            .outerjoin(Invoice, Invoice.id == Payment.invoice_id)
-            .outerjoin(Order, Order.id == Payment.order_id)
-            # Both sides that exist must be this shop's: a payment is never counted for a shop
-            # just because one of its links points there.
-            .where(or_(Invoice.id.isnot(None), Order.id.isnot(None)),
-                   or_(Invoice.id.is_(None), Invoice.org_id == org_id),
-                   or_(Order.id.is_(None), Order.org_id == org_id),
-                   Payment.kind != "refund", Payment.paid_at >= y0, Payment.paid_at < y1,
-                   money_in_payment()))).scalar_one()   # BE-7: not gift-card / balance spends
-        yesterday["paid"] = round(float(paid or 0), 2)
+        # money in, as Home's Paid and the Payments received report: counter sales count, paying
+        # from a balance or a gift card brings in nothing new
+        taken = await money_rules.cash_collected_windows(
+            db, org_id, [(y0, y1 - timedelta(microseconds=1))], places)
+        yesterday["paid"] = round(float(taken[0]["in"] or 0), 2)
 
-    due_today = (await db.execute(select(func.count(Order.id)).where(
-        *live, Order.closed_at.is_(None),
-        or_(and_(Order.due_at >= t0, Order.due_at < t1),
-            and_(Order.scheduled_for >= t0, Order.scheduled_for < t1))))).scalar_one()
-
+    checks = 4          # finished and due, stuck, quotes, and the line each check below adds
     attention = []
-    stuck = (await db.execute(select(func.count(Order.id)).where(
-        *live, Order.closed_at.is_(None),
-        Order.status_entered_at < now - timedelta(days=STUCK_DAYS)))).scalar_one()
     if stuck:
-        attention.append({"key": "stuck", "count": stuck, "to": "/orders",
+        attention.append({"key": "stuck", "count": int(stuck), "to": "/orders?quick=stuck",
                           "title": f"{stuck} job{'s' if stuck != 1 else ''} in the same status for {STUCK_DAYS}+ days"})
     cold = (await db.execute(select(func.count(Order.id)).where(
-        Order.org_id == org_id, Order.archived == False, Order.is_estimate == True,  # noqa: E712
-        Order.estimate_approved_at.is_(None), Order.converted_order_id.is_(None),
-        Order.created_at < now - timedelta(days=COLD_QUOTE_DAYS),
-        Order.created_at > now - timedelta(days=60)))).scalar_one()
+        *mine, *quick_filters.quote_waiting(org_id, now, COLD_QUOTE_DAYS)))).scalar_one()
     if cold:
-        attention.append({"key": "cold_quotes", "count": cold, "to": "/orders",
+        attention.append({"key": "cold_quotes", "count": cold, "to": "/orders?quick=quotes",
                           "title": f"{cold} quote{'s' if cold != 1 else ''} waiting {COLD_QUOTE_DAYS}+ days for an answer"})
-    owed = Invoice.total - func.coalesce(Invoice.amount_paid, 0)
-    n_over, amt_over = (await db.execute(select(func.count(Invoice.id), func.coalesce(func.sum(owed), 0)).where(
-        Invoice.org_id == org_id, Invoice.status.notin_(("paid", "cancelled", "draft")),
-        Invoice.due_at < now, owed > 0))).one()
-    if n_over:
-        item = {"key": "overdue_invoices", "count": n_over, "to": "/invoices",
-                "title": f"{n_over} overdue invoice{'s' if n_over != 1 else ''}"}
-        if show_money:
-            item["amount"] = round(float(amt_over or 0), 2)
-        attention.append(item)
-    if await is_on(db, org_id, "service_due"):
+    if show_invoices:
+        checks += 1
+        n_over, amt_over = (await db.execute(select(
+            func.count(Invoice.id), func.coalesce(func.sum(money_rules.invoice_owed()), 0)).where(
+            *money_rules.unpaid_invoice_conds(org_id, dropped, overdue_at=at),
+            *scoping.invoice_conds(scope, org_id),
+            *money_rules.invoice_at(places)))).one()
+        if n_over:
+            item = {"key": "overdue_invoices", "count": n_over, "to": "/invoices?status=overdue",
+                    "title": f"{n_over} overdue invoice{'s' if n_over != 1 else ''}"}
+            if show_money:
+                item["amount"] = round(float(amt_over or 0), 2)
+            attention.append(item)
+    # the whole shop's customers: not for someone who sees part of them, nor for one branch
+    if scope.full and places is None and await is_on(db, org_id, "service_due"):
+        checks += 1
         n_due = await devices_due(db, org_id, now=now)
         if n_due:
             attention.append({"key": "service_due", "count": n_due, "to": "/clients",
                               "title": f"{n_due} customer item{'s' if n_due != 1 else ''} due for service in the next {DUE_SOON_DAYS} days"})
-    if owner and await is_on(db, org_id, "watchdog"):
-        n_flags = len((await watchdog(db, org_id, now=now))["flags"])
+    if owner and with_watchdog and await is_on(db, org_id, "watchdog"):
+        checks += 1
+        n_flags = len((await watchdog(db, org_id, now=now, with_scorecard=False))["flags"])
         if n_flags:
             attention.append({"key": "watchdog", "count": n_flags, "to": "/",
                               "title": f"{n_flags} unusual thing{'s' if n_flags != 1 else ''} in Watchdog"})
     return {"date": (now.replace(tzinfo=timezone.utc).astimezone(tz)).date().isoformat(),
-            "shop": org.name, "currency": getattr(org, "currency", None) or "", "yesterday": yesterday, "today": {"due": due_today}, "attention": attention}
+            "shop": org.name, "currency": getattr(org, "currency", None) or "", "yesterday": yesterday,
+            "today": {"due": int(due_today)}, "attention": attention,
+            "checked_at": utc_iso(now), "checks_run": checks}
 
 
 def brief_text(b: dict, money_fmt=None) -> str:
     sym = b.get("currency") or ""
     money_fmt = money_fmt or (lambda v: format_money(v, sym))
     y = b["yesterday"]
-    lines = [f"Good morning — {b['shop']}, {b['date']}", "",
+    lines = [f"Good morning, {b['shop']}. {b['date']}", "",
              f"Yesterday: {y['jobs_closed']} job{'s' if y['jobs_closed'] != 1 else ''} closed"
              + (f", {money_fmt(y['paid'])} taken" if "paid" in y else "") + ".",
              f"Today: {b['today']['due']} job{'s' if b['today']['due'] != 1 else ''} due."]
@@ -473,17 +493,31 @@ async def send_briefs(db: AsyncSession, org_id: str, now: Optional[datetime] = N
 
     # Plain values up front: a failed send rolls the session back, which would expire loaded
     # Employee rows and break every reader after it.
-    readers = [(e.id, e.email, await has_perm(db, e, "can_view_finance"), e.id == org.owner_id)
-               for e in await brief_readers(db, org_id)]
-    built: dict[tuple, dict] = {}           # one brief per (money, owner) level, not one per reader
-    for emp_id, email, money, is_owner in readers:
+    from backend.models import Employee
+    from backend.services.scoping import allowed_locations, role_for
+    readers = []
+    for e in await brief_readers(db, org_id):
+        places = allowed_locations(await role_for(db, e))
+        if places is not None and not places:
+            continue                        # a role with no branch has nothing to be told about
+        if places is not None:
+            places = places[0] if len(set(places)) == 1 else sorted(set(places))
+        # one brief per level of access, not one per reader; people who see different jobs never share
+        conds, scope = await _brief_scope(db, org_id, e)
+        level = (await has_perm(db, e, "can_view_finance"), await has_perm(db, e, "can_view_invoices"),
+                 e.id == org.owner_id, str(places), e.id if conds or not scope.full else None)
+        readers.append((e.id, e.email, places, level))
+    built: dict[tuple, dict] = {}
+    for emp_id, email, places, level in readers:
         try:
             if b["email"] and email:
-                if (money, is_owner) not in built:
-                    built[(money, is_owner)] = await build_brief(db, org_id, show_money=money, now=now, owner=is_owner)
-                brief = built[(money, is_owner)]
+                if level not in built:
+                    reader = (await db.execute(select(Employee).where(Employee.id == emp_id))).scalar_one()
+                    built[level] = await build_brief(db, org_id, show_money=level[0], show_invoices=level[1],
+                                                     owner=level[2], now=now, reader=reader, places=places)
+                brief = built[level]
                 await _send_email(db, org_id, recipient=email,
-                                  subject=f"Your morning brief — {brief['shop']}", body=brief_text(brief))
+                                  subject=f"Your morning brief: {brief['shop']}", body=brief_text(brief))
             if b["push"]:
                 # Nothing private on a lock screen: the push only says the brief is ready.
                 await _send_push(db, org_id=org_id, employee_id=emp_id, kind="sense.brief",
@@ -673,15 +707,18 @@ def _pct(qty, price, disc, dtype) -> float:
     return d / gross * 100 if gross > 0 else 0.0
 
 
-async def watchdog(db: AsyncSession, org_id: str, now: Optional[datetime] = None) -> dict:
-    """Unusual money events per person over the last 30 days, plus the team scorecard.
+async def watchdog(db: AsyncSession, org_id: str, now: Optional[datetime] = None, *,
+                   with_scorecard: bool = True) -> dict:
+    """Unusual money events per person over the last 30 days, plus the team scorecard (not when only
+    the flags are needed).
 
     Fair by construction: a flag needs WATCH_MIN events AND at least WATCH_FACTOR times what
     the others usually do (their median), and it carries that median and the records behind
     it. The owner isn't compared or flagged (their discounts are theirs to give). Reviewed
-    flags are left out. Nothing here acts on anyone."""
+    flags are left out. Nothing here acts on anyone. `checks` says what was looked at, so "nothing
+    unusual" can be told from "nothing was checked"; it runs when asked, nothing is stored."""
     from backend.models import CashShift, Employee, Location, Organisation, Refund, Sale, SaleLine
-    now = now or datetime.utcnow()
+    now = now or now_utc()
     start = now - timedelta(days=WATCH_DAYS)
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one()
     cfg = await get_settings(db, org_id)
@@ -690,6 +727,13 @@ async def watchdog(db: AsyncSession, org_id: str, now: Optional[datetime] = None
     reviewed = set(((row.config or {}).get("watchdog_reviewed") or []) if row else [])
     people = {e.id: e for e in (await db.execute(select(Employee).where(Employee.org_id == org_id))).scalars().all()}
     staff = [e.id for e in people.values() if e.active and e.id != org.owner_id]
+
+    tz = getattr(org, "timezone", None)
+    seen: dict = defaultdict(int)          # records read, per check
+
+    def day(when) -> dict:
+        """The shop's calendar day of an event (it was the UTC one), and the moment itself to sort on."""
+        return {"date": utc_to_wall(when, tz).date().isoformat(), "_at": when}
 
     def name(eid):
         return people[eid].name if eid in people else "Someone"
@@ -701,48 +745,56 @@ async def watchdog(db: AsyncSession, org_id: str, now: Optional[datetime] = None
     events: dict[str, dict[str, list]] = {"big_discounts": defaultdict(list), "refunds": defaultdict(list),
                                           "voids": defaultdict(list)}
     # Big discounts on job lines and on counter sales.
-    for ln, num, when in (await db.execute(
-            select(OrderLine, Order.order_number, Order.created_at).join(Order, Order.id == OrderLine.order_id)
+    for ln, num, when, oid in (await db.execute(
+            select(OrderLine, Order.order_number, Order.created_at, Order.id).join(Order, Order.id == OrderLine.order_id)
             .where(Order.org_id == org_id, or_(Order.created_at >= start, Order.updated_at >= start),
                    OrderLine.discount_by_id.isnot(None), OrderLine.discount > 0)
             .order_by(Order.created_at.desc()).limit(5000))).all():
+        seen["big_discounts"] += 1
         pct = _pct(ln.qty, ln.unit_price, ln.discount, ln.discount_type)
         if pct >= float(th["discount_pct"]):
             gross = float(ln.qty or 0) * float(ln.unit_price or 0)
             events["big_discounts"][ln.discount_by_id].append(
-                {"date": when.date().isoformat(), "ref": num, "what": ln.description, "pct": round(pct, 1),
+                {**day(when), "ref": num, "order_id": oid, "what": ln.description, "pct": round(pct, 1),
                  "amount": round(gross * pct / 100, 2)})
     for sl, sale in (await db.execute(
             select(SaleLine, Sale).join(Sale, Sale.id == SaleLine.sale_id)
             .where(Sale.org_id == org_id, Sale.created_at >= start, Sale.voided_at.is_(None),
-                   SaleLine.discount >= float(th["discount_pct"])).order_by(Sale.created_at.desc()).limit(5000))).all():
+                   SaleLine.discount > 0).order_by(Sale.created_at.desc()).limit(5000))).all():
+        seen["big_discounts"] += 1
+        if float(sl.discount) < float(th["discount_pct"]):
+            continue
         gross = float(sl.qty or 0) * float(sl.unit_price or 0)
         events["big_discounts"][sale.seller_id].append(
-            {"date": sale.created_at.date().isoformat(), "ref": sale.sale_number, "what": sl.description,
+            {**day(sale.created_at), "ref": sale.sale_number, "what": sl.description,
              "pct": round(float(sl.discount), 1), "amount": round(gross * float(sl.discount) / 100, 2)})
     for sale in (await db.execute(select(Sale).where(
             Sale.org_id == org_id, Sale.created_at >= start, Sale.voided_at.is_(None), Sale.discount > 0)
             .order_by(Sale.created_at.desc()).limit(5000))).scalars().all():
+        seen["big_discounts"] += 1
         before = float(sale.total or 0) + float(sale.discount or 0)       # whole-basket discount
         pct = float(sale.discount) / before * 100 if before > 0 else 0.0
         if pct >= float(th["discount_pct"]):
             events["big_discounts"][sale.seller_id].append(
-                {"date": sale.created_at.date().isoformat(), "ref": sale.sale_number, "what": "Discount on the whole sale",
+                {**day(sale.created_at), "ref": sale.sale_number, "what": "Discount on the whole sale",
                  "pct": round(pct, 1), "amount": round(float(sale.discount), 2)})
     for r in (await db.execute(select(Refund).where(
             Refund.org_id == org_id, Refund.created_at >= start, Refund.voided_at.is_(None),
             Refund.created_by_id.isnot(None)).order_by(Refund.created_at.desc()).limit(5000))).scalars().all():
-        events["refunds"][r.created_by_id].append({"date": r.created_at.date().isoformat(), "ref": None,
+        seen["refunds"] += 1
+        events["refunds"][r.created_by_id].append({**day(r.created_at), "ref": None, "order_id": r.order_id,
                                                    "what": (r.reason or "Refund")[:80], "amount": float(r.amount or 0)})
     for sale in (await db.execute(select(Sale).where(
             Sale.org_id == org_id, Sale.voided_at >= start, Sale.voided_by_id.isnot(None))
             .order_by(Sale.voided_at.desc()).limit(5000))).scalars().all():
-        events["voids"][sale.voided_by_id].append({"date": sale.voided_at.date().isoformat(), "ref": sale.sale_number,
+        seen["voids"] += 1
+        events["voids"][sale.voided_by_id].append({**day(sale.voided_at), "ref": sale.sale_number,
                                                    "what": "Sale voided", "amount": float(sale.total or 0)})
     for r in (await db.execute(select(Refund).where(
             Refund.org_id == org_id, Refund.voided_at >= start, Refund.voided_by_id.isnot(None))
             .order_by(Refund.voided_at.desc()).limit(5000))).scalars().all():
-        events["voids"][r.voided_by_id].append({"date": r.voided_at.date().isoformat(), "ref": None,
+        seen["voids"] += 1
+        events["voids"][r.voided_by_id].append({**day(r.voided_at), "ref": None, "order_id": r.order_id,
                                                 "what": "Refund voided", "amount": float(r.amount or 0)})
 
     titles = {"big_discounts": "Unusual number of big discounts", "refunds": "Unusual number of refunds",
@@ -758,21 +810,22 @@ async def watchdog(db: AsyncSession, org_id: str, now: Optional[datetime] = None
                 continue
             med = others_median(counts, eid)
             if len(evs) >= WATCH_MIN and len(evs) >= WATCH_FACTOR * med:
-                evs = sorted(evs, key=lambda x: x["date"], reverse=True)
+                evs = sorted(evs, key=lambda x: x["_at"], reverse=True)
                 # Keyed on the latest event: once reviewed it stays hidden until something new happens.
-                key = f"{kind}:{eid}:{evs[0]['date']}"
+                key = f"{kind}:{eid}:{evs[0]['_at'].date().isoformat()}"
                 if key in reviewed:
                     continue
                 flags.append({"key": key, "kind": kind, "employee_id": eid, "employee_name": name(eid),
-                              "title": f"{titles[kind]} — {name(eid)}", "rule": rules[kind],
+                              "title": f"{titles[kind]}: {name(eid)}", "rule": rules[kind],
                               "count": len(evs), "others_median": med,
-                              "amount": round(sum(x["amount"] for x in evs), 2), "evidence": evs[:5]})
+                              "amount": round(sum(x["amount"] for x in evs), 2), "evidence": [{k: v for k, v in x.items() if k != "_at"} for x in evs[:5]]})
     # Cash short: each drawer closed more than the tolerance under what was expected.
     for sh in (await db.execute(
             select(CashShift).join(Location, Location.id == CashShift.location_id)
             .where(Location.org_id == org_id, CashShift.closed_at >= start,
                    CashShift.expected_cash.isnot(None), CashShift.closing_float.isnot(None))
             .order_by(CashShift.closed_at.desc()).limit(2000))).scalars().all():
+        seen["cash_short"] += 1
         short = round(float(sh.expected_cash) - float(sh.closing_float), 2)
         # Only the person who closed (counted) the drawer is named; when that wasn't recorded
         # (drawers closed before it was), the shortfall is shown without a name, never pinned
@@ -784,39 +837,49 @@ async def watchdog(db: AsyncSession, org_id: str, now: Optional[datetime] = None
                 continue
             flags.append({"key": key, "kind": "cash_short", "employee_id": who,
                           "employee_name": name(who) if who else "Not recorded",
-                          "title": (f"Unusual cash shortfall — drawer closed by {name(who)}" if who
-                                    else "Unusual cash shortfall — who closed the drawer wasn't recorded"),
+                          "title": (f"Unusual cash shortfall: drawer closed by {name(who)}" if who
+                                    else "Unusual cash shortfall: who closed the drawer wasn't recorded"),
                           "rule": f"Drawer closed more than {th['cash_tolerance']} under the expected cash",
                           "count": 1, "others_median": None, "amount": short,
-                          "evidence": [{"date": sh.closed_at.date().isoformat(), "ref": None,
+                          "evidence": [{"date": day(sh.closed_at)["date"], "ref": None,
                                         "what": f"Expected {group_amount(float(sh.expected_cash))}, counted {group_amount(float(sh.closing_float))}",
                                         "amount": short}]})
     flags.sort(key=lambda f: (-f["amount"], f["kind"]))
-    return {"window_days": WATCH_DAYS, "thresholds": th, "flags": flags,
-            "scorecard": await scorecard(db, org_id, people, events, start)}
+    labels = {"big_discounts": "Big discounts", "refunds": "Refunds", "voids": "Voids", "cash_short": "Cash counts"}
+    return {"window_days": WATCH_DAYS, "thresholds": th, "flags": flags, "checked_at": utc_iso(now),
+            "checks_run": len(labels), "people_checked": len(staff),
+            "checks": [{"key": k, "label": v, "looked_at": seen[k], "flagged": sum(f["kind"] == k for f in flags)}
+                       for k, v in labels.items()],
+            "scorecard": await scorecard(db, org_id, people, events, now, tz) if with_scorecard else []}
 
 
-async def scorecard(db: AsyncSession, org_id: str, people: dict, events: dict, start: datetime) -> list[dict]:
-    """Per active person, last 30 days: jobs closed and their value, comebacks (the same item
-    back within 30 days of the job closing), big discounts and refunds."""
-    closed = (await db.execute(select(Order).where(
-        Order.org_id == org_id, Order.closed_at >= start, Order.assigned_to_id.isnot(None),
-        Order.is_estimate == False, Order.archived == False).limit(10000))).scalars().all()  # noqa: E712
-    dev_ids = {o.device_id for o in closed if o.device_id}
-    later = defaultdict(list)
-    if dev_ids:
-        for oid, dev, created in (await db.execute(select(Order.id, Order.device_id, Order.created_at).where(
-                Order.org_id == org_id, Order.device_id.in_(dev_ids), Order.created_at >= start,
-                Order.is_estimate == False, Order.archived == False))).all():  # noqa: E712
-            later[dev].append((oid, created))
+async def scorecard(db: AsyncSession, org_id: str, people: dict, events: dict, now: datetime, tz) -> list[dict]:
+    """Per active person, last 30 days: jobs closed and what they earned (the jobs, days and net
+    sales of the technician report, services/revenue), comebacks (services/home_quality: back for the
+    same thing within 30 days of the job closing, as on Home), big discounts and refunds."""
+    from types import SimpleNamespace
+
+    from backend.services import home_quality
+    from backend.services import revenue as money_rules
+    start = day_start_utc(utc_to_wall(now, tz).date() - timedelta(days=WATCH_DAYS - 1), tz)
+    earned = (await money_rules.earned_jobs_query(
+        db, org_id, start, now, cols=(Order.id, Order.assigned_to_id, Order.device_id, Order.closed_at),
+        with_date=True)).where(Order.assigned_to_id.isnot(None))
+    closed = (await db.execute(earned)).all()
+    figs = await money_rules.job_figures(db, [o.id for o in closed]) if closed else {}
+    groups = await home_quality.status_groups(db, org_id) if closed else {}
+    back = await home_quality.came_back(
+        db, org_id, [SimpleNamespace(id=o.id, closed_at=o.closed_at or o.earned_at, device_id=o.device_id,
+                                     assigned_to_id=o.assigned_to_id) for o in closed],
+        await home_quality.history(db, org_id, [o.id for o in closed]), lambda k: groups.get(k, (None,))[0])
     rows = {}
+    blank = {"jobs_closed": 0, "value": 0.0, "comebacks": 0}
     for o in closed:
-        r = rows.setdefault(o.assigned_to_id, {"jobs_closed": 0, "value": 0.0, "comebacks": 0})
+        r = rows.setdefault(o.assigned_to_id, dict(blank))
         r["jobs_closed"] += 1
-        r["value"] += float(o.total or 0)
-        if o.device_id and any(oid != o.id and o.closed_at < c <= o.closed_at + timedelta(days=30)
-                               for oid, c in later[o.device_id]):
-            r["comebacks"] += 1
+        r["value"] += float(figs.get(o.id, {}).get("revenue", 0.0))
+        if o.id in back.when and back.who(o):
+            rows.setdefault(back.who(o), dict(blank))["comebacks"] += 1
     out = []
     for eid, e in people.items():
         if not e.active:

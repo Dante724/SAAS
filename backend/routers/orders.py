@@ -35,6 +35,7 @@ from backend.services.batching import names_by_id, rows_by
 from backend.services.numbering import next_number
 from backend.services.valuation import cost_or_blank
 from backend.services.dates import now_utc, wall_now_for
+from backend.services.quick_filters import QUICK_PATTERN
 from backend.services.money import Pct, Qty  # NUMERIC input bounds (N3)
 
 router = APIRouter(prefix="/api/orders", tags=["orders"],
@@ -564,7 +565,7 @@ def _apply_order_filters(q, org_id: str, *, status=None, location_id=None, searc
                          type_id=None, assigned_to_id=None, priority=None, priority_min=None,
                          client_id=None, brand=None, model=None, is_estimate=None,
                          created_from=None, created_to=None, include_archived=False,
-                         scheduled=None, tz=None, quick=()):
+                         scheduled=None, tz=None, quick=(), closed_from=None, closed_to=None):
     """The work-order list filters, shared by the list, its facet counts and the board, so a
     total always counts exactly the rows the filters select. Device/client filters use
     subqueries (not joins) so rows never duplicate and the count stays a plain count."""
@@ -612,6 +613,10 @@ def _apply_order_filters(q, org_id: str, *, status=None, location_id=None, searc
         q = q.where(Order.created_at >= _created_edge(created_from, "created_from", tz, end=False))
     if created_to:
         q = q.where(Order.created_at <= _created_edge(created_to, "created_to", tz, end=True))
+    if closed_from:
+        q = q.where(Order.closed_at >= _created_edge(closed_from, "closed_from", tz, end=False))
+    if closed_to:
+        q = q.where(Order.closed_at <= _created_edge(closed_to, "closed_to", tz, end=True))
     s = " ".join((search or "").split())
     if s:
         q = q.where(_order_search_clause(s, org_id))
@@ -737,7 +742,22 @@ async def _quick(db, current, quick: Optional[str]) -> list:
     from backend.services import quick_filters
     if quick == "owed" and not await quick_filters.may_see_owed(db, current):
         raise HTTPException(403, quick_filters.OWED_DENIED)
+    if quick == "messages" and not await has_perm(db, current, "can_view_chats"):
+        raise HTTPException(403, quick_filters.MESSAGES_DENIED)
     return await quick_filters.conditions(db, current.org_id, quick)
+
+
+async def _stage_conds(db, org_id: str, group: Optional[str], finished) -> list:
+    """`group=` (the stages Home counts) and, for a closing-day window, finished jobs only: work
+    orders that weren't dropped, the rule of Home's Jobs finished and the Work orders closed report."""
+    from backend.services import quick_filters, revenue
+    groups = quick_filters.parse_groups(group)
+    conds = quick_filters.in_groups(org_id, groups) if groups else []
+    if finished:
+        conds.append(Order.is_estimate == False)  # noqa: E712
+        if "dropped" not in groups:
+            conds.append(Order.status.not_in(sorted(await revenue.dropped_keys(db, org_id)) or [""]))
+    return conds
 
 
 @router.get("")
@@ -757,9 +777,12 @@ async def list_orders(
     is_estimate: Optional[bool] = None,   # Build 144di: None = unified list (both)
     created_from: Optional[str] = None,
     created_to: Optional[str] = None,
+    closed_from: Optional[str] = None,        # finished in this window: dropped jobs left out
+    closed_to: Optional[str] = None,
+    group: Optional[str] = Query(None, max_length=100),      # stage(s): new, in_progress, pending, ready, closed, dropped
     include_archived: bool = False,
     facets: bool = False,                     # also return status counts + assignees for the toolbar
-    quick: Optional[str] = Query(None, pattern="^(open|urgent|late|owed)$"),
+    quick: Optional[str] = Query(None, pattern=QUICK_PATTERN),
     open_first: bool = False,                 # open jobs (closed_at unset) before closed, then newest first
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=1000),
@@ -774,10 +797,13 @@ async def list_orders(
                client_id=client_id, brand=brand, model=model, is_estimate=is_estimate,
                created_from=created_from, created_to=created_to,
                include_archived=include_archived, scheduled=scheduled,
-               quick=await _quick(db, current, quick))
-    if created_from or created_to:
+               closed_from=closed_from, closed_to=closed_to,
+               quick=[*await _quick(db, current, quick),
+                      *await _stage_conds(db, current.org_id, group, closed_from or closed_to)])
+    if created_from or created_to or closed_from or closed_to:
         from backend.services.dates import shop_tzname
-        flt["tz"] = await shop_tzname(db, current.org_id)
+        # a branch's list is read on the branch's own clock, as its reports are
+        flt["tz"] = await shop_tzname(db, current.org_id, location_id)
 
     def scoped(base):
         return scoping.scope_orders(base.where(Order.org_id == current.org_id), role, current)
@@ -2223,7 +2249,12 @@ async def board(
     assigned_to_id: Optional[str] = None,     # "__none" = unassigned
     priority_min: Optional[int] = Query(None, ge=0, le=9),
     scheduled: Optional[str] = Query(None, pattern="^(yes|no)$"),
-    quick: Optional[str] = Query(None, pattern="^(open|urgent|late|owed)$"),
+    quick: Optional[str] = Query(None, pattern=QUICK_PATTERN),
+    group: Optional[str] = Query(None, max_length=100),      # as on the list
+    created_from: Optional[str] = None,
+    created_to: Optional[str] = None,
+    closed_from: Optional[str] = None,
+    closed_to: Optional[str] = None,
     per_column: int = Query(50, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
@@ -2235,7 +2266,13 @@ async def board(
     Load-bounded: only open (non-archived, not closed/dropped) orders become cards, at most
     `per_column` per column (newest first); every column and status still gets its full
     count from one aggregate, and `truncated` says a column has more than it shows. Cards
-    carry the asset photo as a URL, never inline."""
+    carry the asset photo as a URL, never inline.
+
+    `quick`, `group`, the assignee and the dates mean what they mean on the list (GET /orders), so a
+    link from Home opens the same jobs here. Asked for finished jobs (a closed or dropped stage, or
+    closing dates), those columns show their cards too."""
+    if quick == "quotes":
+        is_estimate = True          # quotes waiting for an answer are estimates, on the list as well
     per_column = min(per_column, BOARD_COLUMN_MAX)
     # Make sure the org has its default statuses, so the board is never blank on
     # first visit (the statuses list endpoint does the same on-demand seeding).
@@ -2260,14 +2297,21 @@ async def board(
     from backend.services import scoping
     _brole = await scoping.role_for(db, current)
 
-    quick_conds = await _quick(db, current, quick)
+    quick_conds = [*await _quick(db, current, quick),
+                   *await _stage_conds(db, current.org_id, group, closed_from or closed_to)]
+    dates = dict(created_from=created_from, created_to=created_to, closed_from=closed_from, closed_to=closed_to)
+    if any(dates.values()):
+        from backend.services.dates import shop_tzname
+        dates["tz"] = await shop_tzname(db, current.org_id, location_id)
+    from backend.services.quick_filters import parse_groups
+    ended = {"closed", "dropped"} & set(parse_groups(group)) or ({"closed"} if closed_from or closed_to else set())
 
     def _scoped(base):
         base = scoping.scope_orders(base.where(Order.org_id == current.org_id), _brole, current)
         return _apply_order_filters(base, current.org_id, is_estimate=is_estimate,
                                     location_id=location_id, search=search,
                                     assigned_to_id=assigned_to_id, priority_min=priority_min,
-                                    scheduled=scheduled, quick=quick_conds)
+                                    scheduled=scheduled, quick=quick_conds, **dates)
 
     status_counts = dict((await db.execute(_scoped(select(Order.status, func.count(Order.id)))
                                            .group_by(Order.status))).all())
@@ -2281,7 +2325,7 @@ async def board(
     known = list(grp_of)
     cards_by_group = {g: [] for g in group_order}
     for g in group_order:
-        if g in ("closed", "dropped") or not group_counts.get(g):
+        if (g in ("closed", "dropped") and g not in ended) or not group_counts.get(g):
             continue
         keys = [k for k, gg in grp_of.items() if gg == g]
         cond = Order.status.in_(keys) if keys else None

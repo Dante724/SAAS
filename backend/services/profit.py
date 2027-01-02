@@ -308,6 +308,9 @@ async def total_profit(db: AsyncSession, org_id: str, df: datetime, dt: datetime
     return {
         "range": {"from": df.isoformat(), "to": dt.isoformat()},
         "totals": {**totals, "margin_pct": margin},
+        # by the day a job's sale counts: when it was closed, or billed if that came first. Not the jobs
+        # finished in these days, so it isn't called that
+        "labels": {"jobs": "Jobs with sales"},
         "buckets": buckets,
         "previous": {**p_totals, "buckets": p_buckets, "range": {"from": p_df.isoformat(), "to": p_dt.isoformat()}},
         "change": change,
