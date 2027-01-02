@@ -75,7 +75,7 @@ const rest = (ms = 300) => act(async () => { await new Promise((r) => setTimeout
 const open = async () => { const r = render(<SalesPOS />, { wrapper: MemoryRouter }); await rest(450); return r; };
 const scan = async (code: string) => { await act(async () => wedge(code)); await rest(); };
 const click = async (name: RegExp | string, where: RenderResult | typeof screen = screen) => { await act(async () => { fireEvent.click(where.getByRole("button", { name })); }); await rest(); };
-const lines = (where: RenderResult | typeof screen = screen) => where.queryAllByTestId("cart-line").map((l) => `${(within(l).getByLabelText(/^Quantity/) as HTMLInputElement).value} ${l.querySelector("span")!.textContent}`);
+const lines = (where: RenderResult | typeof screen = screen) => where.queryAllByTestId("cart-line").map((l) => `${(within(l).getByLabelText(/^Quantity/) as HTMLInputElement).value} ${l.querySelector("span[title]")!.textContent}`);
 const btn = (name: RegExp | string, where: RenderResult | typeof screen = screen) => where.getByRole("button", { name }) as HTMLButtonElement;
 const receipt = () => screen.queryByText(/^Sale S-\d+ is paid/)?.textContent;
 const made = () => sales.map((s) => s.lines.join(", "));
@@ -309,15 +309,15 @@ describe("what stays on the device", () => {
 
 describe("the branch and the customer", () => {
   beforeEach(() => { places = [{ id: "l1", name: "Main" }, { id: "l2", name: "Airport" }]; });
-  const pick = async (name: string) => { fireEvent.change(screen.getByLabelText("Selling from"), { target: { value: places.find((p) => p.name === name)!.id } }); await rest(); };
+  const pick = async (name: string) => { await click("Change where you sell from"); await act(async () => { fireEvent.click(screen.getByRole("menuitemradio", { name })); }); await rest(); };
 
   it("the branch picked is there again after a reload", async () => {
     await open(); await pick("Airport"); await scan("A1xx"); cleanup(); asked = []; await open();
-    expect(asked).toContain("GET /api/sales/till at l2"); expect(screen.getByLabelText("Selling from")).toHaveValue("l2");
+    expect(asked).toContain("GET /api/sales/till at l2"); expect(screen.getByText("Selling from Airport")).toBeInTheDocument();
   });
   it("a branch that can't be opened says so and stays where it was", async () => {
     net.till = "l2"; await open(); await pick("Airport");
-    expect(screen.getByRole("status")).toHaveTextContent("Couldn't open that branch"); expect(screen.getByLabelText("Selling from")).toHaveValue("l1");
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn't open that branch"); expect(screen.getByText("Selling from Main")).toBeInTheDocument();
   });
   it("the customer box tells searching, failed and nobody apart", async () => {
     await open(); const box = screen.getByLabelText("Customer");

@@ -729,7 +729,7 @@ describe("SalesPOS split payment", () => {
     await u.type(within(box).getByLabelText("Amount of this payment"), "40");
     await waitFor(() => expect(within(box).getByTestId("split-rest")).toHaveTextContent("$10"));
     await u.type(within(box).getByLabelText("Cash received"), "15");
-    expect(within(box).getByText("Change due").parentElement).toHaveTextContent("$5");
+    expect(within(box).getByText("Change").parentElement).toHaveTextContent("$5");
     await u.click(within(box).getByRole("button", { name: /Take payment/ }));
     await waitFor(() => expect(calls.some((c) => c.path === "/api/sales/s1/pay")).toBe(true));
     expect(paidWith()).toMatchObject({ payments: [{ account_id: "till", amount: 10, cash_tendered: 15 }, { account_id: "card", amount: 40 }] });

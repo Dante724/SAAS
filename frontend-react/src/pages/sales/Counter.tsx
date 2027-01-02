@@ -1,7 +1,6 @@
 // The counter: search or scan on the left, the sale on the right with one total and one main button, and
 // the receipt in the same place once it is paid.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import TeklySelect from "../../components/TeklySelect";
 import ControlButton from "../../components/ControlButton";
 import ViewSwitch from "../../components/ViewSwitch";
 import EmptyState from "../../components/EmptyState";
@@ -14,6 +13,7 @@ import AutoPrintPicker from "../../components/AutoPrintPicker";
 import ScanButton from "../../components/ScanButton";
 import UnitSerials, { unnamedUnits } from "../../components/UnitSerials";
 import BinPicker from "../../components/BinPicker";
+import ProductPicture, { DrawnSymbol, TradeContext } from "../../components/ProductPicture";
 import ReaderCharge from "../../components/ReaderCharge";
 import { SetUpCashbox } from "../../components/AccountPicker";
 import { Avatar } from "../orders/look";
@@ -21,13 +21,19 @@ import { currencySymbol } from "../orders/types";
 import { api, getLocationScope, idempotencyKey } from "../../api/client";
 import { useMe } from "../../context/Me";
 import { useClientSearchState } from "../../hooks/useClientSearch";
-import { useCategories } from "../../hooks/useCategories";
+import { useCategories, type FlatCategory } from "../../hooks/useCategories";
 import { useDebounced, useServerPage } from "../../hooks/useServerPage";
 import { useBinsEnabled } from "../../hooks/useBins";
 import { autoPrintForSale } from "../../lib/autoPrint";
 import { scanBeep, useWedgeScanner } from "../../lib/scanner";
 import { approvalNeeded, managerApprovalDialog } from "../../lib/dialog";
 import { binsBlock, binsChanged, chosen, heldAt, pickedQty, type BinPick } from "../../lib/stockBins";
+import { cachedPref, loadPref, savePref } from "../../lib/userPref";
+import { shopTrade } from "../../lib/productSymbol";
+import { useTerminology } from "../../lib/useTerminology";
+import Items, { Groups, type View } from "./Items";
+import PictureCard, { usePictureCard } from "./PictureCard";
+import { PlaceLine, movedText } from "./Place";
 import PaymentBox from "./PaymentBox";
 import { usePayment } from "./usePayment";
 import { ReceiptActions } from "./Receipt";
@@ -41,10 +47,11 @@ const lastAccount = () => { try { return localStorage.getItem(LAST_ACCT) || ""; 
 const LINK = "hit44 text-label font-medium text-primary hover:underline disabled:opacity-50";
 const STEP = "hit44 grid h-[32px] w-8 shrink-0 place-items-center rounded-md text-ink-secondary hover:bg-slate-50 hover:text-ink-primary disabled:opacity-40 disabled:hover:bg-transparent max-sm:h-11 max-sm:w-11";
 const PAGE = 24;
+const VIEW = "listview:counter";                     // tiles or list, remembered per person
 type Kind = "" | "product" | "service";
 // A saved sale the card reader didn't take the money for: the cart stays, locked, until it is paid.
 type Pending = { id: string; number: string; total: number; due: number; cart: Cart; code: string };
-type Done = { id: string; number: string; total: number; due: number; paid: boolean; change: number | null };
+type Done = { id: string; number: string; total: number; due: number; paid: boolean; change: number | null; place: string };
 
 export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }: {
   onFlash: (m: string) => void; readerOk: boolean; onOpenSale: (id: string) => void; onTill: (t: Till) => void;
@@ -61,13 +68,22 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const { change, look } = box;
   const alive = useRef(true);                        // an answer that comes after this page is left is asked for again when it is back
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const scope = getLocationScope();                  // picking another one in the top bar loads the page again
   const [till, setTill] = useState<Till | null>(null);
   const [tillFailed, setTillFailed] = useState(false);
   const loadTill = useCallback((place?: string) => {
     setTillFailed(false);
-    const at = place ?? look().place;                 // the branch picked here last; none = what the server says
-    return api.get<Till>(`/sales/till?today_at=${getLocationScope() || ""}${at ? `&location_id=${at}` : ""}`).then((t) => { setTill(t); onTill(t); return t; }, () => { setTillFailed(true); return null; });
-  }, [look, onTill]);
+    // the branch in the top bar, else the one picked here last, else what the server says; a sale that
+    // is waiting for its answer keeps the branch it was sent from
+    const c = look(), at = place ?? ((c.state !== "open" && c.from) || scope || c.place);
+    const ask = (id?: string) => api.get<Till>(`/sales/till?today_at=${scope}${id ? `&location_id=${id}` : ""}`);
+    return ask(at).then(async (t) => {
+      if (!t.not_here || place || c.state !== "open") return t;
+      if (!scope) { change((x) => ({ ...x, place: t.location.id })); return t; }      // the one picked here last is gone: said once
+      // the top bar's branch can't sell: the one picked here last does, if it can
+      return c.place && c.place !== t.location.id && t.branches.some((b) => b.id === c.place) ? { ...await ask(c.place), not_here: t.not_here } : t;
+    }).then((t) => { setTill(t); onTill(t); return t; }, () => { setTillFailed(true); return null; });
+  }, [change, look, onTill, scope]);
   useEffect(() => { void loadTill(); }, [loadTill]);
   async function pickPlace(id: string) {
     setBusy(true);
@@ -86,12 +102,22 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   }, [till]);
 
   // ── what is for sale ──
-  const [kind, setKind] = useState<Kind>("");
-  const [cat, setCat] = useState("");
+  const [group, setGroup] = useState("");            // "service", or a category of products or services
+  const cats = useCategories("product").cats, [{ work, template }, setLater] = useState<Read>({ work: [], template: "" });
+  const trade = useMemo(() => shopTrade(template, [...cats, ...work].map((c) => c.name)), [template, cats, work]);
+  const kind: Kind = group === "service" || work.some((c) => c.id === group) ? "service" : group ? "product" : "", cat = group === "service" ? "" : group;
+  const [view, setView] = useState<View>(() => cachedPref<{ view?: View }>(VIEW, {}).view || "tiles");
+  useEffect(() => { void loadPref<{ view?: View }>(VIEW, {}).then((p) => { if (alive.current && p.view) setView(p.view); }); }, []);
+  const show = (v: View) => { setView(v); savePref(VIEW, { view: v }); };
   const [q, setQ] = useState("");
   const words = useDebounced(q.trim(), 200);
   const list = useServerPage<Item>("/sales/items", { q: words, kind, category_id: cat, location_id: here }, { pageSize: PAGE, enabled: !!here });
-  const cats = useCategories(kind === "service" ? "service" : "product").cats;
+  const shownOnce = useRef(false); if (list.rows || list.err) shownOnce.current = true;
+  const itemsBox = useRef<HTMLDivElement>(null), insideBox = useCallback(() => itemsBox.current, []);
+  const card = usePictureCard(list.rows || []);
+  // Pictures of the items in the sale: read with them, never stored with the cart.
+  const [pics, setPics] = useState<Record<string, Item>>({});
+  const seePics = useCallback((its: Item[]) => setPics((m) => ({ ...m, ...Object.fromEntries(its.map((x) => [x.id, x])) })), []);
 
   // ── the sale ──
   const [pending, setPending] = useState<Pending | null>(null);
@@ -135,24 +161,26 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const setPoints = (points: number) => change((c) => ({ ...c, points }));
 
   const [lit, setLit] = useState("");                // the line that just changed
-  const litTimer = useRef<ReturnType<typeof setTimeout>>();
+  const litTimer = useRef<ReturnType<typeof setTimeout>>(), lineList = useRef<HTMLUListElement>(null);
+  useEffect(() => { if (lit) lineList.current?.querySelector("[data-lit]")?.scrollIntoView?.({ block: "nearest" }); }, [lit, cart.length]);
   /** Put an item in the sale. Returns why it couldn't be, or "". */
   const add = useCallback((it: Item): string => {
     const k = it.kind === "service" ? "service" : "product", serial = it.serial || null;
     let why = closed();
     if (!why) change((c) => {
       const ex = c.lines.find((l) => l.ref_id === it.id && l.kind === k);
-      if (!ex) return { ...c, lines: [...c.lines, newLine(it, here)] };
+      if (!ex) return { ...c, from: (c.lines.length && c.from) || here, lines: [...c.lines, newLine(it, here)] };
       if (serial && (ex.serials || []).includes(serial)) { why = `${serial} is already in this sale`; return c; }      // the same phone scanned twice
       // a scanned IMEI first fills a unit still waiting for one (row tapped, then the phone scanned)
       const fills = !!serial && (ex.serials || []).length < ex.qty;
       return { ...c, lines: c.lines.map((l) => (l === ex ? { ...withQty(l, fills ? l.qty : l.qty + 1), serials: serial ? [...(l.serials || []), serial] : l.serials } : l)) };
     });
     if (why) return why;
+    seePics([it]);
     setDone(null);                                   // the next customer: the last receipt makes room
     setLit(it.id); clearTimeout(litTimer.current); litTimer.current = setTimeout(() => setLit(""), 900);
     return "";
-  }, [change, closed, here]);
+  }, [change, closed, here, seePics]);
   const addScanned = useCallback((it: Item) => { const why = add(it); scanBeep(!why); flash(why || `Added ${it.name}`); }, [add, flash]);
   // Read what is in the cart again: the stock and bins move while it waits, and with the branch.
   const refresh = useCallback(async (lines: CartLine[], at: string) => {
@@ -161,8 +189,9 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
     try {
       const r = await api.get<{ items: Item[] }>(`/sales/items?location_id=${at}&limit=200&ids=${ids.join(",")}`);
       const now = new Map((r.items || []).map((x) => [x.id, x]));
+      seePics(r.items || []);
       const asked = new Set(ids);
-      change((c) => ({ ...c, lines: c.lines.map((l) => {
+      change((c) => ({ ...c, from: at, lines: c.lines.map((l) => {
         const it = now.get(l.ref_id);
         if (!it) return asked.has(l.ref_id) && !l.gone ? { ...l, gone: true } : l;      // archived since it was put in
         if (l.kind === "service") return l.gone ? { ...l, gone: false } : l;
@@ -170,9 +199,22 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
         // bins the till filled in follow the shelves; bins a person chose stay, and the picker says if one ran out
         return next.held && !chosen(l.picks) && JSON.stringify(next.held) !== JSON.stringify(l.held) ? withQty({ ...next, picks: undefined }, l.qty) : next;
       }) }));
+      setMoved((m) => (m && m.at === at ? { ...m, ready: true } : m));
     } catch { /* the charge still checks the stock */ }
-  }, [change]);
-  useEffect(() => { if (here) void refresh(cart, here); }, [here]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [change, seePics]);
+  // The sale goes on in another branch: what is different there is said once the stock and prices are read.
+  const [moved, setMoved] = useState<{ cart: string; at: string; ready: boolean; prices?: number } | null>(null);
+  const readAt = useCallback((at: string) => {
+    const c = look();
+    setMoved(c.state === "open" && c.lines.length && c.from && c.from !== at ? { cart: c.id, at, ready: false } : null);
+    void refresh(c.lines, at);
+  }, [look, refresh]);
+  useEffect(() => { if (here) readAt(here); }, [here, readAt]);
+  // a sale that kept its branch while it waited is open again: back to the branch of this device
+  useEffect(() => {
+    const want = scope || look().place;
+    if (!locked && till && want && want !== here && till.branches.some((b) => b.id === want)) void loadTill();
+  }, [locked]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── scan ──
   const [matches, setMatches] = useState<{ code: string; items: Item[] } | null>(null);
@@ -220,7 +262,9 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
         setQuoted({ sig, q: r }); setQuoteErr(null);
         // the price list may ask another price at this quantity; a price typed here stays
         const list = r.list_prices || [];
-        if (cart.some((l, i) => !l.typed && list[i] != null && Math.abs(list[i]! - l.unit_price) > 0.004))
+        const other = cart.filter((l, i) => !l.typed && list[i] != null && Math.abs(list[i]! - l.unit_price) > 0.004).length;
+        setMoved((m) => (m && m.at === here && m.prices == null ? { ...m, prices: other } : m));
+        if (other)
           change((c) => ({ ...c, lines: c.lines.map((l, i) => (!l.typed && list[i] != null && cart[i]?.key === l.key ? { ...l, unit_price: list[i]! } : l)) }));
       }).catch((e: any) => { if (live) setQuoteErr(e.message || "Couldn't price this sale"); });
     }, 150);
@@ -243,7 +287,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const sending = useRef("");                        // the cart this page is sending now
   function finish(r: any, paid = !!r.paid) {
     pay.reset(); payLater.reset();
-    setDone({ id: r.id, number: r.sale_number, total: r.total, due: r.due, paid, change: r.change_due && r.change_due > 0 ? r.change_due : null });
+    setDone({ id: r.id, number: r.sale_number, total: r.total, due: r.due, paid, change: r.change_due && r.change_due > 0 ? r.change_due : null, place: hereName });
     void autoPrintForSale(r.id);                     // whatever is switched on to print when a sale is made
     list.reload(); void loadTill();
   }
@@ -397,7 +441,8 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
     const got = box.resume(h.id);
     if (!got) { flash(closed() || "That sale was opened or removed in another tab"); return; }
     pay.reset(); setDone(null); setHeldOpen(false);
-    if (got.place && got.place !== here) await pickPlace(got.place); else void refresh(got.lines, here);
+    const at = scope ? "" : got.place || got.from;    // the top bar's branch is the place, also for a sale put aside elsewhere
+    if (at && at !== here) await pickPlace(at); else readAt(here);
   }
   const drop = (h: Cart) => { box.dropHeld(h.id); if (held.length <= 1) setHeldOpen(false); };
 
@@ -411,14 +456,15 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
   const figure = (label: string, value: string) => <div className="flex items-center justify-between text-label"><span className="text-ink-secondary">{label}</span><span className="tabular-nums text-ink-primary">{value}</span></div>;
   const problem = (m?: string) => (m ? <p role="alert" className="text-label text-rose-600">{m}</p> : null);
   const rows = list.rows || [];
+  const taxes = (quote?.taxes || []).filter((t) => t.amount), countText = count ? `${qtyText(count)} ${count === 1 ? "item" : "items"}` : "";
   const free = !!quote && quote.due <= 0;            // nothing left to pay (a gift card, or a discount)
   const main = !canPay || free ? `Save sale${quote ? ` ${cash(quote.due)}` : ""}` : quote ? `Charge ${cash(quote.due)}` : "Charge";
   const mainOff = busy || locked || blocked || (canPay && !free && (!accountId || pay.short || pay.bad));
 
-  return (
+  return (<TradeContext.Provider value={trade}>{shownOnce.current && <Later onRead={setLater} />}
     <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-6 max-sm:p-4">
+        <div ref={itemsBox} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4 max-sm:px-4">
           <div className="form-sheet flex flex-wrap items-center gap-2.5">
             <div className="relative min-w-[180px] max-w-md flex-1 max-sm:max-w-none">
               <M n="search" c="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base text-ink-tertiary" />
@@ -427,46 +473,23 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
                 aria-invalid={miss || undefined} className="glass-input w-full !pl-9" />
             </div>
             <ScanButton onScan={(c) => void scan(c)} title="Scan with the camera" />
-            {till?.services && <ViewSwitch label="What to show" value={kind || "all"} onChange={(k) => { setKind(k === "all" ? "" : k); setCat(""); }}
-              views={[{ id: "all", label: "All" }, { id: "product", label: "Products" }, { id: "service", label: "Services" }]} />}
-            {(kind || !till?.services) && cats.length > 0 && <div className="w-44 max-sm:w-full"><TeklySelect aria-label="Category" value={cat} onChange={(e) => setCat(e.target.value)} className="glass-input w-full">
-              <option value="">All categories</option>{cats.map((c) => <option key={c.id} value={c.id}>{`${"\u00a0\u00a0".repeat(c.depth)}${c.name}`}</option>)}
-            </TeklySelect></div>}
+            <div className="ml-auto"><ViewSwitch label="Show items as" value={view} onChange={show} tight views={[{ id: "tiles", label: "Tiles", icon: "grid_view" }, { id: "list", label: "List", icon: "table_rows" }]} /></div>
           </div>
+          <Groups cats={cats} work={till?.services ? work : []} value={group} services={!!till?.services} onPick={setGroup} />
 
           {tillFailed && !till ? <LoadFailed what="the counter" onRetry={() => void loadTill()} /> : list.err ? <LoadFailed what="products and services" onRetry={list.reload} /> : (
-            <section aria-label="Items" className="overflow-hidden rounded-lg bg-white shadow-control">
+            <section aria-label="Items" className={view === "list" || rows.length === 0 && list.rows ? "overflow-hidden rounded-lg bg-white shadow-control" : "space-y-3"}>
               {list.rows && rows.length === 0
                 ? <EmptyState icon={<M n={words || cat ? "search_off" : "inventory_2"} c="text-lg" />} title={words ? `Nothing matches "${words}"` : cat ? "Nothing in this category" : "Nothing to sell yet"}
                     body={words ? "Check the spelling, or scan the barcode." : cat ? "Pick another category." : "Products and services from the Catalog show here."} />
-                : <div className="grid grid-cols-1 gap-px bg-[rgb(var(--c-hairline))] sm:grid-cols-2 min-[1700px]:grid-cols-3">
-                    {!list.rows && Array.from({ length: 8 }, (_, i) => <div key={i} className="h-[60px] bg-white p-4"><div className="h-3 w-2/3 animate-pulse rounded bg-slate-100" /></div>)}
-                    {rows.map((it) => {
-                      const service = it.kind === "service", chip = service ? null : stockChip(it.qty_available, it.low_stock, it.track_inventory !== false);
-                      const inCart = cart.find((l) => l.ref_id === it.id && l.kind === (it.kind || "product"))?.qty || 0;
-                      const gone = !service && it.track_inventory !== false && (it.qty_available || 0) <= 0;
-                      return (
-                        <button key={it.id} type="button" disabled={gone} onClick={() => { const why = add(it); if (why) { scanBeep(false); flash(why); } }} title={gone ? `Out of stock${hereName ? ` at ${hereName}` : ""}` : undefined}
-                          className="flex min-h-[60px] min-w-0 items-center gap-3 bg-white px-4 py-2 text-left transition-colors hover:bg-slate-50 active:bg-slate-100 disabled:cursor-not-allowed disabled:hover:bg-white focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40">
-                          {it.image_data ? <img src={it.image_data} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover" />
-                            : <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-slate-100 text-ink-tertiary"><M n={service ? "build" : "inventory_2"} c="text-base" /></span>}
-                          <span className="min-w-0 flex-1">
-                            <span className={`block truncate text-sm font-medium ${gone ? "text-ink-tertiary" : "text-ink-primary"}`}>{it.name}</span>
-                            <span className="block truncate text-xs text-ink-tertiary">{service ? "Service" : <>{it.sku && `${it.sku}, `}<span data-testid="stock-chip" data-warn={chip!.warn ? "true" : "false"} className={`tabular-nums ${chip!.warn ? "text-amber-800" : ""}`}>{chip!.label}</span></>}</span>
-                          </span>
-                          <span className="shrink-0 text-right"><span className={`block text-sm font-medium tabular-nums ${gone ? "text-ink-tertiary" : "text-ink-primary"}`}>{cash(it.sell_price)}</span>
-                            {inCart > 0 && <span className="block text-xs font-medium tabular-nums text-primary">{qtyText(inCart)} added</span>}</span>
-                        </button>);
-                    })}
-                    {rows.length % 2 === 1 && <div aria-hidden className="hidden bg-white sm:block min-[1700px]:hidden" />}
-                    {rows.length % 3 !== 0 && <div aria-hidden className={`hidden bg-white min-[1700px]:block ${rows.length % 3 === 1 ? "col-span-2" : ""}`} />}
-                  </div>}
+                : <div {...card.on}><Items rows={list.rows} view={view} place={hereName} count={(it) => cart.find((l) => l.ref_id === it.id && l.kind === (it.kind || "product"))?.qty || 0}
+                    onAdd={(it) => { const why = add(it); if (why) { scanBeep(false); flash(why); } }} /></div>}
               {list.total > PAGE && <Pager total={list.total} page={list.page} pageSize={PAGE} onPage={list.setPage} noun="items" sheet />}
             </section>)}
         </div>
         {/* phones: the total and the way to pay, always in reach */}
         <div className="flex items-center gap-3 border-t border-hairline bg-white px-4 py-3 md:hidden">
-          <span className="min-w-0 flex-1"><span className="block text-xs text-ink-tertiary">{done ? done.number : count ? `${qtyText(count)} ${count === 1 ? "item" : "items"}` : "No items yet"}</span>
+          <span className="min-w-0 flex-1"><span className="block text-xs text-ink-tertiary">{done ? done.number : countText || "No items yet"}</span>
             <span className="block text-lg font-semibold tabular-nums text-ink-primary">{cash(done ? done.total : pending ? pending.due : total)}</span></span>
           <ControlButton touch variant="main" onClick={() => setCartOpen(true)} disabled={!cart.length && !done && !pending}>{done ? "Receipt" : canPay ? "Review and pay" : "Review sale"}</ControlButton>
         </div>
@@ -474,11 +497,10 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
 
       <aside aria-label="Current sale" onKeyDownCapture={inNumber}
         className={`w-[340px] shrink-0 flex-col border-l border-hairline bg-white lg:w-[380px] max-md:w-full max-md:border-0 ${cartOpen ? "flex max-md:fixed max-md:inset-0 max-md:z-[60]" : "hidden md:flex"}`}>
-        <div className="flex min-h-[54px] items-center gap-3 border-b border-hairline px-5 max-sm:px-4">
-          <h2 className="whitespace-nowrap text-base font-semibold text-ink-primary">{done ? "Receipt" : "Sale"}</h2>
-          {!done && (till?.branches.length || 0) > 1 && <div className="form-sheet min-w-0 max-w-[170px] flex-1"><TeklySelect aria-label="Selling from" value={here} disabled={locked || busy} onChange={(e) => void pickPlace(e.target.value)} className="glass-input w-full">
-            {till!.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</TeklySelect></div>}
-          <span className="ml-auto flex items-center gap-3">
+        <div className="flex min-h-[54px] items-center gap-3 border-b border-hairline px-5 py-2 max-sm:px-4">
+          <div className="min-w-0"><div className="flex items-baseline gap-2 whitespace-nowrap"><h2 className="text-base font-semibold text-ink-primary">{done ? "Receipt" : "Sale"}</h2>{!done && count > 0 && <span data-testid="sale-count" className="text-xs tabular-nums text-ink-tertiary">{countText}</span>}</div>
+            {!done && till && <PlaceLine till={till} scope={scope} disabled={locked || busy} onPick={(id) => void pickPlace(id)} />}</div>
+          <span className="ml-auto flex shrink-0 items-center gap-3">
             {held.length > 0 && !pending && <button type="button" onClick={() => setHeldOpen(true)} disabled={busy || waiting} className={`${LINK} whitespace-nowrap`}>{held.length} on hold</button>}
             {cart.length > 0 && !pending && !done && <button type="button" onClick={clearSale} disabled={busy || waiting} className="hit44 text-label font-medium text-ink-secondary enabled:hover:text-ink-primary disabled:opacity-50">Clear</button>}
             <button type="button" onClick={() => setCartOpen(false)} aria-label="Back to items" className="hit44 grid h-9 w-9 place-items-center rounded-md text-ink-tertiary hover:bg-slate-100 md:hidden"><M n="close" c="text-base" /></button>
@@ -491,6 +513,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
               <div>
                 <p className="flex items-center gap-2 text-sm font-medium text-ink-primary"><M n={done.paid ? "check_circle" : "schedule"} c={`text-lg ${done.paid ? "text-emerald-600" : "text-amber-700"}`} />{done.paid ? `Sale ${done.number} is paid` : `Sale ${done.number} is saved, not paid`}</p>
                 <p className="mt-1 text-lg font-semibold tabular-nums text-ink-primary">{cash(done.paid ? done.total : done.due)}{!done.paid && <span className="text-sm font-normal text-ink-secondary"> to pay</span>}</p>
+                {done.place && <p className="text-xs text-ink-tertiary">{done.place}</p>}
               </div>
               {done.change != null && <div data-testid="receipt-change" className="flex items-baseline justify-between border-y border-hairline py-3"><span className="text-sm font-medium text-ink-primary">Give change</span><span className="text-lg font-semibold tabular-nums text-emerald-700">{cash(done.change)}</span></div>}
               {!done.paid && <p data-testid="receipt-unpaid" className="text-sm text-amber-800">Nothing was charged. Take the payment from Recent sales when the customer pays.</p>}
@@ -524,12 +547,17 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
               </div>)}
           </div>
 
+          {moved?.ready && moved.cart === shown.id && moved.at === here && cart.length > 0 && !locked && (
+            <div role="status" className="flex items-start gap-2 border-b border-hairline bg-slate-50 px-5 py-2 text-label text-ink-primary max-sm:px-4"><span className="min-w-0 flex-1">{movedText(till!.location.name, cart, moved.prices)}</span>
+              <button type="button" aria-label="Close this note" onClick={() => setMoved(null)} className="hit44 text-ink-tertiary hover:text-ink-primary"><M n="close" c="text-sm" /></button></div>)}
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {cart.length === 0 ? <EmptyState icon={<M n="shopping_cart" c="text-lg" />} title="No items yet" body="Tap an item, or scan its barcode." /> : (
-              <ul className="divide-y divide-[rgb(var(--c-hairline))]">
+            {cart.length === 0 ? <EmptyState icon={<DrawnSymbol name="cart" size={40} line={1.1} className="text-primary" />} title="No items yet" body="Tap an item, or scan its barcode." /> : (
+              <ul ref={lineList} className="divide-y divide-[rgb(var(--c-hairline))]">
                 {cart.map((l) => (
-                  <li key={l.key} data-testid="cart-line" className={`px-5 py-2.5 transition-colors max-sm:px-4 ${lit === l.ref_id ? "bg-emerald-50" : ""}`}>
-                    <div className="flex items-start gap-3">
+                  <li key={l.key} data-testid="cart-line" data-lit={lit === l.ref_id || undefined} className={`flex gap-3 px-5 py-2 transition-colors duration-300 max-sm:px-4 ${lit === l.ref_id ? "bg-blue-50" : ""}`}>
+                    <ProductPicture of={{ name: l.description, kind: l.kind, category: pics[l.ref_id]?.category, image_data: pics[l.ref_id]?.image_data }} size="line" />
+                    <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-3">
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink-primary" title={l.description}>{l.description}</span>
                       <span className="text-sm font-medium tabular-nums text-ink-primary">{cash(lineTotal(l))}</span>
                     </div>
@@ -543,7 +571,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
                       {mayDiscount || mayPrice
                         ? <button type="button" disabled={locked} aria-expanded={editing === l.key} aria-label={`Change price of ${l.description}`} onClick={() => setEditing(editing === l.key ? "" : l.key)} className="hit44 min-w-0 truncate text-label tabular-nums text-ink-secondary underline decoration-slate-300 underline-offset-2 hover:text-primary">{cash(l.unit_price)} each{l.discount ? `, ${qtyText(l.discount)}% off` : ""}</button>
                         : <span className="min-w-0 truncate text-label tabular-nums text-ink-tertiary">{cash(l.unit_price)} each</span>}
-                      <button type="button" aria-label="Remove item" title="Remove item" disabled={locked} onClick={() => change((c) => ({ ...c, lines: c.lines.filter((x) => x.key !== l.key) }))} className={`${STEP} -mr-2 ml-auto text-ink-tertiary hover:!text-rose-600`}><M n="close" c="text-sm" /></button>
+                      <button type="button" aria-label="Remove item" title="Remove item" disabled={locked} onClick={() => change((c) => ({ ...c, lines: c.lines.filter((x) => x.key !== l.key) }))} className={`${STEP} -mr-2 ml-auto !text-ink-tertiary hover:!bg-rose-50 hover:!text-rose-600 focus-visible:!text-rose-600`}><M n="close" c="text-sm" /></button>
                     </div>
                     {editing === l.key && !locked && (
                       <div className="form-sheet mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -555,11 +583,12 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
                     {wrong.get(l.key) && <p role="alert" className="mt-1 text-label text-rose-600">{wrong.get(l.key)}</p>}
                     {l.serialized && <UnitSerials partId={l.ref_id} need={l.qty} value={l.serials || []} label={l.description} onChange={(v) => edit(l.key, (x) => ({ ...x, serials: v }))} disabled={locked} showBins={binsOn} locationId={here} />}
                     {binsOn && l.held && <BinPicker folded held={l.held} picks={l.picks || []} qty={l.qty} label={l.description} onChange={(v) => setPicks(l.key, v)} disabled={locked} />}
+                    </div>
                   </li>))}
               </ul>)}
           </div>
 
-          <div className="max-h-[70%] shrink-0 space-y-2.5 overflow-y-auto border-t border-hairline px-5 py-3.5 max-sm:px-4">
+          <div className="max-h-[70%] shrink-0 space-y-2.5 overflow-y-auto border-t border-slate-200 bg-slate-50 px-5 py-3.5 max-sm:px-4">
             {pending ? (
               <div data-testid="pending-sale" className="space-y-3">
                 <p className="text-sm text-amber-800">Sale {pending.number} isn't paid yet. The items stay here until it is.</p>
@@ -573,10 +602,10 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
                 </div>
               </div>
             ) : (<>
-              {quote && (quote.discount_total > 0 || quote.taxes.length > 0) && figure("Items", cash(quote.subtotal))}
+              {quote && (quote.discount_total > 0 || taxes.length > 0) && figure("Items", cash(quote.subtotal))}
               {!!quote?.coupon && figure("Coupon", `−${cash(quote.coupon)}`)}
               {!!quote?.loyalty && figure("Loyalty points", `−${cash(quote.loyalty)}`)}
-              {quote?.taxes.map((t) => <div key={`${t.name}-${t.rate}-${t.mode}`}>{figure(taxLabel(t.name, t.rate, t.mode === "included"), cash(t.amount))}</div>)}
+              {taxes.map((t) => <div key={`${t.name}-${t.rate}-${t.mode}`}>{figure(taxLabel(t.name, t.rate, t.mode === "included"), cash(t.amount))}</div>)}
               {mayDiscount && showDiscount && (
                 <div className="form-sheet flex items-center justify-between gap-3"><label htmlFor="pos-discount" className="text-label text-ink-secondary">Discount ({currencySymbol()})</label>
                   <input id="pos-discount" type="number" min={0} step="any" inputMode="decimal" value={discount || ""} placeholder="0" disabled={locked} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))} className="glass-input w-28 text-right tabular-nums" /></div>)}
@@ -593,7 +622,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
                 {mayDiscount && !showDiscount && <button type="button" onClick={() => setShowDiscount(true)} className={LINK}>Discount</button>}
                 {!showCodes && <button type="button" onClick={() => setShowCodes(true)} className={LINK}>Coupon, gift card or points</button>}
               </div>}
-              <div className="flex items-baseline justify-between"><span className="text-sm font-medium text-ink-primary">Total</span><span data-testid="sale-total" className="text-xl font-semibold tabular-nums text-ink-primary">{cash(total)}</span></div>
+              <div className="flex items-baseline justify-between"><span className="min-w-0 truncate text-sm font-medium text-ink-primary">Total{hereName && <span className="text-xs font-normal text-ink-tertiary"> at {hereName}</span>}</span><span data-testid="sale-total" className="text-2xl font-semibold leading-8 tabular-nums text-ink-primary">{cash(total)}</span></div>
               {!!quote?.gift_card && <>{figure("Gift card pays", `−${cash(quote.gift_card)}`)}{figure("To pay", cash(quote.due))}</>}
               {canPay && cart.length > 0 && !free && <PaymentBox pay={pay} picked={accountId} onPick={setAccountId} due={due} disabled={busy || waiting} onEnter={() => void charge()} />}
               {till && mayTake && accounts.length === 0 && <SetUpCashbox option="cash" onCreated={() => void loadTill()} />}
@@ -602,16 +631,17 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
               {waitingHere && others !== shown.id && <div role="alert" className="text-sm text-amber-800">{shown.state === "sending" ? "This sale is being charged, maybe in another tab." : "The connection dropped before the answer came, so this sale may have gone through."} Check before charging again. <button type="button" onClick={() => void checkAgain()} disabled={busy} className={LINK}>Check now</button></div>}
               {quote?.approval?.needed && <p className="text-label text-ink-tertiary">{quote.approval.denied ? quote.approval.message : "Needs a manager's PIN"}</p>}
               <div className="flex flex-wrap items-center gap-2.5">
-                <ControlButton touch variant="main" onClick={() => void charge()} busy={busy} disabled={mainOff} className="min-w-[132px] tabular-nums">{busy ? "One moment…" : main}</ControlButton>
-                {canPay && !free && <ControlButton touch onClick={() => void charge("later")} disabled={busy || waiting || blocked} title="Save the sale now and take the payment later">Pay later</ControlButton>}
-                <ControlButton touch onClick={hold} disabled={busy || waiting || !cart.length} title="Put this sale aside on this device and serve someone else">Hold</ControlButton>
-                {readerOk && <ControlButton touch onClick={() => void charge("reader")} disabled={busy || waiting || blocked || free || pay.split}>Charge on reader</ControlButton>}
+                <ControlButton touch variant="main" onClick={() => void charge()} busy={busy} disabled={mainOff} className="min-w-[132px] flex-[3_0_auto] tabular-nums">{busy ? "One moment…" : main}</ControlButton>
+                {canPay && !free && <ControlButton touch className="flex-[1_0_auto]" onClick={() => void charge("later")} disabled={busy || waiting || blocked} title="Save the sale now and take the payment later">Pay later</ControlButton>}
+                <ControlButton touch className="flex-[1_0_auto]" onClick={hold} disabled={busy || waiting || !cart.length} title="Put this sale aside on this device and serve someone else">Hold</ControlButton>
+                {readerOk && <ControlButton touch className="flex-[1_0_auto]" onClick={() => void charge("reader")} disabled={busy || waiting || blocked || free || pay.split}>Charge on reader</ControlButton>}
               </div>
             </>)}
           </div>
         </>)}
       </aside>
 
+      {card.shown && !cartOpen && <PictureCard shown={card.shown} who={who} place={till?.location.name} bins={binsOn} inside={insideBox} />}
       {matches && <MatchPicker code={matches.code} items={matches.items} onPick={(m) => { addScanned(m); setMatches(null); setQ(""); }} onClose={() => setMatches(null)} />}
       {heldOpen && (
         <Dialog size="form" title="Sales on hold" sub="Kept on this device for two days" onClose={() => setHeldOpen(false)}>
@@ -635,7 +665,15 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
         }} />}
       {adding && <NewClientDrawer asks prefillName={clientQ.trim()} onClose={() => setAdding(false)} onUse={(c) => { setClient(c); setAdding(false); setClientQ(""); }} onCreated={(c) => { setClient(c); setAdding(false); setClientQ(""); flash(`${c.name} added to the sale`); }} />}
     </div>
-  );
+  </TradeContext.Provider>);
+}
+
+// The groups of services and the shop's trade: the first list doesn't wait for them, they are read after it.
+type Read = { work: FlatCategory[]; template: string };
+function Later({ onRead }: { onRead: (x: Read) => void }) {
+  const work = useCategories("service").cats, template = useTerminology().key;
+  useEffect(() => { onRead({ work, template }); }, [work, template, onRead]);
+  return null;
 }
 
 // Several products share the scanned code: let the cashier pick the right one.

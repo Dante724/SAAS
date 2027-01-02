@@ -537,9 +537,11 @@ def _checked_image(value: Optional[str]) -> Optional[str]:
 
 _THUMBS: dict = {}          # part id -> ((length, sample), thumbnail data URL | None)
 THUMB_EDGE = 96
+_TILES: dict = {}           # the same for the counter's tiles, which show a photo larger
+TILE_EDGE = 320
 
 
-def _make_thumb(data_url: str) -> Optional[str]:
+def _make_thumb(data_url: str, edge: int = THUMB_EDGE) -> Optional[str]:
     """A small JPEG for list rows and the POS grid (a few KB instead of the full photo)."""
     try:
         from PIL import Image
@@ -547,8 +549,8 @@ def _make_thumb(data_url: str) -> Optional[str]:
         from backend.services.images import open_capped
         raw = base64.b64decode(data_url.split(",", 1)[1], validate=False)
         # Header first: over the decode cap is no thumbnail (a big JPEG opens at a lower scale).
-        img, _ = open_capped(raw, draft_edge=THUMB_EDGE * 2)
-        img.thumbnail((THUMB_EDGE, THUMB_EDGE))
+        img, _ = open_capped(raw, draft_edge=edge * 2)
+        img.thumbnail((edge, edge))
         if img.mode not in ("RGB", "L"):
             bg = Image.new("RGB", img.size, (255, 255, 255))
             bg.paste(img.convert("RGBA"), mask=img.convert("RGBA").split()[-1])
@@ -574,26 +576,30 @@ def _thumb_fallback(data_url: Optional[str]) -> Optional[str]:
     return data_url if len(data_url) <= THUMB_FALLBACK_MAX else THUMB_PLACEHOLDER
 
 
-async def _thumbnails(db, ids: list) -> dict:
+async def _thumbnails(db, ids: list, tiles: bool = False) -> dict:
     """{part id: thumbnail} for the products that have a photo. The full photos are read only for
-    rows whose photo changed since the last list (keyed by length + a sample of the data)."""
+    rows whose photo changed since the last list (keyed by length + a sample of the data). `tiles`: the larger size."""
     if not ids:
         return {}
     sig = {pid: (n, sample) for pid, n, sample in (await db.execute(select(
         Part.id, func.length(Part.image_data), func.substr(Part.image_data, 200, 48)).where(
         Part.id.in_(ids), Part.image_data.is_not(None), Part.image_data != ""))).all()}
-    stale = [pid for pid, k in sig.items() if _THUMBS.get(pid, (None,))[0] != k]
+    cache, most = (_TILES, 1_500) if tiles else (_THUMBS, 20_000)
+    out = {pid: cache[pid][1] for pid, k in sig.items() if cache.get(pid, (None,))[0] == k}
+    stale = [pid for pid in sig if pid not in out]
     if stale:
-        if len(_THUMBS) > 20_000:
-            _THUMBS.clear()
+        if len(cache) > most:
+            cache.clear()
         photos = (await db.execute(select(Part.id, Part.image_data).where(Part.id.in_(stale)))).all()
         # N-6: decoding and resizing a page of full photos (PIL) is CPU work: on a cold cache (after
         # a deploy, per worker) it blocked the event loop for every shop. It runs on a worker thread.
-        made = await asyncio.to_thread(lambda: [(pid, _make_thumb(data or "") or _thumb_fallback(data))
+        make = (lambda data: _make_thumb(data, TILE_EDGE)) if tiles else _make_thumb
+        made = await asyncio.to_thread(lambda: [(pid, make(data or "") or _thumb_fallback(data))
                                                 for pid, data in photos])
         for pid, thumb in made:
-            _THUMBS[pid] = (sig[pid], thumb)
-    return {pid: _THUMBS[pid][1] for pid in sig}
+            cache[pid] = (sig[pid], thumb)
+            out[pid] = thumb
+    return out
 
 
 @router.post("/products", status_code=201)

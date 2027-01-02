@@ -7,13 +7,14 @@ import type { BadgeTone } from "../../components/Card";
 export type Account = { id: string; name?: string; payment_option?: string; location_id?: string | null; currency_code?: string | null; allowed_actions?: string[]; drawer_closed?: boolean };
 export type Till = {
   location: { id: string; name: string }; branches: { id: string; name: string }[];
+  /** The branch asked for, when nothing can be sold there. */ not_here?: { id: string; name: string; closed: boolean } | null;
   accounts: Account[]; account_id: string | null; take_payments: boolean; services: boolean;
   today: { date: string; count: number; amount: number } | null;
 };
 /** A product or service the till sells (GET /sales/items, /sales/lookup). */
 export type Item = {
   id: string; kind?: "product" | "service"; name: string; sku?: string | null; barcode?: string | null; code?: string | null; mpn?: string | null;
-  sell_price: number; qty_available?: number; qty_reserved?: number; low_stock?: boolean; track_inventory?: boolean; whole?: boolean;
+  category?: string | null; sell_price: number; qty_available?: number; qty_reserved?: number; low_stock?: boolean; track_inventory?: boolean; whole?: boolean;
   serialized?: boolean; serial?: string | null; bins?: HeldBin[]; image_data?: string | null; matched_on?: string | null;
 };
 export type ClientLite = { id: string; name?: string; phone?: string | null };
