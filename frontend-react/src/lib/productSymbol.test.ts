@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fitOf } from "../components/ProductPicture";
 import { symbolOf, tintOf } from "./productSymbol";
 
 const PRODUCTS: [string, string, string?][] = [
@@ -39,4 +40,13 @@ describe("the color of a group", () => {
     expect(tintOf({ category: "Accessories" })).toBe(tintOf({ category: "accessories" }));
   });
   it("is plain without a group", () => expect(tintOf({ name: "iPhone 13 Battery" })).toBe("slate"));
+});
+
+describe("how a photo sits in its field", () => {
+  const TILE: [number, number] = [154, 84], CARD: [number, number] = [220, 220];
+  it.each([
+    ["a square one is shown whole in a tile and fills the card", [800, 800], "sides", "fill"],
+    ["a tall one is shown whole in a tile", [600, 800], "sides", "fill"], ["a very tall one is whole in both", [400, 800], "sides", "sides"],
+    ["a landscape one fills both", [800, 600], "fill", "fill"], ["a panorama is whole in both", [1600, 400], "ends", "ends"], ["one that can't be measured fills", [0, 0], "fill", "fill"],
+  ] as [string, [number, number], string, string][])("%s", (_, photo, tile, card) => { expect(fitOf(photo, TILE)).toBe(tile); expect(fitOf(photo, CARD)).toBe(card); });
 });

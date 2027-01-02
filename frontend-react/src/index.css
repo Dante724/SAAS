@@ -117,6 +117,11 @@ table tbody tr { transition: none; }
 .dark .tint-moss { --tint-field: 41 46 29; --tint-line: 192 207 137; }
 .dark .tint-slate { --tint-field: 31 37 52; --tint-line: 170 180 201; }
 
+/* A product photo's field: light in both themes, and white in the photo takes its color. */
+.photo-field { background: rgb(243 246 250); isolation: isolate; }
+.photo-stack { isolation: isolate; mix-blend-mode: multiply; }
+.photo-room { background-repeat: no-repeat; filter: blur(6px); }
+
 /* A product's symbol draws its lines once, in 400ms. Each line is 1 long (pathLength). */
 .symbol-draw path { animation: tk-symbol-line .24s cubic-bezier(.4,0,.2,1) backwards; }
 .symbol-draw path[data-fill] { animation: tk-symbol-fill .2s .2s ease-out backwards; }
