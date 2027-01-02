@@ -80,6 +80,7 @@ async def test_a_hidden_cost_cannot_be_read_from_the_order(client, db):
 
 async def test_stock_takes_are_searched_past_the_newest_hundred(client, db):
     from datetime import datetime, timedelta
+
     from backend.models import Stocktake
     H, org, here = await shop(client)
     for i in range(130):

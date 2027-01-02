@@ -462,7 +462,14 @@ async def test_a_bin_of_a_deleted_warehouse_takes_nothing_back(client, db, two):
 
 # ── search looks at every record ────────────────────────────────────────────────────────────────
 async def test_search_reaches_past_the_newest_page(client, db, two):
-    from backend.models import PurchaseReturn, PurchaseReturnLine, StockTransfer, StockTransferLine, WriteOff, WriteOffLine
+    from backend.models import (
+        PurchaseReturn,
+        PurchaseReturnLine,
+        StockTransfer,
+        StockTransferLine,
+        WriteOff,
+        WriteOffLine,
+    )
     H, org, a, b = two
     old = await product(client, H, a.loc, name="Seldom seen", qty=0)
     first = StockTransfer(org_id=org, transfer_number="TR-OLD", from_location_id=a.loc, to_location_id=b.loc)
