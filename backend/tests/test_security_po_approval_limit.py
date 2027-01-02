@@ -165,10 +165,10 @@ async def test_approval_right_is_separate_from_settings(client, db):
 
     # role C: settings without purchase prices → the limit is a cost figure: neither read nor set
     c = await C.role(db, org, "Office", can_manage_settings=True, can_view_purchase_price=False)
-    O, _ = await C.staff(client, H, c, location_id=loc, name="Cat")
+    cat, _ = await C.staff(client, H, c, location_id=loc, name="Cat")
     assert (await client.put("/api/staff/inventory-settings",
-                             json={"po_approval_threshold": 9000}, headers=O)).status_code == 403
-    assert "po_approval_threshold" not in (await client.get("/api/staff/inventory-settings", headers=O)).json()
+                             json={"po_approval_threshold": 9000}, headers=cat)).status_code == 403
+    assert "po_approval_threshold" not in (await client.get("/api/staff/inventory-settings", headers=cat)).json()
     assert (await client.get("/api/staff/inventory-settings", headers=H)).json()["po_approval_threshold"] == 2000
 
 
