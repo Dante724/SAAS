@@ -128,3 +128,42 @@ SEO = {
  "marine-repair": ("marine-repair-software/", "Marine Service & Boat Repair Software | Teckli", "Marine service software for boatyards and outboard shops. Hull ID and engine serial at check-in, customer approvals by phone, parts and payroll."),
  "general-repair": ("tailor-and-watch-repair-software/", "Tailoring, Watch & Jewelry Repair Software | Teckli", "Software for tailors, watchmakers and jewelers. Due dates, photos, customer approvals by phone, online booking and POS in one place. From $29/mo."),
 }
+
+# One sample job per trade. The phone story, the work order and the dashboard all read from here, so they always agree.
+# size: how big the sample shop is next to the phone shop. types: name, share of job sales, parts cost, labor cost.
+def _job(shop, many, item, a, what, brought, who, lines, fitted, shots, parts, tasks, size, up, types):
+    return dict(shop=shop, many=many, item=item, a=a, what=what, brought=brought, who=who, lines=lines, fitted=fitted, shots=shots, parts=parts, tasks=tasks, size=size, up=up, types=types)
+
+
+SAMPLE = {
+ "phone": _job("phone shop", "phones", "iPhone 14 Pro", "an iPhone 14 Pro", "phone", "dropped off", "Alex", [("Diagnostic and clean", 114), ("Charging port", 89), ("Display assembly", 279)], "Display assembly fitted",
+  [("repair-lab-1-600", "Phone opened at check-in"), ("bench-hero-960", "Water damage on the board"), ("iphone-mat-600", "Parts laid out on the bench")], [("Display assembly", "Received"), ("Charging port flex", "From stock")],
+  ["Order the display assembly", "Test charge and display", "Call Chris about the screen color", "Photo of the finished repair"], 1, 12,
+  [("Screens", .36, .42, .17), ("Charging ports", .16, .13, .26), ("Batteries", .17, .31, .18), ("Computers", .15, .3, .24), ("Back glass", .1, .28, .27), ("Water damage", .06, .12, .4)]),
+ "car": _job("garage", "cars", "2019 Honda CR-V", "a 2019 Honda CR-V", "car", "dropped off", "Jordan", [("Brake inspection", 45), ("Front pads and rotors", 289), ("Caliper service", 95)], "New front pads fitted",
+  [("car-wheel-540", "Front brake apart at check-in"), ("car-hood-540", "Under the hood"), ("mechanic-stool-600", "A mechanic at the front wheel")], [("Front pads and rotors", "Received"), ("Caliper slide kit", "From stock")],
+  ["Order pads and rotors", "Road test after the repair", "Call Chris about the rear pads", "Photo of the new brakes"], 1.6, 9,
+  [("Brakes", .29, .36, .2), ("Suspension", .2, .4, .22), ("Diagnostics", .1, .04, .38), ("Tires", .17, .62, .1), ("Oil service", .12, .34, .2), ("Batteries and electrical", .12, .44, .16)]),
+ "washer": _job("appliance shop", "appliances", "Front-load washer", "a front-load washer", "washer", "dropped off", "Alex", [("Washer diagnostic", 60), ("Drain pump", 92), ("Shock absorbers, pair", 68)], "New drain pump fitted",
+  [("washer-drum-540", "The washer's drum and door"), ("washer-panel-540", "The washer's control panel"), ("washer-600", "The washer at check-in")], [("Drain pump", "Received"), ("Shock absorbers", "From stock")],
+  ["Order the drain pump", "Run a full spin cycle", "Call Chris about the door seal", "Photo of the serial plate"], .8, 11,
+  [("Washers", .3, .3, .24), ("Fridges", .24, .36, .22), ("Dryers", .17, .2, .25), ("Dishwashers", .12, .3, .27), ("Ovens and ranges", .1, .33, .22), ("Freezers", .07, .38, .24)]),
+ "engine": _job("small engine shop", "machines", "Portable generator", "a portable generator", "generator", "dropped off", "Sam", [("Engine diagnostic", 45), ("Carburetor clean", 75), ("Plug, filter and oil", 64)], "Carburetor cleaned and back on",
+  [("engine-carb-540", "The generator's air cleaner and engine"), ("engine-tank-540", "The generator's fuel tank"), ("generator-yard-600", "The generator at check-in")], [("Carburetor kit", "Received"), ("Spark plug and filter", "From stock")],
+  ["Order the carburetor kit", "Run it under load for 20 minutes", "Call Chris about the pull cord", "Write down the engine hours"], .6, 14,
+  [("Mowers", .33, .28, .27), ("Generators", .2, .25, .26), ("Chainsaws", .15, .22, .27), ("Trimmers and blowers", .13, .24, .32), ("Snow blowers", .11, .3, .25), ("Cordless tools", .08, .42, .22)]),
+ "boat": _job("boatyard", "boats", "19 ft center console", "a 19 ft center console", "boat", "brought in", "Alex", [("Engine diagnostic", 120), ("Fuel system service", 185), ("Filter and spark plugs", 112)], "Fuel system cleaned",
+  [("boat-motor-540", "The outboard with its cover off"), ("boat-hull-540", "Fuel tanks and lines in the boat"), ("boat-engine-600", "A mechanic at the outboard")], [("Water separator", "Received"), ("Spark plugs", "From stock")],
+  ["Order the water separator", "Water test at idle and in gear", "Call Chris about the lower unit", "Photo of the hull at haul-out"], 2, 8,
+  [("Outboards", .38, .33, .23), ("Winterizing", .18, .12, .3), ("Fuel systems", .14, .24, .26), ("Gelcoat and hull", .13, .2, .36), ("Electrical", .1, .35, .24), ("Trailers", .07, .4, .2)]),
+ "suit": _job("tailor", "garments", "Two-piece suit", "a two-piece suit", "suit", "dropped off", "Jordan", [("Take in jacket sides", 45), ("Shorten sleeves", 40), ("Hem pants", 18)], "Sleeves shortened",
+  [("suit-jacket-540", "The suit jacket at the fitting"), ("suit-cuff-540", "The sleeve and buttons up close"), ("tailor-fitting-1280", "A tailor measuring a customer")], [("Matching thread", "Received"), ("Hem tape", "From stock")],
+  ["Order matching thread", "Press the jacket and pants", "Call Chris about the cuff length", "Photo of the finished suit"], .4, 10,
+  [("Suits", .28, .04, .42), ("Wedding dresses", .25, .07, .45), ("Dresses", .16, .04, .43), ("Hems", .15, .02, .34), ("Coats", .09, .1, .43), ("Zippers", .07, .2, .36)]),
+ "watch": _job("watch bench", "watches", "Steel wristwatch", "a steel wristwatch", "watch", "dropped off", "Sam", [("Movement service", 180), ("New crystal", 45), ("Gaskets and pressure test", 35)], "Movement serviced and back in",
+  [("watch-movement-540", "The movement in its holder"), ("watch-parts-540", "Watch parts laid out on the bench"), ("watch-bench-1280", "The movement beside fine tweezers")], [("Crystal", "Received"), ("Gasket set", "From stock")],
+  ["Order the crystal", "Time it for 24 hours", "Call Chris about the strap", "Photo of the finished watch"], .72, 13,
+  [("Movement service", .38, .1, .42), ("Crystals", .17, .24, .26), ("Batteries", .16, .12, .2), ("Bracelets and straps", .13, .38, .18), ("Pressure tests", .09, .08, .32), ("Crowns and stems", .07, .26, .36)]),
+}
+TRADE_JOB = {"phone-repair": "phone", "auto-repair": "car", "appliance-repair": "washer", "small-engine-repair": "engine", "marine-repair": "boat", "general-repair": "suit"}
+WO = {"phone": "WO-1042", "car": "WO-1047", "washer": "WO-1063", "engine": "WO-1051", "boat": "WO-1056", "suit": "WO-1060", "watch": "WO-1058"}

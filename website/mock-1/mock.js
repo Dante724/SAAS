@@ -78,7 +78,7 @@
       engine: { shop: "small engine shop", pic: "generator-yard-600", item: "Portable generator", pay: 184, ok: "Carburetor clean", done: "Push mower tune-up", a: "Labor", b: "Parts" },
       boat: { shop: "boatyard", pic: "boat-engine-600", item: "19 ft center console", pay: 417, ok: "Fuel system service", done: "Outboard impeller", a: "Labor", b: "Parts" },
       suit: { shop: "tailor", pic: "tailor-fitting-1280", pos: "50% 54%", item: "Two-piece suit", pay: 103, ok: "Sleeves and jacket sides", done: "Wedding dress hem", a: "Alterations", b: "Fabric" },
-      watch: { shop: "watch bench", pic: "watch-bench-1280", item: "Automatic wristwatch", pay: 260, ok: "Movement service", done: "Crystal and gaskets", a: "Labor", b: "Parts" },
+      watch: { shop: "watch bench", pic: "watch-bench-1280", item: "Steel wristwatch", pay: 260, ok: "Movement service", done: "Crystal and gaskets", a: "Labor", b: "Parts" },
     };
     const keys = Object.keys(T); let k = "phone", picked = false, story = null;
     const dtabs = $$(".dtabs button"), views = $$(".dv"), chips = $$(".tchip"), box = $("#dash"), dash = $(".dash"), spot = $("#spot"), badge = $("#badge img");
@@ -93,8 +93,20 @@
       t.addEventListener("keydown", e => { const n = { ArrowRight: i + 1, ArrowLeft: i + 2, Home: 0, End: 2 }[e.key]; if (n !== undefined) { e.preventDefault(); openView(n % 3, true); } });
     });
 
+    /* Each sample shop is a different size: every dollar on the home screen scales, axis and all */
+    const JOBS = JSON.parse($("#jobs").textContent), size = () => JOBS[k].size, todoB = $$("#v0 .need li"), dollars = [];
+    { const tw = document.createTreeWalker(dash, NodeFilter.SHOW_TEXT); while (tw.nextNode()) { const x = tw.currentNode; if (/\$\d/.test(x.data) && !x.parentElement.closest(".num")) dollars.push([x, x.data]); } }
+    const scaled = s => s.replace(/\$([\d,.]*\d)(k?)/g, (_, d, u) => { const v = d.replace(/,/g, "") * size(); return "$" + (u ? +v.toFixed(d.includes(".") || v % 1 ? 1 : 0) + "k" : Math.round(v).toLocaleString("en-US")); });
+    const sales = (up = 0) => { const s = $("#dSales"); s.tw = 0; s.textContent = money(51262 * size() + up); $("#v0 .num em").textContent = money(9423 * size() + up) + " ahead of last month"; };
+    const shopWords = () => { $("b", todoB[0]).textContent = `8 ${JOBS[k].many} overdue`; $("b", todoB[2]).textContent = `7 ${JOBS[k].many} ready for pickup`; };
+    /* The rest of the page: phone story, work order and reports */
+    const follow = n => {
+      const j = JOBS[n]; $$("[data-j]").forEach(e => { e.textContent = j.w[e.dataset.j]; });
+      $$("img[data-jp]").forEach(e => { const [s, a] = j.pics[e.dataset.jp]; e.src = s; e.alt = a; });
+      const r = $(`template[data-rep=${n}]`).content.children; $$(".rep-s").forEach((f, i) => { f.innerHTML = r[i].innerHTML; });
+    };
     const setTrade = n => {
-      k = n; const t = T[n];
+      k = n; const t = T[n]; dollars.forEach(([x, s]) => { x.data = scaled(s); }); sales(); shopWords();
       chips.forEach(c => pressed(c, c.dataset.trade === n));
       $$("[data-w=a]").forEach(e => { e.textContent = t.a; }); $$("[data-w=b]").forEach(e => { e.textContent = t.b; });
       $("#dHead").textContent = `Sales are up 23% this month, mostly from ${t.a.toLowerCase()}.`; $("#dShop").textContent = `Sample ${t.shop}`;
@@ -106,7 +118,7 @@
       const t = $(`template[data-pitch=${n}]`), line = $("#heroTitle .ln"), sub = $(".hero-sub"), list = $("#faq .faq"), link = $("#tradeLink"); if (!t) return;
       const d = t.dataset, w = d.h.split("|"); $$(".w", line).forEach((e, i) => { e.textContent = w[i]; });
       sub.textContent = d.s; link.hidden = false; link.href = d.l; link.innerHTML = `${d.n} <svg class="arr" aria-hidden="true"><use href="#arr"/></svg>`;
-      $("#faqTitle").textContent = d.t; list.replaceChildren(t.content.cloneNode(true));
+      follow(n); $("#faqTitle").textContent = d.t; list.replaceChildren(t.content.cloneNode(true));
       if (show && moving) [line, sub, link].forEach((e, i) => e.animate([{ opacity: 0, transform: "translateY(.75rem)" }, {}], { duration: 600, delay: i * 70, fill: "backwards", easing: "cubic-bezier(.16,1,.3,1)" }));
       try { sessionStorage.setItem("teckli-trade", n); } catch (e) { /* private mode */ }
     };
@@ -117,12 +129,12 @@
 
     return () => {
       const me = actor(box, "Alex"), shown = e => e && e.getClientRects().length > 0, tb = {}; chips.forEach(c => { tb[c.dataset.trade] = bar(c); });
-      const ov = $("#v0"), ahead = $(".num em", ov), todo = $$(".need li", ov), est = $("#estCard"), alex = $$(".tb li")[1].children;
+      const ov = $("#v0"), todo = $$(".need li", ov), est = $("#estCard"), alex = $$(".tb li")[1].children;
       const keep = [...todo, $(".donut", est), $(".key", est)].map(e => [e, e.innerHTML, e.className]);
       const arc = (c, from, pc) => { const len = 2 * Math.PI * 40; c.setAttribute("stroke-dasharray", (len * pc / 100 - 1.2).toFixed(2) + " " + len.toFixed(2)); c.setAttribute("stroke-dashoffset", (-len * from / 100).toFixed(2)); };
-      const setSales = up => { $("#dSales").tw = 0; $("#dSales").textContent = money(51262 + up); ahead.textContent = money(9423 + up) + " ahead of last month"; };
+      const setSales = sales, base = () => 51262 * size();
       const pop = e => e.animate([{}, { transform: "scale(1.16)" }, {}], { duration: 520, easing: OUT });
-      const reset = () => { me.hide(); dash.classList.remove("dim"); spot.getAnimations().forEach(a => a.cancel()); spot.classList.remove("on"); keep.forEach(([e, h, c]) => { e.innerHTML = h; e.className = c; }); $$("[data-w=a]").forEach(e => { e.textContent = T[k].a; }); $$("[data-w=b]").forEach(e => { e.textContent = T[k].b; }); alex[1].textContent = "4"; alex[3].textContent = "16"; setSales(0); };
+      const reset = () => { me.hide(); dash.classList.remove("dim"); spot.getAnimations().forEach(a => a.cancel()); spot.classList.remove("on"); keep.forEach(([e, h, c]) => { e.innerHTML = h; e.className = c; }); $$("[data-w=a]").forEach(e => { e.textContent = T[k].a; }); $$("[data-w=b]").forEach(e => { e.textContent = T[k].b; }); alex[1].textContent = "4"; alex[3].textContent = "16"; shopWords(); setSales(0); };
 
       /* The screen steps back and one card comes forward, fills itself in, then drops into the number it changes */
       const spotlight = async (w, title, sub, wait, end, to, who) => {
@@ -142,12 +154,12 @@
       let fresh = true;
       story = scene(box, [box], async w => {
         reset(); openView(0);
-        if (fresh) { fresh = false; tween($("#dSales"), 0, 51262, 1900, money); await w(900); }
+        if (fresh) { fresh = false; tween($("#dSales"), 0, base(), 1900, money); await w(900); }
         for (;;) {
           const t = T[k]; if (!picked) tb[k](shown(todo[0]) ? 21500 : 17500);
           await w(1700);
-          if (await spotlight(w, "Payment received", t.item, "Record", usd(t.pay), $("#dSales"), "Sam")) { setSales(t.pay); tween($("#dSales"), 51262, 51262 + t.pay, 700, money); }
-          await w(800); me.name("Sam"); await tick(w, todo[0], "8 work orders reassigned", "Done"); await tick(w, todo[2], "7 customers told", "Sent");
+          if (await spotlight(w, "Payment received", t.item, "Record", usd(t.pay), $("#dSales"), "Sam")) { setSales(t.pay); tween($("#dSales"), base(), base() + t.pay, 700, money); }
+          await w(800); me.name("Sam"); await tick(w, todo[0], `8 ${JOBS[k].many} reassigned`, "Done"); await tick(w, todo[2], "7 customers told", "Sent");
           me.name("Alex"); await me.press(w, dtabs[1], .55); openView(1); await w(400); me.hide(); await w(1300);
           if (await spotlight(w, t.ok, "Waiting for the customer", "Waiting", "Approved", $(".donut", est), "Chris")) {
             const c = $$("circle", est), n = $$(".key b", est); arc(c[0], 0, 63); arc(c[1], 63, 22.2); arc(c[2], 85.2, 14.8); $(".donut b", est).textContent = "63%"; n[0].textContent = "17"; n[1].textContent = "6"; pop(n[0]);
@@ -172,7 +184,7 @@
       boat: { pic: "boat-engine-960", alt: "A mechanic working on an outboard engine on the water", pos: "50% 35%", name: "19 ft center console", id: "WO-1056", who: ["Alex", "a"], st: ["ready", "Ready"], q: "Won't idle, and it stalls in gear.", lines: [["Engine diagnostic", 120], ["Fuel system service", 185], ["Fuel filter and water separator", 64], ["Spark plugs", 48]] },
       engine: { pic: "generator-yard-960", alt: "A portable generator with its engine exposed", name: "Portable generator", id: "WO-1051", who: ["Sam", "m"], st: ["repair", "In repair"], q: "Won't start after winter.", lines: [["Engine diagnostic", 45], ["Carburetor clean", 75], ["Spark plug and fuel filter", 28], ["Oil change", 36]] },
       suit: { pic: "tailor-fitting-1280", alt: "A tailor measuring a customer in a suit shop", pos: "50% 54%", name: "Two-piece suit", id: "WO-1060", who: ["Jordan", "j"], st: ["new", "New"], q: "The jacket is loose, and the sleeves and pants are long.", lines: [["Take in jacket sides", 45], ["Shorten sleeves", 40], ["Hem pants", 18]] },
-      watch: { pic: "watch-bench-1280", alt: "A watch movement on the bench beside fine tweezers", name: "Automatic wristwatch", id: "WO-1058", who: ["Sam", "m"], st: ["repair", "In repair"], q: "Loses ten minutes a day, and the glass is scratched.", lines: [["Movement service", 180], ["New crystal", 45], ["Gaskets and pressure test", 35]] },
+      watch: { pic: "watch-bench-1280", alt: "A watch movement on the bench beside fine tweezers", name: "Steel wristwatch", id: "WO-1058", who: ["Sam", "m"], st: ["repair", "In repair"], q: "Loses ten minutes a day, and the glass is scratched.", lines: [["Movement service", 180], ["New crystal", 45], ["Gaskets and pressure test", 35]] },
       washer: { pic: "washer-960", alt: "A white front-loading washing machine", name: "Front-load washer", id: "WO-1063", who: ["Alex", "a"], st: ["new", "New"], q: "Won't drain, and it bangs on the spin cycle.", lines: [["Washer diagnostic", 60], ["Drain pump", 92], ["Shock absorbers, pair", 68]] },
     };
     const stage = $("#heroStage"), job = $("#heroJob"), send = $("#hjSend"), toast = $("#heroToast"), cur = $("#heroCur");
@@ -524,7 +536,7 @@
   /* ── Reports: two real screens, one switch ── */
   part("#repPick", pick => {
     const btns = $$("button", pick), figs = $$(".rep-s"); let on = 0;
-    const open = i => { on = i; btns.forEach((b, n) => pressed(b, n === i)); figs.forEach((f, n) => { f.hidden = n !== i; }); if (moving) figs[i].animate([{ opacity: 0, transform: "translateX(3rem)" }, {}], { duration: 700, easing: "cubic-bezier(.16,1,.3,1)" }); };
+    const open = i => { on = i; btns.forEach((b, n) => pressed(b, n === i)); figs.forEach((f, n) => { f.hidden = n !== i; }); figs.forEach((f, n) => f.classList.toggle("play", n === i)); if (moving) figs[i].animate([{ opacity: 0, transform: "translateX(3rem)" }, {}], { duration: 700, easing: "cubic-bezier(.16,1,.3,1)" }); };
     btns.forEach((b, i) => b.addEventListener("click", () => open(i)));
     return () => { const bars = btns.map(bar); scene($(".reps"), [pick, $(".reps")], async w => { for (;;) { bars[on](5200); await w(5200); bars[on](0); open(1 - on); } }, () => bars.forEach(b => b(0)), .35); };
   });

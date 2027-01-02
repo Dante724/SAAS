@@ -25,11 +25,11 @@ DEMO = '<button class="btn btn-line btn-lg" type="button" data-demo>Book a demo<
 
 
 def src(n):
-    return ("photos/" if n.startswith("washer") else A + "photos/") + n + ".webp"
+    return ("photos/" if os.path.exists(os.path.join(OUT, "photos", n + ".webp")) else A + "photos/") + n + ".webp"
 
 
 def img(n, alt="", pos="", lazy=True):
-    w, h = SIZES.get(n, (600, 400) if n.endswith("600") else (1280, 1920 if "tailor" in n else 853))
+    w, h = SIZES.get(n, (540, 360) if n.endswith("540") else (600, 400) if n.endswith("600") else (1280, 1920 if "tailor" in n else 853))
     return f'<img src="{src(n)}" alt="{q(alt)}" width="{w}" height="{h}"' + (f' style="object-position:{pos}"' if pos else "") + (' loading="lazy"' if lazy else "") + ">"
 
 
@@ -238,19 +238,113 @@ def strip():
 '''
 
 
+def words(k):
+    """Every line of the sample job, ready to print."""
+    t, n = C.SAMPLE[k], "\u00a0"
+    item = t["item"] if k in ("phone", "car") else t["item"][0].lower() + t["item"][1:]
+    tot = sum(v for _, v in t["lines"])
+    d = {"item": t["item"].replace(" ", n), "shop": t["shop"], "in": f'Chris {t["brought"]} {t["a"]}', "yes": f"Approved, ${tot}. Work started", "paid": f"Payment recorded, ${tot}.00", "hi": f'Hi Chris, we have your {item}. Follow it here any time.', "busy": f'{t["who"]} is working on your {t["what"]}.',
+         "fitted": t["fitted"], "ready": f'Your {item} is ready. We\'re open until 6:00 pm.', "due": f"Main Street Co., ${tot}.00 to pay", "paidp": f"Paid ${tot}.00", "sum": f"${tot}", "total": f"${tot}.00", "who": f'Chris, {item.replace(" ", n)}', "wo": C.WO[k], "tag": f'Sample {t["shop"]}'}
+    for i, (a, v) in enumerate(t["lines"]):
+        d[f"l{i}"], d[f"v{i}"] = a, f"${v}"
+    for i, (a, v) in enumerate(t["parts"]):
+        d[f"p{i}"], d[f"ps{i}"] = a, v
+    for i, a in enumerate(t["tasks"]):
+        d[f"t{i}"] = a
+    return d
+
+
+def jimg(k, i, alt=True):
+    n, a = C.SAMPLE[k]["shots"][i]
+    return img(n, a if alt else "").replace("<img ", f'<img data-jp="{i}" ', 1)
+
+
+def figures(k):
+    """A sample month for the trade. Parts, labor and commission come off sales, and every column adds up."""
+    t = C.SAMPLE[k]
+    sales = 61500 * t["size"]
+    rows = []
+    for n, share, p, lab in t["types"]:
+        v = round(sales * .81 * share)
+        a, b, c = round(v * p), round(v * lab), round(v * .05)
+        rows.append((n, v, a, b, c, v - a - b - c))
+    rows.sort(key=lambda r: -r[5])
+    jobs = [sum(r[i] for r in rows) for i in range(1, 6)]
+    cs = round(sales * .19)
+    cp = round(cs * .57)
+    tech = []
+    for i, (n, a, b) in enumerate((("Alex", .39, .41), ("Jordan", .34, .32), ("Sam", 0, 0))):
+        tech.append((n, round(jobs[0] * a), round(jobs[4] * b)) if i < 2 else (n, jobs[0] - sum(x[1] for x in tech), jobs[4] - sum(x[2] for x in tech)))
+    return rows, jobs, cs, cp, tech
+
+
+def report(k):
+    rows, jobs, cs, cp, tech = figures(k)
+    t, m = C.SAMPLE[k], lambda v: f"${v:,}"
+    sales, profit = jobs[0] + cs, jobs[4] + cp
+    best = max(rows, key=lambda r: r[5] / r[1])
+    split = [("Profit", profit, "#0b49e0"), ("Labor", jobs[2], "#6d9bf8"), ("Parts", jobs[1], "#a9c5ff"), ("Counter stock", cs - cp, "#cbd3e1"), ("Commission", jobs[3], "#8a95aa")]
+    split[1:] = sorted(split[1:], key=lambda x: -x[1])
+    assert sum(x[1] for x in split) == sales
+    bar = "".join(f'<i style="flex:{v / sales:.4f} 0 0;background:{c}"></i>' for _, v, c in split)
+    key = "".join(f'<li><i style="background:{c}"></i>{n}<b>{m(v)}</b></li>' for n, v, c in split)
+    people = "".join(f'<tr><th scope="row"><i class="av {c}" aria-hidden="true">{n[0]}</i>{n}</th><td>{m(a)}</td><td>{m(b)}</td></tr>' for (n, a, b), c in zip(tech, "ajm"))
+    one = f'''<div class="rx-big"><p>Profit in December</p><b class="rx-n">{m(profit)}</b><em><i class="rx-up">Up {t["up"]}% on November</i>Before rent and other running costs</em></div>
+      <div class="rx-c"><h3>Where {m(sales)} of sales went</h3><div class="rx-split" aria-hidden="true">{bar}</div><ul class="rx-key">{key}</ul></div>
+      <div class="rx-c"><h3>Jobs</h3><b class="rx-m">{m(jobs[4])}</b><p>Profit on {m(jobs[0])} of sales</p></div>
+      <div class="rx-c"><h3>Counter sales</h3><b class="rx-m">{m(cp)}</b><p>Profit on {m(cs)} of sales</p></div>
+      <div class="rx-c rx-t"><table><thead><tr><th scope="col">Technician</th><th scope="col">Job sales</th><th scope="col">Profit</th></tr></thead><tbody>{people}</tbody></table></div>'''
+    top = rows[0][5]
+    bars = "".join(f'<li><span>{e(r[0])}</span><i><u style="width:{r[5] / top * 100:.1f}%"></u></i><b>{m(r[5])}</b></li>' for r in rows)
+    tr = "".join(f'<tr><th scope="row">{e(r[0])}</th>' + "".join(f"<td>{m(v)}</td>" for v in r[1:]) + f"<td>{round(r[5] / r[1] * 100)}%</td></tr>" for r in rows)
+    two = f'''<div class="rx-big"><p>Most profitable work in December</p><b class="rx-h">Top earner: {e(rows[0][0][0].lower() + rows[0][0][1:])}.</b><em>Best margin: {e(best[0][0].lower() + best[0][1:])}. You keep {round(best[5] / best[1] * 100)} cents of each dollar.</em></div>
+      <div class="rx-c rx-b"><h3>Profit by type of work</h3><ol>{bars}</ol></div>
+      <div class="rx-c rx-t wide"><table><thead><tr><th scope="col">Type of work</th><th scope="col">Sales</th><th scope="col">Parts</th><th scope="col">Labor</th><th scope="col">Commission</th><th scope="col">Profit</th><th scope="col">Kept</th></tr></thead><tbody>{tr}</tbody></table></div>'''
+    return one, two
+
+
+def reports(k):
+    one, two = report(k)
+    return f'''<section class="sec rep" id="reports" aria-labelledby="repTitle">
+  <div class="wrap">
+    <div class="head row">
+      <h2 class="title" id="repTitle">See which work pays.</h2>
+      <div><p class="lede">What you made after parts, labor and commissions, by technician and type of work.</p>
+      <div class="bill" role="group" aria-label="Report shown" id="repPick"><button type="button" aria-pressed="true">Total profit</button><button type="button" aria-pressed="false">By type of work</button></div></div>
+    </div>
+    <div class="win rxw"><div class="win-top"><b>Reports</b><span class="tag" data-j="tag">Sample {e(C.SAMPLE[k]["shop"])}</span></div>
+    <div class="reps"><div class="rep-s rx">{one}</div><div class="rep-s rx two" hidden>{two}</div></div></div>
+    <p class="cap">Sample data. Reports are on Shop and Pro.</p>
+  </div>
+</section>
+'''
+
+
+def samples():
+    """The other trades' jobs and reports, read by mock.js when a visitor picks one."""
+    d = {k: {"w": words(k), "pics": [[src(n), a] for n, a in t["shots"]], "size": t["size"], "many": t["many"]} for k, t in C.SAMPLE.items()}
+    out = f'<script type="application/json" id="jobs">{json.dumps(d, ensure_ascii=False).replace("</", "<" + chr(92) + "/")}</script>\n'
+    for k in C.SAMPLE:
+        one, two = report(k)
+        out += f'<template data-rep="{k}"><div>{one}</div><div>{two}</div></template>\n'
+    return out
+
+
 def both():
+    w = words("phone")
+    J = lambda k: f'<span data-j="{k}">{e(w[k])}</span>'
     steps = [("Checked in", "A text with a tracking link"), ("Approves the estimate", "Each line, then a signature"), ("Watches it move", "No need to call and ask"), ("Ready", "The moment it's done"), ("Paid", "At the counter, receipt by text")]
     bs = "".join(f'<button type="button" aria-pressed="{"true" if i == 0 else "false"}"><b>{e(a)}</b><em>{e(b)}</em></button>' for i, (a, b) in enumerate(steps))
-    log = [("Chris dropped off an iPhone 14 Pro", "Alex, 9:12 am"), ("Estimate sent by text", "Jordan, 12:02 pm"), ("Approved, $482. Work started", "Signed by Chris, 12:05 pm"), ("Ready for pickup. Chris told", "Alex, Tue 3:40 pm"), ("Payment recorded, $482.00", "Sam, Tue 5:12 pm")]
-    lg = "".join(f'<li class="ok"><b>{e(a)}</b><span>{e(b)}</span></li>' for a, b in log)
-    line = lambda n, v: f'<li class="on"><i>{CHECK}</i>{n}<b>{v}</b></li>'
+    log = [("in", "Alex, 9:12 am"), ("Estimate sent by text", "Jordan, 12:02 pm"), ("yes", "Signed by Chris, 12:05 pm"), ("Ready for pickup. Chris told", "Alex, Tue 3:40 pm"), ("paid", "Sam, Tue 5:12 pm")]
+    lg = "".join(f'<li class="ok"><b>{J(a) if a in w else e(a)}</b><span>{e(b)}</span></li>' for a, b in log)
+    line = lambda n: f'<li class="on"><i>{CHECK}</i>{J(f"l{n}")}<b>{J(f"v{n}")}</b></li>'
     bar = lambda n: '<p class="cs-m">' + "".join(f'<i{" class=on" if i < n else ""}></i>' for i in range(4)) + "</p>"
     scr = [
-        '<p class="cs-day">Today 9:12 am</p><p class="bub out">Hi Chris, we have your iPhone 14 Pro. Follow it here any time.</p><p class="cs-link"><b>Your repair at Main Street Co.</b><em>Work order WO-1042</em></p><p class="bub in">Great, thanks!</p>',
-        f'<p class="ph-shop">Main Street Co.</p><p class="ph-t">Your estimate</p><ul class="cs-l">{line("Diagnostic and clean", "$114")}{line("Charging port", "$89")}{line("Display assembly", "$279")}</ul><p class="cs-sum">Total<b>$482</b></p><p class="cs-b">Approved and signed</p>',
-        f'<p class="ph-shop">Main Street Co.</p><p class="ph-t">Alex is working on your phone.</p>{bar(3)}<div class="cs-pic">{img("repair-lab-1-600")}</div><p class="cs-n"><b>Display assembly fitted</b><em>Photo added 2:14 pm</em></p>',
-        '<p class="cs-day">Tuesday 3:40 pm</p><p class="bub out">Your iPhone 14 Pro is ready. We\'re open until 6:00 pm.</p><p class="bub in">On my way.</p><p class="cs-link"><b>Ready for pickup</b><em>Main Street Co., $482.00 to pay</em></p>',
-        f'<div class="cs-ok">{CHECK}</div><p class="ph-t c">Paid $482.00</p><p class="cs-c">Thanks, Chris. Your receipt and repair history stay on your link.</p><ul class="cs-l r"><li>Card<b>$482.00</b></li><li>Work order<b>WO-1042</b></li></ul>']
+        f'<p class="cs-day">Today 9:12 am</p><p class="bub out">{J("hi")}</p><p class="cs-link"><b>Your repair at Main Street Co.</b><em>Work order {J("wo")}</em></p><p class="bub in">Great, thanks!</p>',
+        f'<p class="ph-shop">Main Street Co.</p><p class="ph-t">Your estimate</p><ul class="cs-l">{line(0)}{line(1)}{line(2)}</ul><p class="cs-sum">Total<b>{J("sum")}</b></p><p class="cs-b">Approved and signed</p>',
+        f'<p class="ph-shop">Main Street Co.</p><p class="ph-t">{J("busy")}</p>{bar(3)}<div class="cs-pic">{jimg("phone", 0)}</div><p class="cs-n"><b>{J("fitted")}</b><em>Photo added 2:14 pm</em></p>',
+        f'<p class="cs-day">Tuesday 3:40 pm</p><p class="bub out">{J("ready")}</p><p class="bub in">On my way.</p><p class="cs-link"><b>Ready for pickup</b><em>{J("due")}</em></p>',
+        f'<div class="cs-ok">{CHECK}</div><p class="ph-t c">{J("paidp")}</p><p class="cs-c">Thanks, Chris. Your receipt and repair history stay on your link.</p><ul class="cs-l r"><li>Card<b>{J("total")}</b></li><li>Work order<b>{J("wo")}</b></li></ul>']
     cs = "".join(f'<div class="cs{" msg" if i in (0, 3) else ""}"{"" if i == 0 else " hidden"}>{s}</div>' for i, s in enumerate(scr))
     return f'''<section class="sec" id="both" aria-labelledby="bothTitle">
   <div class="wrap">
@@ -258,11 +352,17 @@ def both():
     <div class="both">
       <div class="bs" role="group" aria-label="Steps of the job">{bs}</div>
       <div class="bothp"><div class="ph"><div class="ph-s">{cs}</div></div></div>
-      <div class="win bothl"><div class="win-top"><b>WO-1042</b><i class="st" id="bothSt" data-s="new">New</i></div><ol class="blog">{lg}</ol><p class="cap">Sample data</p></div>
+      <div class="win bothl"><div class="win-top"><b>{J("wo")}</b><i class="st" id="bothSt" data-s="new">New</i></div><ol class="blog">{lg}</ol><p class="cap">Sample data, <span data-j="shop">{e(w["shop"])}</span></p></div>
     </div>
   </div>
 </section>
 '''
+
+
+def pieces():
+    w = words("phone")
+    t = re.sub(r"\[\[(\w+)\]\]", lambda m: f'<span data-j="{m[1]}">{e(w[m[1]])}</span>', sec("pieces"))
+    return re.sub(r"\[\[pic (\d)\]\]", lambda m: jimg("phone", int(m[1])), t)
 
 
 def tchips():
@@ -300,7 +400,7 @@ def trade(slug):
 <section class="sec tight" aria-labelledby="fTitle">
   <div class="wrap two-col top"><div><h2 class="title stick" id="fTitle">What you get at the bench.</h2></div><ul class="feats">{feats}</ul></div>
 </section>
-''' + faq(t["faq"] + [C.COST, C.MOVE], f'{"Good questions" if slug == "general-repair" else t["name"] + ", answered"}.') + trades(skip=slug) + end(item=nb[0].lower() + nb[1:] if nb[0].isupper() else nb))
+''' + reports(C.TRADE_JOB[slug]) + faq(t["faq"] + [C.COST, C.MOVE], f'{"Good questions" if slug == "general-repair" else t["name"] + ", answered"}.') + trades(skip=slug) + end(item=nb[0].lower() + nb[1:] if nb[0].isupper() else nb))
 
 
 # ── pages ──────────────────────────────────────────────────────────────
@@ -324,7 +424,7 @@ def calc():
 
 
 def main():
-    home = sec("hero").replace("{{TCHIPS}}", tchips()) + strip() + both() + sec("pieces") + sec("reports") + trades() + switching_home() + faq(C.FAQ) + end() + pitches()
+    home = sec("hero").replace("{{TCHIPS}}", tchips()) + strip() + both() + pieces() + reports("phone") + trades() + switching_home() + faq(C.FAQ) + end() + pitches() + samples()
     page("index", home)
 
     ai = "".join(f'<li><h3>{e(n)} <span class="tag">{p}</span></h3><p>{e(d)}</p></li>' for n, p, d in C.AI)
