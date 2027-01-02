@@ -32,10 +32,10 @@ async def _customer(client, H, **kw):
     return (await client.post("/api/clients", json=body, headers=H)).json()["id"]
 
 
-async def _overdue_invoice(db, org_id, client_id, days=5, total=250):
+async def _overdue_invoice(db, org_id, client_id, days=5, total=250, at=NOON):
     from backend.models import Invoice
     inv = Invoice(org_id=org_id, invoice_number=f"INV-{uuid.uuid4().hex[:4]}", client_id=client_id,
-                  status="issued", total=total, amount_paid=0, due_at=NOON - timedelta(days=days))
+                  status="issued", total=total, amount_paid=0, due_at=at - timedelta(days=days))
     db.add(inv)
     await db.commit()
     return inv
@@ -313,9 +313,10 @@ async def test_a_reminder_for_an_invoice_paid_since_is_not_sent(client, db, sent
 async def test_drafts_go_stale_after_a_week(client, db):
     H, org_id = await _shop(client, db)
     cid = await _customer(client, H)
-    await _overdue_invoice(db, org_id, cid, days=30)
+    written = datetime.utcnow() - timedelta(days=9)          # approval runs on the real clock
+    await _overdue_invoice(db, org_id, cid, days=30, at=written)
     await _turn_on(client, H)
-    await agents.run_agents(db, org_id, now=datetime.utcnow() - timedelta(days=9))
+    assert await agents.run_agents(db, org_id, now=written) == 1
     d = (await client.get("/api/sense/agents/drafts", headers=H)).json()["items"][0]
     r = await client.post("/api/sense/agents/drafts/approve", json={"ids": [d["id"]]}, headers=H)
     assert r.json()["approved"] == 0 and (await _logs(db, org_id))[0].status == "expired"
