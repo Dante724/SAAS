@@ -8,8 +8,6 @@ import type { FlatCategory } from "../../hooks/useCategories";
 import { cash, qtyText, stockChip, type Item } from "./types";
 
 export type View = "tiles" | "list";
-/** Tiles: the group's color fills the field behind the symbol, or ("white") only the symbol has it. */
-export const TILES: "field" | "white" = import.meta.env.VITE_COUNTER_TILES === "white" ? "white" : "field";
 
 const CHIP = "hit44 inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-label font-medium transition-colors max-sm:h-9";
 /** One row of groups; the ones that don't fit are in "More groups", with the groups inside groups. */
@@ -87,9 +85,9 @@ export default function Items({ rows, view, count, place, onAdd }: {
           <div key={it.id} data-item={it.id} className="grid select-none [-webkit-touch-callout:none]">
             <button {...act} className={`relative flex flex-col overflow-hidden rounded-lg bg-white text-left transition-[transform,box-shadow] duration-150 disabled:cursor-not-allowed enabled:hover:-translate-y-px enabled:active:translate-y-0 ${FOCUS}
               ${n > 0 ? "shadow-[0_0_0_1px_rgb(var(--c-primary-text))]" : "shadow-[0_0_0_1px_rgb(var(--c-hairline))] enabled:hover:shadow-[0_0_0_1px_rgb(var(--c-primary-text))]"}`}>
-              <span className="block h-[84px] w-full"><ProductPicture of={it} photo={photo(it)} size="fill" muted={gone} plain={TILES === "white"} /></span>
+              <span className="block h-[84px] w-full"><ProductPicture of={it} photo={photo(it)} size="fill" muted={gone} /></span>
               {n > 0 && <span className="absolute right-1.5 top-1.5 grid h-[22px] min-w-[22px] place-items-center rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-white">{qtyText(n)}<span className="sr-only"> added</span></span>}
-              <span className={`block w-full flex-1 px-3 pb-2.5 ${TILES === "white" ? "pt-1.5" : "pt-2.5"}`}>
+              <span className="block w-full flex-1 px-3 py-2.5">
                 <span className={`line-clamp-2 h-10 text-sm font-medium leading-5 ${ink}`}>{it.name}</span>
                 <span className={`mt-1 block text-sm font-semibold tabular-nums ${ink}`}>{cash(it.sell_price)}</span>
                 <span className="block truncate text-xs text-ink-tertiary">{stock}</span>

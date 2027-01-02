@@ -63,10 +63,9 @@ const SIZES = {
   card: { box: "h-full w-full", symbol: 104, line: 0.75 },
 };
 
-export default function ProductPicture({ of, size = "row", muted = false, plain = false, draw = false, photo }: {
+export default function ProductPicture({ of, size = "row", muted = false, draw = false, photo }: {
   of: PictureOf; size?: keyof typeof SIZES;
   /** Out of stock: grey, and a paler photo. */ muted?: boolean;
-  /** No tinted field behind the symbol. */ plain?: boolean;
   draw?: boolean;
   /** The whole photo, once it is here. */ photo?: string | null;
 }) {
@@ -76,7 +75,7 @@ export default function ProductPicture({ of, size = "row", muted = false, plain 
   if (src && (size === "fill" || size === "card")) return <span className={`block ${s.box} ${pale}`}><Photo src={src} edge={of.image_data || src} /></span>;
   if (src) return <img src={src} alt="" draggable={false} className={`${s.box} shrink-0 object-cover ${pale}`} />;
   return (
-    <span aria-hidden className={`grid shrink-0 place-items-center overflow-hidden ${s.box} tint-${muted ? "slate" : tintOf(of)} ${plain ? "" : "bg-[rgb(var(--tint-field))]"} ${muted ? "text-slate-400" : "text-[rgb(var(--tint-line))]"}`}>
+    <span aria-hidden className={`grid shrink-0 place-items-center overflow-hidden ${s.box} tint-${muted ? "slate" : tintOf(of)} bg-[rgb(var(--tint-field))] ${muted ? "text-slate-400" : "text-[rgb(var(--tint-line))]"}`}>
       <DrawnSymbol name={symbolOf(of, trade)} size={s.symbol} line={s.line} draw={draw} />
     </span>
   );
