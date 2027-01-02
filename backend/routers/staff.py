@@ -1112,7 +1112,7 @@ async def update_company(
             and symbol_contradicts(payload["currency"], org.currency_code):
         raise problem(422, f"{payload['currency']} isn't the symbol for {org.currency_code}.",
                       "currency contradicts currency_code", field="currency")
-    old_tz = org.timezone
+    old_tz, old_trade = org.timezone, org.industry_template
     for k in ("clock_job_switch", "clock_max_jobs"):
         if payload.get(k, True) is None:
             payload.pop(k)                       # as below
@@ -1134,10 +1134,8 @@ async def update_company(
             Location.org_id == org.id,
             _or(Location.timezone.is_(None), Location.timezone.in_(["UTC", old_tz or "UTC"])))
             .values(timezone=payload["timezone"]).execution_options(synchronize_session=False))
-    # Several items per job is strictly for tools / equipment / phone / computer shops:
-    # moving to any other industry switches it off (moving back needs a fresh opt-in).
-    if "industry_template" in payload and not _ma.available(org):
-        org.multi_asset_jobs = False
+    if "industry_template" in payload and "multi_asset_jobs" not in payload:
+        await _ma.trade_picked(db, org, old_trade)
     await db.commit()
     return {"ok": True}
 

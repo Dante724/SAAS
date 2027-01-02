@@ -300,3 +300,74 @@ async def test_a_trades_field_prints_on_a_document(client):
     from backend.tests.kit_helpers import job_print
     html = await job_print(client, h, oid, "<p>{Asset Metal} / {Asset Ring size} / {Asset Hallmark}.</p>")
     assert "White gold / 6 1/2" in html
+
+
+# ── several items per job starts on for a new tailor ─────────────────────────
+async def _new(client, trade):
+    r = await client.post("/api/auth/register", json={
+        "org_name": "Corner Shop", "name": "Owner", "email": f"o-{uuid.uuid4().hex[:8]}@test.dev",
+        "password": "pw-test-12345", "industry_template": trade})
+    assert r.status_code == 201, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+async def _pick(client, h, trade, how="company"):
+    url, body = ("/api/staff/company", {"industry_template": trade}) if how == "company" \
+        else ("/api/settings/industry-template", {"template_key": trade})
+    assert (await client.put(url, json=body, headers=h)).status_code == 200
+
+
+async def _several(client, h):
+    """The switch in Settings, which for an eligible trade is also what the job screens follow."""
+    co = (await client.get("/api/staff/company", headers=h)).json()
+    assert (await client.get("/api/auth/me", headers=h)).json()["several_items"] is co["multi_asset_jobs"]
+    return co["multi_asset_jobs"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trade", [k for k in I.TEMPLATE_KEYS])
+async def test_only_a_tailor_signs_up_with_several_items_on(client, trade):
+    assert await _several(client, await _new(client, trade)) is (trade == "tailoring")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["company", "industry"])
+async def test_switching_to_tailoring_before_the_first_job_turns_it_on_for_good(client, how):
+    h = await _new(client, "general")
+    await _pick(client, h, "watches", how)
+    assert await _several(client, h) is False
+    await _pick(client, h, "tailoring", how)
+    assert await _several(client, h) is True
+    await _pick(client, h, "tools", how)
+    assert await _several(client, h) is True
+    await _pick(client, h, "general", how)          # not offered here, so it reads as off
+    assert await _several(client, h) is False
+    await _pick(client, h, "tailoring", how)
+    assert await _several(client, h) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["company", "industry"])
+async def test_a_shop_with_a_job_is_left_alone(client, how):
+    h = await _new(client, "general")
+    loc, cid = await _base(client, h)
+    r = await client.post("/api/orders", json={"client_id": cid, "location_id": loc, "complaint": "Hem"}, headers=h)
+    assert r.status_code == 201, r.text
+    await _pick(client, h, "tailoring", how)
+    assert await _several(client, h) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["company", "industry"])
+async def test_an_owner_who_set_the_switch_keeps_their_choice(client, how):
+    h = await _new(client, "tailoring")
+    await client.put("/api/staff/company", json={"multi_asset_jobs": False}, headers=h)
+    assert await _several(client, h) is False
+    await _pick(client, h, "tailoring", how)         # saved again
+    await _pick(client, h, "general", how)
+    await _pick(client, h, "tailoring", how)
+    assert await _several(client, h) is False
+    # said in the same save as the trade
+    h = await _new(client, "general")
+    await client.put("/api/staff/company", json={"industry_template": "tailoring", "multi_asset_jobs": False}, headers=h)
+    assert await _several(client, h) is False

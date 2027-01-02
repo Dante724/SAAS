@@ -178,7 +178,7 @@ const sectionsFor = (me: Me | null) => ALL_NAV.filter((n) => !SEC_FEATURE[n.id] 
 
 export default function SettingsHub() {
   const navigate = useNavigate();
-  const { me, can } = useMe();
+  const { me, can, refresh } = useMe();
   // Only the sections this role can open are listed (owner 2026-12-17: leave them out rather than
   // show them locked). Opened anyway by a link, a locked one shows the reason instead of a page.
   const assets = useAssets();
@@ -377,6 +377,7 @@ export default function SettingsHub() {
       await api.put("/settings/industry-template", { template_key: ind });
       resetTerminology();
       setTradeRev((n) => n + 1);
+      void refresh();     // a new tailor shop starts with several items per job on
     }
   }
   const company = { co, setCo, saved: coSaved, onSave: saveCompany };   // for every page that edits the company record

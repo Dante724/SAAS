@@ -60,3 +60,7 @@ same generator as Generate, and no screen, form rule or import asks for one.
 
 Older shops can be saved under words such as `watch` or `jewelry`, which have always meant General. They stay
 General until the owner picks a trade; the same words typed at sign-up now mean the trade (`INPUT_ALIASES`).
+
+Several items per job starts on for a shop that signs up as a tailor, or switches to it before its first job
+without ever having set that switch (`services/multi_asset.trade_picked`). Changing the trade never turns it off;
+where a trade doesn't offer it, it reads as off and the shop's choice is kept.
