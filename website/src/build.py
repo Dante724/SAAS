@@ -681,6 +681,8 @@ def check_files():
         for f in fs:
             if f.endswith((".html", ".webmanifest")):
                 t = open(os.path.join(d, f), encoding="utf-8").read().replace(SITE, "/")
+                near = re.findall(r'(?:src|srcset)="(?!/|https:|data:)[^"]+"', t)
+                assert not near, f"{f}: picture addresses must start with /: {near[:3]}"
                 need |= set(re.findall(r'[" (,](/[\w./-]+\.(?:webp|jpg|png|svg|css|js|woff2|webmanifest))', t))
     need |= {A + "photos/" + n + ".webp" for n in re.findall(r'"([\w-]+-(?:540|600|960|1280))"', read("teckli.js"))}
     need |= {A + n for n in re.findall(r"url\(([\w./-]+)\)", read("teckli.css"))}
