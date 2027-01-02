@@ -34,8 +34,8 @@ export default function SalesPOS() {
       <div className="relative flex-shrink-0">
         <Tabs label="Sales sections" className="!border-hairline px-6 pt-3 max-sm:px-4" value={tab} onChange={(t) => go(t)}
           tabs={[{ id: "counter" as Tab, label: "Counter" }, { id: "recent" as Tab, label: "Recent sales" }]} />
-        {today && <button type="button" onClick={() => go("recent", { from: today.date, to: today.date })} className="hit44 absolute right-6 top-6 text-sm text-ink-secondary hover:text-primary max-sm:right-4">
-          <span className="max-sm:hidden">Sold today </span><span className="font-medium tabular-nums text-ink-primary">{cash(today.amount)}</span><span className="sm:hidden"> today</span><span className="max-sm:hidden"> in {today.count} {today.count === 1 ? "sale" : "sales"}</span></button>}
+        {today && <span className="absolute right-6 top-6 text-sm max-sm:right-4"><button type="button" onClick={() => go("recent", { from: today.date, to: today.date })} className="hit44 text-sm text-ink-secondary hover:text-primary">
+          <span className="max-sm:hidden">Sold today </span><span className="font-medium tabular-nums text-ink-primary">{cash(today.amount)}</span><span className="sm:hidden"> today</span><span className="max-sm:hidden"> in {today.count} {today.count === 1 ? "sale" : "sales"}</span></button></span>}
       </div>
       {tab === "counter"
         ? <Counter key={who} onFlash={flash} readerOk={readerOk} onOpenSale={(id) => go("recent", { sale: id })} onTill={onTill} />

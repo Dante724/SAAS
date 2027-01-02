@@ -11,7 +11,8 @@ import type { CartLine, ClientLite } from "./types";
 export type CartState = "open" | "sending" | "unsure";
 export type Cart = {
   id: string; state: CartState; at: number;
-  lines: CartLine[]; client: ClientLite | null; discount: number; coupon: string; points: number; place?: string;
+  lines: CartLine[]; client: ClientLite | null; discount: number; coupon: string; points: number;
+  /** The branch picked on this device, and the one these items' stock and prices were read for. */ place?: string; from?: string;
   /** A gift card was entered. Its code is never stored, so after a reload it has to be entered again. */
   gift?: boolean;
   /** What was sent (without the gift card's code), while its answer isn't known. */

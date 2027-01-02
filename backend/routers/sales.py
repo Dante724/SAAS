@@ -451,6 +451,7 @@ async def open_till(
     boxes = await till.cashboxes(db, current, loc) if pay else []
     return {"location": {"id": loc, "name": next((x.name for x in places if x.id == loc), "")},
             "branches": [{"id": x.id, "name": x.name} for x in places],
+            "not_here": None if for_sale else await till.cant_sell_at(db, current, location_id, places),
             "accounts": boxes, "account_id": boxes[0]["id"] if boxes else None, "take_payments": pay,
             "services": await has_perm(db, current, "can_sell_services"),
             "today": await till.today(db, current, (today_at or None) if today_at is not None else location_id)}
@@ -473,6 +474,30 @@ async def till_items(
     loc = await _sale_location(db, current, location_id)
     return await till.items(db, current, loc, kind=kind, q=q, category_id=category_id, skip=skip,
                             ids=[x for x in ids.split(",") if x][:200] if ids is not None else None, limit=_paging.clamp(limit))
+
+
+@router.get("/items/photos")
+async def item_photos(
+    ids: str = Query(max_length=8000),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_create_sales")),
+):
+    """The photos of a page of tiles, sharper than the list's own; asked for after the list is shown."""
+    return {"photos": await till.tile_photos(db, current.org_id, [x for x in ids.split(",") if x][:100])}
+
+
+@router.get("/items/{item_id}/photo")
+async def item_photo(
+    item_id: str = Path(max_length=64),
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_create_sales")),
+):
+    """A product's whole photo, for the picture card: the list only carries a small one."""
+    photo = (await db.execute(select(Part.image_data).where(
+        Part.id == item_id, Part.org_id == current.org_id))).scalar_one_or_none()
+    if not photo:
+        raise HTTPException(404, "This product has no photo")
+    return {"image_data": photo}
 
 
 @router.post("/sent/{key}")

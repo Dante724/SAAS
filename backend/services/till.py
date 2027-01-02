@@ -67,6 +67,16 @@ async def branches(db, current) -> list[Location]:
     return [x for x in rows if may(x.id)]
 
 
+async def cant_sell_at(db, current, wanted: Optional[str], places: list) -> Optional[dict]:
+    """The branch that was asked for and can't be sold in (closed, or not this person's), so the counter can
+    say why it sells from another one. None when it can, or is no branch of this shop."""
+    if not wanted or wanted in {x.id for x in places}:
+        return None
+    row = (await db.execute(select(Location.name, Location.active).where(
+        Location.id == wanted, Location.org_id == current.org_id))).one_or_none()
+    return {"id": wanted, "name": row.name, "closed": row.active is False} if row else None
+
+
 async def selling_branch(db, current, wanted: Optional[str] = None) -> str:
     """The branch a sale is made in: the one asked for when this person may use it, else their own,
     else the first they may use."""
@@ -199,7 +209,7 @@ async def product_rows(db, org_id: str, parts: list, location_id: str) -> list[d
     held = await bin_picks.bins_of(db, ids, location_id) if await bin_picks.enabled(db, org_id) else {}
     cost = await prices(db, org_id, location_id, [("product", p, 1) for p in parts])
     return [{"id": p.id, "kind": "product", "name": p.name, "sku": p.sku, "barcode": p.barcode, "code": p.code,
-             "mpn": p.mpn, "price": price, "sell_price": price, "uom": p.uom,
+             "mpn": p.mpn, "category": p.category, "price": price, "sell_price": price, "uom": p.uom,
              "qty_available": stock.get(p.id, (0.0, 0.0))[0], "qty_reserved": stock.get(p.id, (0.0, 0.0))[1],
              "low_stock": stock_rows.is_tracked(p) and stock.get(p.id, (0.0, 0.0))[0] <= float(p.min_stock or 0),
              "track_inventory": stock_rows.is_tracked(p), "whole": stock_rows.is_counted(p.uom),
@@ -207,9 +217,16 @@ async def product_rows(db, org_id: str, parts: list, location_id: str) -> list[d
              "image_data": thumbs.get(p.id), "has_image": p.id in thumbs} for p, price in zip(parts, cost)]
 
 
+async def tile_photos(db, org_id: str, ids: list[str]) -> dict:
+    """{product id: photo} in the size of a tile, for this shop's products that have one."""
+    from backend.routers.catalog_products import _thumbnails
+    mine = (await db.execute(select(Part.id).where(Part.id.in_(ids), Part.org_id == org_id))).scalars().all()
+    return await _thumbnails(db, list(mine), tiles=True)
+
+
 async def service_rows(db, org_id: str, services: list, location_id: str) -> list[dict]:
     cost = await prices(db, org_id, location_id, [("service", s, 1) for s in services])
-    return [{"id": s.id, "kind": "service", "name": s.name, "price": price, "sell_price": price}
+    return [{"id": s.id, "kind": "service", "name": s.name, "category": s.category, "price": price, "sell_price": price}
             for s, price in zip(services, cost)]
 
 
