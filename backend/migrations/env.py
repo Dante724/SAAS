@@ -27,7 +27,8 @@ config = context.config
 # socket path like %2Ftmp) crashed every migration. Escape it; the engine below gets the raw URL.
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep the app's own loggers on: by default fileConfig switches off every logger that already exists.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

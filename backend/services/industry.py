@@ -39,7 +39,7 @@ IDENTIFIER_LABELS = {
 
 # ── Field library ────────────────────────────────────────────────────────────
 # key -> {label, type, [identifier_kind]}. Field types the frontend can render:
-# text | number | bool | password | select | identifier.
+# text | textarea | number | bool | password | select | date | identifier.
 FIELD_LIBRARY: dict[str, dict] = {
     "brand":            {"label": "Brand", "type": "text"},
     "model":            {"label": "Model", "type": "text"},
@@ -75,6 +75,38 @@ FIELD_LIBRARY: dict[str, dict] = {
     "unit_number":      {"label": "Unit number", "type": "text"},
     "dot_number":       {"label": "DOT number", "type": "text"},
     "gvwr":             {"label": "GVWR", "type": "text"},
+    # appliances, garments, watches and jewelry (each only on its own template's item form)
+    "power_source":     {"label": "Power", "type": "select", "options": ["Electric", "Gas"]},
+    "purchase_date":    {"label": "Purchase date", "type": "date"},
+    "fabric":           {"label": "Fabric", "type": "text", "example": "Wool"},
+    "garment_size":     {"label": "Size", "type": "text", "example": "40R"},
+    "marks":            {"label": "Stains or damage", "type": "textarea", "example": "Small stain on the left cuff"},
+    "chest":            {"label": "Chest", "type": "text", "section": "Measurements", "example": "40 in"},
+    "shoulders":        {"label": "Shoulders", "type": "text", "section": "Measurements", "example": "18 in"},
+    "waist":            {"label": "Waist", "type": "text", "section": "Measurements", "example": "34 in"},
+    "hips":             {"label": "Hips", "type": "text", "section": "Measurements", "example": "41 in"},
+    "inseam":           {"label": "Inseam", "type": "text", "section": "Measurements", "example": "30 in"},
+    "sleeve":           {"label": "Sleeve", "type": "text", "section": "Measurements", "example": "25 1/2 in"},
+    "garment_length":   {"label": "Length", "type": "text", "section": "Measurements", "example": "29 in"},
+    "garment_width":    {"label": "Width", "type": "text", "section": "Measurements", "example": "54 in"},
+    "reference_number": {"label": "Reference number", "type": "text", "example": "SPB143"},
+    "movement":         {"label": "Movement", "type": "select", "options": ["Quartz", "Automatic", "Manual wind", "Solar"]},
+    "case_material":    {"label": "Case material", "type": "text", "example": "Stainless steel"},
+    "strap":            {"label": "Strap or bracelet", "type": "text", "example": "Brown leather strap"},
+    "water_resistance": {"label": "Water resistance", "type": "text", "example": "100 m"},
+    "metal":            {"label": "Metal", "type": "select", "options": [
+        "Yellow gold", "White gold", "Rose gold", "Platinum", "Silver", "Palladium", "Titanium", "Stainless steel",
+        "Gold plated", "Other"]},
+    "purity":           {"label": "Purity", "type": "select", "options": [
+        "24K (999)", "22K (916)", "18K (750)", "14K (585)", "10K (417)", "9K (375)", "Platinum 950", "Silver 925",
+        "Not marked", "Other"]},
+    "stones":           {"label": "Stones", "type": "textarea", "example": "1 round diamond 0.5 ct, 6 small sapphires"},
+    "ring_size":        {"label": "Ring size", "type": "text", "example": "6 1/2"},
+    "piece_length":     {"label": "Length", "type": "text", "example": "18 in"},
+    "hallmark":         {"label": "Hallmark", "type": "text", "example": "750 inside the band"},
+    "weight_before":    {"label": "Weight before (g)", "type": "number", "example": "4.25"},
+    "weight_after":     {"label": "Weight after (g)", "type": "number", "example": "4.31"},
+    "declared_value":   {"label": "Declared value", "type": "number", "example": "1500"},
     # identifier-typed fields (carry a scan kind)
     "imei":             {"label": "IMEI", "type": "identifier", "identifier_kind": "imei"},
     "serial":           {"label": "Serial number", "type": "identifier", "identifier_kind": "serial"},
@@ -203,6 +235,100 @@ TEMPLATES: dict[str, dict] = {
             _g("van", "Van"), _g("bus", "Bus"),
         ],
     },
+    # The four trades below bring their own item form (``item_form``): the fields staff see on an
+    # item, in this trade's words. The templates above have none and keep the app's standard form.
+    "appliance": {
+        "label": "Appliance Repair",
+        "asset_label": "Appliance", "asset_label_plural": "Appliances",
+        "wo_button": "+ Order", "wo_title": "Create Work Order", "wo_noun": "order",
+        "fields": ["brand", "model", "serial", "condition", "power_source", "purchase_date", "warranty_status"],
+        "identifier": {"primary": "serial", "allowed": ["serial", "barcode"]},
+        "groups": [
+            _g("washing_machine", "Washing machine"), _g("dryer", "Dryer"), _g("fridge", "Fridge"),
+            _g("freezer", "Freezer"), _g("dishwasher", "Dishwasher"), _g("range", "Range"), _g("oven", "Oven"),
+            _g("cooktop", "Cooktop"), _g("microwave", "Microwave"), _g("air_conditioner", "Air conditioner"),
+            _g("vacuum_cleaner", "Vacuum cleaner"), _g("small_appliance", "Small appliance"),
+        ],
+        "item_form": {
+            "change": {"warranty_status": {"type": "select", "options": [
+                "In warranty", "Extended warranty", "Out of warranty", "Not sure"]}},
+            "only": {"power_source": ["dryer", "range", "oven", "cooktop"]},
+            "examples": {"brand": "Whirlpool", "model": "WTW5000DW", "color": "White",
+                         "problem": "Won't drain", "reported": "Stops mid-cycle and won't drain"},
+            "problems": ["Won't start", "Not heating", "Not cooling", "Leaking", "Noisy", "Error code"],
+            "marks": ["Like new", "Scratches", "Dents", "Rust", "Missing parts"],
+        },
+    },
+    "tailoring": {
+        "label": "Tailoring & Alterations",
+        "asset_label": "Garment", "asset_label_plural": "Garments",
+        "wo_button": "+ Order", "wo_title": "Create Work Order", "wo_noun": "order",
+        "fields": ["brand", "model", "color", "fabric", "garment_size", "marks",
+                   "chest", "shoulders", "waist", "hips", "inseam", "sleeve", "garment_length", "garment_width"],
+        "identifier": {"primary": "serial", "allowed": ["serial"], "own": True},
+        "groups": [
+            _g("shirt", "Shirt"), _g("trousers", "Trousers"), _g("jacket", "Jacket"), _g("suit", "Suit"),
+            _g("dress", "Dress"), _g("wedding_dress", "Wedding dress"), _g("skirt", "Skirt"), _g("coat", "Coat"),
+            _g("curtain", "Curtain"), _g("other", "Other"),
+        ],
+        "item_form": {
+            "change": {"model": {"label": "Description"}, "color": {"label": "Color"}},
+            "only": {
+                "chest": ["shirt", "jacket", "suit", "dress", "wedding_dress", "coat", "other"],
+                "shoulders": ["shirt", "jacket", "suit", "dress", "wedding_dress", "coat", "other"],
+                "waist": ["shirt", "trousers", "jacket", "suit", "dress", "wedding_dress", "skirt", "coat", "other"],
+                "hips": ["trousers", "suit", "dress", "wedding_dress", "skirt", "coat", "other"],
+                "inseam": ["trousers", "suit", "other"],
+                "sleeve": ["shirt", "jacket", "suit", "dress", "wedding_dress", "coat", "other"],
+                "garment_width": ["curtain", "other"],
+            },
+            "examples": {"brand": "Levi's", "model": "Navy wool, two buttons", "color": "Navy",
+                         "problem": "Hem to 30 in", "reported": "Shorten the sleeves and take in the waist"},
+            "problems": ["Hem", "Take in", "Let out", "Shorten sleeves", "Replace zipper", "Mend a tear"],
+            "marks": ["Clean", "Stained", "Torn", "Missing button", "Worn"],
+        },
+    },
+    "watches": {
+        "label": "Watch & Clock Repair",
+        "asset_label": "Timepiece", "asset_label_plural": "Timepieces",
+        "wo_button": "+ Order", "wo_title": "Create Work Order", "wo_noun": "order",
+        "fields": ["brand", "model", "serial", "condition", "reference_number", "movement", "case_material",
+                   "strap", "water_resistance", "declared_value"],
+        "identifier": {"primary": "serial", "allowed": ["serial", "barcode"]},
+        "groups": [
+            _g("wristwatch", "Wristwatch"), _g("smartwatch", "Smartwatch"), _g("pocket_watch", "Pocket watch"),
+            _g("wall_clock", "Wall clock"), _g("table_clock", "Table clock"),
+        ],
+        "item_form": {
+            "only": {"strap": ["wristwatch", "smartwatch"], "water_resistance": ["wristwatch", "smartwatch"],
+                     "movement": ["wristwatch", "pocket_watch", "wall_clock", "table_clock"]},
+            "passcode": ["smartwatch"],
+            "examples": {"brand": "Seiko", "model": "Prospex", "color": "Black dial",
+                         "problem": "Runs slow", "reported": "Stops overnight, loses ten minutes a day"},
+            "problems": ["Battery", "Stopped", "Runs slow", "Runs fast", "Cracked crystal", "Broken strap"],
+            "marks": ["Like new", "Scratches", "Dents", "Cracked crystal", "Missing links"],
+        },
+    },
+    "jeweler": {
+        "label": "Jewelry Repair",
+        "asset_label": "Piece", "asset_label_plural": "Jewelry",
+        "wo_button": "+ Order", "wo_title": "Create Work Order", "wo_noun": "order",
+        "fields": ["brand", "model", "condition", "metal", "purity", "stones", "ring_size", "piece_length", "hallmark",
+                   "weight_before", "weight_after", "declared_value"],
+        "identifier": {"primary": "serial", "allowed": ["serial"], "own": True},
+        "groups": [
+            _g("ring", "Ring"), _g("necklace", "Necklace"), _g("bracelet", "Bracelet"), _g("earrings", "Earrings"),
+            _g("pendant", "Pendant"), _g("brooch", "Brooch"), _g("other", "Other"),
+        ],
+        "item_form": {
+            "change": {"model": {"label": "Description"}},
+            "only": {"ring_size": ["ring"], "piece_length": ["necklace", "bracelet"]},
+            "examples": {"brand": "Tiffany & Co.", "model": "Solitaire ring, round diamond", "color": "Gold",
+                         "problem": "Loose stone", "reported": "Resize to 7 and check the prongs"},
+            "problems": ["Resize", "Loose stone", "Missing stone", "Broken clasp", "Polish", "Solder"],
+            "marks": ["Like new", "Scratches", "Bent", "Worn prongs", "Missing stone"],
+        },
+    },
     "general": {
         "label": "General Repair",
         "asset_label": "Asset", "asset_label_plural": "Assets",
@@ -241,6 +367,17 @@ LEGACY_ALIASES = {
     "truck": "fleet_truck", "fleet": "fleet_truck", "lawn_mower": "small_engine",
 }
 
+# What someone picking a trade may call it. Only for what is typed in now (``resolve_template_key``):
+# a shop saved under one of the older words above stays on "general" until it picks a trade itself.
+INPUT_ALIASES = {
+    "appliances": "appliance", "appliance_repair": "appliance", "home_appliances": "appliance", "white_goods": "appliance",
+    "tailor": "tailoring", "tailors": "tailoring", "tailoring_and_alterations": "tailoring", "alterations": "tailoring",
+    "clothing_alterations": "tailoring", "seamstress": "tailoring", "dressmaker": "tailoring",
+    "watch": "watches", "watch_repair": "watches", "watchmaker": "watches", "clock": "watches", "clocks": "watches",
+    "clock_repair": "watches", "jewelry": "jeweler", "jewellery": "jeweler", "jewelry_repair": "jeweler",
+    "jewellery_repair": "jeweler", "jeweller": "jeweler", "goldsmith": "jeweler",
+}
+
 # Starter brand/model data (system rows), focused on what US/CA shops see every day so the
 # brand/model pickers are useful on day one. Shops add anything else just by typing it at intake
 # (services/asset_catalog.py remembers it). The same brand recurs across templates as separate rows.
@@ -257,6 +394,10 @@ STARTER_BRANDS: dict[str, list[str]] = {
     "bike":         ["Trek", "Specialized", "Giant", "Yamaha", "Cannondale", "Santa Cruz", "Rad Power Bikes", "Aventon", "Brompton"],
     "marine":       ["Mercury", "Yamaha", "Suzuki", "Evinrude", "Honda Marine", "Boston Whaler", "Sea Ray", "Bayliner"],
     "fleet_truck":  ["Freightliner", "Peterbilt", "Kenworth", "International", "Volvo", "Mack", "Isuzu", "Hino"],
+    "appliance":    ["Whirlpool", "GE", "Samsung", "LG", "Maytag", "KitchenAid", "Frigidaire", "Bosch", "Kenmore", "Electrolux", "Amana", "Speed Queen", "Miele", "Sub-Zero", "Wolf", "Viking", "Thermador", "Haier", "Hisense", "Midea", "Panasonic", "Dyson", "Shark", "Bissell", "Hoover", "Breville"],
+    "tailoring":    ["Levi's", "Wrangler", "Ralph Lauren", "Hugo Boss", "Calvin Klein", "Tommy Hilfiger", "Brooks Brothers", "J.Crew", "Banana Republic", "Zara", "H&M", "Burberry", "The North Face", "Patagonia", "Canada Goose", "David's Bridal"],
+    "watches":      ["Seiko", "Citizen", "Casio", "Timex", "Rolex", "Omega", "Tissot", "TAG Heuer", "Breitling", "Longines", "Cartier", "Tudor", "Hamilton", "Bulova", "Movado", "Fossil", "Apple", "Samsung", "Garmin", "Howard Miller", "Seth Thomas"],
+    "jeweler":      ["Tiffany & Co.", "Cartier", "Pandora", "David Yurman", "Bvlgari", "Van Cleef & Arpels", "Swarovski", "James Avery", "Kendra Scott", "Alex and Ani", "John Hardy", "Mikimoto"],
     "general":      sorted(set(_PHONE_BRANDS + _COMPUTER_BRANDS + _CONSOLE_BRANDS), key=str.lower),
 }
 
@@ -311,6 +452,17 @@ def _merge_models(*parts: dict) -> dict:
 STARTER_MODELS: dict[str, dict[str, list[str]]] = {
     "mobile_phone": _PHONE_MODELS,
     "computer": _merge_models(_COMPUTER_MODELS, {"Samsung": ["Galaxy Book4", "Galaxy Book3"]}),
+    "watches": {
+        "Seiko": ["Seiko 5 Sports", "Prospex", "Presage", "Astron"],
+        "Citizen": ["Eco-Drive", "Promaster", "Tsuyosa"],
+        "Casio": ["G-Shock", "Edifice", "Baby-G"],
+        "Rolex": ["Submariner", "Datejust", "Oyster Perpetual", "Day-Date", "GMT-Master II", "Explorer"],
+        "Omega": ["Speedmaster", "Seamaster", "Constellation", "De Ville"],
+        "Tissot": ["PRX", "Le Locle", "Seastar"],
+        "TAG Heuer": ["Carrera", "Aquaracer", "Monaco", "Formula 1"],
+        "Apple": ["Apple Watch Series 10", "Apple Watch Series 9", "Apple Watch Ultra 2", "Apple Watch SE"],
+        "Samsung": ["Galaxy Watch7", "Galaxy Watch Ultra", "Galaxy Watch6"],
+    },
     "general": _merge_models(_PHONE_MODELS, _COMPUTER_MODELS, _CONSOLE_MODELS),
     "auto": {
         "Toyota": ["Corolla", "Camry", "RAV4", "Tacoma", "Highlander", "Tundra"],
@@ -336,7 +488,7 @@ def resolve_template_key(key: Optional[str]) -> Optional[str]:
     k = (key or "").strip().lower().replace("-", "_").replace(" ", "_")
     if k in TEMPLATES:
         return k
-    return LEGACY_ALIASES.get(k)
+    return INPUT_ALIASES.get(k) or LEGACY_ALIASES.get(k)
 
 
 def template(key: Optional[str]) -> dict:
@@ -349,7 +501,7 @@ def template_list() -> list[dict]:
     for k, t in TEMPLATES.items():
         out.append({"key": k, "label": t["label"], "asset_label": t["asset_label"],
                     "asset_label_plural": t.get("asset_label_plural") or t["asset_label"] + "s",
-                    "wo_button": t["wo_button"], "group_count": len(t["groups"])})
+                    "wo_button": t["wo_button"], "group_count": len(t["groups"]), "own_form": "item_form" in t})
     return out
 
 
@@ -383,7 +535,58 @@ def identifier_rule(key: Optional[str], group_key: Optional[str] = None) -> dict
     t = template(key)
     g = _group_def(key, group_key)
     rule = (g or {}).get("identifier") or t["identifier"]
-    return {"primary": rule["primary"], "allowed": list(rule["allowed"])}
+    return {"primary": rule["primary"], "allowed": list(rule["allowed"]), **({"own": True} if rule.get("own") else {})}
+
+
+# ── Trades with their own item form ──────────────────────────────────────────
+BUILT_IN = ("brand", "model", "color", "condition")      # kept in the item's own columns, not in custom_data
+
+
+def has_item_form(key: Optional[str]) -> bool:
+    return "item_form" in template(key)
+
+
+def own_numbers(key: Optional[str]) -> bool:
+    """A trade whose items carry no number (garments, jewelry): the shop's own is given, never asked for."""
+    return bool(template(key)["identifier"].get("own"))
+
+
+def number_note(key: Optional[str]) -> dict:
+    """Goes with an item where screens say "Serial": there is none on a garment or a ring."""
+    return {"own_number": True} if own_numbers(key) else {}
+
+
+def item_form(key: Optional[str]) -> Optional[dict]:
+    """What the trade's item form adds to the standard one, or None: its own fields (kept in the
+    item's custom_data), other names for the built-in ones, which kinds have an unlock code, and
+    examples for the boxes."""
+    t = template(key)
+    form = t.get("item_form")
+    if form is None:
+        return None
+    names = {g["key"]: g["label"] for g in t["groups"]}
+    fields = field_schema(key)
+    return {
+        "fields": [{**f, "groups": [names[g] for g in form.get("only", {}).get(f["key"], [])]}
+                   for f in fields if f["key"] not in BUILT_IN and f["type"] != "identifier"],
+        "labels": {f["key"]: f["label"] for f in fields if f["key"] in BUILT_IN},
+        "passcode_groups": [names[g] for g in form.get("passcode", [])],
+        "examples": dict(form.get("examples", {})),
+        "problems": list(form["problems"]), "marks": list(form["marks"]),      # one-tap words in the phone app
+    }
+
+
+def item_type(key: Optional[str], given: Optional[str]) -> str:
+    """An item's type when nobody picked one: "Device", or the trade's own word for its items."""
+    given = (given or "").strip()
+    return asset_label(key) if has_item_form(key) and given in ("", "Device") else given or "Device"
+
+
+def name_item(item) -> None:
+    """A garment or a ring saved without a brand or description is called what it is ("Shirt"), so
+    lists, labels and the customer's page name it instead of showing a dash."""
+    if own_numbers(item.template_key) and not (item.brand or "").strip() and not (item.model or "").strip():
+        item.model = item.asset_type
 
 
 def field_schema(key: Optional[str], group_key: Optional[str] = None) -> list[dict]:
@@ -396,7 +599,7 @@ def field_schema(key: Optional[str], group_key: Optional[str] = None) -> list[di
         base = FIELD_LIBRARY.get(fk)
         if not base:
             continue
-        f = {"key": fk, **base}
+        f = {"key": fk, **base, **t.get("item_form", {}).get("change", {}).get(fk, {})}
         if fk in ("serial_vin", "vin_serial"):
             f = {**f, "identifier_kind": rule["primary"],
                  "label": IDENTIFIER_LABELS.get(rule["primary"], f["label"])}
@@ -415,6 +618,7 @@ def describe(key: Optional[str]) -> dict:
         "groups": groups(ck),
         "identifier": identifier_rule(ck),
         "fields": field_schema(ck),
+        "item_form": item_form(ck),
     }
 
 

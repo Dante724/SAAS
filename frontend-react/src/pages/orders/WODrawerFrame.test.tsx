@@ -40,6 +40,22 @@ const screenWidth = (px: number) => vi.stubGlobal("matchMedia", (q: string) => (
 const open = () => render(<MemoryRouter><WODrawer order={order} onClose={() => {}} /></MemoryRouter>);
 
 describe("an open job", () => {
+  it("shows a quiet placeholder for the number until the job has loaded, never its internal id", async () => {
+    screenWidth(390);
+    const normal = globalThis.fetch; let go = () => {}; const wait = new Promise<void>((r) => { go = r; });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (url.endsWith("/orders/o1")) await wait; return normal(url, init); }));
+    render(<MemoryRouter><WODrawer order={{ id: "o1" } as any} onClose={() => {}} /></MemoryRouter>);
+    const heading = screen.getByRole("heading", { name: "Loading work order" });
+    expect(heading.querySelector(".sk")).not.toBeNull(); expect(heading).not.toHaveTextContent("o1");
+    go(); expect(await screen.findByRole("heading", { name: "WO-00012" })).toBeVisible();
+  });
+  it("stops waiting for the number when the job can't be loaded", async () => {
+    screenWidth(1440);
+    const normal = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (url.endsWith("/orders/o1")) throw new Error("offline"); return normal(url, init); }));
+    render(<MemoryRouter><WODrawer order={{ id: "o1" } as any} onClose={() => {}} /></MemoryRouter>);
+    expect(await screen.findByRole("heading", { name: "Work order" })).toBeVisible();
+  });
   it("says under each tab what is in it", async () => {
     screenWidth(1440); open();
     await waitFor(() => expect(screen.getByRole("tab", { name: /Checklists/ })).toHaveTextContent("Checklists5 of 8 done, a required check isn't done"));

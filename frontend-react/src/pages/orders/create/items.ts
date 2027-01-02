@@ -2,9 +2,10 @@
 import { useEffect, useRef } from "react";
 import { itemNumber, type ItemMatch } from "../../../components/ItemNumberBox";
 import { api } from "../../../api/client";
-import { identifierFields, type IdentifierField } from "../../../lib/assetIdentifiers";
+import { itemIdentifiers, type IdentifierField } from "../../../lib/assetIdentifiers";
 import { isVisible } from "../../../components/CustomFields";
 import { has, missingRequired, type LayoutItem } from "../../../lib/formLayout";
+import type { ItemForm } from "../../../lib/itemForm";
 import type { Terminology } from "../../../lib/useTerminology";
 
 export type ItemDraft = {
@@ -25,8 +26,8 @@ let made = 0;
 export const blankItem = (): ItemDraft => ({ id: `item-${++made}`, group: "", brand: "", model: "", serial: "", imei: "", vin: "", hin: "", color: "",
   condition: "", full: 0, passcode: "", item: null, taken: "", newOwner: false, custom: {}, filled: "{}", wrong: "", waiting: false, before: null });
 
-/** Nothing typed, picked or generated for it yet. */
-export const isBlank = (r: ItemDraft) => !r.item && !r.waiting && JSON.stringify(r.custom) === r.filled
+/** Nothing typed, picked or generated for it yet. Where items carry no number (`own`), choosing a group is saying what it is. */
+export const isBlank = (r: ItemDraft, own = false) => !r.item && !r.waiting && !(own && r.group) && JSON.stringify(r.custom) === r.filled
   && ![r.brand, r.model, r.serial, r.imei, r.vin, r.hin, r.color, r.condition, r.passcode, r.taken, r.wrong].some((v) => v.trim());
 
 /** What the shop's rules fill in on a new item. */
@@ -58,13 +59,13 @@ export function closed(r: ItemDraft, began: ItemDraft, d: ItemDraft): ItemDraft 
 export const shownCustom = (custom: Record<string, any>, layout: LayoutItem[] | null): Record<string, any> =>
   Object.fromEntries(Object.entries(custom).filter(([k]) => { const f = layout?.find((i) => i.kind === "custom" && i.key === k)?.field; return !f || isVisible(f, custom); }));
 /** What `closed` put on the item that the short form has no box for, by name. */
-export function alsoSaved(r: ItemDraft, fields: IdentifierField[], layout: LayoutItem[] | null): string[] {
+export function alsoSaved(r: ItemDraft, fields: IdentifierField[], layout: LayoutItem[] | null, form?: ItemForm | null): string[] {
   const { before } = r;
   if (!before || r.item) return [];
   const names = [...fields.slice(1).filter((f) => r[f.kind].trim() && differs(r[f.kind], before[f.kind])).map((f) => f.label),
     r.condition && differs(r.condition, before.condition) && "Condition", r.color.trim() && differs(r.color, before.color) && "Color",
     ...Object.keys(shownCustom(r.custom, layout)).filter((k) => has(r.custom[k]) && r.custom[k] !== false && differs(r.custom[k], before.custom[k]))
-      .map((k) => layout?.find((i) => i.kind === "custom" && i.key === k)?.label || "Other details")];
+      .map((k) => layout?.find((i) => i.kind === "custom" && i.key === k)?.label || form?.fields.find((f) => f.key === k)?.label || "Other details")];
   return [...new Set(names.filter((n): n is string => !!n))];
 }
 /** Discard: those go back to what they were. The boxes on the short form keep what they show. */
@@ -84,7 +85,7 @@ export const sameNumber = (a: ItemDraft, b: ItemDraft) => { const has = new Set(
 /** The numbers an item of this group can have, the one it is known by first: a phone's IMEI, a boat's HIN. */
 export const numberFields = (term: Terminology, group: string): IdentifierField[] => {
   const rule = term.groups.find((g) => g.label === group)?.identifier || term.identifier;
-  return identifierFields(rule?.allowed, rule?.primary);
+  return itemIdentifiers(term.identifier?.own ? term.identifier : rule, term.asset);
 };
 
 /** Another group can use another kind of number: what was typed moves with the box. */
@@ -104,9 +105,9 @@ export function useNumberMoves(r: ItemDraft, kind: IdentifierField["kind"], set:
   }, [r.id, kind]);   // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-/** An item on a job always has a number: its own, or one Tekly gives. */
+/** An item on a job always has a number: its own, or one Teckli gives. Where items carry none, it is given on saving. */
 export const numberProblem = (r: ItemDraft, box: IdentifierField) =>
-  (r.item || draftNumber(r) ? null : `Enter the ${box.kind === "serial" ? box.label.toLowerCase() : box.label}, or tap Generate if it has none`);
+  (r.item || box.own || draftNumber(r) ? null : `Enter the ${box.kind === "serial" ? box.label.toLowerCase() : box.label}, or tap Generate if it has none`);
 
 /** What the shop's item form (Settings, Forms) requires and this new item lacks, and the first field of it. */
 export function shopNeeds(layout: LayoutItem[] | null, r: ItemDraft): { text: string; key: string } | null {
@@ -119,13 +120,13 @@ export function shopNeeds(layout: LayoutItem[] | null, r: ItemDraft): { text: st
 }
 
 /** One item as the server takes it. */
-export function itemBody(r: ItemDraft, group: string | null, owner: boolean, layout: LayoutItem[] | null) {
+export function itemBody(r: ItemDraft, group: string | null, owner: boolean, layout: LayoutItem[] | null, ownNumbers = false) {
   const own = r.serial.trim() ? "" : r.taken;
   return {
     device_id: r.item?.id || null,
     ...(r.item && r.newOwner && owner ? { asset_new_owner: true } : {}),
     ...(!r.item && group ? { asset_type: group } : {}),
-    ...(!r.item && own ? { asset_generate: true } : {}),
+    ...(!r.item && (own || (ownNumbers && !draftNumber(r))) ? { asset_generate: true } : {}),
     asset_brand: r.brand || null, asset_model: r.model || null, asset_serial: r.serial || own || null,
     asset_imei: r.imei || null, asset_vin: r.vin || null, asset_hin: r.hin || null,
     asset_color: r.color || null, asset_condition: r.condition || null,

@@ -20,7 +20,7 @@ const FIELDS: Record<IdKind, { label: string; placeholder: string }> = {
 
 const RENDERABLE = new Set<string>(Object.keys(FIELDS));
 
-export type IdentifierField = { kind: IdKind; label: string; placeholder: string };
+export type IdentifierField = { kind: IdKind; label: string; placeholder: string; /** the shop's own number: given on saving, never asked for */ own?: boolean };
 
 // The identifier fields to render, in template order. `primary` (when given) is
 // pulled to the front. Falls back to a plain Serial when a template lists no
@@ -32,4 +32,10 @@ export function identifierFields(allowed?: string[], primary?: string): Identifi
     ? [primary as IdKind, ...kinds.filter((k) => k !== primary)]
     : kinds;
   return ordered.map((kind) => ({ kind, ...FIELDS[kind] }));
+}
+
+/** The same, in the words of a trade whose items carry no number of their own: a garment has a garment number. */
+export function itemIdentifiers(rule: { primary: string; allowed: string[]; own?: boolean } | undefined, noun: string): IdentifierField[] {
+  if (rule?.own) return [{ kind: "serial", label: `${noun} number`, placeholder: "Search, or leave blank", own: true }];
+  return identifierFields(rule?.allowed, rule?.primary);
 }

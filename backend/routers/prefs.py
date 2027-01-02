@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
 from backend.models import Employee, UserPref
+from backend.services import stock_bar
 from backend.services.auth import get_current_employee
 from backend.services.dates import now_utc, shop_tzname, utc_to_wall, wall_to_utc
 
@@ -89,7 +90,7 @@ class HomeChange(HomeLayout):
 
 
 HOME = "listview:home"
-_SHAPES = {HOME: HomeLayout}
+_SHAPES = {HOME: HomeLayout, stock_bar.PREF_KEY: stock_bar.StockBar}
 MORNING = 6               # "until tomorrow" ends at this hour on the shop's clock
 
 
@@ -130,7 +131,7 @@ def _checked(key: str, value: dict, shape=None) -> dict:
         return shape.model_validate(value).model_dump(
             mode="json", exclude_none=shape is not HomeChange, exclude_unset=True)
     except ValidationError as e:
-        raise HTTPException(422, f"Not a Home layout: {e.errors()[0]['msg']}") from None
+        raise HTTPException(422, f"{'Not a Home layout' if key == HOME else 'Not a bar'}: {e.errors()[0]['msg']}") from None
 
 
 async def home_snoozes(db: AsyncSession, employee_id: str) -> dict:
@@ -181,9 +182,21 @@ async def put_pref(pref_key: str, data: PrefIn, db: AsyncSession = Depends(get_d
 @router.patch("/{pref_key}")
 async def merge_pref(pref_key: str, data: dict, db: AsyncSession = Depends(get_db),
                      current: Employee = Depends(get_current_employee)):
-    """Home's layout, one change at a time: another tab's or device's changes stay (HomeChange)."""
+    """Home's layout or the bar over Stock, one change at a time: another tab's or device's changes stay
+    (HomeChange). Null goes back to the default."""
+    if pref_key == stock_bar.PREF_KEY:
+        try:
+            change = stock_bar.StockBar.model_validate(data).model_dump(exclude_unset=True)
+        except ValidationError as e:
+            raise HTTPException(422, f"Not a bar: {e.errors()[0]['msg']}") from None
+        row = await _locked(db, current, pref_key)
+        row.value = {k: v for k, v in {**(row.value or {}), **change}.items() if v is not None}
+        row.updated_at = now_utc()
+        value = row.value
+        await db.commit()
+        return {"ok": True, "value": value}
     if pref_key != HOME:
-        raise HTTPException(404, "Only Home's layout is changed this way")
+        raise HTTPException(404, "Only Home's layout and the bar over Stock are changed this way")
     change = _checked(HOME, await _with_tomorrow(db, current.org_id, data), HomeChange)
     row = await _locked(db, current, HOME)
     value = {"v": 1, **(row.value or {})}

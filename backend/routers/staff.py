@@ -1038,9 +1038,14 @@ async def update_company(
         check_size(payload["logo_data"])   # PERF-22: the one per-file limit (413)
     if "industry_template" in payload:
         from backend.services import industry as _ind
-        valid = set(_ind.TEMPLATE_KEYS) | set(_ind.LEGACY_ALIASES)
-        if payload["industry_template"] not in valid:
+        valid = set(_ind.TEMPLATE_KEYS) | set(_ind.LEGACY_ALIASES) | set(_ind.INPUT_ALIASES)
+        given = payload["industry_template"]
+        if given not in valid:
             raise HTTPException(422, f"Unknown industry_template. Valid: {sorted(valid)}")
+        # The settings screen sends every field back: a shop saved under an older word ("watch" meant
+        # General) keeps it. Picking a trade by one of its names now saves the trade.
+        if given != org.industry_template:
+            payload["industry_template"] = _ind.INPUT_ALIASES.get(given, given)
     for k in ("default_comment_visibility", "default_file_visibility"):
         if k in payload and payload[k] not in ("private", "public"):
             raise HTTPException(422, "Visibility must be private or public")
@@ -1082,7 +1087,7 @@ async def update_company(
         from backend.services import industry as _ind
         tmpl = payload.get("industry_template", org.industry_template)
         if _ind.normalize_template_key(tmpl) not in _ma.ELIGIBLE:
-            raise HTTPException(422, "Several items per job is only for tools, equipment, phone and computer shops")
+            raise HTTPException(422, _ma.NOT_HERE)
     # Build 121: the API field is 'currencies' but the column is 'currencies_json'
     if "currencies" in payload:
         org.currencies_json = payload.pop("currencies")
@@ -1107,7 +1112,7 @@ async def update_company(
             and symbol_contradicts(payload["currency"], org.currency_code):
         raise problem(422, f"{payload['currency']} isn't the symbol for {org.currency_code}.",
                       "currency contradicts currency_code", field="currency")
-    old_tz = org.timezone
+    old_tz, old_trade = org.timezone, org.industry_template
     for k in ("clock_job_switch", "clock_max_jobs"):
         if payload.get(k, True) is None:
             payload.pop(k)                       # as below
@@ -1129,10 +1134,8 @@ async def update_company(
             Location.org_id == org.id,
             _or(Location.timezone.is_(None), Location.timezone.in_(["UTC", old_tz or "UTC"])))
             .values(timezone=payload["timezone"]).execution_options(synchronize_session=False))
-    # Several items per job is strictly for tools / equipment / phone / computer shops:
-    # moving to any other industry switches it off (moving back needs a fresh opt-in).
-    if "industry_template" in payload and not _ma.available(org):
-        org.multi_asset_jobs = False
+    if "industry_template" in payload and "multi_asset_jobs" not in payload:
+        await _ma.trade_picked(db, org, old_trade)
     await db.commit()
     return {"ok": True}
 

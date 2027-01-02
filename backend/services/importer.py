@@ -857,9 +857,11 @@ class Assets(Kind):
             values["client_id"], values["owner_type"] = owner.id, "client"
         if row.target is None:
             row.action = "create"
-            if not rec.get("brand"):
+            from backend.services.industry import item_type, own_numbers
+            # a garment or a ring often has no brand: what it is will do
+            if not rec.get("brand") and not (own_numbers(ctx.data["template_key"]) and (rec.get("model") or rec.get("asset_type"))):
                 row.errors.append("Brand is required for a new asset")
-            values.setdefault("asset_type", "Device")
+            values["asset_type"] = item_type(ctx.data["template_key"], values.get("asset_type"))
             values.setdefault("owner_type", "company")
             values["asset_status"] = "in_use" if values["owner_type"] == "client" else "in_stock"
             row.changes = values
@@ -874,6 +876,8 @@ class Assets(Kind):
     async def apply(self, ctx, row):
         if row.target is None:
             d = Device(org_id=ctx.org.id, template_key=ctx.data["template_key"], **row.changes)
+            from backend.services.industry import name_item
+            name_item(d)
             ctx.db.add(d)
             await ctx.db.flush()
             ctx.undo["created"].append(["devices", d.id])

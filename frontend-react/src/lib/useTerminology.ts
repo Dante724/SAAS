@@ -9,9 +9,11 @@
 // fall back to this hook when a record has none. See assetNoun() below.
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import type { ItemForm } from "./itemForm";
 
-export type IdentifierRule = { primary: string; allowed: string[] };
-export type Terminology = { asset: string; assets: string; woButton: string; key: string; groups: { key: string; label: string; identifier?: IdentifierRule }[]; identifier: IdentifierRule };
+/** `own`: the trade's items carry no number (garments, jewelry). The shop's own is given and never asked for. */
+export type IdentifierRule = { primary: string; allowed: string[]; own?: boolean };
+export type Terminology = { asset: string; assets: string; woButton: string; key: string; groups: { key: string; label: string; identifier?: IdentifierRule }[]; identifier: IdentifierRule; /** only trades that bring their own item form */ form?: ItemForm | null };
 
 const DEFAULT: Terminology = { asset: "Asset", assets: "Assets", woButton: "+ Order", key: "general", groups: [], identifier: { primary: "serial", allowed: ["serial"] } };
 
@@ -32,8 +34,9 @@ async function load(): Promise<Terminology> {
           key: r?.current || DEFAULT.key,
           groups: Array.isArray(d.groups) ? d.groups : [],
           identifier: d.identifier && Array.isArray(d.identifier.allowed)
-            ? { primary: d.identifier.primary || "serial", allowed: d.identifier.allowed }
+            ? { primary: d.identifier.primary || "serial", allowed: d.identifier.allowed, ...(d.identifier.own ? { own: true } : {}) }
             : DEFAULT.identifier,
+          form: d.item_form || null,
         };
         return cache;
       })
@@ -54,6 +57,12 @@ export function useTerminology(): Terminology {
     return () => { alive = false; };
   }, []);
   return t;
+}
+
+/** What an item's number is called: a garment or a ring has no serial, only the shop's own number. */
+export function numberWord(item: { own_number?: boolean; template_key?: string | null } | null | undefined, shop: Terminology, serial = "Serial"): string {
+  const unstamped = !item?.template_key || item.template_key === "general";
+  return item?.own_number || (unstamped && shop.identifier.own) ? "Number" : serial;
 }
 
 // The noun to show for one asset/record. A record created under a REAL industry

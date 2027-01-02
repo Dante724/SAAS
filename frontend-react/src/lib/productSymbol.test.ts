@@ -69,6 +69,10 @@ const trade = (shop: string) => shopTrade(shop.split(":")[0], (shop.split(":")[1
 describe("the symbols of each trade", () => {
   for (const [shop, label, all] of TRADES) it.each(all)(`${label}: %s is a %s`, (name, want) => expect(symbolOf({ name, kind: "product" }, trade(shop))).toBe(want));
   it.each(TRADE_WORK)("work, %s: %s is %s", (shop, name, want) => expect(symbolOf({ name, kind: "service" }, trade(shop))).toBe(want));
+  // the same names in a shop that picked the template itself, before it has any category
+  for (const [label, template] of Object.entries({ appliances: "appliance", tailoring: "tailoring", watches: "watches", jewelry: "jeweler" })) {
+    it.each(TRADES.find(([, l]) => l === label)![2])(`${template} template: %s is a %s`, (name, want) => expect(symbolOf({ name, kind: "product" }, trade(template))).toBe(want));
+  }
   it("goes by the category when the shop does everything", () => {
     expect(symbolOf({ name: "Chain 45cm", category: "Jewelry", kind: "product" })).toBe("necklace");
     expect(symbolOf({ name: "Seal 2 m", category: "Fridge parts", kind: "product" })).toBe("seal");

@@ -17,6 +17,7 @@ from backend.models import Client, Device, Employee
 from backend.services.auth import assert_perm, get_current_employee, require_perm, record_scope
 from backend.core import paging as _paging
 from backend.services.currency import group_amount
+from backend.services.industry import number_note
 from backend.services.money import q2
 from backend.services.owned import get_owned_or_404
 from backend.core.spreadsheet import MAX_IMPORT_ROWS, safe_row
@@ -163,6 +164,7 @@ def _ser_client_full(c: Client, supplier=None, order_count=None) -> dict:
         "custom_data": c.custom_data or {},
         "devices": [{"id": d.id, "brand": d.brand, "model": d.model, "serial": d.serial,
                      "imei": d.imei, "vin": d.vin, "hin": d.hin, "condition": d.condition,
+                     "asset_type": d.asset_type, "template_key": d.template_key, **number_note(d.template_key),
                      "custom_data": public_custom(d.custom_data)} for d in c.devices],
         "order_count": len(c.orders) if order_count is None else order_count,
     }
@@ -1031,7 +1033,9 @@ async def add_device(
         payload.get("template_key") or (org.industry_template if org else None))
     if payload.get("custom_data") is None:
         payload.pop("custom_data", None)
+    payload["asset_type"] = _ind.item_type(payload["template_key"], payload.get("asset_type"))
     device = Device(org_id=current.org_id, client_id=client_id, **payload)
+    _ind.name_item(device)
     db.add(device)
     await db.commit()
     await db.refresh(device)

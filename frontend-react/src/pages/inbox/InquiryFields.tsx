@@ -6,6 +6,8 @@ import CustomFields from "../../components/CustomFields";
 import TeklySelect from "../../components/TeklySelect";
 import { CHANNELS, type Lead, type LeadType } from "./inquiries";
 import { useAssets } from "../../hooks/useAssets";
+import { example, fieldName } from "../../lib/itemForm";
+import { useTerminology } from "../../lib/useTerminology";
 
 // The work order form's rows: a section name on the left, its fields on the right, one thin line between.
 const lbl = "mb-1.5 block text-label font-medium text-ink-secondary";
@@ -24,6 +26,7 @@ export default function InquiryFields({ value, onChange, types, creating, showSl
   types: LeadType[]; creating: boolean; showSla?: boolean;
 }) {
   const assets = useAssets();
+  const term = useTerminology(), form = term.form;
   // Without items the shop isn't asked for one, but an inquiry that names one keeps showing it.
   const had = useRef(false);
   had.current ||= !!(value.device_brand || value.device_model || value.serial);
@@ -59,12 +62,12 @@ export default function InquiryFields({ value, onChange, types, creating, showSl
       <div><label htmlFor="inq-text" className={lbl}>What they asked for</label>
         <textarea id="inq-text" value={value.inquiry || ""} onChange={(e) => set("inquiry", e.target.value)} className={`${fld} !h-24 resize-none py-2`} placeholder="What is the customer asking about?" /></div>
       </Part>
-      {(assets || had.current) && <Part title="Device">
+      {(assets || had.current) && <Part title={form ? term.asset : "Device"}>
         <div className="grid grid-cols-2 gap-x-4 gap-y-3.5">
-          <div><label htmlFor="inq-brand" className={lbl}>Brand</label><input id="inq-brand" value={value.device_brand || ""} onChange={(e) => set("device_brand", e.target.value)} placeholder="Apple" className={fld} /></div>
-          <div><label htmlFor="inq-model" className={lbl}>Model</label><input id="inq-model" value={value.device_model || ""} onChange={(e) => set("device_model", e.target.value)} placeholder="iPhone 14" className={fld} /></div>
+          <div><label htmlFor="inq-brand" className={lbl}>{fieldName(form, "brand", "Brand")}</label><input id="inq-brand" value={value.device_brand || ""} onChange={(e) => set("device_brand", e.target.value)} placeholder={example(form, "brand", "Apple")} className={fld} /></div>
+          <div><label htmlFor="inq-model" className={lbl}>{fieldName(form, "model", "Model")}</label><input id="inq-model" value={value.device_model || ""} onChange={(e) => set("device_model", e.target.value)} placeholder={example(form, "model", "iPhone 14")} className={fld} /></div>
         </div>
-        <div><label htmlFor="inq-serial" className={lbl}>Serial number or IMEI</label><input id="inq-serial" value={value.serial || ""} onChange={(e) => set("serial", e.target.value)} className={`${fld} tabular-nums`} /></div>
+        {(!term.identifier.own || value.serial) && <div><label htmlFor="inq-serial" className={lbl}>{term.identifier.own ? `${term.asset} number` : form ? "Serial number" : "Serial number or IMEI"}</label><input id="inq-serial" value={value.serial || ""} onChange={(e) => set("serial", e.target.value)} className={`${fld} tabular-nums`} /></div>}
       </Part>}
       <CustomFields entity="lead" value={value.custom_data || {}} onChange={(v) => set("custom_data", v)} creating={creating} />
     </div></div>

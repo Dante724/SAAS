@@ -18,7 +18,7 @@ type Staff = { id: string; name: string };
 type Loc = { id: string; name: string; address?: string | null; phone?: string | null; working_hours?: Record<string, { open?: string; close?: string; closed?: boolean }> };
 type Cfg = {
   shop_name: string; logo_data?: string | null; color?: string | null; currency?: string;
-  asset_label?: string; identifier?: { kind: "vin" | "hin" | "serial"; label: string; hint: string };
+  asset_label?: string; example?: string; identifier?: { kind: "vin" | "hin" | "serial"; label: string; hint: string } | null;
   show_employee_step?: boolean; time_slot?: number; window_days?: number;
   services: Svc[]; staff: Staff[]; locations: Loc[];
 };
@@ -299,7 +299,7 @@ export default function PublicAppointment() {
         <h2 className="text-title font-semibold text-ink-primary">Leave a request</h2>
         <p className="mt-1 text-sm text-ink-tertiary">Tell us what you need and {cfg.shop_name} will call you back.</p>
         <label htmlFor="ap-req-issue" className={lbl}>What's the problem?</label>
-        <textarea id="ap-req-issue" value={issue} onChange={(e) => setIssue(e.target.value)} rows={3} className={area + " resize-y"} placeholder={cfg.identifier?.kind === "vin" ? "e.g. Brakes squeal when stopping, check engine light on…" : cfg.identifier?.kind === "hin" ? "e.g. Outboard won't start after winter storage…" : cfg.identifier ? "e.g. Screen cracked on an iPhone 14, flickers when touched…" : "A few words is plenty"} />
+        <textarea id="ap-req-issue" value={issue} onChange={(e) => setIssue(e.target.value)} rows={3} className={area + " resize-y"} placeholder={cfg.example ? `e.g. ${cfg.example}…` : cfg.identifier?.kind === "vin" ? "e.g. Brakes squeal when stopping, check engine light on…" : cfg.identifier?.kind === "hin" ? "e.g. Outboard won't start after winter storage…" : cfg.identifier ? "e.g. Screen cracked on an iPhone 14, flickers when touched…" : "A few words is plenty"} />
         {cfg.identifier && (<>
           <label htmlFor="ap-req-ident" className={lbl}>{cfg.asset_label ? `${cfg.asset_label} ` : ""}{cfg.identifier.label} <span className="font-normal text-ink-tertiary">(optional)</span></label>
           <input id="ap-req-ident" value={ident} onChange={(e) => setIdent(cfg.identifier!.kind === "serial" ? e.target.value : e.target.value.toUpperCase())} maxLength={40}

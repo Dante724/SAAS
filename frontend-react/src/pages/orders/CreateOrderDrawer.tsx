@@ -18,6 +18,7 @@ import PhotoAnnotator from "./PhotoAnnotator";
 import { money } from "./types";
 import CustomFields, { HELD, isVisible } from "../../components/CustomFields";
 import { useCurrencies } from "../../hooks/useCurrencies";
+import { example, fieldName, hasPasscode } from "../../lib/itemForm";
 import { useTerminology } from "../../lib/useTerminology";
 import { reqStar, useFormLayout } from "../../lib/formLayout";
 import { useMe, hasFeature } from "../../context/Me";
@@ -132,6 +133,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const [openId, setOpenId] = useState(rows[0].id);
   const cur = rows.find((r) => r.id === openId) || rows[rows.length - 1];
   const many = rows.length > 1;
+  const own = !!term.identifier?.own;      // garments, jewelry: no number to ask for
+  const blank = (r: ItemDraft) => isBlank(r, own);
   // Bound to the item it was drawn for: a number that arrives late still lands on the right one, and
   // never over what its full form has filled in since.
   const set = (p: Partial<ItemDraft>) => setRows((all) => all.map((r) => (r.id === cur.id && r.full === cur.full ? { ...r, ...p } : r)));
@@ -171,11 +174,12 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     set(details);
   }
   // Going to another item leaves an empty one behind.
-  function openItem(id: string) { setRows((all) => all.filter((r) => r.id === id || !isBlank(r))); setOpenId(id); setErr(null); focusItem(); }
+  function openItem(id: string) { setRows((all) => all.filter((r) => r.id === id || !blank(r))); setOpenId(id); setErr(null); focusItem(); }
   // The keyboard goes on from the item that is open now, or from "Another" when one is left.
   const focusItem = () => { setTimeout(() => (sheet.current?.querySelector<HTMLElement>("[data-item-head]") || sheet.current?.querySelector<HTMLElement>("[data-item-add] button"))?.focus()); };
   function addItem() {
-    const bad = itemProblem(cur); if (bad) { complain(bad, true); return; }
+    const bad = beforeNext(cur);
+    if (bad) { complain(bad, true); return; }
     const next = newItem();
     setRows((all) => [...all, next]); setOpenId(next.id); setErr(null); showField("asset");
   }
@@ -293,7 +297,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   // ---- Leaving with something typed ----
   const start = useRef({ client: prefillClient?.id || null, assignee: prefillAssignee || "", scheduled: prefillScheduledFor || "" });
   const dirty = (client?.id || null) !== start.current.client || halfTyped
-    || !!complaint.trim() || many || !isBlank(cur)
+    || !!complaint.trim() || many || !blank(cur)
     || prepay.amount !== "" || prepay.bad || lines.length > 0 || checks.length > 0 || intakePhotos.length > 0 || priority !== 0 || !!managerId
     || assigneeId !== start.current.assignee || scheduled !== start.current.scheduled
     || JSON.stringify(woCustom) !== autofilled.current;
@@ -367,9 +371,9 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
         manager_id: managerId || null,
         scheduled_for: scheduled || null,
         duration_min: duration || 60,
-        ...itemBody(sent[0], itemGroup(sent[0]), !!(fresh || client), deviceLayout),
+        ...itemBody(sent[0], itemGroup(sent[0]), !!(fresh || client), deviceLayout, own),
         ...(sent.length === 1 && said && reported !== said ? { item_complaint: said } : {}),
-        ...(sent.length > 1 ? { item_complaint: said || null, more_items: sent.slice(1).map((r) => ({ ...itemBody(r, itemGroup(r), !!(fresh || client), deviceLayout), complaint: r.wrong.trim() || null })) } : {}),
+        ...(sent.length > 1 ? { item_complaint: said || null, more_items: sent.slice(1).map((r) => ({ ...itemBody(r, itemGroup(r), !!(fresh || client), deviceLayout, own), complaint: r.wrong.trim() || null })) } : {}),
         ...(checks.length ? { checklist_template_ids: checks.map((c) => c.id) } : {}),
         intake_photos: intakePhotos.map((p) => p.id),
         is_estimate: estimate,
@@ -386,7 +390,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
       if (!estimate) {
         // label templates set to print on new jobs, then the sticker of an item Tekly just numbered
         const first = sent[0].item, numbered = created.device?.is_generated_serial && !(first && itemNumber(first));
-        const ours = sent.flatMap((r, i) => (r.item ? !itemNumber(r.item) : !!r.taken && !r.serial.trim()) ? [i] : []);
+        const ours = sent.flatMap((r, i) => (r.item ? !itemNumber(r.item) : (own || !!r.taken) && !r.serial.trim()) ? [i] : []);
         void autoPrintForJob(created.id).then(() => {
           if (sent.length > 1) { if (ours.length) void autoPrintLabels(created.id, ours); }
           else if (numbered) void autoPrintSticker(created.device.id);
@@ -424,7 +428,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   // The shop's own field for an unlock code: the item's locked field takes its place on this form.
   // A form without the item part has no such field, so there the shop's own is shown, masked.
   // What goes with the job: not an item opened and left empty, and none when this job type has no item part.
-  const itemsSent = () => { const all = many ? rows.filter((r) => !isBlank(r)) : rows; return isShown("asset") && all.length ? all : [blankItem()]; };
+  const itemsSent = () => { const all = many ? rows.filter((r) => !blank(r)) : rows; return isShown("asset") && all.length ? all : [blankItem()]; };
   const codeOf = (r: ItemDraft) => !!r.passcode.trim() || !!r.item?.has_passcode;
   const hasCode = isShown("asset") && codeOf(rows[0]);
   const codeField = (layout || []).find((i) => i.visible && i.kind === "custom" && i.field?.locked_code);
@@ -437,7 +441,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   /** What this item still needs, or null. */
   function itemProblem(r: ItemDraft): Problem | null {
     if (!isShown("asset")) return null;
-    // An item on the form always has a number: its own, or one Tekly gives. Shops that don't
+    // An item on the form always has a number: its own, or one Teckli gives. Shops that don't
     // track items hide this part of the form (Customize form).
     const none = numberProblem(r, numberFields(term, groupOf(r))[0]);
     if (none) return { text: none, field: "asset", item: r.id };
@@ -450,9 +454,13 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     return null;
   }
 
+  /** What it needs before another one is added: where no number is asked for, at least what it is. */
+  const beforeNext = (r: ItemDraft): Problem | null => itemProblem(r)
+    || (own && blank(r) ? { text: `Choose a group or describe this ${term.asset.toLowerCase()} first`, field: "model", item: r.id } : null);
+
   function missingRequired(): Problem | null {
     if (needsClient && !client && !typedNew) return { text: NEED_CUSTOMER, field: "client" };
-    const real = rows.filter((r) => !isBlank(r));      // an empty one is left out, unless there is no other
+    const real = rows.filter((r) => !blank(r));      // an empty one is left out, unless there is no other
     for (const r of real.length ? real : [cur]) { const bad = itemProblem(r); if (bad) return bad; }
     const kept = itemsSent();
     const filled: Record<string, boolean> = {
@@ -465,7 +473,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     return miss.length ? { text: `Fill in ${miss.map((i) => i.label).join(", ")}`, ...(miss[0].field?.locked_code && isShown("asset") ? { item: rows[0].id } : {}), field: miss[0].field?.locked_code && isShown("asset") ? "passcode" : miss[0].kind === "system" ? miss[0].key : miss[0].ref } : null;
   }
 
-  const missingNow = err && err === missingErr.current ? (oneItem.current ? itemProblem(cur) : missingRequired())?.text : null;
+  const missingNow = err && err === missingErr.current ? (oneItem.current ? beforeNext(cur) : missingRequired())?.text : null;
   useEffect(() => { if (err && err === missingErr.current && missingNow !== err) setErr(null); }, [err, missingNow]);
 
   // ---- The parts of the form, placed by the shop's layout ----
@@ -473,7 +481,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     <TeklySelect id={id} value={value} onChange={(e) => on(e.target.value)} className={`${INPUT} ${empty ? "is-empty" : ""}`}>{options}</TeklySelect>;
   const jobFields: Record<string, ReactNode> = {
     complaint: <Cell key="complaint" name="complaint" className={FULL} label="What the customer reported" mark={mark("complaint")} htmlFor="job-complaint">
-      <textarea id="job-complaint" value={complaint} onChange={(e) => setComplaint(e.target.value)} rows={2} className={INPUT} placeholder={assets ? "Screen cracked after a drop, touch still works" : "What needs doing, in their words"} /></Cell>,
+      <textarea id="job-complaint" value={complaint} onChange={(e) => setComplaint(e.target.value)} rows={2} className={INPUT} placeholder={assets ? example(term.form, "reported", "Screen cracked after a drop, touch still works") : "What needs doing, in their words"} /></Cell>,
     priority: <Cell key="priority" name="priority" className={HALF} label="Priority" mark={mark("priority")} htmlFor="job-priority">
       {select("job-priority", priority, (v) => setPriority(Number(v)), <><option value={0}>Normal</option><option value={1}>High</option><option value={2}>Urgent</option></>)}</Cell>,
     manager: <Cell key="manager" name="manager" className={HALF} label="Manager" mark={mark("manager")} htmlFor="job-manager">
@@ -490,7 +498,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
             <option value={0}>00</option><option value={15}>15</option><option value={30}>30</option><option value={45}>45</option></TeklySelect></span>min
         </div></Cell>],
   };
-  const unsaved = isShown("asset") ? 0 : rows.filter((r) => !isBlank(r)).length;      // typed in, then a type without the item part was chosen
+  const unsaved = isShown("asset") ? 0 : rows.filter((r) => !blank(r)).length;      // typed in, then a type without the item part was chosen
   const typeField = <Cell key="type" name="type" className={HALF} label={`${estimate ? "Estimate" : "Work order"} type`} htmlFor="job-type">
     {select("job-type", type, setType, (woTypes.length ? woTypes.map((t) => t.name) : TYPES).map((t) => <option key={t} value={t}>{t}</option>))}
     {unsaved > 0 && <p role="status" className="mt-2 text-label text-amber-800">{unsaved} {(unsaved === 1 ? term.asset : term.assets).toLowerCase()} won't be saved with this {noun} type.</p>}</Cell>;
@@ -520,7 +528,8 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
 
   const itemFor = typedNew ? { id: "", name: draft?.name.trim() || "The new customer" } : client ? { id: client.id, name: client.name } : null;
   const codeMark = codeField?.required && !item?.has_passcode ? <Star /> : codeField?.require === "close" ? closeTag : null;
-  const extra = extras(cur, primaryId.kind, deviceLayout), also = alsoSaved(cur, numberFields(term, group), deviceLayout);
+  const extra = extras(cur, primaryId.kind, deviceLayout), also = alsoSaved(cur, numberFields(term, group), deviceLayout, term.form);
+  const coded = hasPasscode(term.form, item?.asset_type || group) || !!passcode;
   /** The full form is done: its item goes back on the row it was opened on, or gives way to the one on file. */
   function fromPanel(d: ItemDraft) {
     setPanelFor(null); setErr(null);
@@ -533,24 +542,25 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
       <div data-field="asset" className={FULL}>
         <ItemNumberBox key={cur.id} offer={panelFor === cur.id} label={primaryId.label} kind={primaryId.kind} placeholder={primaryId.placeholder}
           value={cur[primaryId.kind]} onChange={(v) => set({ [primaryId.kind]: v })} client={itemFor}
-          picked={item} onPick={(m) => pickExisting(m)} onClear={clearItem} given={given} onGiven={(n) => set({ taken: n })} onWaiting={(on) => set({ waiting: on })} type={group}
+          picked={item} onPick={(m) => pickExisting(m)} onClear={clearItem} given={given} onGiven={(n) => set({ taken: n })} onWaiting={(on) => set({ waiting: on })} type={group} own={primaryId.own}
           newOwner={newOwner} onNewOwner={(on) => set({ newOwner: on })} more={{ label: `Open the full ${term.asset.toLowerCase()} form`, open: () => setPanelFor(cur.id) }} />
       </div>
-      <Cell name="group" className={THIRD} label="Group" htmlFor="item-group">
+      <Cell name="group" className={own ? HALF : THIRD} label="Group" htmlFor="item-group">
         {item ? <input id="item-group" readOnly value={item.asset_type || group} className={INPUT} />
           : select("item-group", group, (g) => set({ group: g }), groups.map((g) => <option key={g}>{g}</option>))}</Cell>
-      <Cell name="brand" className="col-span-1 sm:col-span-2" label="Brand" mark={!item && reqStar(deviceLayout, "brand")} htmlFor="item-brand">
+      <Cell name="brand" className={own ? HALF : "col-span-1 sm:col-span-2"} label={fieldName(term.form, "brand", "Brand")} mark={!item && reqStar(deviceLayout, "brand")} htmlFor="item-brand">
         {item ? <input id="item-brand" readOnly value={brand} className={INPUT} />
-          : <NameSuggestInput key={cur.id} id="item-brand" field="brand" group={group} template={term.key} value={brand} onChange={(v) => set({ brand: v })} className={INPUT} placeholder="Samsung" />}</Cell>
-      <Cell name="model" className="col-span-1 sm:col-span-2" label="Model" mark={!item && reqStar(deviceLayout, "model")} htmlFor="item-model">
+          : <NameSuggestInput key={cur.id} id="item-brand" field="brand" group={group} template={term.key} value={brand} onChange={(v) => set({ brand: v })} className={INPUT} placeholder={example(term.form, "brand", "Samsung")} />}</Cell>
+      <Cell name="model" className={own ? FULL : "col-span-1 sm:col-span-2"} label={fieldName(term.form, "model", "Model")} mark={!item && reqStar(deviceLayout, "model")} htmlFor="item-model">
         {item ? <input id="item-model" readOnly value={model} className={INPUT} />
-          : <NameSuggestInput key={cur.id} id="item-model" field="model" brand={brand} group={group} template={term.key} value={model} onChange={(v) => set({ model: v })} className={INPUT} placeholder="Galaxy S24 Ultra" />}</Cell>
+          : own ? <input key={cur.id} id="item-model" autoComplete="off" maxLength={100} value={model} onChange={(e) => set({ model: e.target.value })} className={INPUT} placeholder={example(term.form, "model", "")} />
+          : <NameSuggestInput key={cur.id} id="item-model" field="model" brand={brand} group={group} template={term.key} value={model} onChange={(v) => set({ model: v })} className={INPUT} placeholder={example(term.form, "model", "Galaxy S24 Ultra")} />}</Cell>
       {(many || !!cur.wrong || wrongFor === cur.id) && <Cell name="wrong" className={FULL} label="What's wrong with it" htmlFor="item-wrong">
-        <input id="item-wrong" value={cur.wrong} maxLength={4000} onChange={(e) => { set({ wrong: e.target.value }); setWrongFor(cur.id); }} className={INPUT} placeholder="Screen cracked" /></Cell>}
-      <Cell name="passcode" className={HALF} label={`${term.asset === "Asset" ? "Device" : term.asset} passcode`} htmlFor="intake-passcode"
+        <input id="item-wrong" value={cur.wrong} maxLength={4000} onChange={(e) => { set({ wrong: e.target.value }); setWrongFor(cur.id); }} className={INPUT} placeholder={example(term.form, "problem", "Screen cracked")} /></Cell>}
+      {coded && <Cell name="passcode" className={HALF} label={`${term.asset === "Asset" ? "Device" : term.asset} passcode`} htmlFor="intake-passcode"
         mark={codeMark}>
         <PasscodeInput key={cur.id} id="intake-passcode" value={passcode} onChange={(v) => set({ passcode: v })} />
-      </Cell>
+      </Cell>}
       {!many && ownFields("fields", ids)}
       <div className={`${FULL} flex flex-wrap items-center gap-x-6 gap-y-2`}>
         {!many && addPhotos}
@@ -569,7 +579,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
     {!many ? itemBlock(ids) : (
       <ol className="border-t border-hairline">
         {rows.map((r, i) => (
-          <ItemRow key={r.id} n={i + 1} name={draftName(r, term.asset)} number={r.item ? itemNumber(r.item) : draftNumber(r)} wrong={r.wrong}
+          <ItemRow key={r.id} n={i + 1} name={draftName(r, own ? groupOf(r) : term.asset)} number={r.item ? itemNumber(r.item) : draftNumber(r)} wrong={r.wrong}
             open={r.id === cur.id} onOpen={() => openItem(r.id)} onRemove={() => removeItem(r.id)}>{r.id === cur.id && itemBlock()}</ItemRow>
         ))}
       </ol>
@@ -647,7 +657,7 @@ export default function CreateOrderDrawer({ isEstimate: initEstimate, prefillCli
   const onJob = rows.flatMap((r) => (r.item ? [r.item.id] : []));
   function useDevice(m: ItemMatch) {
     setHistoryOpen(false); setTab("details");
-    if (!several || isBlank(cur)) { pickExisting(m); return; }
+    if (!several || blank(cur)) { pickExisting(m); return; }
     // Something is typed for the open item: this one is another item, and that one keeps its words.
     if (rows.length >= 50) { setErr(`This ${noun} has 50 items, the most it can hold.`); return; }
     const next = { ...blankItem(), item: m, brand: m.brand || "", model: m.model || "" };

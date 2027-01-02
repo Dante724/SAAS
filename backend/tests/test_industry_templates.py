@@ -22,10 +22,11 @@ from backend.services import industry as I
 
 
 # ── registry (no DB) ─────────────────────────────────────────────────────────
-def test_ten_templates_present():
+def test_all_templates_present():
     assert I.TEMPLATE_KEYS == [
         "mobile_phone", "computer", "tools", "small_engine",
-        "powersports", "auto", "bike", "marine", "fleet_truck", "general",
+        "powersports", "auto", "bike", "marine", "fleet_truck",
+        "appliance", "tailoring", "watches", "jeweler", "general",
     ]
 
 

@@ -59,7 +59,9 @@ async def test_each_figure_equals_its_list(s):
                              expected_at=(today + timedelta(days=days)).isoformat())
     got = await _figures_equal_lists(s, s["H"])
     assert got == {"low": 2, "out": 1, "orders": {"open": 3, "late": 1, "draft": 1},
-                   "worth": {"value": 170.0, "products": 2}, "own_places": False}
+                   "worth": {"value": 170.0, "products": 2}, "idle": None, "held": None, "own_places": False,
+                   "bar": {"show": True, "places": ["low", "open", "worth"], "covered": False, "staff_off": [],
+                           "allowed": ["low", "open", "late", "worth", "idle", "held"]}}
     one, _ = await staff(s["client"], s["H"], await limited_role(
         s["db"], s["org"], ALL, location_scope="selected", location_ids=[away]))
     got = await _figures_equal_lists(s, one)

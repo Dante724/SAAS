@@ -62,7 +62,10 @@ import { jobTypeLabel, type WOTypeRef } from "./jobType";
 import TeamNotes from "../../components/TeamNotes";
 import SourceField, { describeSource } from "../../components/SourceField";
 import { hueText } from "../../lib/tint";
+import { fmtDay } from "../../lib/serverTime";
 import { rememberJob } from "../../lib/recentJob";
+import { hasPasscode as canHaveCode, tradeFields, useItemTerms } from "../../lib/itemForm";
+import { numberWord, useTerminology } from "../../lib/useTerminology";
 import { isStaleOrder, patchOrderHeader, rememberOrderVersion } from "./orderVersion";
 
 type Emp = { id: string; name: string; in_managers?: boolean; in_assignees?: boolean };
@@ -150,6 +153,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   const tz = useShopTz();
   const [extra, setExtra] = useState<null | "summary" | "share">(null);
   const [d, setD] = useState<Detail>(order as Detail);
+  const [noJob, setNoJob] = useState(false);     // the last load failed
   // Quick add (Tasks) offers the job you just looked at as a one-tap link: remember it here.
   const devName = [d.device?.brand, d.device?.model].filter(Boolean).join(" ") || null;
   useEffect(() => {
@@ -205,7 +209,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
 
   // WO-03: the job's version (updated_at) comes with every load; header saves send it back.
   const fetchJob = () => api.get<Detail>(`/orders/${order.id}`)
-    .then((x) => { rememberOrderVersion(order.id, (x as any)?.updated_at); setD(x); return x; }).catch((e) => { loadFailed("the job")(e); return undefined; });
+    .then((x) => { rememberOrderVersion(order.id, (x as any)?.updated_at); setD(x); return x; }).catch((e) => { setNoJob(true); loadFailed("the job")(e); return undefined; });
   const reload = () => { bump(); return fetchJob(); };
   // A header save refused because someone else saved the job first (409 stale_order): say so, and
   // show their version. Returns true when it handled the error.
@@ -491,10 +495,16 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
     } catch (e: any) { flash(e.message || "Could not print the itemised copy"); }
   }
 
-  const woNum = d.order_number || order.order_number || order.id;
+  const jobNumber = d.order_number || order.order_number;     // a job opened from a link has none until it has loaded
+  const woNum = jobNumber || "this job";
   const urgent = (d.priority ?? 0) >= 1;
   const c = d.client || {}; const dev = d.device || {};
   const hasDevice = !!dev.id;
+  // A garment, a watch or a ring is spoken of in its own trade's words, and shows that trade's details.
+  const term = useTerminology(), itemTerm = useItemTerms(dev.id ? dev.template_key : null);
+  const itemWord = itemTerm.form ? (dev.asset_type || itemTerm.asset).toLowerCase() : "device";
+  const codeFits = canHaveCode(itemTerm.form, dev.asset_type);
+  const itemFacts = tradeFields(itemTerm.form, dev.asset_type, dev.custom_data || undefined, null).filter((f) => String(dev.custom_data?.[f.key] ?? "").trim());
   const devTitle = deviceName(d.device) !== "—" ? deviceName(d.device) : (dev.asset_label || "Device");
   const isClosed = !!statuses.find((st) => st.key === d.status && ["closed", "dropped"].includes(st.status_group || ""));
   const due = dueText(d.due_at, !isClosed);
@@ -607,7 +617,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
   // The button goes once Activity is open, so the keyboard carries on from the tab.
   const openKnow = () => { setTab("activity"); requestAnimationFrame(() => document.getElementById("tab-activity")?.focus()); };
   const ALL_TABS: { id: Tab; label: string; sub?: string; warn?: string; mark?: { text: string; say: string } }[] = [
-    { id: "general", label: "Details", sub: !c.id ? "No customer yet" : `Customer${itemCard ? ", asset" : ""}${wide || !itemCard ? ", notes" : ""}` },
+    { id: "general", label: "Details", sub: !c.id ? "No customer yet" : `Customer${itemCard ? `, ${!itemTerm.form ? "asset" : wide || phone ? itemTerm.asset.toLowerCase() : "item"}` : ""}${(wide || !itemCard) && !(itemCard && itemTerm.form) ? ", notes" : ""}` },
     { id: "services", label: "Work & parts", sub: lineCount ? `${plural(lineCount, "item")}${onOrder ? `, ${onOrder} on order` : ""}` : "Nothing yet" },
     { id: "checklists", label: "Checklists", sub: checks === null ? undefined : checkTotal ? `${checkDone} of ${checkTotal} done` : checks.length ? plural(checks.length, "checklist") : "None yet", warn: d.checklists_pending ? "a required check isn't done" : undefined },
     { id: "invoices", label: "Billing", warn: owedNow ? "still to pay" : undefined, sub: owedNow && Number(d.job_due) > 0.004 ? `${money(d.job_due || 0)} due`
@@ -752,7 +762,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
         <header className={`relative z-20 shrink-0 bg-white pt-5 ${SHEET}`}>
           <div className="flex items-start justify-between gap-3 max-sm:flex-wrap max-sm:items-center max-sm:gap-y-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2 max-sm:contents">
-            <h2 className="whitespace-nowrap text-[22px] font-semibold leading-8 tracking-tight tabular-nums text-ink-primary">{woNum}</h2>
+            <h2 className="whitespace-nowrap text-[22px] font-semibold leading-8 tracking-tight tabular-nums text-ink-primary">{jobNumber || (noJob ? "Work order" : <><span className="sr-only">Loading work order</span><span aria-hidden="true" className="sk my-1.5 block h-5 w-[108px]" /></>)}</h2>
             <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:order-last max-sm:w-full">
               {viewOnly ? <StatusPill statuses={statuses} currentKey={d.status} /> : (
                 <StatusControl look="tag" statuses={statuses} currentKey={d.status} elapsedMin={timing?.elapsed_min}
@@ -873,9 +883,9 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 store={customerDraft} onPending={(f, waits) => { customerWaits.current = waits; setPending("customer", f && (async () => { const ok = await f(); if (!ok) { setTab("general"); flash("The new customer isn't on this job yet."); } return ok; })); }}
                 money={moneyLine} onWide={setCustomerWide} focusSignal={customerFocus} />
               {!customerWide && itemCard && (
-                <section aria-label="Asset" className="min-w-0 rounded-lg bg-white p-4 shadow-control">
+                <section aria-label={itemTerm.form ? itemTerm.asset : "Asset"} className="min-w-0 rounded-lg bg-white p-4 shadow-control">
                   <div className="flex items-start justify-between gap-3">
-                    <h3 className="text-label text-ink-tertiary">Asset</h3>
+                    <h3 className="text-label text-ink-tertiary">{itemTerm.form ? itemTerm.asset : "Asset"}</h3>
                     {hasDevice && canOpenAsset && <button type="button" onClick={() => setSub("asset")} aria-label="Open asset" title="Open asset" className="hit44 -mr-1 -mt-1 grid h-7 w-7 place-items-center rounded text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary"><M n="open_in_new" c="text-base" /></button>}
                   </div>
                   {hasDevice ? (<>
@@ -886,12 +896,15 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                       {d.warranty_until && <span className={`${TAG} bg-emerald-50 text-emerald-700`}>Under warranty</span>}
                     </div>
                     {(dev.color || (dev.asset_type && dev.asset_type !== "Asset")) && <p className="mt-1 text-sm text-ink-secondary">{[dev.color, dev.asset_type !== "Asset" && dev.asset_type].filter(Boolean).join(", ")}</p>}
-                    {dev.serial && <p className="mt-1 break-all text-sm text-ink-secondary">Serial {dev.serial}</p>}
+                    {dev.serial && <p className="mt-1 break-all text-sm text-ink-secondary">{numberWord(dev, term)} {dev.serial}</p>}
                     {dev.imei && <p className="mt-1 break-all text-sm text-ink-secondary">IMEI {dev.imei}</p>}
-                    <DevicePasscode assetId={String(dev.id)} hasPasscode={!!dev.has_passcode} readOnly={viewOnly} onFlash={flash} onChanged={passcodeChanged} />
+                    {itemFacts.length > 0 && <dl aria-label="Details" className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
+                      {itemFacts.map((f) => <div key={f.key} className={f.type === "textarea" ? "col-span-2" : "min-w-0"}><dt className="text-label text-ink-tertiary">{f.label}</dt><dd className="break-words text-sm text-ink-primary">{f.type === "date" ? fmtDay(dev.custom_data?.[f.key]) : f.key === "declared_value" && Number(dev.custom_data?.[f.key]) ? money(Number(dev.custom_data?.[f.key])) : String(dev.custom_data?.[f.key])}</dd></div>)}
+                    </dl>}
+                    {(dev.has_passcode || codeFits) && <DevicePasscode noun={itemTerm.form ? dev.asset_type : undefined} assetId={String(dev.id)} hasPasscode={!!dev.has_passcode} readOnly={viewOnly} onFlash={flash} onChanged={passcodeChanged} />}
                   </>) : (<>
-                    <p className="mt-1 text-base font-semibold text-ink-primary">No device on this job</p>
-                    <p className="mt-1 text-sm text-ink-secondary">Estimates and non-device jobs don't need one.</p>
+                    <p className="mt-1 text-base font-semibold text-ink-primary">No {itemWord} on this job</p>
+                    <p className="mt-1 text-sm text-ink-secondary">{itemTerm.form ? "Estimates can do without one." : "Estimates and non-device jobs don't need one."}</p>
                   </>)}
                 </section>
               )}
@@ -949,7 +962,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
                 {!viewOnly && can("can_assign_staff") && !d.assigned_to?.id && <SuggestedTechs orderId={d.id} emps={emps} onPick={(id) => reassign("assigned_to_id", id)} />}
               </div>
               <JobCardFields sheet orderId={order.id} typeId={(d as any).type_id} value={(d as any).custom_data} onFlash={flash} readOnly={viewOnly}
-                hasCode={!!dev.has_passcode} passcode={dev.id ? <DevicePasscode bare assetId={String(dev.id)} hasPasscode={!!dev.has_passcode} readOnly={viewOnly} onFlash={flash} onChanged={passcodeChanged} /> : undefined}
+                hasCode={!!dev.has_passcode} passcode={dev.id && (dev.has_passcode || codeFits) ? <DevicePasscode bare assetId={String(dev.id)} hasPasscode={!!dev.has_passcode} readOnly={viewOnly} onFlash={flash} onChanged={passcodeChanged} /> : undefined}
                 onSaved={(cd) => setD({ ...d, custom_data: cd } as Detail)} onStale={() => void reload()} />
             </SheetSection>
 
@@ -961,7 +974,7 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             <div className="mt-7">
               <ChecklistLine lists={checks} canAdd={!viewOnly && !checklistLock && can("can_create_checklist")} onOpen={() => setTab("checklists")} />
               <JobTasks orderId={order.id} emps={emps} readOnly={viewOnly} onFlash={flash} />
-              <IntakePhotos readOnly={viewOnly} orderId={order.id} photos={d.intake_photos} onChanged={reload} onFlash={flash} />
+              <IntakePhotos itemWord={itemWord} readOnly={viewOnly} orderId={order.id} photos={d.intake_photos} onChanged={reload} onFlash={flash} />
               {d.signature && (
                 <SheetLine title="Customer signature" action={!viewOnly && <ControlButton className={TOUCH} onClick={() => setSigOpen(true)}>Sign again</ControlButton>}
                   note={<img src={d.signature} alt="Customer signature" style={{ background: "#fff" }} className="h-14 max-w-[220px] rounded border border-hairline object-contain" />} />
@@ -1002,7 +1015,8 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
 }
 
 /* ---- J3 device passcode — hidden until someone allowed asks to see it (each look is logged) ---- */
-export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readOnly = false, bare = false }: {
+export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readOnly = false, bare = false, noun = "device" }: {
+  noun?: string;      // what the code opens
   assetId: string; hasPasscode: boolean; onFlash: Flash; onChanged: (has: boolean) => void;
   readOnly?: boolean;   // view-only: may still look at the passcode, can't add or change it
   bare?: boolean;       // under a field's own label: no line above it
@@ -1036,7 +1050,7 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readO
       {editing ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <button type="button" disabled={busy || !val.trim()} onClick={() => save(val.trim())} className={btnPrimary}>Save</button>
-          <input type="password" autoComplete="off" autoFocus value={val} onChange={(e) => setVal(e.target.value)} aria-label="Device passcode"
+          <input type="password" autoComplete="off" autoFocus value={val} onChange={(e) => setVal(e.target.value)} aria-label={`${noun[0].toUpperCase()}${noun.slice(1).toLowerCase()} passcode`}
             onKeyDown={(e) => { if (e.key === "Enter" && val.trim()) save(val.trim()); if (e.key === "Escape") { e.stopPropagation(); setEditing(false); } }}
             placeholder="New passcode" className="glass-input min-w-[120px] flex-1" />
           {hasPasscode && <button type="button" disabled={busy} onClick={() => save(null)} className="hit44 rounded font-medium text-rose-700 hover:underline">Remove</button>}
@@ -1052,7 +1066,7 @@ export function DevicePasscode({ assetId, hasPasscode, onFlash, onChanged, readO
           {!readOnly && <button type="button" onClick={() => setEditing(true)} className="hit44 rounded font-medium text-ink-secondary hover:text-ink-primary">Change</button>}
         </div>
       ) : (
-        <button type="button" onClick={() => setEditing(true)} className="hit44 flex items-center gap-1.5 rounded font-medium text-ink-secondary hover:text-primary"><M n="lock" c="text-sm text-ink-tertiary" />Add device passcode</button>
+        <button type="button" onClick={() => setEditing(true)} className="hit44 flex items-center gap-1.5 rounded font-medium text-ink-secondary hover:text-primary"><M n="lock" c="text-sm text-ink-tertiary" />Add {noun.toLowerCase()} passcode</button>
       )}
       {shown !== null && !editing && earlier.length > 0 && (
         <ul aria-label="Earlier passcodes" className="mt-1.5 space-y-0.5 pl-5">
@@ -1072,6 +1086,7 @@ const OUT_TONE: Record<string, string> = { fixed: "bg-emerald-50 text-emerald-70
 // job that already holds several items still lists them (read-only) after it's switched off.
 function JobItems({ kept, onPending, orderId, client, onFlash, onChanged, readOnly = false }: { kept: AddDraft; onPending: (save: (() => Promise<boolean>) | null) => void; orderId: string; client: { id: string; name?: string } | null; onFlash: (m: string) => void; onChanged?: () => void; readOnly?: boolean }) {
   const { can } = useMe();
+  const term = useTerminology();
   const nav = useNavigate();
   const [st, setSt] = useState<{ enabled: boolean; items: JobItem[]; split_from?: JobLink | null; split_off?: JobLink[]; job_unbilled?: number } | null>(null);
   // "Collect & invoice": pick what the customer is taking now (null = not picking).
@@ -1164,7 +1179,7 @@ function JobItems({ kept, onPending, orderId, client, onFlash, onChanged, readOn
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-medium text-ink-primary">{itemName(it)}</span>
-                  {it.asset?.serial && <span className="text-xs text-ink-tertiary">Serial <span className="font-mono">{it.asset.serial}</span></span>}
+                  {it.asset?.serial && <span className="text-xs text-ink-tertiary">{numberWord(it.asset, term)} <span className="font-mono">{it.asset.serial}</span></span>}
                   {it.is_primary && <span className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-primary/10 text-primary">Main item</span>}
                   {it.collected_at && <span className="text-xs font-semibold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700">Collected</span>}
                 </div>
@@ -1290,7 +1305,8 @@ export function NotesEditor({ initTech, initConcl, teamNotes, draft, onSave, onP
 
 /* ---- Intake condition photos — how the device looked at check-in (dispute protection) ---- */
 type IntakePhoto = { id: string; url: string; marked_id?: string; marked_url?: string };
-function IntakePhotos({ orderId, photos, onChanged, onFlash, readOnly = false }: {
+function IntakePhotos({ orderId, photos, onChanged, onFlash, readOnly = false, itemWord }: {
+  itemWord: string;      // what the photos show
   orderId: string; photos?: IntakePhoto[]; onChanged: () => void; onFlash: (m: string) => void; readOnly?: boolean;
 }) {
   const assets = useAssets();
@@ -1335,7 +1351,7 @@ function IntakePhotos({ orderId, photos, onChanged, onFlash, readOnly = false }:
           <input type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { add(e.target.files); e.currentTarget.value = ""; }} />
           <M n="add" c="text-base text-ink-tertiary" />{busy ? "Uploading…" : "Add photos"}
         </label>}
-      note={list.length ? assets ? "How the device looked at check-in." : "Taken at check-in." : readOnly ? "No photos." : assets ? "No photos yet. Snap how the device arrived to protect against disputes." : "No photos yet."}>
+      note={list.length ? assets ? `How the ${itemWord} looked at check-in.` : "Taken at check-in." : readOnly ? "No photos." : assets ? `No photos yet. Snap how the ${itemWord} arrived to protect against disputes.` : "No photos yet."}>
       {list.length > 0 && (
         <div className="flex flex-wrap gap-3 pb-1 pr-2 pt-4">
           {list.map((p) => {

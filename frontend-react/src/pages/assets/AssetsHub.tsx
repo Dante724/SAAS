@@ -66,7 +66,7 @@ export default function AssetsHub() {
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <AssetStateTabs value={state} onChange={setState} counts={sp_.extra?.counts} />
-            <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-2 text-ink-tertiary text-sm" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Search ${term.assets.toLowerCase()}`} className="glass-input h-9 w-full pl-8 pr-3 text-xs rounded-xl font-medium" placeholder="Name, serial, VIN, IMEI or owner…" /></div>
+            <div className="relative w-full sm:w-72"><M n="search" c="absolute left-2.5 top-2 text-ink-tertiary text-sm" /><input value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Search ${term.assets.toLowerCase()}`} className="glass-input h-9 w-full pl-8 pr-3 text-xs rounded-xl font-medium" placeholder={term.identifier.own ? "Name, number or owner…" : term.form ? "Name, serial or owner…" : "Name, serial, VIN, IMEI or owner…"} /></div>
           </div>
         </div>
         {(undoId || dups.length > 0) && (
@@ -81,7 +81,7 @@ export default function AssetsHub() {
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-clay-sm overflow-hidden">
           <table className="w-full text-left border-collapse text-xs">
             <thead><tr className={theadRowClass}>
-              <th className="py-3 px-4">Type</th><th className="py-3 px-4">{term.asset}</th><th className="py-3 px-4">Serial / VIN / IMEI</th>
+              <th className="py-3 px-4">Type</th><th className="py-3 px-4">{term.asset}</th><th className="py-3 px-4">{term.identifier.own ? "Number" : term.form ? "Serial" : "Serial / VIN / IMEI"}</th>
               <th className="py-3 px-4">Owner</th><th className="py-3 px-4">Condition</th><th className="py-3 px-4">Orders</th><th className="py-3 px-4 w-12 text-center">Action</th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100 font-medium text-ink-secondary">

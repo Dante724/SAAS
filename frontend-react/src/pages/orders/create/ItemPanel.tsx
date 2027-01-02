@@ -7,8 +7,10 @@ import ItemNumberBox, { type ItemMatch } from "../../../components/ItemNumberBox
 import NameSuggestInput from "../../../components/NameSuggestInput";
 import ScanButton from "../../../components/ScanButton";
 import TeklySelect from "../../../components/TeklySelect";
+import TradeFields from "../../../components/TradeFields";
 import { M } from "../../../components/Shell";
 import { LayoutFields, reqStar, type LayoutItem } from "../../../lib/formLayout";
+import { example, fieldName, hasPasscode, tradeFields } from "../../../lib/itemForm";
 import { useTerminology } from "../../../lib/useTerminology";
 import { inGroup, numberFields, numberProblem, NUMBERS, shopNeeds, type ItemDraft } from "./items";
 
@@ -58,6 +60,7 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
     if (start.taken === began.taken) return;
     setD((was) => (was.item || NUMBERS.some((k) => was[k] !== began[k]) ? was : { ...was, ...Object.fromEntries(NUMBERS.map((k) => [k, start[k]])) }));
   }, [start.taken]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const lone = !!term.form && !term.form.labels.condition;      // without Condition these two have no neighbor
   const [main, ...others] = numberFields(term, d.group);
 
   const ownGroup = d.group === startGroup ? start.group : d.group;
@@ -81,7 +84,7 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
       <div data-part="identifiers" className="col-span-2">
         <ItemNumberBox offer id={`${id}-number`} label={main.label} kind={main.kind} placeholder={main.placeholder} value={d[main.kind]} onChange={(v) => set({ [main.kind]: v })}
           client={client} picked={d.item} onPick={(m: ItemMatch) => set({ item: m, newOwner: false })} onClear={() => set({ item: null, newOwner: false })}
-          given={d.serial.trim() ? "" : d.taken} onGiven={(n) => set({ taken: n })} type={d.group} newOwner={d.newOwner} onNewOwner={(on) => set({ newOwner: on })} />
+          given={d.serial.trim() ? "" : d.taken} onGiven={(n) => set({ taken: n })} type={d.group} own={main.own} newOwner={d.newOwner} onNewOwner={(on) => set({ newOwner: on })} />
       </div>
       {!d.item && others.map((f) => (
         <div key={f.kind} className="col-span-2 min-w-0 sm:col-span-1"><label htmlFor={`${id}-${f.kind}`} className={LABEL}>{f.label}</label>
@@ -92,7 +95,7 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
       ))}
     </div>
   );
-  const passcode = cell("passcode", `${term.asset === "Asset" ? "Device" : term.asset} passcode`, <PasscodeInput id={`${id}-passcode`} value={d.passcode} onChange={(v) => set({ passcode: v })} />, passcodeMark);
+  const passcode = hasPasscode(term.form, d.group) || d.passcode ? cell("passcode", `${term.asset === "Asset" ? "Device" : term.asset} passcode`, <PasscodeInput id={`${id}-passcode`} value={d.passcode} onChange={(v) => set({ passcode: v })} />, passcodeMark) : null;
   // The unlock code is not one of the shop's fields: it follows them.
   const placed = layout && [...layout, { ref: "sys:passcode", kind: "system" as const, key: "passcode", label: "", visible: true, required: false }];
   // A job's item always has a number, so its box shows even in a shop whose item form hides it.
@@ -113,13 +116,16 @@ export default function ItemPanel({ start, group: startGroup, groups, layout, cl
           ...(hidesNumber ? {} : { identifiers: { el: numbers } }),
           asset_type: { half: true, el: cell("asset_type", "Group", <TeklySelect id={`${id}-asset_type`} value={d.group} onChange={(e) => set(inGroup(d, term, d.group, e.target.value))} className={INPUT}>{groups.map((g) => <option key={g}>{g}</option>)}</TeklySelect>) },
           condition: { half: true, el: cell("condition", "Condition", <TeklySelect id={`${id}-condition`} value={d.condition} onChange={(e) => set({ condition: e.target.value })} className={`${INPUT} ${d.condition ? "" : "is-empty"}`}><option value="">Not set</option>{CONDITIONS.map((c) => <option key={c}>{c}</option>)}</TeklySelect>) },
-          brand: { half: true, el: cell("brand", "Brand", <NameSuggestInput id={`${id}-brand`} field="brand" group={d.group} template={term.key} value={d.brand} onChange={(v) => set({ brand: v })} className={INPUT} placeholder="Samsung" />) },
-          model: { half: true, el: cell("model", "Model", <NameSuggestInput id={`${id}-model`} field="model" brand={d.brand} group={d.group} template={term.key} value={d.model} onChange={(v) => set({ model: v })} className={INPUT} placeholder="Galaxy S24 Ultra" />) },
-          color: { half: true, el: cell("color", "Color", <input id={`${id}-color`} autoComplete="off" value={d.color} onChange={(e) => set({ color: e.target.value })} className={INPUT} placeholder="Titanium Black" />) },
-          passcode: { half: true, el: passcode },
+          brand: { half: true, el: cell("brand", fieldName(term.form, "brand", "Brand"), <NameSuggestInput id={`${id}-brand`} field="brand" group={d.group} template={term.key} value={d.brand} onChange={(v) => set({ brand: v })} className={INPUT} placeholder={example(term.form, "brand", "Samsung")} />) },
+          model: { half: !lone, el: cell("model", fieldName(term.form, "model", "Model"), main.own
+            ? <input id={`${id}-model`} autoComplete="off" maxLength={100} value={d.model} onChange={(e) => set({ model: e.target.value })} className={INPUT} placeholder={example(term.form, "model", "")} />
+            : <NameSuggestInput id={`${id}-model`} field="model" brand={d.brand} group={d.group} template={term.key} value={d.model} onChange={(v) => set({ model: v })} className={INPUT} placeholder={example(term.form, "model", "Galaxy S24 Ultra")} />) },
+          color: { half: !lone, el: cell("color", fieldName(term.form, "color", "Color"), <input id={`${id}-color`} autoComplete="off" value={d.color} onChange={(e) => set({ color: e.target.value })} className={INPUT} placeholder={example(term.form, "color", "Titanium Black")} />) },
+          ...(passcode ? { passcode: { half: true, el: passcode } } : {}),
         }} custom={(ids) => <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 empty:hidden sm:grid-cols-6"><CustomFields entity="device" only={ids} cells="all" value={d.custom} onChange={(v) => set({ custom: v })} creating
           onAutofill={(v) => { if (began.filled === "{}" && !began.full) setD((was) => (was.filled === "{}" ? { ...was, custom: { ...v, ...was.custom }, filled: JSON.stringify(v) } : was)); }} /></div>} />}
-        {d.item && <div className="grid grid-cols-2 gap-x-4"><div className="col-span-2 sm:col-span-1">{passcode}</div></div>}
+        {!d.item && <TradeFields fields={tradeFields(term.form, d.group, d.custom, layout)} value={d.custom} onChange={(v) => set({ custom: v })} />}
+        {d.item && passcode && <div className="grid grid-cols-2 gap-x-4"><div className="col-span-2 sm:col-span-1">{passcode}</div></div>}
       </div>
     </Drawer>, document.body);
 }

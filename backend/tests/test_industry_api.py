@@ -25,7 +25,7 @@ async def test_get_template_returns_descriptor_and_list(client, tenant):
     r = await client.get("/api/settings/industry-template", headers=tenant)
     assert r.status_code == 200, r.text
     j = r.json()
-    assert len(j["templates"]) == 10
+    assert len(j["templates"]) == 14
     assert j["current"] == "general"            # fresh org (generic) maps to general
     assert j["describe"]["wo_button"] == "+ Order"
 

@@ -34,7 +34,9 @@ function Photo({ m, size }: { m: ItemMatch; size: string }) {
     : <span className={`${size} grid shrink-0 place-items-center rounded-lg bg-slate-100 text-ink-tertiary`}><M n="devices" c="text-base" /></span>;
 }
 
-export default function ItemNumberBox({ label, kind, placeholder, value, onChange, client, picked, onPick, onClear, given, onGiven, onWaiting, type, newOwner, onNewOwner, offer = false, id = "item-number", more }: {
+export default function ItemNumberBox({ label, kind, placeholder, value, onChange, client, picked, onPick, onClear, given, onGiven, onWaiting, type, newOwner, onNewOwner, offer = false, id = "item-number", more, own = false }: {
+  /** Items here carry no number: one is given on saving, and the box only finds what is on file. */
+  own?: boolean;
   label: string; kind: string; placeholder?: string; value: string; onChange: (v: string) => void;
   client: { id: string; name?: string } | null;
   picked: ItemMatch | null; onPick: (m: ItemMatch) => void; onClear: () => void;
@@ -119,17 +121,17 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
 
   const status = !answered ? "Looking…" : !found ? "Couldn't search. You can still type the number."
     : text ? (exact.length > 1 ? `${exact.length} items have this number. Choose one.` : exact.length ? "Already on file" : items.length ? "Matching items" : "Not on file yet. It will be saved as a new item.")
-      : items.length ? (client ? `${client.name || "Customer"}'s items` : "Recent items") : client ? "No items yet. Type a number or tap Generate." : "Type a number or tap Generate.";
+      : items.length ? (client ? `${client.name || "Customer"}'s items` : "Recent items") : own ? (client ? "No items yet." : "Nothing on file yet.") : client ? "No items yet. Type a number or tap Generate." : "Type a number or tap Generate.";
 
   const other = !!picked && !!client && (picked.owner_type === "company" || !!picked.owner_hidden || (!!picked.client && picked.client.id !== client.id));
   const note = "mt-2 flex items-start gap-1.5 text-label";
 
   return (
     <div>
-      <label htmlFor={id} className="mb-1.5 block text-label font-medium text-ink-secondary">{label}<span className="text-rose-600" aria-hidden> *</span></label>
+      <label htmlFor={id} className="mb-1.5 block text-label font-medium text-ink-secondary">{label}{!own && <span className="text-rose-600" aria-hidden> *</span>}</label>
       <div ref={root} className="relative flex items-center gap-2.5 max-sm:gap-2">
         <div className="relative min-w-0 flex-1">
-          <input id={id} ref={input} value={picked ? itemNumber(picked) : given || value} role="combobox" aria-required aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list"
+          <input id={id} ref={input} value={picked ? itemNumber(picked) : given || value} role="combobox" aria-required={!own} aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list"
             aria-activedescendant={open && active >= 0 ? `${id}-option-${active}` : undefined} autoComplete="off"
             onChange={(e) => { settle.current = false; typed(e.target.value); setActive(-1); setOpen(true); }} onFocus={() => setOpen(!given)} onClick={() => setOpen(!given)}
             onKeyDown={(e) => {
@@ -144,7 +146,7 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
         </div>
         <ScanButton className="!w-[42px] !px-0 !text-ink-primary max-sm:!w-11" title={`Scan ${label}`} onScan={(code) => { settle.current = true; typed(code); setOpen(false); }} />
         {more && !picked && <ControlButton onClick={more.open} aria-label={more.label} title={more.label} icon={<M n="add" c="text-base" />} className="!w-[34px] !px-0 max-sm:h-11 max-sm:!w-11" />}
-        <ControlButton onClick={generate} aria-busy={taking} title="No number on the item? Teckli gives it one" className="max-sm:h-11">Generate</ControlButton>
+        {!own && <ControlButton onClick={generate} aria-busy={taking} title="No number on the item? Teckli gives it one" className="max-sm:h-11">Generate</ControlButton>}
         {open && (
           <div className="absolute inset-x-0 top-full z-20 mt-2 max-h-72 overflow-y-auto rounded-lg bg-white py-1.5 shadow-menu ring-1 ring-slate-200">
             <div role="status" className="px-3.5 pb-1 pt-1 text-label text-ink-tertiary">{status}</div>
@@ -178,6 +180,7 @@ export default function ItemNumberBox({ label, kind, placeholder, value, onChang
           <input type="checkbox" checked={newOwner} onChange={(e) => onNewOwner(e.target.checked)} />{client?.name || "This customer"} is the new owner
         </label>
       ) : <p className={`${note} text-ink-secondary`}>The owner stays the same.</p>)}
+      {own && !picked && !text && <p className="mt-2 text-label text-ink-tertiary">Leave it blank and it gets the next number when you save.</p>}
       {failed ? <p role="alert" className="mt-2 text-label text-rose-700">Couldn't get a number. Tap Generate to try again.</p>
         : given && <p role="status" className="mt-2 text-label text-ink-tertiary"><span className="sr-only">{given}. </span>Teckli's number for this item. Tap Generate for a different one.</p>}
       {!open && text && found && (exact.length > 1

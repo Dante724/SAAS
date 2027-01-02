@@ -5,6 +5,7 @@ import { api } from "../../../api/client";
 import { useAssets } from "../../../hooks/useAssets";
 import { itemName, itemNumber, type ItemMatch } from "../../../components/ItemNumberBox";
 import type { Draft } from "../../../components/CustomerBox";
+import { useTerminology } from "../../../lib/useTerminology";
 import { dayDate, fmtDay, serverDate } from "../../../lib/serverTime";
 import { money } from "../types";
 
@@ -62,6 +63,7 @@ type BodyProps = { known: Known; draft: Draft | null; deviceId: string | null; /
 
 function Body({ known, draft, deviceId, used, onUse }: BodyProps) {
   const assets = useAssets();
+  const term = useTerminology(), things = term.form ? term.assets.toLowerCase() : "devices";
   const text = "pt-5 text-sm leading-[22px] text-ink-secondary";
   if (known.state === "loading") return (
     <div role="status" aria-label="Loading customer history" className="flex flex-col gap-3 pt-5">
@@ -76,9 +78,9 @@ function Body({ known, draft, deviceId, used, onUse }: BodyProps) {
   if (!h) {
     const first = draft?.name.trim().split(/\s+/)[0];
     const typed = (draft?.phone || "").replace(/\D/g, "").length >= 6;
-    return <p className={text}>{!draft ? `Choose a customer and you'll see their ${assets ? "devices, " : ""}past jobs, warranty and anything to watch out for.`
+    return <p className={text}>{!draft ? `Choose a customer and you'll see their ${assets ? `${things}, ` : ""}past jobs, warranty and anything to watch out for.`
       : draft.taken ? "Someone in Contacts already has this phone number. Use that customer to see their history."
-      : `${typed ? "No one else has this phone number. " : ""}${first ? `${first}'s` : "Their"} ${assets ? "devices and jobs" : "jobs"} will be listed here next time.`}</p>;
+      : `${typed ? "No one else has this phone number. " : ""}${first ? `${first}'s` : "Their"} ${assets ? `${things} and jobs` : "jobs"} will be listed here next time.`}</p>;
   }
   const w = mainWarranty(h, deviceId);
   return <>
@@ -97,7 +99,7 @@ function Body({ known, draft, deviceId, used, onUse }: BodyProps) {
     )}
     {known.items.length > 0 && (
       <div className="pt-5">
-        <Head>Their devices</Head>
+        <Head>Their {things}</Head>
         <ul className="flex flex-col gap-4 pt-4">
           {known.items.map((m) => (
             <li key={m.id} className="flex items-start justify-between gap-3">

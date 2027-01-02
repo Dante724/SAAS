@@ -138,7 +138,7 @@ def _ser(d: Device, order_count: int = 0, owner_name: str = None, inline_image: 
         # so history keeps its own wording even after the org switches template
         "asset_label": _ind.asset_label(getattr(d, "template_key", None)),
         "asset_group_id": getattr(d, "asset_group_id", None),
-        "is_generated_serial": d.is_generated_serial,
+        "is_generated_serial": d.is_generated_serial, **_ind.number_note(getattr(d, "template_key", None)),
         "color": d.color, "condition": d.condition,
         **({"image_data": getattr(d, "image_data", None)} if inline_image else {}),
         "watch_out": getattr(d, "watch_out", None),
@@ -293,7 +293,7 @@ async def create_asset(
     d = Device(
         org_id=current.org_id,
         client_id=data.client_id if data.owner_type == "client" else None,
-        owner_type=data.owner_type, asset_type=data.asset_type or "Device",
+        owner_type=data.owner_type, asset_type=_ind.item_type(template_key, data.asset_type),
         brand=data.brand, model=data.model, serial=data.serial, imei=data.imei,
         vin=data.vin, hin=data.hin,
         template_key=template_key, asset_group_id=data.asset_group_id,
@@ -308,6 +308,7 @@ async def create_asset(
         d.given_number = data.serial
     absorb_custom_passcode(d)
     _ids.tidy_device(d)
+    _ind.name_item(d)
     d.brand, d.model = await _cat.canonical(db, current.org_id, template_key, d.brand, d.model)
     db.add(d)
     await db.flush()
