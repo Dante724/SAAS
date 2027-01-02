@@ -352,8 +352,8 @@ describe("adjust", () => {
     on = yes; await open();
     await waitFor(() => expect(!!screen.queryByText("Stock by location and bin")).toBe(yes));
     await userEvent.click(screen.queryByRole("tab", { name: /Movements/ }) || screen.getByRole("button", { name: /^Movements/ }));
-    expect(await screen.findByText("Transfer")).toBeInTheDocument();
-    expect(!!screen.queryByText(/^Bin transfer/i)).toBe(yes);
+    expect(await screen.findByText("Moved")).toBeInTheDocument();
+    expect(!!screen.queryByText(/Bin transfer/i)).toBe(yes);
   });
   it("setting off: stock by location, no bins anywhere", async () => {
     on = false; await open();
@@ -366,15 +366,18 @@ describe("adjust", () => {
 
 describe("stock list", () => {
   const hub = (path = "/inventory") => render(<MemoryRouter initialEntries={[path]}><InventoryHub /></MemoryRouter>);
+  // the bin filter sits behind Filter: its label there says the shop's bins setting has arrived
+  const filters = async () => { await userEvent.click(await screen.findByRole("button", { name: /^Filter/ })); };
+  const ready = async () => { await filters(); await screen.findByLabelText("Bin"); await filters(); };
   const asked = () => (fetch as any).mock.calls.map((c: any[]) => String(c[0])).filter((u: string) => u.includes("/catalog/products"));
   it("filters by bin", async () => {
-    hub();
+    hub(); await filters();
     fireEvent.change(await screen.findByLabelText("Bin"), { target: { value: "s2" } });
     await waitFor(() => expect(asked().some((u: string) => u.includes("bin_id=s2"))).toBe(true));
   });
   it("shows what each bin holds on keyboard focus", async () => {
     hub();
-    await screen.findByLabelText("Bin");
+    await ready();
     const cell = await waitFor(() => { const b = screen.getAllByRole("button").find((x) => x.textContent === "7"); expect(b).toBeTruthy(); return b!; });
     fireEvent.focus(cell);
     const tip = await screen.findByRole("tooltip");
@@ -382,32 +385,32 @@ describe("stock list", () => {
   });
   it("two locations: each group is headed by its location", async () => {
     now = [TWO[0], { ...row("n1", "N1", 2), location_id: "L2" }]; hub();
-    await screen.findByLabelText("Bin");
+    await ready();
     const cell = await waitFor(() => { const b = screen.getAllByRole("button").find((x) => x.textContent === "7"); expect(b).toBeTruthy(); return b!; });
     fireEvent.focus(cell);
     await waitFor(() => { const tip = screen.getByRole("tooltip"); expect(tip).toHaveTextContent("Main"); expect(tip).toHaveTextContent("Annex"); });
   });
   it("setting off: no bin filter", async () => {
-    on = false; hub();
+    on = false; hub(); await filters();
     await screen.findByLabelText("Availability");
     await screen.findAllByText("Screen");
     expect(screen.queryByLabelText("Bin")).toBeNull();
   });
   it("write-off: the bins picked are the ones it leaves", async () => {
     hub();
-    await screen.findByLabelText("Bin");
+    await ready();
     await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
     await userEvent.click(await screen.findByRole("button", { name: /Write off damaged stock/ }));
     const dlg = await screen.findByRole("dialog");
     fireEvent.change(within(dlg).getByDisplayValue("Select product…"), { target: { value: "p1" } });
     await within(dlg).findByLabelText("Screen from Shelf 2");
     set("Screen from Shelf 1", ""); set("Screen from Shelf 2", "2");
-    await userEvent.click(within(dlg).getByRole("button", { name: "Create write-off" }));
+    await userEvent.click(within(dlg).getByRole("button", { name: "Write off" }));
     await waitFor(() => expect(sent("/stock-docs/write-offs")?.lines).toEqual([{ part_id: "p1", qty: 2, bins: [{ bin_id: "s2", qty: 2 }] }]));
   });
   it("write-off: half a whole piece isn't saved, even from the suggested bins", async () => {
     stock = { items: TWO.map((r) => ({ ...r, whole: true })) }; hub();
-    await screen.findByLabelText("Bin");
+    await ready();
     await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
     await userEvent.click(await screen.findByRole("button", { name: /Write off damaged stock/ }));
     const dlg = await screen.findByRole("dialog");
@@ -415,13 +418,13 @@ describe("stock list", () => {
     await within(dlg).findByLabelText("Screen from Shelf 2");
     fireEvent.change(within(dlg).getAllByRole("spinbutton")[0], { target: { value: "0.5" } });
     expect(await within(dlg).findByText("Whole pieces only, not 0.5.")).toBeInTheDocument();
-    await userEvent.click(within(dlg).getByRole("button", { name: "Create write-off" }));
+    await userEvent.click(within(dlg).getByRole("button", { name: "Write off" }));
     expect(await within(dlg).findByText(/Screen: Whole pieces only, not 0.5\./)).toBeInTheDocument();
     expect(sent("/stock-docs/write-offs")).toBeUndefined();
   });
   it("a new transfer sends the bins it leaves and the bin it goes into", async () => {
     hub();
-    await screen.findByLabelText("Bin");
+    await ready();
     const tab = () => screen.queryAllByRole("button", { name: /^Transfers/ })[0] || screen.queryAllByRole("menuitem", { name: /^Transfers/ })[0];
     if (!tab()) await userEvent.click(screen.getAllByRole("button", { name: /^More/ })[0]);
     await userEvent.click(tab());
@@ -431,12 +434,12 @@ describe("stock list", () => {
     await within(dlg).findByLabelText("Screen from Shelf 2");
     set("Screen from Shelf 1", ""); set("Screen from Shelf 2", "2");
     set("Into bin", "n2");
-    await userEvent.click(within(dlg).getByRole("button", { name: "Create stock transfer" }));
+    await userEvent.click(within(dlg).getByRole("button", { name: "Create transfer" }));
     await waitFor(() => expect(sent("/transfers")).toMatchObject({ to_location_id: "L2", lines: [{ part_id: "p1", qty: 2, bins: [{ bin_id: "s2", qty: 2 }] }], to_bin_id: "n2" }));
   });
   it("stock posting: each row goes into its own bin", async () => {
     hub();
-    await screen.findByLabelText("Bin");
+    await ready();
     await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
     await userEvent.click(await screen.findByRole("button", { name: /Stock posting/ }));
     const dlg = await screen.findByRole("dialog");
@@ -449,7 +452,7 @@ describe("stock list", () => {
   });
   it("stock posting: removing a row leaves the other rows' bins alone, even for the same product", async () => {
     hub();
-    await screen.findByLabelText("Bin");
+    await ready();
     await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
     await userEvent.click(await screen.findByRole("button", { name: /Stock posting/ }));
     const dlg = await screen.findByRole("dialog");
@@ -467,7 +470,7 @@ describe("stock list", () => {
   });
   it("stock posting: an unsure row left unchosen shows the reason on screen and blocks the post (B4)", async () => {
     hub();
-    await screen.findByLabelText("Bin");
+    await ready();
     await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
     await userEvent.click(await screen.findByRole("button", { name: /Stock posting/ }));
     const dlg = await screen.findByRole("dialog");
@@ -483,7 +486,7 @@ describe("stock list", () => {
   });
   it("stock posting: two unsure rows keep their own product after Back, never swapping (B2)", async () => {
     hub();
-    await screen.findByLabelText("Bin");
+    await ready();
     await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
     await userEvent.click(await screen.findByRole("button", { name: /Stock posting/ }));
     const dlg = await screen.findByRole("dialog");

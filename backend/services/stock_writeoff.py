@@ -26,11 +26,13 @@ _EPS = 1e-9
 
 
 async def consume_layers(db, *, part: Part, location_id: str, qty: float,
-                         batch_id: Optional[str] = None, taken: Optional[list] = None) -> float:
+                         batch_id: Optional[str] = None, taken: Optional[list] = None,
+                         warehouse_id: Optional[str] = None) -> float:
     """Take `qty` out of the part's cost layers at the location; returns what those units cost.
     `batch_id` (a serialized unit's own layer) goes first. Units no layer covers — stock that
     predates cost layers — are valued at the average cost. `taken`, when given, collects
-    {"batch_id", "qty"} per layer drawn (so a voided sale can put them back)."""
+    {"batch_id", "qty"} per layer drawn (so a voided sale can put them back). `warehouse_id`: the
+    warehouse they left, when it is one, so its layers go first."""
     q = select(StockItemBatch).where(StockItemBatch.part_id == part.id,
                                      StockItemBatch.location_id == location_id,
                                      StockItemBatch.qty_remaining > 0)
@@ -41,8 +43,8 @@ async def consume_layers(db, *, part: Part, location_id: str, qty: float,
     # one decrement was lost.
     q = q.with_for_update().execution_options(populate_existing=True)
     layers = list((await db.execute(q)).scalars().all())
-    if batch_id:
-        layers.sort(key=lambda b: b.id != batch_id)
+    if batch_id or warehouse_id:
+        layers.sort(key=lambda b: (b.id != batch_id, bool(warehouse_id) and b.warehouse_id != warehouse_id))
     left, cost = float(qty), 0.0
     for b in layers:
         if left <= _EPS:
@@ -97,13 +99,16 @@ async def write_off(db, *, part: Part, location_id: str, qty: float, created_by_
     except stock_rows.NotEnoughStock as e:
         raise HTTPException(409, f"Only {e.have:g} of “{part.name}” in stock at this location — "
                                  f"can't write off {qty:g}. If the shelf has more, count it first (Stocktake).")
-    cost = await consume_layers(db, part=part, location_id=location_id, qty=qty, batch_id=batch_id)
+    left = {t.warehouse_id for t in taken}
+    cost = await consume_layers(db, part=part, location_id=location_id, qty=qty, batch_id=batch_id,
+                                warehouse_id=left.pop() if len(left) == 1 else None)
     unit = cost / qty
     warehouse_id = warehouse_id or await stock_rows.warehouse_for(db, location_id)
-    for t_bin, t_qty in taken:
+    for t in taken:
+        t_bin, t_qty = t
         db.add(StockMovement(part_id=part.id, location_id=location_id, bin_id=t_bin,
-                             warehouse_id=warehouse_id, movement_type=movement_type, qty=-t_qty,
-                             unit_cost=round(unit, 2), ref_type=ref_type, ref_id=ref_id,
+                             warehouse_id=t.warehouse_id or warehouse_id, movement_type=movement_type, qty=-t_qty,
+                             unit_cost=round(unit, 4), ref_type=ref_type, ref_id=ref_id,
                              created_by_id=created_by_id))
     return {"qty": qty, "cost": round(cost, 2),
             "qty_available": (await stock_rows.totals(db, part.id, location_id))[0]}

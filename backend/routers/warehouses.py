@@ -151,8 +151,8 @@ async def delete_warehouse(
     bal = await wh.balance(db, w)
     if bal:
         raise HTTPException(
-            409, f"This warehouse still holds {bal:g} item(s). Transfer or write them "
-                 f"off first — deleting would lose the stock.")
+            409, f"This warehouse still holds {bal:g} {'unit' if bal == 1 else 'units'}. Transfer or write them "
+                 f"off first: deleting would lose the stock.")
     w.deleted_at = now_utc()
     w.active = False
     await db.commit()

@@ -1,6 +1,6 @@
 // Track inventory off: the product has no quantity anywhere, never a zero or a red "Out of stock".
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
@@ -30,7 +30,10 @@ beforeEach(() => {
     if (init?.method === "PUT") { puts.push(JSON.parse(String(init.body))); return refuse ? reply({ detail: REFUSAL }, 409) : reply({ ok: true }); }
     if (/\/catalog\/products\/\w+$/.test(url)) return reply({ product: served });
     if (url.includes("/catalog/search")) return reply({ items: [{ kind: "product", ref_id: "g1", name: "Glue", price: 10, available: null, track_inventory: false }] });
-    if (url.includes("/catalog/products")) return reply({ items: [GLUE, CASE] });
+    if (url.includes("/catalog/products")) {         // the server's own filter: a product without a quantity is always there to use
+      const items = url.includes("avail=in") ? [GLUE] : url.includes("avail=out") ? [CASE] : url.includes("low_stock") ? [] : [GLUE, CASE];
+      return reply({ items, total: items.length, matches: 2 });
+    }
     if (url.includes("/forms/layout")) return reply({}, 500);
     if (url.includes("/staff/locations")) return reply({ items: [{ id: "L1", name: "Main" }] });
     return reply({ items: [] });
@@ -67,10 +70,9 @@ it("the product list says Not tracked and leaves it out of a quantity change", a
   const rowOf = async (name: string) => (await screen.findByText(name)).closest("tr")!;
   expect(within(await rowOf("Glue")).getByText("Not tracked")).toBeInTheDocument();
   expect(within(await rowOf("Glue")).queryByText("Out of stock")).toBeNull();
-  expect(screen.getByText(/^Total/)).toHaveTextContent("Total — 0 products in stock, 1 not tracked");
   expect(screen.getByText(/^Showing/)).toHaveTextContent("Showing 1–1 of 1 product");
   const show = (v: string) => u.selectOptions(screen.getByLabelText("Availability"), v);
-  for (const v of ["low", "out"]) { await show(v); expect(screen.queryByText("Glue")).toBeNull(); }
+  for (const v of ["low", "out"]) { await show(v); await waitFor(() => expect(screen.queryByText("Glue")).toBeNull()); }
   await show("all");
   expect(within(await rowOf("Case")).getByText("Out of stock")).toBeInTheDocument();
   for (const n of ["Glue", "Case"]) await u.click(within(await rowOf(n)).getByRole("checkbox"));

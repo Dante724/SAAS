@@ -1609,7 +1609,8 @@ class StockMovement(OrgScoped, Base):
     bin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("storage_bins.id"), index=True)  # source/target bin
     movement_type: Mapped[str] = mapped_column(String(30))  # receive|use|return|writeoff|transfer
     qty: Mapped[float] = mapped_column(Money(14, 4))
-    unit_cost: Mapped[float] = mapped_column(Money(12, 2), default=0.0)  # batch cost price for this movement
+    # what each unit cost, as exact as its cost layer; 0 = free, empty = not recorded
+    unit_cost: Mapped[Optional[float]] = mapped_column(Money(14, 4), nullable=True)
     ref_id: Mapped[Optional[str]] = mapped_column(String)
     ref_type: Mapped[Optional[str]] = mapped_column(String(50))
     created_by_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("employees.id"), index=True)
@@ -4525,6 +4526,8 @@ class PurchaseReturnLine(OrgScoped, Base):
     serialized_item_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("serialized_items.id"))
     qty: Mapped[float] = mapped_column(Money(14, 4), default=1)
     unit_cost: Mapped[Numeric] = mapped_column(Money(12, 2), default=0)
+    # the product's average cost when it left, so undoing the return puts the average back
+    avg_cost: Mapped[Optional[float]] = mapped_column(Money(12, 4), nullable=True)
     total: Mapped[Numeric] = mapped_column(Money(12, 2), default=0)
 
 
@@ -4565,6 +4568,7 @@ class WriteOffLine(OrgScoped, Base):
     bin_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("storage_bins.id"), index=True)
     qty: Mapped[float] = mapped_column(Money(14, 4), default=1)
     unit_cost: Mapped[Numeric] = mapped_column(Money(12, 2), default=0)
+    avg_cost: Mapped[Optional[float]] = mapped_column(Money(12, 4), nullable=True)   # as on PurchaseReturnLine
     comment: Mapped[Optional[str]] = mapped_column(Text)          # internal by default
     comment_public: Mapped[bool] = mapped_column(Boolean, default=False)
 

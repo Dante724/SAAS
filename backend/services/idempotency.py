@@ -50,6 +50,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import delete, event, func, insert, literal, literal_column, select, update
 from sqlalchemy.exc import IntegrityError
 
+from backend.core.deadlock_retry import not_work
 from backend.models import IdempotencyRecord
 
 HEADER = "Idempotency-Key"
@@ -140,6 +141,7 @@ class Claim:
             else:
                 await db.execute(delete(IdempotencyRecord).where(self._mine()))
             await db.commit()
+            not_work()
         except Exception:
             pass   # the stale window or the 48h sweep frees it
 
@@ -263,6 +265,7 @@ async def idem_begin(db, org_id: str, request: Request, endpoint: str, *, body: 
                  request_hash=digest if digest is not None else existing.request_hash)
             .execution_options(synchronize_session=False))
         await db.commit()
+        not_work()
         if res.rowcount == 1:
             claim = Claim(record_id=existing.id, token=token, org_id=org_id)
             claim._watch(db)
@@ -274,6 +277,7 @@ async def idem_begin(db, org_id: str, request: Request, endpoint: str, *, body: 
             id=rec_id, org_id=org_id, key=key, endpoint=endpoint, request_hash=digest,
             claim_token=token, created_at=_db_now(db)))
         await db.commit()
+        not_work()
     except IntegrityError:
         await db.rollback()
         raise HTTPException(409, IN_FLIGHT)

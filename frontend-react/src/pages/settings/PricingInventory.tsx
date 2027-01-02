@@ -232,6 +232,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
   const { can } = useMe();
   const assets = useAssets();
   const canSettings = can("can_manage_settings");   // the PO approval limit is the owner's control
+  const seesLimit = c?.po_approval_threshold != null;      // left out for a role that can't see costs: never sent back as 0
   // H-37: the approval gate is on when a limit is set (>0). Local toggle so it can be switched off
   // (→ limit 0, no gate anywhere) and back on without losing the field.
   const [reqApproval, setReqApproval] = useState(false);
@@ -245,7 +246,8 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
     const body = { enable_bins: !!c.enable_bins, enable_reservations: !!c.enable_reservations, reservation_max_days: Number(c.reservation_max_days) || 0,
       unique_identifier: c.unique_identifier || "name", default_product_type: c.default_product_type || "default",
       product_serial_template: c.product_serial_template || null, default_vehicle_type: c.default_vehicle_type || "Car",
-      asset_serial_template: c.asset_serial_template || null, asset_sticker_auto: c.asset_sticker_auto !== false, po_approval_threshold: Number(c.po_approval_threshold) || 0,
+      asset_serial_template: c.asset_serial_template || null, asset_sticker_auto: c.asset_sticker_auto !== false,
+      ...(seesLimit ? { po_approval_threshold: Number(c.po_approval_threshold) || 0 } : {}),
       sku_template: c.sku_template || null, bin_template: c.bin_template || null, barcode_prefix: c.barcode_prefix || "20",
       po_to_job: c.po_to_job === "manual" ? "manual" : "auto" };
     try { await api.put("/staff/inventory-settings", body); setOrig(JSON.stringify(c)); setMsg("Saved"); setTimeout(() => setMsg(null), 1800); }
@@ -369,7 +371,7 @@ export function InventoryPage({ warehouses, currency, onAdd, onEdit, onDelete }:
           </div>
         </Card>}
 
-        {canSettings && (
+        {canSettings && seesLimit && (
         <Card title="Purchasing">
           <div className="flex items-center gap-3 py-1">
             <span className="min-w-0"><span className="block text-sm text-ink-primary">Require approval for large purchase orders</span>

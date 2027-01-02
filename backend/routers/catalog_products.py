@@ -11,7 +11,7 @@ import base64
 import binascii
 import io
 import re
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File
 from fastapi.responses import StreamingResponse
@@ -25,9 +25,9 @@ from backend.models import (
     Part, StockLevel, SerializedItem,
     Category, Employee,
 )
-from backend.services.auth import assert_perm, get_current_employee, require_perm, require_perm_any
+from backend.services.auth import assert_perm, get_current_employee, permission_refused, require_perm, require_perm_any
 from backend.routers.forms import resolve_custom_data
-from backend.services import product_codes, stock_tracking
+from backend.services import inventory_summary, product_codes, product_page, stock_rows, stock_tracking
 from backend.services.money import MAX_MONEY, q2
 from backend.services.owned import get_owned_or_404, require_unique_name
 from backend.services.redact import assert_sees_prices, can_see_costs, can_see_prices, drop_cost_fields, hide_prices
@@ -257,7 +257,7 @@ async def _resolve_category_path(db, org_id, path: str) -> Optional[str]:
 _FULL = object()
 
 
-def _ser_product(p: Part, qty=0.0, reserved=0.0, variant_count=0, image=_FULL, has_image=None) -> dict:
+def _ser_product(p: Part, qty=0.0, reserved=0.0, variant_count=0, image=_FULL, has_image=None, costs=None) -> dict:
     """`image`: what goes in image_data — the full photo by default; lists pass a small thumbnail
     (and `has_image`) so a catalogue of photos isn't sent whole on every list."""
     img = p.image_data if image is _FULL else image
@@ -278,7 +278,9 @@ def _ser_product(p: Part, qty=0.0, reserved=0.0, variant_count=0, image=_FULL, h
             "margin_pct": margin, "qty_available": qty, "qty_reserved": reserved,
             # BUG-04: the cost basis and value the Stock tab and stock reports use (services/valuation),
             # so Details never multiplies a raw avg_cost of 0 for stock that has no average yet.
-            "unit_cost": q2(valuation.unit_cost(p)), "stock_value": valuation.stock_value(p, qty),
+            # `costs`: what the units on the shelf cost by their own layers, as Stock valuation counts.
+            "unit_cost": q2(costs[p.id] if costs and p.id in costs else valuation.unit_cost(p)),
+            "stock_value": inventory_summary.value(p, qty, costs or {}),
             "low_stock": is_tracked(p) and qty <= (p.min_stock or 0), "active": p.active,
             "track_inventory": is_tracked(p)}
 
@@ -305,17 +307,34 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
                         warehouse_id: Optional[str] = None, include_variants: bool = False,
                         bin_id: Optional[str] = None,      # only products with stock in this bin ("none" = in no bin)
                         low_stock: bool = False,           # only what Home counts as low or out of stock, variants too
+                        in_stock: bool = False,            # only what the strip's "Stock worth" adds up, variants too
                         q_: Optional[str] = Query(None, alias="q"),     # QA E6: `q` is the usual name
                         # PERF-12: an optional page (no limit = the whole catalogue, as before)
                         limit: Optional[int] = Query(None, ge=1, le=1000), skip: int = Query(0, ge=0),
+                        # the stock list's own page: what is available, the column's order, every id of it
+                        avail: Optional[Literal["in", "low", "out"]] = None,
+                        sort: Optional[str] = None, dir: Literal["asc", "desc"] = "asc",  # noqa: A002
+                        ids_only: bool = False,
+                        ids: Optional[str] = Query(None, max_length=8000),     # these products, comma-separated
+                        tracked: bool = False,                                 # only those with a quantity
                         db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
     search = search or q_
+    from backend.services import stock_places
+    places = await stock_places.places_for(db, current)
+    if not (low_stock or in_stock):        # the plain list keeps showing what every branch holds
+        places = stock_places.Places(None, places.reach)
     q = select(Part).where(Part.org_id == current.org_id, Part.active == True)  # noqa: E712
     if low_stock:
         from backend.services.home import low_stock_for
         q = q.where(Part.id.in_((await low_stock_for(db, current)).with_only_columns(Part.id)))
-    elif not include_variants:
+    elif in_stock:
+        q = q.where(Part.id.in_(inventory_summary.in_stock_query(current.org_id, places)))
+    elif not include_variants and ids is None:
         q = q.where(Part.parent_id.is_(None))  # base products only
+    if ids is not None:
+        q = q.where(Part.id.in_([i for i in ids.split(",") if i][:200]))
+    if tracked:
+        q = q.where(stock_rows.TRACKED)
     if search and search.strip():
         q = q.where(product_codes.list_search(current.org_id, search))   # + extra barcodes (ii144a)
     if category_id:       # with everything filed below it
@@ -331,13 +350,27 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
             StockLevel.bin_id.is_(None) if bin_id == "none" else StockLevel.bin_id == bin_id,
             StockLevel.qty_available > 0, *here)))
     paged = bool(limit is not None or skip)
-    total = None
-    if paged and not warehouse_id:
+    total = matches = None
+    order: dict = {}
+    if avail or sort or ids_only:
+        by = await _may_sort(db, current, sort)
+        order_ids, matches = await product_page.ordered(
+            db, current.org_id, q, places, avail=avail, sort=by, desc=bool(by) and dir == "desc",
+            stock_at=[_in_warehouse(warehouse_id, wh_location_id)] if warehouse_id else (), only_held=bool(warehouse_id))
+        if ids_only:
+            return {"ids": order_ids, "total": len(order_ids)}
+        total = len(order_ids)
+        page = order_ids[skip:skip + limit] if limit is not None else order_ids[skip:]
+        order = {pid: i for i, pid in enumerate(page)}
+        q = select(Part).where(Part.org_id == current.org_id, Part.id.in_(page))
+    elif paged and not warehouse_id:
         total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
         q = q.order_by(Part.name, Part.id).offset(skip).limit(limit)
     else:
         q = q.order_by(Part.name, Part.id)
     rows = (await db.execute(q.options(defer(Part.image_data)))).scalars().all()
+    if order:
+        rows = sorted(rows, key=lambda p: order[p.id])
     # Stock and variant counts for the whole page in two grouped queries (this used to be two
     # queries per product — ~2,000 round trips for a 1,000-item catalogue).
     ids = [p.id for p in rows]
@@ -348,14 +381,9 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
         sq = select(StockLevel.part_id, func.coalesce(func.sum(StockLevel.qty_available), 0),
                     func.coalesce(func.sum(StockLevel.qty_reserved), 0)).where(StockLevel.part_id.in_(ids))
         if warehouse_id:
-            cond = StockLevel.warehouse_id == warehouse_id
-            if wh_location_id:
-                cond = cond | ((StockLevel.warehouse_id.is_(None)) & (StockLevel.location_id == wh_location_id))
-            sq = sq.where(cond)
-        from backend.services import warehouses as _whs
-        _reach = await _whs.reach(db, current)
-        if _reach is not None:     # SEC-04: on-hand only at warehouses the person can reach
-            sq = sq.where(_whs.reach_clause(_reach))
+            sq = sq.where(_in_warehouse(warehouse_id, wh_location_id))
+        # SEC-04: on-hand only at warehouses the person can reach
+        sq = sq.where(*places.conds(StockLevel.location_id, StockLevel.warehouse_id))
         stock = {pid: (qty, res) for pid, qty, res in (await db.execute(sq.group_by(StockLevel.part_id))).all()}
         variants = dict((await db.execute(select(Part.parent_id, func.count()).where(
             Part.parent_id.in_(ids)).group_by(Part.parent_id))).all())
@@ -366,6 +394,7 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
             extras.setdefault(pid, []).append(code)
     thumbs = await _thumbnails(db, ids)
     from backend.services import bin_picks
+    costs = await inventory_summary.unit_costs(db, current.org_id, ids, places)
     in_bins = await bin_picks.bins_of(db, ids) if await bin_picks.enabled(db, current.org_id) else {}
     out = []
     for p in rows:
@@ -374,7 +403,7 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
         if warehouse_id and qty == 0 and res == 0:
             continue
         out.append({**_ser_product(p, qty, res, variants.get(p.id, 0), image=thumbs.get(p.id),
-                                   has_image=p.id in thumbs),
+                                   has_image=p.id in thumbs, costs=costs),
                     "extra_barcodes": extras.get(p.id, []),   # ii144a: the list's search finds them
                     "bins": in_bins.get(p.id, [])})           # where it sits, in the order it is drawn
     if total is None:
@@ -384,7 +413,28 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
             out = out[skip:skip + limit] if limit is not None else out[skip:]
     if not await can_see_prices(db, current, till=True):
         out = [hide_prices(r) for r in out]
-    return {"items": out, "total": total}
+    res = {"items": out, "total": total}
+    if matches is not None:
+        res["matches"] = matches          # how many there are whatever is in stock: "3 match, but they aren't shown"
+    return res
+
+
+def _in_warehouse(warehouse_id, location_id):
+    """Shelf rows of one warehouse, and the location's own rows that name no warehouse."""
+    cond = StockLevel.warehouse_id == warehouse_id
+    if location_id:
+        cond = cond | ((StockLevel.warehouse_id.is_(None)) & (StockLevel.location_id == location_id))
+    return cond
+
+
+async def _may_sort(db, current, sort: Optional[str]) -> Optional[str]:
+    """The column to sort by. One this person doesn't see would give its figures away by the order."""
+    from backend.services.redact import can_see_costs
+    if sort not in product_page.SORTS or (
+            sort in product_page.COST_SORTS + ("margin",) and not await can_see_costs(db, current)) or (
+            sort in product_page.PRICE_SORTS and not await can_see_prices(db, current, till=True)):
+        return None
+    return sort
 
 
 async def _checked_mpn(db, org_id, mpn, exclude_id=None) -> Optional[str]:
@@ -626,6 +676,9 @@ async def bulk_products(data: BulkProductsIn, db: AsyncSession = Depends(get_db)
     def _keep(p, reason, in_stock=0.0):
         blocked.append(p.name)
         blocked_items.append({"id": p.id, "name": p.name, "reason": reason, "in_stock": in_stock})
+    if data.action == "delete" and data.write_off_remaining:
+        from backend.services import stock_locks
+        await stock_locks.hold_parts(db, [p.id for p in parts])      # `write_off_remaining` empties each one
     for p in parts:
         if data.action == "category":
             p.category_id = data.category_id or None
@@ -775,7 +828,19 @@ def _read_products_sheet(raw: bytes) -> list:
 async def import_products(file: UploadFile = File(...), db: AsyncSession = Depends(get_db),
                           current: Employee = Depends(require_perm("can_manage_inventory"))):
     """Create / update products from an Excel sheet. Each row is checked on its own: good rows are
-    imported, bad ones come back as {row, message} (sheet row numbers). Nothing imports → 409."""
+    imported, bad ones come back as {row, message} (sheet row numbers). Nothing imports → 409.
+    New products need the right to create them and changes the right to edit them, as everywhere else;
+    prices this person can't see are left as they are."""
+    from backend.services.auth import has_perm
+    may_create = await has_perm(db, current, "can_create_products")
+    may_edit = await has_perm(db, current, "can_edit_products")
+    if not (may_create or may_edit):
+        raise permission_refused("can_edit_products")
+    hidden = set()
+    if not await can_see_costs(db, current):
+        hidden.add("cost_price")
+    if not await can_see_prices(db, current):
+        hidden.add("sell_price")
     sheet = await parse_off_loop(_read_products_sheet, await file.read(MAX_XLSX_BYTES + 1))
     first = sheet[0][1] if sheet and sheet[0][0] == 1 else ()       # the header is row 1
     header = [str(v).strip() if v is not None else "" for v in first]
@@ -870,6 +935,10 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
         except HTTPException as e:
             errors.append({"row": rownum, "message": str(e.detail)})
             continue
+        if not (may_edit if existing else may_create):
+            errors.append({"row": rownum, "message": "Your role can't edit products" if existing
+                           else "Your role can't create products"})
+            continue
         r["existing"] = existing
         ok_rows.append(r)
 
@@ -893,7 +962,7 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
         ok_rows = keep
 
     # Pass 3 — apply.
-    await stock_tracking.lock_changing(db, [
+    await stock_tracking.lock_file(db, [
         (r["existing"], r["track"], r["fields"]["serialized"] and "Serialized" in idx, None)
         for r in ok_rows if r["existing"]])
     mpn_rows = []
@@ -914,11 +983,15 @@ async def import_products(file: UploadFile = File(...), db: AsyncSession = Depen
                     continue  # never un-serialize
                 if _FIELD_COL.get(k) not in idx:
                     continue  # ii144a: a column the sheet doesn't have leaves the field alone
+                if k in hidden:
+                    continue
                 setattr(existing, k, v)
                 if k == "barcode" and r["bc_type"]:
                     existing.barcode_type = r["bc_type"]
             updated += 1
         else:
+            for k in hidden:
+                fields[k] = 0
             target = Part(org_id=current.org_id, name=name, barcode_type=r["bc_type"] or "code128",
                           track_inventory=r["track"] is not False, **fields)
             await product_codes.fill_new_product(db, target)
@@ -959,7 +1032,9 @@ async def get_product(pid: str, db: AsyncSession = Depends(get_db), current: Emp
             SerializedItem.part_id == pid, SerializedItem.status == "in_stock"))).scalars().all()
         serials = [{"id": s.id, "serial_number": s.serial_number, "location_id": s.location_id,
                     "bin_id": s.bin_id, "status": s.status} for s in srows]
-    product = _ser_product(p, qty, res, len(variants))
+    from backend.services import stock_places
+    product = _ser_product(p, qty, res, len(variants), costs=await inventory_summary.unit_costs(
+        db, current.org_id, [pid], stock_places.Places(None, _reach)))
     if not await can_see_prices(db, current, till=True):
         product, var_out = hide_prices(product), [hide_prices(v) for v in var_out]
     return {"product": product, "variants": var_out, "serials_in_stock": serials}

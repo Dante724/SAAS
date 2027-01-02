@@ -20,7 +20,7 @@ import InventoryDrawer from "./InventoryDrawer";
 
 const PAYROLL_ONLY = { is_owner: false, permissions: { can_manage_inventory: false, can_manage_bundles: false, can_manage_settings: false,
   can_create_products: false, can_edit_products: false, can_create_purchase_orders: false, can_convert_asset_to_product: false } };
-const STOCK_KEEPER = { is_owner: false, permissions: { can_manage_inventory: true, can_manage_bundles: true, can_manage_settings: true } };
+const STOCK_KEEPER = { is_owner: false, permissions: { can_manage_inventory: true, can_create_purchase_orders: true, can_manage_bundles: true, can_manage_settings: true } };
 const PROD = { id: "p1", name: "Screen", sku: "S-1", barcode: "5901234123457", uom: "pcs", cost_price: 40, sell_price: 100, min_stock: 1, qty_available: 3 };
 const KIT = { id: "k1", name: "Screen swap", price_mode: "sum", components: [{ ref_type: "product", ref_id: "p1", name: "Screen", qty: 1, std_price: 100 }] };
 const reply = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
@@ -40,7 +40,7 @@ afterEach(() => vi.unstubAllGlobals());
 const hub = () => render(<MemoryRouter initialEntries={["/inventory"]}><InventoryHub /></MemoryRouter>);
 
 describe("Inventory → Stock without Manage inventory", () => {
-  it("shows no New product or Scan to stock, keeps Actions, and the empty state offers nothing to add", async () => {
+  it("shows no New product and no Actions (the server refuses every one of them), and the empty state offers nothing to add", async () => {
     state.me = PAYROLL_ONLY;
     hub();
     expect(await screen.findByText("No stock yet")).toBeInTheDocument();
@@ -48,14 +48,12 @@ describe("Inventory → Stock without Manage inventory", () => {
     expect(screen.queryByRole("button", { name: /Scan to stock/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Stock posting$/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/Add your first product/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Actions/ }));
-    expect(screen.getByRole("button", { name: /Products to order for jobs/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Write off damaged stock/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Actions" })).not.toBeInTheDocument();
   });
   it("shows no New purchase order on the Purchase orders tab", async () => {
     state.me = PAYROLL_ONLY;
     hub();
-    fireEvent.click(await screen.findByRole("button", { name: "Purchase orders" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Purchase orders" }));
     expect(await screen.findByText("No purchase orders yet.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /New purchase order/ })).not.toBeInTheDocument();
   });
@@ -63,10 +61,9 @@ describe("Inventory → Stock without Manage inventory", () => {
     state.me = STOCK_KEEPER;
     hub();
     expect(await screen.findByText("No stock yet")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /New product/ })).toHaveLength(2);
-    expect(screen.getByRole("button", { name: /Scan to stock/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /New product/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Stock posting$/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Purchase orders" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Purchase orders" }));
     expect(await screen.findByRole("button", { name: /New purchase order/ })).toBeInTheDocument();
   });
 });
@@ -76,7 +73,7 @@ describe("PO list total follows the purchase-price right", () => {
   const withPO = (me: any) => {
     state.me = me;
     vi.stubGlobal("fetch", vi.fn(async (url: string) =>
-      url === "/api/inventory/po" ? reply({ items: [PO] }) : reply({ items: [] })));
+      /^\/api\/inventory\/po(\?|$)/.test(url) ? reply({ items: [PO] }) : reply({ items: [] })));
     return render(<MemoryRouter initialEntries={["/inventory"]}><InventoryHub /></MemoryRouter>);
   };
   const NO_PRICE = { is_owner: false, permissions: { can_manage_inventory: true, can_create_purchase_orders: true, can_view_purchase_price: false } };
@@ -84,14 +81,14 @@ describe("PO list total follows the purchase-price right", () => {
 
   it("hides the total (shows —, not ₹0) for a role without the price right", async () => {
     withPO(NO_PRICE);
-    fireEvent.click(await screen.findByRole("button", { name: "Purchase orders" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Purchase orders" }));
     const row = (await screen.findByText("PO-1")).closest("tr")!;
     expect(within(row).queryByText(/500/)).toBeNull();     // the total is not shown
     expect(within(row).queryByText(/0\.00|₹0|\$0/)).toBeNull();   // and never a zero
   });
   it("shows the total for a role with the price right", async () => {
     withPO(PRICES);
-    fireEvent.click(await screen.findByRole("button", { name: "Purchase orders" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Purchase orders" }));
     const row = (await screen.findByText("PO-1")).closest("tr")!;
     expect(within(row).getByText(/500/)).toBeInTheDocument();
   });

@@ -11,17 +11,16 @@ from decimal import Decimal
 from sqlalchemy import func, select
 
 from backend.models import Part, StockLevel, StockMovement
+from backend.services import stock_locks
 from backend.services.money import q2, q4
 
 
 async def _lock_part(db, part: Part) -> None:
     """Row-lock `part` and reload it, so a moving-average update reads the average and on-hand
     another receipt just committed (two concurrent receipts otherwise each weight against the old
-    average and the later write wins). Lock order: the part, then its stock rows.
-    FOR NO KEY UPDATE, not FOR UPDATE: a draw holds the stock rows when it writes its movement, which
-    references the part (FOR KEY SHARE), so a plain FOR UPDATE here deadlocked with it."""
-    await db.execute(select(Part).where(Part.id == part.id)
-                     .with_for_update(key_share=True).execution_options(populate_existing=True))
+    average and the later write wins). Lock order: the part, then its stock rows."""
+    await stock_locks.ensure(db, part.id)
+    await db.execute(select(Part).where(Part.id == part.id).execution_options(populate_existing=True))
 
 
 async def lock_parts(db, part_ids, *, alone: bool = False) -> None:
@@ -29,10 +28,7 @@ async def lock_parts(db, part_ids, *, alone: bool = False) -> None:
     holding the same products in a different line order can't deadlock on `_lock_part`.
     `alone` (a merge) also waits for everything being written that points at them, such as a job line
     not saved yet."""
-    ids = sorted({p for p in part_ids if p})
-    if ids:
-        await db.execute(select(Part.id).where(Part.id.in_(ids)).order_by(Part.id)
-                         .with_for_update(key_share=not alone))
+    await stock_locks.hold_parts(db, part_ids, alone=alone)
 
 
 async def known_cost(db, part: Part) -> float:
@@ -79,7 +75,7 @@ async def apply_receipt_line(
     if bin_id:
         await stock_rows.check_bin(db, org_id, location_id, bin_id)
     elif not loose:
-        bin_id = await stock_rows.default_bin(db, org_id, location_id)
+        bin_id = await stock_rows.default_bin(db, org_id, location_id, warehouse_id)
 
     # Global moving-average: weight existing on-hand (across ALL locations) against the
     # incoming qty at this receipt's unit cost. Only move the average when a real cost is
@@ -100,13 +96,16 @@ async def apply_receipt_line(
 
     # ii144a: the exact (product, location, bin) row — the old code reused the location's single row
     # and only tagged it with the first bin, so a later bin transfer made a second row and crashed here.
-    row = await stock_rows.add(db, part.id, location_id, qty, bin_id=bin_id)
+    if bin_id:      # a bin is in its own warehouse, whatever the caller named
+        warehouse_id = await stock_rows.warehouse_for(db, location_id, bin_id)
+    row = await stock_rows.add(db, part.id, location_id, qty, bin_id=bin_id,
+                               warehouse_id=None if bin_id else await stock_rows.elsewhere(db, location_id, warehouse_id))
     # QA fix D: the movement and the cost layer say which warehouse the stock went into (they were
     # NULL for postings and PO receipts, so valuation showed a separate "—" warehouse).
-    warehouse_id = warehouse_id or row.warehouse_id or await stock_rows.warehouse_for(db, location_id, bin_id)
+    warehouse_id = row.warehouse_id or warehouse_id or await stock_rows.warehouse_for(db, location_id, bin_id)
 
     db.add(StockMovement(part_id=part.id, location_id=location_id, bin_id=bin_id,
-                         movement_type=movement_type, qty=qty, unit_cost=unit_cost or None,
+                         movement_type=movement_type, qty=qty, unit_cost=unit_cost if unit_cost or cost_known else None,
                          warehouse_id=warehouse_id,
                          created_by_id=created_by_id, ref_type=ref_type, ref_id=ref_id))
 
@@ -154,6 +153,7 @@ async def undo_posting(db, doc, *, actor_id: str | None = None) -> list[str]:
     from backend.services import serial_log, stock_rows
     lines = (await db.execute(select(PostingLine).where(PostingLine.posting_id == doc.id)
                               .order_by(PostingLine.part_id, PostingLine.id))).scalars().all()
+    await stock_locks.hold_balances(db, supplier_id=doc.supplier_id)
     await lock_parts(db, [ln.part_id for ln in lines])
     priced = []
     for ln in lines:

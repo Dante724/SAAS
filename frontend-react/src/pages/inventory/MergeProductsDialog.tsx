@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { M } from "../../components/Shell";
-import { buttonClass } from "../../components/Button";
+import { controlClass } from "../../components/ControlButton";
 import Dialog from "../../components/Dialog";
 import { api } from "../../api/client";
 
@@ -72,17 +72,17 @@ export default function MergeProductsDialog({ products, onClose, onMerged }: {
     <Dialog title={`Merge ${products.length} products`} label="Merge products" sub="Everything moves into the product you keep. The others are archived."
       onClose={busy ? () => {} : onClose}
       footer={<>
-        <button onClick={merge} disabled={busy || !p || !p.can_merge} title={p && !p.can_merge ? "These products can't be merged: see the reason above" : undefined} className={buttonClass("primary", "md")}>{busy ? "Merging…" : `Merge into ${p?.target.name ?? "…"}`}</button>
-        <button onClick={onClose} disabled={busy} className={buttonClass("secondary", "md")}>Cancel</button>
+        <button onClick={merge} disabled={busy || !p || !p.can_merge} title={p && !p.can_merge ? "These products can't be merged: see the reason above" : undefined} className={controlClass("main")}>{busy ? "Merging…" : `Merge into ${p?.target.name ?? "…"}`}</button>
+        <button onClick={onClose} disabled={busy} className={controlClass("plain")}>Cancel</button>
       </>}>
-        <div className="space-y-4 text-xs">
+        <div className="space-y-5 text-sm">
           <fieldset>
-            <legend className="text-xs font-semibold text-ink-tertiary mb-1.5">Keep</legend>
+            <legend className="mb-1.5 text-sm font-medium text-ink-primary">Keep</legend>
             <div className="space-y-1">
               {products.map((x) => (
-                <label key={x.id} className={`hit44 flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer ${keep === x.id ? "border-primary/40 bg-primary/5" : "border-slate-200 hover:bg-slate-50"}`}>
+                <label key={x.id} className={`hit44 flex items-center gap-2 cursor-pointer rounded-md px-2.5 py-2 ${keep === x.id ? "bg-blue-50" : "hover:bg-slate-50"}`}>
                   <input type="radio" name="keep" checked={keep === x.id} onChange={() => setKeep(x.id)} disabled={busy} className="accent-primary" />
-                  <span className="font-semibold text-ink-primary">{x.name}</span>
+                  <span className="font-medium text-ink-primary">{x.name}</span>
                   {x.sku && <span className="text-ink-tertiary font-mono">{x.sku}</span>}
                 </label>
               ))}
@@ -92,23 +92,23 @@ export default function MergeProductsDialog({ products, onClose, onMerged }: {
           {!p && !err && <div className="text-ink-tertiary" data-testid="merge-loading">Checking what moves…</div>}
           {p && (<>
             {p.blocking.length > 0 && (
-              <div role="alert" data-testid="merge-blocking" className="flex items-start gap-2 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800">
+              <div role="alert" data-testid="merge-blocking" className="flex items-start gap-2 rounded-md bg-rose-50 px-3 py-2 text-rose-800">
                 <M n="block" c="text-sm mt-0.5" />
-                <div><div className="font-semibold mb-0.5">These products can't be merged</div>{p.blocking.map((b, i) => <div key={i}>{b}</div>)}</div>
+                <div><div className="font-medium mb-0.5">These products can't be merged</div>{p.blocking.map((b, i) => <div key={i}>{b}</div>)}</div>
               </div>
             )}
             <div>
-              <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Stock</div>
+              <div className="mb-1.5 text-sm font-medium text-ink-primary">Stock</div>
               {p.stock.length === 0 ? <div className="text-ink-tertiary">No stock held anywhere.</div> : (
                 <table className="w-full text-left" data-testid="merge-stock">
-                  <thead><tr className="text-xs text-ink-tertiary"><th className="py-1 font-semibold">Place</th><th className="py-1 text-right font-semibold">Kept</th><th className="py-1 text-right font-semibold">Moving in</th><th className="py-1 text-right font-semibold">After</th></tr></thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <thead><tr className="text-xs text-ink-tertiary"><th className="py-1 font-medium">Location</th><th className="py-1 text-right font-medium">Kept</th><th className="py-1 text-right font-medium">Moving in</th><th className="py-1 text-right font-medium">After</th></tr></thead>
+                  <tbody className="divide-y divide-[rgb(var(--c-hairline))]">
                     {p.stock.map((s) => (
                       <tr key={`${s.location_id}:${s.warehouse_id || ""}`}>
                         <td className="py-1.5 text-ink-secondary">{s.place}</td>
                         <td className="py-1.5 text-right tabular-nums">{qty(s.target_qty)}</td>
-                        <td className="py-1.5 text-right tabular-nums text-primary font-semibold">+{qty(s.moving_qty)}</td>
-                        <td className="py-1.5 text-right tabular-nums font-semibold text-ink-primary">{qty(s.after_qty)}</td>
+                        <td className="py-1.5 text-right tabular-nums text-primary font-medium">+{qty(s.moving_qty)}</td>
+                        <td className="py-1.5 text-right tabular-nums font-medium text-ink-primary">{qty(s.after_qty)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -117,20 +117,20 @@ export default function MergeProductsDialog({ products, onClose, onMerged }: {
               <div className="mt-1 text-xs text-ink-tertiary">Total on hand stays {qty(p.stock_total_after)}.</div>
             </div>
             <div>
-              <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Also moves</div>
+              <div className="mb-1.5 text-sm font-medium text-ink-primary">Also moves</div>
               {moved.length === 0 ? <div className="text-ink-tertiary">Nothing else points at the products being merged in.</div>
                 : <div className="grid grid-cols-2 gap-1.5">{moved.map((m) => <div key={m} className="text-ink-secondary">{m}</div>)}</div>}
               {p.barcodes.length > 0 && <div className="mt-1.5 text-xs text-ink-tertiary">Old labels keep scanning: {p.barcodes.join(", ")}</div>}
-              {p.kept_on_source.closed_po_lines > 0 && <div className="mt-1.5 text-xs text-ink-tertiary">{p.kept_on_source.closed_po_lines} lines on received or cancelled POs stay as they are (history).</div>}
+              {p.kept_on_source.closed_po_lines > 0 && <div className="mt-1.5 text-xs text-ink-tertiary">{p.kept_on_source.closed_po_lines} lines on received or canceled POs stay as they are (history).</div>}
             </div>
             {p.conflicts.length > 0 && (
               <div data-testid="merge-conflicts">
-                <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Different values · the kept product's value stays</div>
+                <div className="mb-1.5 text-sm font-medium text-ink-primary">Different values: the kept product's value stays</div>
                 <div className="space-y-1">
                   {p.conflicts.map((c) => (
                     <div key={c.field + c.label} className="flex items-start justify-between gap-3 py-0.5">
                       <span className="text-ink-secondary whitespace-nowrap">{c.label}</span>
-                      <span className="text-right"><span className="font-semibold text-ink-primary">{show(c.kept)}</span>
+                      <span className="text-right"><span className="font-medium text-ink-primary">{show(c.kept)}</span>
                         {c.sources.map((s) => <span key={s.id} className="block text-ink-tertiary">{c.field === "name" ? `${show(s.value)} (not used)` : `${s.name}: ${show(s.value)} (not used)`}</span>)}</span>
                     </div>
                   ))}
@@ -139,13 +139,13 @@ export default function MergeProductsDialog({ products, onClose, onMerged }: {
             )}
             {p.fills.length > 0 && (
               <div>
-                <div className="text-xs font-semibold text-ink-tertiary mb-1.5">Blank fields filled</div>
-                {p.fills.map((f) => <div key={f.field} className="flex items-center justify-between py-0.5 gap-2"><span className="text-ink-secondary">{FILL_LABEL[f.field] || f.field}</span><span className="font-semibold text-ink-primary truncate">{show(f.value)} <span className="font-normal text-ink-tertiary">from {f.from}</span></span></div>)}
+                <div className="mb-1.5 text-sm font-medium text-ink-primary">Blank fields filled</div>
+                {p.fills.map((f) => <div key={f.field} className="flex items-center justify-between py-0.5 gap-2"><span className="text-ink-secondary">{FILL_LABEL[f.field] || f.field}</span><span className="font-medium text-ink-primary truncate">{show(f.value)} <span className="font-normal text-ink-tertiary">from {f.from}</span></span></div>)}
               </div>
             )}
           </>)}
-          {err && <p role="alert" className="text-xs font-semibold text-status-overdue-ink">{err}</p>}
-          <div className="flex items-start gap-1.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900"><M n="warning" c="text-sm mt-0.5" /><span>A product merge can't be undone. Check the list above before you merge.</span></div>
+          {err && <p role="alert" className="text-sm font-medium text-rose-700">{err}</p>}
+          <div className="flex items-start gap-1.5 rounded-md bg-amber-50 px-3 py-2 text-amber-800"><M n="warning" c="text-sm mt-0.5" /><span>A product merge can't be undone. Check the list above before you merge.</span></div>
         </div>
     </Dialog>
   );

@@ -40,10 +40,10 @@ export function localCheck(values: string[], others: string[] = []): SerialRow[]
     const { serial, kind } = normalizeSerial(input);
     let status: SerialStatus = "ok"; let message: string | null = null;
     if (!serial) { status = "block"; message = "Empty entry."; }
-    else if (input.length > MAX_SERIAL_LEN) { status = "block"; message = `Too long — a serial has at most ${MAX_SERIAL_LEN} characters.`; }
+    else if (input.length > MAX_SERIAL_LEN) { status = "block"; message = `Too long: a serial has at most ${MAX_SERIAL_LEN} characters.`; }
     else if (seen.has(serial)) { status = "block"; message = "Entered twice in this delivery."; }
     else if (elsewhere.has(serial)) { status = "block"; message = "Also entered on another line of this delivery."; }
-    else if (kind === "imei" && serial.length === 15 && !luhnOk(serial)) { status = "warn"; message = "This IMEI's check digit doesn't match — probably a typo."; }
+    else if (kind === "imei" && serial.length === 15 && !luhnOk(serial)) { status = "warn"; message = "This IMEI's check digit doesn't match. It is probably a typo."; }
     if (serial) seen.add(serial);
     return { input, serial, kind, status, message };
   });

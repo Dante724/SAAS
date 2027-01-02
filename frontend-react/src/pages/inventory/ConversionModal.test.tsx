@@ -4,7 +4,7 @@ import ConversionModal from "./ConversionModal";
 import PostingDrawer from "./PostingDrawer";
 
 const get = vi.fn(), post = vi.fn(), del = vi.fn();
-vi.mock("../../api/client", () => ({ api: { get: (...a: any[]) => get(...a), post: (...a: any[]) => post(...a), del: (...a: any[]) => del(...a) } }));
+vi.mock("../../api/client", () => ({ getLocationScope: () => "", api: { get: (...a: any[]) => get(...a), post: (...a: any[]) => post(...a), del: (...a: any[]) => del(...a) } }));
 vi.mock("../../lib/dialog", () => ({ confirmDialog: () => Promise.resolve(true) }));
 vi.mock("../../lib/useTerminology", () => ({ useTerminology: () => ({ asset: "Device", assets: "Devices" }) }));
 vi.mock("../../components/TeklySelect", () => ({ default: (p: any) => <select {...p} /> }));
@@ -34,7 +34,7 @@ describe("Convert asset to product", () => {
     await screen.findByText("Acme X1");
     expect(get).toHaveBeenCalledWith(expect.stringContaining("state=active"));
     expect(screen.queryByText("Old One")).toBeNull();
-    set("Asset to convert", "a1");
+    set("Device", "a1");
     fireEvent.click(screen.getByText("Convert"));
     expect(screen.getByRole("alert").textContent).toContain("Enter what you paid the customer");
     set("Paid to customer", "80");
@@ -50,11 +50,11 @@ describe("Convert asset to product", () => {
   it("can owe it to them as credit, and asks nothing for the shop's own item", async () => {
     render(<ConversionModal onClose={() => {}} onDone={() => {}} />);
     await screen.findByText("Acme X1");
-    set("Asset to convert", "a1"); set("Paid to customer", "80"); set("Paid from", "credit");
+    set("Device", "a1"); set("Paid to customer", "80"); set("Paid from", "credit");
     fireEvent.click(screen.getByText("Convert"));
     await waitFor(() => expect(post).toHaveBeenCalled());
     expect(post.mock.calls[0][1]).toMatchObject({ account_id: null, to_credit: true });
-    set("Asset to convert", "a2");
+    set("Device", "a2");
     expect((screen.getByLabelText("Cost") as HTMLInputElement).value).toBe("40");
     expect(screen.queryByLabelText("Paid from")).toBeNull();
   });

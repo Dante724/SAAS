@@ -37,7 +37,7 @@ from backend.models import (
     StockMovement,
     StockReservation,
 )
-from backend.services import job_returns, stock_rows
+from backend.services import job_returns, stock_locks, stock_rows
 from backend.services.dates import now_utc
 from backend.services.stock_consume import taken_qty, untracked_out, untracked_qty
 
@@ -65,8 +65,7 @@ async def lock(db, order, part_ids) -> None:
     await stock_rows.tracked_ids(db, part_ids)
     await db.execute(_linked_po_lines(order, part_ids).with_for_update(of=POLine))
     held = (await db.execute(_holds(order, part_ids))).scalars().all()
-    for pid, lid in sorted({(h.part_id, h.location_id) for h in held}):
-        await stock_rows.rows(db, pid, lid, lock=True)
+    await stock_locks.hold(db, [(h.part_id, h.location_id) for h in held])
     await db.execute(_holds(order, part_ids).with_for_update())
 
 
