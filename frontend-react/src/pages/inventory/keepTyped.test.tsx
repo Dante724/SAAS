@@ -239,3 +239,48 @@ it("undoing a write-off of a deleted warehouse offers the location's own one", a
   expect(asked.at(-1)).toMatch(/Back room.*Main stock/s);
   expect(sent("DELETE", "/w1").map((c) => c.u)).toEqual(["/stock-docs/write-offs/w1", "/stock-docs/write-offs/w1?into=w9"]);
 });
+
+describe("receiving a purchase order", () => {
+  const PO = { id: "o", po_number: "PO-1", status: "ordered", supplier: { name: "Acme" }, location_id: "a", total: 90, charges: [],
+    lines: [{ id: "l", part_id: "q", part: "Screen", qty_ordered: 9, qty_received: 0, unit_cost: 10 }], approval: { limit: 100, over: false, needs: false, pending: false, can_approve: false } };
+  const open = async () => { render(<PODrawer poId="o" parts={[]} onClose={none} onChanged={none} />);
+    const box = await screen.findByLabelText("Scan to receive");
+    fireEvent.change(screen.getByLabelText("Receive now: Screen"), { target: { value: "0" } });      // it starts at all that is to come
+    return box; };
+  const scan = (box: HTMLElement, code: string) => { fireEvent.change(box, { target: { value: code } }); fireEvent.keyDown(box, { key: "Enter" }); };
+  it("keeps each scan the server didn't answer, and won't receive without them unseen", async () => {
+    let up = false;
+    answer = (_m, u) => u.startsWith("/scan/resolve") ? (up ? R(200, { type: "product", id: "q" }) : R(500, { detail: "down" })) : u === "/inventory/po/o" ? R(200, PO) : undefined;
+    const box = await open();
+    scan(box, "111"); scan(box, "111");
+    expect(await screen.findAllByRole("button", { name: "Try 111 again" })).toHaveLength(2);
+    up = true; scan(box, "111");
+    fireEvent.click(await screen.findByRole("button", { name: "Receive 1" }));
+    expect(await screen.findByText(/Some scans weren't added/)).toBeInTheDocument();
+    expect(sent("POST", "/receive")).toHaveLength(0);
+    fireEvent.click(screen.getAllByRole("button", { name: "Try 111 again" })[0]);
+    await screen.findByRole("button", { name: "Receive 2" });
+    expect(screen.getAllByRole("button", { name: "Try 111 again" })).toHaveLength(1);
+  });
+  it("keeps what was typed when the delivery goes over the limit, and says it waits for approval", async () => {
+    let po: any = PO;
+    answer = (_m, u) => u.startsWith("/scan/resolve") ? R(200, { type: "product", id: "q" })
+      : u.endsWith("/receive") ? (po = { ...PO, approval: { ...PO.approval, pending: true, on_receipt: 9090 } }, R(403, { detail: "It's been sent for approval." }))
+      : u === "/inventory/po/o" ? R(200, po) : undefined;
+    scan(await open(), "111");
+    const freight = await screen.findByLabelText(/Shipping on this delivery/);
+    fireEvent.change(freight, { target: { value: "9000" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Receive 1" }));
+    expect(await screen.findByText(/What arrived takes this order to \$9,090, over the \$100 approval limit/)).toBeInTheDocument();
+    expect(freight).toHaveValue(9000);
+    expect(screen.getByRole("button", { name: "Receive 1" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+  it("lets an approver approve or decline it there", async () => {
+    answer = (m, u) => m === "GET" && u === "/inventory/po/o" ? R(200, { ...PO, approval: { ...PO.approval, pending: true, on_receipt: 9090, can_approve: true } }) : undefined;
+    await open();
+    expect(screen.getByRole("button", { name: "Decline" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(sent("POST", "/approve")).toHaveLength(1));
+  });
+});

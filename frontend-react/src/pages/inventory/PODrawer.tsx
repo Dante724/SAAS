@@ -23,7 +23,7 @@ import { Badge, type BadgeTone } from "../../components/Card";
 import { Fact, INPUT, LABEL, SheetSection } from "../orders/jobSheet";
 import { TEXT_BTN } from "../timesheets/parts";
 import { ProductSelect, useProducts } from "./products";
-import { Facts, Lines, Said, SheetDrawer, maybeSaved, shopDay } from "./ui";
+import { Facts, Lines, MissedScans, Said, SheetDrawer, maybeSaved, shopDay, type Missed } from "./ui";
 import { fileForUpload } from "../../lib/media";
 
 /** One purchase order: what was ordered, what has arrived, and the next step. */
@@ -46,7 +46,7 @@ type PODetail = {
   subtotal?: number; charges_total?: number; total?: number; editable?: boolean;
   lines: Line[]; supplier?: { id: string; name?: string; balance?: number };
   // H-37 — spend-approval state (only meaningful when the limit is on)
-  approval?: { limit: number; over: boolean; needs: boolean; pending: boolean; requested_by?: string | null; can_approve: boolean };
+  approval?: { /** left out for a role that can't see costs */ limit?: number; over: boolean; needs: boolean; pending: boolean; /** what a delivery waiting for approval makes the order cost */ on_receipt?: number | null; requested_by?: string | null; can_approve: boolean };
 };
 
 // A bare shop date as-is; a timestamp in the viewer's clock. Always "Oct 29, 2026".
@@ -182,10 +182,17 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   const nameOf = (l: { part_id: string; part?: string }) => l.part || prodName(l.part_id);
 
   // barcode receiving: scan a code, the server says what it is (SKU, barcodes, UPC / EAN forms), +1 on that line
+  const [missed, setMissed] = useState<Missed[]>([]), missId = useRef(0);
+  const clearMissed = (id: number) => setMissed((m) => m.filter((x) => x.id !== id));
   async function onScan(code: string) {
     if (!code.trim() || !po) return;
     setScan("");                                  // at once, so the next scan starts in an empty box
-    const hit = await api.post<any>("/scan/resolve", { code: code.trim() }).catch(() => null);
+    let hit: any;
+    try { hit = await api.post<any>("/scan/resolve", { code: code.trim() }); }
+    catch (e: any) {      // no answer isn't "no such product": keep the scan until it is tried again or cleared
+      setMissed((m) => [...m, { id: ++missId.current, code: code.trim(), why: e?.status ? "Couldn't look it up." : e?.message || "Couldn't look it up." }]);
+      return;
+    }
     // ii144c: a bin label says where this delivery is being put away
     if (hit?.type === "bin" && (!(po as any).location_id || hit.location_id === (po as any).location_id)) {
       setRecvBin({ id: hit.id, name: hit.label }); flash(`Putting away into bin ${hit.label}`); return;
@@ -216,6 +223,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   async function receive(all = false) {
     if (!po) return;
     setErr(null);
+    if (!all && missed.length) { fail("Some scans weren't added. Try them again or clear them first."); return; }
     const remainOf = (l: Line) => Math.max((l.qty_ordered || 0) - (l.qty_received || 0), 0);
     if (all) {
       const short = po.lines.find((l) => l.serialized && remainOf(l) > 0 && (serials[l.id] || []).length < remainOf(l));
@@ -242,7 +250,10 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       if (maybeSaved(e)) {          // an earlier try, its reply lost, may have brought some of it in
         recvKey.current = idempotencyKey();
         fail("This delivery may already be received. Check the Received column, then receive only what is missing."); load();
-      } else fail(e.message || "Couldn't receive this delivery. Try again.");
+      } else {
+        fail(e.message || "Couldn't receive this delivery. Try again.");
+        if (e?.status === 403) load();      // sent for approval: show that, with what was typed still here
+      }
     } finally { setBusy(false); }
   }
 
@@ -255,13 +266,23 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     } catch (e: any) { fail(e.message || "Couldn't change status"); } finally { setBusy(false); }
   }
 
+  /** A delivery that takes a placed order over the limit: whoever asked can receive it then. */
+  async function approveReceipt() {
+    if (!po) return;
+    setBusy(true); setErr(null);
+    try {
+      await api.post(`/inventory/po/${po.id}/approve`, {});
+      flash("Approved. The goods can be received now."); onChanged(); load();
+    } catch (e: any) { fail(e.message || "Couldn't approve this"); } finally { setBusy(false); }
+  }
+
   // H-37 — decline a PO that was parked over the spend-approval limit; it stays a draft.
   async function rejectPo() {
     if (!po) return;
     setBusy(true);
     try {
       await api.post(`/inventory/po/${po.id}/reject`, {});
-      flash("Declined. The order is a draft again."); onChanged(); load();
+      flash(st === "draft" ? "Declined. The order is a draft again." : "Declined. The order stays as it was placed."); onChanged(); load();
     } catch (e: any) { fail(e.message || "Couldn't decline this"); } finally { setBusy(false); }
   }
 
@@ -328,6 +349,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
   const menuRow = "flex min-h-[34px] w-full items-center gap-2 rounded-md px-2.5 py-1 text-left text-sm font-medium text-ink-primary outline-none hover:bg-slate-50 focus:bg-slate-50 max-sm:min-h-[44px]";
   const open = po && !received && !canceled && st !== "grouped";
   const needsOk = st === "draft" && po?.approval?.needs;
+  const waits = (st === "ordered" || st === "partial") && !!po?.approval?.pending;      // asked while receiving
   const amount = canCost && po ? `${money(po.total || 0)}, over the ${money(po.approval?.limit || 0)} approval limit` : "over the approval limit";
 
   const footer = po && (<>
@@ -340,6 +362,10 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       {canReceive && <>
         <ControlButton variant="main" onClick={() => receive(false)} busy={busy} disabled={toReceive === 0}>{busy ? "Receiving…" : `Receive ${toReceive || ""}`.trim()}</ControlButton>
         {toReceive < outstanding && <ControlButton onClick={() => receive(true)} disabled={busy}>Receive all</ControlButton>}
+      </>}
+      {waits && po.approval?.can_approve && <>
+        <ControlButton onClick={approveReceipt} disabled={busy}>Approve</ControlButton>
+        <ControlButton onClick={rejectPo} disabled={busy}>Decline</ControlButton>
       </>}
       {canManage && needsOk && po.approval?.can_approve && <>
         <ControlButton variant="main" onClick={() => setStatus("ordered")} busy={busy}>Approve and order</ControlButton>
@@ -439,6 +465,12 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               : `This order is ${amount}${po.approval?.pending ? ", and has been sent for approval" : ""}. Someone with the “Approve purchase orders” permission has to approve it first.`}
           </p>
         )}
+        {waits && (
+          <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            {canCost && po.approval?.on_receipt ? `What arrived takes this order to ${money(po.approval.on_receipt)}, over the ${money(po.approval.limit || 0)} approval limit.` : "What arrived takes this order over the approval limit."}{" "}
+            {po.approval?.can_approve ? (canReceive ? "Approve it, or receive the goods yourself." : "Approve it so the goods can be received.") : "It has been sent for approval."}
+          </p>
+        )}
         <Facts>
           <Fact label="Expected" first>{po.expected_at ? fmtDay(po.expected_at) : "No date"}</Fact>
           <Fact label="Ordered">{po.ordered_at ? d(po.ordered_at) : "Not yet"}</Fact>
@@ -462,6 +494,8 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
             {canReceive && <input value={scan} aria-label="Scan to receive" onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onScan(scan); }}
               placeholder="Scan or type a barcode to add 1" className="glass-input w-64 max-sm:w-full" />}
           </div>
+          {canReceive && missed.length > 0 && <div className="my-3"><MissedScans list={missed} what="wasn't added" onClear={clearMissed}
+            onRetry={(id) => { const x = missed.find((m) => m.id === id); clearMissed(id); if (x) onScan(x.code); }} /></div>}
           {canReceive && binsOn && (
             <div className="my-3"><span className={LABEL}>Put away into a bin (optional, otherwise the location's default bin)</span>
               <BinScanField label="Into" current={recvBin} locationId={(po as any)?.location_id} onBin={setRecvBin} onClear={() => setRecvBin(null)} /></div>
