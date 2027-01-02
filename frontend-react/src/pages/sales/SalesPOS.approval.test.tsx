@@ -10,6 +10,7 @@ vi.mock("../../components/Shell", () => ({ M: ({ n }: { n: string }) => <i data-
 vi.mock("../../lib/scanner", async (orig) => ({ ...(await orig<typeof import("../../lib/scanner")>()), scanBeep: vi.fn() }));
 vi.mock("../../lib/cardReaders", () => ({ useCardReaders: () => false }));
 
+import { MemoryRouter } from "react-router-dom";
 import SalesPOS, { ReturnSheet } from "./SalesPOS";
 
 const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, statusText: "", headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
@@ -29,6 +30,7 @@ const quoteFor = (b: any) => {
 beforeAll(() => { getComputedStyle(document.body); });
 beforeEach(() => {
   calls = [];
+  try { localStorage.clear(); } catch { /* ignore */ }
   approval = undefined;
   sale = (b) => reply({ id: "s1", sale_number: "S-1", total: quoteFor(b).total, due: 0, paid: true, redeemed: {}, change_due: null }, 201);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -38,7 +40,8 @@ beforeEach(() => {
     calls.push({ method, path: u.pathname, body, key: (init?.headers as Record<string, string> | undefined)?.["Idempotency-Key"] });
     if (u.pathname === "/api/sales/quote") return reply(quoteFor(body));
     if (u.pathname === "/api/sales" && method === "POST") return sale(body);
-    if (u.pathname === "/api/catalog/products") return reply({ items: [CASE] });
+    if (u.pathname === "/api/sales/items") return reply({ items: [CASE], total: 1 });
+    if (u.pathname === "/api/sales/till") return reply({ location: { id: "l1", name: "Main" }, branches: [{ id: "l1", name: "Main" }], accounts: [{ id: "cash", name: "Till", payment_option: "cash" }], account_id: "cash", take_payments: true, services: true, today: null });
     if (u.pathname === "/api/cash/accounts") return reply({ items: [{ id: "cash", name: "Till", payment_option: "cash" }] });
     if (u.pathname === "/api/manager-approvals/approvers") return reply({ items: [{ id: "m1", name: "Maya Manager" }] });
     if (u.pathname === "/api/manager-approvals" && method === "POST") return reply({ approval_id: "ap1" }, 201);
@@ -53,8 +56,9 @@ const salePosts = () => calls.filter((c) => c.path === "/api/sales" && c.method 
 const pinDialog = () => screen.queryByRole("dialog", { name: "A manager's PIN is needed" });
 
 async function cartWithDiscount(u: ReturnType<typeof userEvent.setup>, off: string) {
-  render(<SalesPOS />);
+  render(<SalesPOS />, { wrapper: MemoryRouter });
   await u.click(await screen.findByText("Phone case"));
+  await u.click(screen.getByRole("button", { name: "Discount" }));
   const discount = screen.getByLabelText(/Discount/);
   await u.clear(discount); await u.type(discount, off);
   await waitFor(() => expect(charge()).toHaveTextContent(`Charge $${100 - Number(off)}`));

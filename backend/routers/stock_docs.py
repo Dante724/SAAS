@@ -13,11 +13,12 @@ Orderry models each as a **document**:
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core import paging as _paging
 from backend.db.database import get_db
 from backend.models import (
     Employee,
@@ -32,10 +33,11 @@ from backend.models import (
     WriteOffLine,
     StorageBin,
 )
-from backend.services import bin_picks
+from backend.services import bin_picks, scoping
 from backend.services import serial_log
 from backend.services import warehouses as wh
-from backend.services import stock_rows
+from backend.services import stock_layers, stock_locks, stock_places, stock_rows
+from backend.services.owned import problem
 from backend.services import stock_posting
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.batching import names_by_id, rows_by
@@ -77,30 +79,67 @@ def _picks(ln: DocLine, unit) -> Optional[list]:
     return None if unit is not None else bin_picks.merged(ln.bins, ln.bin_id, ln.qty)
 
 
-async def _reachable_docs(db: AsyncSession, current, docs: list) -> list:
-    """Audit SEC-04: documents of warehouses this person can reach (all for an unrestricted role)."""
-    r = await wh.reach(db, current)
-    if r is None:
-        return list(docs)
+async def _my_docs(db: AsyncSession, current, model) -> list:
+    """The documents of places this person works with, as conditions (none for an unrestricted role).
+    One whose warehouse was deleted since is still found by where it stood."""
     from backend.models import Warehouse
-    loc_of = dict((await db.execute(select(Warehouse.id, Warehouse.location_id).where(
-        Warehouse.org_id == current.org_id))).all())
-    return [d for d in docs if wh.reachable(r, loc_of.get(d.warehouse_id), d.warehouse_id)]
+    places = await stock_places.places_for(db, current)
+    if places.all:
+        return []
+    return [or_(model.warehouse_id.is_(None), model.warehouse_id.in_(select(Warehouse.id).where(
+        Warehouse.org_id == current.org_id, *places.stock(Warehouse.location_id, Warehouse.id))))]
+
+
+async def _page(db: AsyncSession, q, model, skip: int, limit: int) -> tuple[list, int]:
+    """One page of documents, newest first, and how many there are in all."""
+    total = (await db.execute(select(func.count()).select_from(q.with_only_columns(model.id).subquery()))).scalar() or 0
+    rows = (await db.execute(q.order_by(*stock_rows.newest(model.created_at, model.number), model.id)
+                             .offset(skip).limit(_paging.clamp(limit)))).scalars().all()
+    return list(rows), total
+
+
+def _holds(line, doc_id, model, like: str):
+    """Documents with a product like this on a line."""
+    return model.id.in_(select(doc_id).join(Part, Part.id == line.part_id).where(
+        or_(Part.name.ilike(like), Part.sku.ilike(like))))
+
+
+def _stands_at(model, like: str):
+    from backend.models import Location, Warehouse
+    return model.warehouse_id.in_(select(Warehouse.id).join(Location, Location.id == Warehouse.location_id).where(
+        or_(Location.name.ilike(like), Warehouse.name.ilike(like))))
+
+
+async def _may_note(db: AsyncSession, current, doc) -> None:
+    """May this person correct what the document says? Its stock stays where it is, so a warehouse that was
+    deleted since doesn't stand in the way."""
+    w = await wh.of_document(db, current.org_id, doc.warehouse_id)
+    if w is not None and w.deleted_at is None:
+        await wh.guard_action(db, current, "writeoff", warehouse=w)
+
+
+async def _goes_back_to(db: AsyncSession, current, doc, into: Optional[str]):
+    """The warehouse an undo puts the stock in: the document's own. One deleted since can't take it, so the
+    person is offered the location's default warehouse and answers with `into`."""
+    from backend.models import Location
+    w = await wh.of_document(db, current.org_id, doc.warehouse_id)
+    if w is None or w.deleted_at is None:
+        return await wh.guard_action(db, current, "writeoff", warehouse=w, warehouse_id=doc.warehouse_id)
+    await wh.guard_person(db, current, "writeoff", w)
+    main = await wh.default_for_location(db, current.org_id, w.location_id)
+    if main is None:
+        raise problem(409, f"“{w.name}” was deleted, so this stock has nowhere to go back to. Restore the warehouse "
+                           f"in Settings › Warehouses first.", code="warehouse_deleted")
+    if into != main.id:
+        at = (await db.execute(select(Location.name).where(Location.id == main.location_id))).scalar()
+        raise problem(409, f"“{w.name}” was deleted, so this stock can't go back there. It can go to "
+                           f"“{main.name}” at {at} instead.", code="warehouse_deleted", into=main.id, into_name=main.name)
+    return await wh.guard_action(db, current, "writeoff", warehouse=main)
 
 
 async def _lock_for_doc(db: AsyncSession, part_ids, location_id: str) -> None:
-    """Take the product locks (id order) and the location's stock-row locks (part_id, then id) BEFORE
-    a document touches stock. A bulk adjust locks in the same order, so a write-off, supplier return or
-    transfer running beside one on the same products can no longer take the row locks in the opposite
-    order and deadlock (which Postgres breaks with a 500)."""
-    pids = sorted({p for p in part_ids if p})
-    if not pids:
-        return
-    await stock_posting.lock_parts(db, pids)
-    await db.execute(select(StockLevel.id).where(
-        StockLevel.part_id.in_(pids),
-        StockLevel.location_id == location_id,
-    ).order_by(StockLevel.part_id, StockLevel.id).with_for_update())
+    """Every product of the document and its stock there, before any of it moves (`stock_locks`)."""
+    await stock_locks.hold(db, [(p, location_id) for p in part_ids])
 
 
 async def _stock_rows(db: AsyncSession, part_id: str, warehouse) -> list[StockLevel]:
@@ -124,12 +163,14 @@ async def _stock_rows(db: AsyncSession, part_id: str, warehouse) -> list[StockLe
 
 async def _take_stock(db: AsyncSession, part_id: str, warehouse, qty: float, *,
                       doc: str, bin_id: Optional[str] = None, picks: Optional[list] = None,
-                      spare: Optional[dict] = None, layer_cost: Optional[dict] = None) -> list:
+                      spare: Optional[dict] = None, layer_cost: Optional[dict] = None,
+                      batch_id: Optional[str] = None) -> list:
     """Take the stock off the shelf and its cost layers; returns [(bin, qty), …] actually drawn.
     `picks` are the bins a person chose (`bin_picks`): exactly those, or 409. `bin_id` is only where to
     start (a serial unit's own bin, the bin a corrected line used). When `layer_cost` (a dict) is
-    passed, it is filled with {"units", "cost"}: the units actually drawn from cost layers and what
-    those specific units cost — so a return can credit what was paid, not the moving average (H-04)."""
+    passed, it is filled with {"units", "cost", "chunks"}: the units actually drawn from cost layers and
+    what those specific units cost — so a return can credit what was paid, not the moving average
+    (H-04), and an undo can put them back at it. `batch_id`: a serial unit's own layer."""
     if picks or spare:
         part = (await db.execute(select(Part).where(Part.id == part_id))).scalar_one()
         picks = await bin_picks.settle(db, warehouse.org_id, part, picks, warehouse.location_id, qty, spare=spare,
@@ -137,7 +178,7 @@ async def _take_stock(db: AsyncSession, part_id: str, warehouse, qty: float, *,
     if picks:
         drawn = await bin_picks.draw(db, warehouse.org_id, part, warehouse.location_id, picks,
                                      rows=await _stock_rows(db, part_id, warehouse), warehouse_id=warehouse.id)
-        await _deplete_batches_fefo(db, part_id, warehouse, qty, layer_cost=layer_cost)
+        await _deplete_batches_fefo(db, part_id, warehouse, qty, layer_cost=layer_cost, batch_id=batch_id)
         return drawn
     if bin_id:
         await stock_rows.check_bin(db, warehouse.org_id, warehouse.location_id, bin_id)
@@ -152,13 +193,13 @@ async def _take_stock(db: AsyncSession, part_id: str, warehouse, qty: float, *,
     except stock_rows.NotEnoughStock as e:
         name = (await db.execute(select(Part.name).where(Part.id == part_id))).scalar_one_or_none()
         raise HTTPException(
-            409, f"Only {e.have:g} of “{name}” in this warehouse — can't {doc} {qty:g}.")
-    await _deplete_batches_fefo(db, part_id, warehouse, qty, layer_cost=layer_cost)
+            409, f"Only {e.have:g} of “{name}” in this warehouse. Can't {doc} {qty:g}.")
+    await _deplete_batches_fefo(db, part_id, warehouse, qty, layer_cost=layer_cost, batch_id=batch_id)
     return stock_rows.per_bin(drawn)
 
 
 async def _deplete_batches_fefo(db: AsyncSession, part_id: str, warehouse, qty: float, *,
-                                layer_cost: Optional[dict] = None) -> None:
+                                layer_cost: Optional[dict] = None, batch_id: Optional[str] = None) -> None:
     """First-Expired-First-Out batch depletion: the layers with the nearest expiry go first, so the
     expiration report doesn't keep flagging stock that has already left.
 
@@ -168,38 +209,65 @@ async def _deplete_batches_fefo(db: AsyncSession, part_id: str, warehouse, qty: 
     (stock from before cost layers) need nothing more: the caller already took them off the shelf.
     `layer_cost`, when passed, is filled with the units drawn and their cost (H-04)."""
     from backend.services import stock_consume
+    chunks: list = []
     units, cost = await stock_consume._consume_layers(db, warehouse.org_id, part_id, qty, warehouse.location_id,
-                                                      fefo=True, warehouse_id=warehouse.id)
+                                                      fefo=True, warehouse_id=warehouse.id,
+                                                      first_batch=batch_id, chunks=chunks)
     if layer_cost is not None:
+        layer_cost["chunks"] = chunks
         layer_cost["units"] = units
         layer_cost["cost"] = cost
 
 
-async def _restore_batches(db: AsyncSession, part_id: str, warehouse, qty: float) -> None:
-    """W3-C: a reverted write-off puts its units back on the cost layers it drew (the newest layer
-    first, never above what a layer received), so the layers keep holding exactly what's on the
-    shelf. Same layer set and locking as `_deplete_batches_fefo`."""
+def _log_out(db, ln_part_id: str, w, drawn: list, chunks: list, *, movement_type: str, ref_type: str,
+             doc_id: str, actor_id: str) -> None:
+    """One movement per bin and cost: the record an undo reads to put the units back at the cost they
+    left at: 0 when they were free, none when no layer covers them."""
+    from datetime import timedelta
+    rest = sum(q for _b, q in drawn) - sum(q for q, _c in chunks)
+    stamp = now_utc()
+    for i, (b, q, c) in enumerate(stock_layers.by_bin_and_cost(drawn, [*chunks, (max(rest, 0), None)])):
+        db.add(StockMovement(
+            part_id=ln_part_id, location_id=w.location_id, warehouse_id=w.id, bin_id=b,
+            movement_type=movement_type, qty=-q, unit_cost=c, created_by_id=actor_id,
+            ref_type=ref_type, ref_id=doc_id, created_at=stamp + timedelta(microseconds=i)))
+
+
+async def _restore_batches(db: AsyncSession, part_id: str, warehouse, chunks: list, rest: float) -> None:
+    """W3-C: units a document gives back go on the cost layers again, at the cost they left at: onto a
+    layer there with that cost and room, else a layer of their own. `rest` (written before movements
+    said the cost) goes on the newest layer with room, never above what a layer received."""
     from backend.services import stock_consume
-    await stock_consume.restore_layers(db, warehouse.org_id, part_id, warehouse.location_id, qty,
-                                       warehouse_id=warehouse.id)
+    if chunks:
+        await stock_layers.land(db, warehouse.org_id, part_id, warehouse.location_id, warehouse.id, chunks,
+                                sum(q for q, _c in chunks), refill=True)
+    if rest > 1e-9:
+        await stock_consume.restore_layers(db, warehouse.org_id, part_id, warehouse.location_id, rest,
+                                           warehouse_id=warehouse.id)
+
+
+async def _blend_back(db: AsyncSession, part_id: str, qty: float, unit_cost: float) -> None:
+    """Units coming back weigh into the moving average at the cost they were written off at, so stock
+    bought in between doesn't reprice them."""
+    from backend.services.money import q4
+    part = (await db.execute(select(Part).where(Part.id == part_id)
+                             .with_for_update(key_share=True).execution_options(populate_existing=True))).scalar_one()
+    old = await stock_posting.known_cost(db, part)
+    if abs(old - unit_cost) < 1e-4:
+        return
+    on_hand = max(float((await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0)).where(
+        StockLevel.part_id == part_id))).scalar() or 0), 0.0)
+    part.avg_cost = q4((on_hand * old + qty * unit_cost) / (on_hand + qty))
 
 
 async def _give_stock(db: AsyncSession, part_id: str, warehouse, qty: float,
                       location_id: Optional[str], bin_id: Optional[str] = None) -> None:
-    """Into the bin's row when a bin is named; else the warehouse's own unbinned row if it has one,
-    else the location's main row (where postings/sales keep stock)."""
+    """Into the bin's row when a bin is named, else in no bin, in the warehouse itself."""
     loc = location_id or warehouse.location_id
     if bin_id:
         await stock_rows.check_bin(db, warehouse.org_id, loc, bin_id)
-        await stock_rows.add(db, part_id, loc, qty, bin_id=bin_id)
-        return
-    own = (await db.execute(select(StockLevel.id).where(
-        StockLevel.part_id == part_id, StockLevel.warehouse_id == warehouse.id,
-        StockLevel.bin_id.is_(None)).limit(1))).scalar_one_or_none()
-    if own or not await stock_rows.rows(db, part_id, loc):
-        await stock_rows.add(db, part_id, loc, qty, warehouse_id=warehouse.id)
-    else:
-        await stock_rows.add(db, part_id, loc, qty)
+    await stock_rows.add(db, part_id, loc, qty, bin_id=bin_id,
+                         warehouse_id=None if bin_id else await stock_rows.elsewhere(db, loc, warehouse.id))
 
 
 async def _still_out(db: AsyncSession, ref_type: str, doc_id: str, part_id: str) -> dict:
@@ -229,15 +297,29 @@ async def _put_back(db: AsyncSession, w, ln, qty: float, *, ref_type: str, doc_i
             held[line_bin] = held.pop(line_bin)
         parts, rest = stock_rows.pick_back(held, qty)
         parts.append((None, rest))
+    moves = (await db.execute(select(StockMovement).where(
+        StockMovement.ref_type == ref_type, StockMovement.ref_id == doc_id,
+        StockMovement.part_id == ln.part_id).order_by(StockMovement.created_at))).scalars().all()
+    taken = stock_layers.still_out_by_cost(moves)
+    if unit is not None:      # its own cost first
+        taken.sort(key=lambda t: t[1] is not None and abs(t[1] - float(unit.unit_cost or 0)) < 0.005)
+    chunks, rest = stock_layers.last_first(taken, qty)
+    known = [(q, c) for q, c in chunks if c is not None]
+    rest += sum(q for q, c in chunks if c is None)
+    # what the product's units cost on average when these left: a return's own price is the supplier's credit
+    was = ln.unit_cost if ln.avg_cost is None and ref_type == "write_off" else ln.avg_cost
+    if was or (known and not any(c for _q, c in known)):      # 0 counts when they were free, not when unknown
+        await _blend_back(db, ln.part_id, qty, float(was or 0))
     landed = await stock_rows.landing(db, w.org_id, w.location_id, parts, warehouse_id=w.id)
     for b, q in landed:
         await _give_stock(db, ln.part_id, w, q, w.location_id, bin_id=b)
+    for b, q, c in stock_layers.by_bin_and_cost(landed, [*known, (rest, None)]):
         db.add(StockMovement(
-            part_id=ln.part_id, location_id=w.location_id, warehouse_id=w.id, bin_id=b,
+            part_id=ln.part_id, location_id=w.location_id, warehouse_id=w.id, bin_id=b, unit_cost=c,
             movement_type=movement_type, qty=q, created_by_id=actor_id, ref_type=ref_type, ref_id=doc_id))
     if unit is not None:
         stock_rows.place_units([unit], landed)
-    await _restore_batches(db, ln.part_id, w, qty)
+    await _restore_batches(db, ln.part_id, w, known, rest)
 
 
 async def _cost(db: AsyncSession, part_id: str, given: Optional[float]) -> Decimal:
@@ -270,7 +352,7 @@ async def _assert_free(db: AsyncSession, part: Part, w, qty: float, *, doc: str)
     # falls through to the normal not-enough-stock refusal downstream.
     if float(qty) > free + 1e-9 and float(qty) <= available + 1e-9:
         raise HTTPException(
-            409, f"Can't {doc} {float(qty):g} of “{part.name}” — only {max(free, 0):g} are free; "
+            409, f"Can't {doc} {float(qty):g} of “{part.name}”. Only {max(free, 0):g} are free: "
                  f"the rest are reserved for a job. Release the hold first.")
 
 
@@ -333,21 +415,122 @@ def _ser_return(r: PurchaseReturn, lines: list[PurchaseReturnLine], costs: bool 
 async def list_returns(
     supplier_id: Optional[str] = None,
     warehouse_id: Optional[str] = None,
+    search: Optional[str] = Query(None, max_length=200),
+    skip: int = _paging.skip_query(), limit: int = _paging.limit_query(200),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
     q = select(PurchaseReturn).where(PurchaseReturn.org_id == current.org_id,
-                                     PurchaseReturn.status != "deleted")
+                                     PurchaseReturn.status != "deleted", *await _my_docs(db, current, PurchaseReturn))
     if supplier_id:
         q = q.where(PurchaseReturn.supplier_id == supplier_id)
     if warehouse_id:
         q = q.where(PurchaseReturn.warehouse_id == warehouse_id)
-    rows = (await db.execute(q.order_by(PurchaseReturn.created_at.desc()).limit(200))).scalars().all()
-    rows = await _reachable_docs(db, current, rows)      # SEC-04
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        q = q.where(or_(PurchaseReturn.number.ilike(like), PurchaseReturn.note.ilike(like),
+                        PurchaseReturn.supplier_id.in_(select(Supplier.id).where(Supplier.name.ilike(like))),
+                        _stands_at(PurchaseReturn, like),
+                        _holds(PurchaseReturnLine, PurchaseReturnLine.return_id, PurchaseReturn, like)))
+    rows, total = await _page(db, q, PurchaseReturn, skip, limit)
     lines = await rows_by(db, PurchaseReturnLine, PurchaseReturnLine.return_id, [r.id for r in rows])
     from backend.services.redact import can_see_costs
     costs = await can_see_costs(db, current)
-    return {"items": [_ser_return(r, lines.get(r.id, []), costs) for r in rows]}
+    first = await _first_names(db, current, lines)
+    sups = await names_by_id(db, Supplier.id, Supplier.name, [r.supplier_id for r in rows],
+                             org_col=Supplier.org_id, org_id=current.org_id)
+    at = await _places(db, current, rows)
+    return {"items": [{**_ser_return(r, lines.get(r.id, []), costs), **_summary(lines.get(r.id, []), first),
+                       "supplier_name": sups.get(r.supplier_id), "location_name": at.get(r.warehouse_id)}
+                      for r in rows], "total": total}
+
+
+async def _places(db, current, docs) -> dict:
+    """{warehouse id: the location it stands at}. Every location's own warehouse is called "Main stock"."""
+    from backend.models import Location, Warehouse
+    ids = {d.warehouse_id for d in docs if d.warehouse_id}
+    return dict((await db.execute(select(Warehouse.id, func.coalesce(Location.name, Warehouse.name)).outerjoin(
+        Location, Location.id == Warehouse.location_id).where(
+        Warehouse.id.in_(ids), Warehouse.org_id == current.org_id))).all()) if ids else {}
+
+
+def _summary(lines: list, names: dict) -> dict:
+    """What a list row says about a document's lines: the first product, how many more, units in all."""
+    if not lines:
+        return {"part_name": None, "qty": 0}
+    first = names.get(lines[0].part_id, "Item")
+    return {"part_name": first if len(lines) == 1 else f"{first} +{len(lines) - 1} more",
+            "qty": sum((ln.qty or 0) for ln in lines)}
+
+
+async def _first_names(db, current, by_doc: dict) -> dict:
+    return await names_by_id(db, Part.id, Part.name, [ls[0].part_id for ls in by_doc.values() if ls],
+                             org_col=Part.org_id, org_id=current.org_id)
+
+
+async def _one_doc(db, current, model, doc_id: str, gone: str, *, lock: bool = False):
+    """One document, or 404; 403 when it belongs to a warehouse this person can't reach."""
+    q = select(model).where(model.id == doc_id, model.org_id == current.org_id)
+    doc = (await db.execute(q.with_for_update().execution_options(populate_existing=True) if lock else q)
+           ).scalar_one_or_none()
+    if doc is None or doc.status == "deleted":
+        raise HTTPException(404, gone)
+    if (await db.execute(select(model.id).where(model.id == doc.id, *await _my_docs(db, current, model)))).scalar() is None:
+        raise scoping.forbid(scoping.OUT_OF_SCOPE_LOCATION)
+    return doc
+
+
+async def _with_names(db, current, d: dict, doc) -> dict:
+    """The document as its drawer shows it: product, place, person and supplier by name."""
+    from backend.models import Location, Warehouse
+    names = await names_by_id(db, Part.id, Part.name, [ln["part_id"] for ln in d["lines"]],
+                              org_col=Part.org_id, org_id=current.org_id)
+    ids = {ln["serialized_item_id"] for ln in d["lines"] if ln["serialized_item_id"]}
+    serials = dict((await db.execute(select(SerializedItem.id, SerializedItem.serial_number).where(
+        SerializedItem.id.in_(ids), SerializedItem.org_id == current.org_id))).all()) if ids else {}
+    for ln in d["lines"]:
+        ln["part_name"] = names.get(ln["part_id"])
+        ln["serial"] = serials.get(ln["serialized_item_id"])
+    place = (await db.execute(select(Warehouse.name, Location.name).outerjoin(
+        Location, Location.id == Warehouse.location_id).where(Warehouse.id == doc.warehouse_id))).first()
+    d["warehouse_name"], d["location_name"] = place if place else (None, None)
+    d["created_by"] = (await db.execute(select(Employee.name).where(
+        Employee.id == doc.created_by_id, Employee.org_id == current.org_id))).scalar()
+    return d
+
+
+@router.get("/returns/{return_id}")
+async def get_return(
+    return_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    doc = await _one_doc(db, current, PurchaseReturn, return_id, "Return not found")
+    lines = (await db.execute(select(PurchaseReturnLine).where(PurchaseReturnLine.return_id == doc.id))).scalars().all()
+    from backend.services.redact import can_see_costs
+    d = await _with_names(db, current, _ser_return(doc, lines, await can_see_costs(db, current)), doc)
+    d["supplier_name"] = (await db.execute(select(Supplier.name).where(
+        Supplier.id == doc.supplier_id, Supplier.org_id == current.org_id))).scalar()
+    return d
+
+
+class ReturnPatch(BaseModel):
+    note: Optional[str] = Field(None, max_length=2000)
+
+
+@router.patch("/returns/{return_id}")
+async def edit_return(
+    return_id: str, data: ReturnPatch,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """The note can be corrected. Stock and money can't be edited in place: undo the return and enter it again."""
+    doc = await _one_doc(db, current, PurchaseReturn, return_id, "Return not found", lock=True)
+    await _may_note(db, current, doc)
+    if "note" in data.model_fields_set:
+        doc.note = (data.note or "").strip() or None
+    await db.commit()
+    return await get_return(return_id, db, current)
 
 
 @router.post("/returns", status_code=201)
@@ -375,12 +558,14 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
     if data.settlement == "cash":
         if not data.supplier_id:
             raise HTTPException(422, "Choose the supplier the cash refund comes from")
+        if not data.account_id:
+            raise HTTPException(422, "Choose the account the refund goes into")
         from backend.services.auth import assert_perm
         await assert_perm(db, current, "can_create_incomes")
     w = await wh.guard_action(db, current, "writeoff",
                               warehouse_id=data.warehouse_id, location_id=data.location_id)
     if not w:
-        raise HTTPException(400, "No warehouse resolved — pass warehouse_id")
+        raise HTTPException(422, "Pick a location")
     if data.supplier_id:
         sup = (await db.execute(select(Supplier).where(
             Supplier.id == data.supplier_id,
@@ -388,6 +573,11 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
         if not sup:
             raise HTTPException(404, "Supplier not found")
 
+    if data.settlement == "cash":      # the cashbox before the stock: see cash.lock_accounts
+        from backend.routers.cash import lock_accounts
+        await lock_accounts(db, current.org_id, [data.account_id])
+    else:
+        await stock_locks.hold_balances(db, supplier_id=data.supplier_id)
     from backend.services.numbering import next_number
     try:
         number = await next_number(db, current.org_id, "purchase_return")
@@ -426,10 +616,11 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
         # H-04: draw first, capturing the cost of the units actually drawn from their layers, so the
         # credit is the original purchase price of those units, not the product's moving average.
         drawn_cost: dict = {}
+        average = await stock_posting.known_cost(db, part)      # before the units leave
         drawn = await _take_stock(db, ln.part_id, w, ln.qty, doc="return",
                                   bin_id=unit.bin_id if unit else None, picks=_picks(ln, unit),
                                   spare=None if unit else bin_picks.chosen_in(data.lines[at + 1:], ln.part_id),
-                                  layer_cost=drawn_cost)
+                                  layer_cost=drawn_cost, batch_id=unit.batch_id if unit else None)
         cost = await _return_credit(db, ln.part_id, ln.unit_cost, ln.qty, drawn_cost)
         if unit is not None:
             unit.status = "written_off"
@@ -439,12 +630,9 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
         total += line_total
         db.add(PurchaseReturnLine(
             return_id=doc.id, part_id=ln.part_id, serialized_item_id=ln.serialized_item_id,
-            qty=ln.qty, unit_cost=cost, total=line_total))
-        for b, q in drawn:
-            db.add(StockMovement(
-                part_id=ln.part_id, location_id=w.location_id, warehouse_id=w.id, bin_id=b,
-                movement_type="return_to_supplier", qty=-q, created_by_id=current.id,
-                ref_type="purchase_return", ref_id=doc.id))
+            avg_cost=average, qty=ln.qty, unit_cost=cost, total=line_total))
+        _log_out(db, ln.part_id, w, drawn, drawn_cost["chunks"], movement_type="return_to_supplier",
+                 ref_type="purchase_return", doc_id=doc.id, actor_id=current.id)
 
     doc.total = total
     # settlement: credit the supplier's balance, or take cash back from an account
@@ -476,29 +664,27 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
 @router.delete("/returns/{return_id}")
 async def delete_return(
     return_id: str,
+    into: Optional[str] = None,      # its warehouse was deleted since: the one to use instead
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
     """Deleting a return puts the stock back. If the supplier has already paid the
     refund out, the payment has to go first — otherwise the books would drift."""
-    doc = (await db.execute(select(PurchaseReturn).where(
-        PurchaseReturn.id == return_id,
-        PurchaseReturn.org_id == current.org_id))).scalar_one_or_none()
-    if not doc or doc.status == "deleted":
-        raise HTTPException(404, "Return not found")
+    doc = await _one_doc(db, current, PurchaseReturn, return_id, "Return not found")
     if doc.paid:
         raise HTTPException(
             409, "This return has been paid. Delete the payment first, then the return.")
+    w = await _goes_back_to(db, current, doc, into)
     # Claim the delete before giving stock back, so a second identical request does nothing.
     # `paid` re-checked in the same statement: a payment that lands in between must win.
     if not await claim_status(db, doc, doc.status, "deleted", where=(PurchaseReturn.paid.isnot(True),)):
         raise HTTPException(409, "This return just changed (deleted or paid). Refresh and try again.")
 
-    w = await wh.resolve(db, current.org_id, warehouse_id=doc.warehouse_id)
     lines = (await db.execute(select(PurchaseReturnLine).where(
         PurchaseReturnLine.return_id == doc.id))).scalars().all()
     # Lock in the same order the create paths and a bulk adjust use, BEFORE putting stock back —
     # otherwise undoing a return beside a bulk adjust on the same products can deadlock (500).
+    await stock_locks.hold_balances(db, supplier_id=doc.supplier_id if doc.settlement == "balance" else None)
     await _lock_for_doc(db, (ln.part_id for ln in lines), w.location_id)
     for ln in lines:
         unit = None
@@ -555,32 +741,107 @@ def _ser_wo(d: WriteOff, lines: list[WriteOffLine]) -> dict:
 @router.get("/write-offs")
 async def list_write_offs(
     warehouse_id: Optional[str] = None,
+    search: Optional[str] = Query(None, max_length=200),
+    skip: int = _paging.skip_query(), limit: int = _paging.limit_query(200),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    q = select(WriteOff).where(WriteOff.org_id == current.org_id)
+    q = select(WriteOff).where(WriteOff.org_id == current.org_id, *await _my_docs(db, current, WriteOff))
     if warehouse_id:
         q = q.where(WriteOff.warehouse_id == warehouse_id)
-    rows = (await db.execute(q.order_by(WriteOff.created_at.desc()).limit(200))).scalars().all()
-    rows = await _reachable_docs(db, current, rows)      # SEC-04
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        q = q.where(or_(WriteOff.number.ilike(like), WriteOff.reason.ilike(like), WriteOff.note.ilike(like),
+                        _stands_at(WriteOff, like),
+                        _holds(WriteOffLine, WriteOffLine.write_off_id, WriteOff, like)))
+    rows, total = await _page(db, q, WriteOff, skip, limit)
     by_doc = await rows_by(db, WriteOffLine, WriteOffLine.write_off_id, [d.id for d in rows])
-    # 144bg — resolve part names once so the list view can show a readable summary row.
-    pname = await names_by_id(db, Part.id, Part.name,
-                              [ls[0].part_id for ls in by_doc.values() if ls],
-                              org_col=Part.org_id, org_id=current.org_id)
-    out = []
-    for d in rows:
-        lines = by_doc.get(d.id, [])
-        row = _ser_wo(d, lines)
-        # Summary fields the audit table binds to (part_name, qty).
-        row["qty"] = sum((ln.qty or 0) for ln in lines)
-        if lines:
-            first = pname.get(lines[0].part_id, "Item")
-            row["part_name"] = first if len(lines) == 1 else f"{first} +{len(lines) - 1} more"
-        else:
-            row["part_name"] = "—"
-        out.append(row)
-    return {"items": out}
+    first = await _first_names(db, current, by_doc)     # a readable row (part_name, qty)
+    at = await _places(db, current, rows)
+    return {"items": [{**_ser_wo(d, by_doc.get(d.id, [])), **_summary(by_doc.get(d.id, []), first),
+                       "location_name": at.get(d.warehouse_id)} for d in rows], "total": total}
+
+
+@router.get("/write-offs/suggestions")
+async def write_off_suggestions(
+    warehouse_id: Optional[str] = None,
+    within_days: int = 0,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    """Batches that are expired (or expiring within `within_days`) and still have stock —
+    a ready-made write-off list. This is the actionable other half of the expiration
+    report: instead of just telling you what's going off, it hands you the exact lines,
+    earliest-expiry first, to clear in one write-off document.
+    """
+    from datetime import timedelta
+
+    from backend.models import StockItemBatch, Warehouse
+
+    cutoff = await shop_today(db, current.org_id) + timedelta(days=max(0, within_days))
+    q = (select(StockItemBatch, Part)
+         .join(Part, StockItemBatch.part_id == Part.id)
+         .where(StockItemBatch.org_id == current.org_id,
+                StockItemBatch.qty_remaining > 0,
+                StockItemBatch.expiry_date.isnot(None),
+                func.date(StockItemBatch.expiry_date) <= cutoff))
+    if warehouse_id:
+        q = q.where(StockItemBatch.warehouse_id == warehouse_id)
+    places = await stock_places.places_for(db, current)
+    q = q.where(*places.stock(StockItemBatch.location_id, StockItemBatch.warehouse_id))
+    rows = (await db.execute(q.order_by(StockItemBatch.expiry_date))).all()
+
+    wh_names = {w.id: w.name for w in (await db.execute(select(Warehouse).where(
+        Warehouse.org_id == current.org_id))).scalars().all()}
+    today = await shop_today(db, current.org_id)
+    items = []
+    for b, p in rows:
+        exp = b.expiry_date.date() if hasattr(b.expiry_date, "date") else b.expiry_date
+        days = (exp - today).days
+        cost = float(b.unit_cost or p.avg_cost or p.cost_price or 0)
+        qty_rem = float(b.qty_remaining or 0)
+        items.append({
+            "batch_id": b.id, "part_id": p.id, "part_name": p.name, "sku": p.sku,
+            "warehouse_id": b.warehouse_id, "warehouse_name": wh_names.get(b.warehouse_id, "—"),
+            "qty": qty_rem, "expiry_date": exp.isoformat(), "days_left": days,
+            "expired": days < 0, "unit_cost": q2(cost),
+            "value_at_risk": q2(qty_rem * cost),
+        })
+    return {"items": items,
+            "total_value": q2(sum(i["value_at_risk"] for i in items))}
+
+
+@router.get("/write-offs/{doc_id}")
+async def get_write_off(
+    doc_id: str,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(get_current_employee),
+):
+    doc = await _one_doc(db, current, WriteOff, doc_id, "Write-off not found")
+    lines = (await db.execute(select(WriteOffLine).where(WriteOffLine.write_off_id == doc.id))).scalars().all()
+    return await _with_names(db, current, _ser_wo(doc, lines), doc)
+
+
+class WriteOffPatch(BaseModel):
+    reason: Optional[str] = Field(None, max_length=120)
+    note: Optional[str] = Field(None, max_length=2000)
+
+
+@router.patch("/write-offs/{doc_id}")
+async def edit_write_off(
+    doc_id: str, data: WriteOffPatch,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """Correct why it was written off. Quantities are corrected line by line, below."""
+    doc = await _one_doc(db, current, WriteOff, doc_id, "Write-off not found", lock=True)
+    await _may_note(db, current, doc)
+    if doc.status == "reverted":
+        raise HTTPException(409, "This write-off has been undone")
+    for k in data.model_fields_set:
+        setattr(doc, k, (getattr(data, k) or "").strip() or None)
+    await db.commit()
+    return await get_write_off(doc_id, db, current)
 
 
 @router.post("/write-offs", status_code=201)
@@ -603,7 +864,7 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
     w = await wh.guard_action(db, current, "writeoff",
                               warehouse_id=data.warehouse_id, location_id=data.location_id)
     if not w:
-        raise HTTPException(400, "No warehouse resolved — pass warehouse_id")
+        raise HTTPException(422, "Pick a location")
 
     from backend.services.numbering import next_number
     try:
@@ -638,7 +899,10 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
                 raise HTTPException(409, f"{unit.serial_number} isn't in stock here")
         await _assert_free(db, part, w, ln.qty, doc="write off")   # H-10: don't take job-reserved units
         cost = await _cost(db, ln.part_id, ln.unit_cost)
-        drawn = await _take_stock(db, ln.part_id, w, ln.qty, doc="write off",
+        drawn_cost: dict = {}
+        average = await stock_posting.known_cost(db, part)      # before the units leave
+        drawn = await _take_stock(db, ln.part_id, w, ln.qty, doc="write off", layer_cost=drawn_cost,
+                                  batch_id=unit.batch_id if unit else None,
                                   bin_id=unit.bin_id if unit else None, picks=_picks(ln, unit),
                                   spare=None if unit else bin_picks.chosen_in(data.lines[at + 1:], ln.part_id))
         if ln.serialized_item_id:
@@ -649,14 +913,12 @@ async def _create_write_off(data: WriteOffIn, db: AsyncSession, current: Employe
         total += cost * Decimal(str(ln.qty))
         db.add(WriteOffLine(
             write_off_id=doc.id, part_id=ln.part_id, qty=ln.qty, unit_cost=cost,
+            avg_cost=average,
             serialized_item_id=ln.serialized_item_id,
             bin_id=drawn[0][0],      # the bin actually drawn (the first of several: the movements list all)
             comment=ln.comment, comment_public=ln.comment_public))
-        for b, q in drawn:
-            db.add(StockMovement(
-                part_id=ln.part_id, location_id=w.location_id, warehouse_id=w.id, bin_id=b,
-                movement_type="writeoff", qty=-q, created_by_id=current.id,
-                ref_type="write_off", ref_id=doc.id))
+        _log_out(db, ln.part_id, w, drawn, drawn_cost["chunks"], movement_type="writeoff",
+                 ref_type="write_off", doc_id=doc.id, actor_id=current.id)
 
     doc.total_cost = total
     await db.commit()
@@ -682,6 +944,7 @@ class WriteOffLinePatch(BaseModel):
 @router.patch("/write-offs/{doc_id}/lines/{line_id}")
 async def edit_write_off_line(
     doc_id: str, line_id: str, data: WriteOffLinePatch,
+    into: Optional[str] = None,      # its warehouse was deleted since: where units given back go instead
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
@@ -692,11 +955,7 @@ async def edit_write_off_line(
     both take the same delta and an edit can't land on a write-off a concurrent revert just undid
     (the revert's conditional status UPDATE waits for this lock). A line that names a serial unit,
     or any line of a serialized product, keeps its qty: each unit is its own line."""
-    doc = (await db.execute(select(WriteOff).where(
-        WriteOff.id == doc_id, WriteOff.org_id == current.org_id)
-        .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
-    if not doc:
-        raise HTTPException(404, "Write-off not found")
+    doc = await _one_doc(db, current, WriteOff, doc_id, "Write-off not found", lock=True)
     if doc.status == "reverted":
         raise HTTPException(409, "This write-off has been reverted")
     ln = (await db.execute(select(WriteOffLine).where(
@@ -708,26 +967,34 @@ async def edit_write_off_line(
         part = (await db.execute(select(Part).where(
             Part.id == ln.part_id, Part.org_id == current.org_id))).scalar_one_or_none()
         if ln.serialized_item_id or (part is not None and part.serialized):
-            raise HTTPException(422, "This line is one serialized unit — its quantity can't change. "
+            raise HTTPException(422, "This line is one serialized unit, so its quantity can't change. "
                                      "Add or remove a line naming each IMEI / serial instead.")
         if part is not None:
             stock_rows.check_whole(part, data.qty)
 
-    w = await wh.resolve(db, current.org_id, warehouse_id=doc.warehouse_id)
     if data.qty is not None and data.qty != ln.qty:
         if data.qty <= 0:
-            raise HTTPException(400, "Quantity must be positive — delete the document instead")
+            raise HTTPException(400, "Quantity must be above zero. To undo it, delete the document instead")
         delta = data.qty - ln.qty
+        w = await _goes_back_to(db, current, doc, into) if delta < 0 else await wh.of_document(
+            db, current.org_id, doc.warehouse_id)
         if delta > 0:
-            for b, q in await _take_stock(db, ln.part_id, w, delta, doc="write off", bin_id=ln.bin_id):
-                db.add(StockMovement(
-                    part_id=ln.part_id, location_id=w.location_id, warehouse_id=w.id, bin_id=b,
-                    movement_type="writeoff_adjust", qty=-q, created_by_id=current.id,
-                    ref_type="write_off", ref_id=doc.id))
+            if w is not None and w.deleted_at is not None:
+                raise HTTPException(409, f"“{w.name}” was deleted, so there is nothing left in it to write off. "
+                                         f"Write the rest off from another warehouse.")
+            w = await wh.guard_action(db, current, "writeoff", warehouse=w, warehouse_id=doc.warehouse_id)
+            if part is not None:
+                await _assert_free(db, part, w, delta, doc="write off")     # H-10, as on the first save
+            more: dict = {}
+            drawn = await _take_stock(db, ln.part_id, w, delta, doc="write off", bin_id=ln.bin_id, layer_cost=more)
+            _log_out(db, ln.part_id, w, drawn, more["chunks"], movement_type="writeoff_adjust",
+                     ref_type="write_off", doc_id=doc.id, actor_id=current.id)
         else:     # council M5: the units go back on the cost layers too, as a revert does
             await _put_back(db, w, ln, -delta, ref_type="write_off", doc_id=doc.id,
                             movement_type="writeoff_adjust", actor_id=current.id)
         ln.qty = data.qty
+    else:
+        await _may_note(db, current, doc)
     if data.comment is not None:
         ln.comment = data.comment
     if data.comment_public is not None:
@@ -744,21 +1011,19 @@ async def edit_write_off_line(
 @router.delete("/write-offs/{doc_id}")
 async def delete_write_off(
     doc_id: str,
+    into: Optional[str] = None,      # its warehouse was deleted since: the one to use instead
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
     """Deleting a write-off **restores the stock** — that's the whole point of making
     it a document. The document is kept as reverted rather than erased."""
-    doc = (await db.execute(select(WriteOff).where(
-        WriteOff.id == doc_id, WriteOff.org_id == current.org_id))).scalar_one_or_none()
-    if not doc:
-        raise HTTPException(404, "Write-off not found")
+    doc = await _one_doc(db, current, WriteOff, doc_id, "Write-off not found")
     if doc.status == "reverted":
         return {"ok": True, "already_reverted": True}
+    w = await _goes_back_to(db, current, doc, into)
     if not await claim_status(db, doc, doc.status, "reverted", reverted_at=now_utc()):
         return {"ok": True, "already_reverted": True}   # a concurrent request got there first
 
-    w = await wh.resolve(db, current.org_id, warehouse_id=doc.warehouse_id)
     lines = (await db.execute(select(WriteOffLine).where(
         WriteOffLine.write_off_id == doc.id))).scalars().all()
     # Lock in the same order the create paths and a bulk adjust use, BEFORE putting stock back —
@@ -787,54 +1052,6 @@ async def delete_write_off(
 # Build 93's postings-as-documents endpoints were removed (audit 29 Oct 2026): the UI posts
 # stock through /api/inventory/postings (services/stock_posting), and the second engine here
 # had drifted from it. Old Posting rows stay in the database.
-
-
-# ══ Build 109: expired-stock suggestions (FEFO clearance) ════════════════════
-@router.get("/write-offs/suggestions")
-async def write_off_suggestions(
-    warehouse_id: Optional[str] = None,
-    within_days: int = 0,
-    db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
-):
-    """Batches that are expired (or expiring within `within_days`) and still have stock —
-    a ready-made write-off list. This is the actionable other half of the expiration
-    report: instead of just telling you what's going off, it hands you the exact lines,
-    earliest-expiry first, to clear in one write-off document.
-    """
-    from datetime import timedelta
-
-    from backend.models import StockItemBatch, Warehouse
-
-    cutoff = await shop_today(db, current.org_id) + timedelta(days=max(0, within_days))
-    q = (select(StockItemBatch, Part)
-         .join(Part, StockItemBatch.part_id == Part.id)
-         .where(StockItemBatch.org_id == current.org_id,
-                StockItemBatch.qty_remaining > 0,
-                StockItemBatch.expiry_date.isnot(None),
-                func.date(StockItemBatch.expiry_date) <= cutoff))
-    if warehouse_id:
-        q = q.where(StockItemBatch.warehouse_id == warehouse_id)
-    rows = (await db.execute(q.order_by(StockItemBatch.expiry_date))).all()
-
-    wh_names = {w.id: w.name for w in (await db.execute(select(Warehouse).where(
-        Warehouse.org_id == current.org_id))).scalars().all()}
-    today = await shop_today(db, current.org_id)
-    items = []
-    for b, p in rows:
-        exp = b.expiry_date.date() if hasattr(b.expiry_date, "date") else b.expiry_date
-        days = (exp - today).days
-        cost = float(b.unit_cost or p.avg_cost or p.cost_price or 0)
-        qty_rem = float(b.qty_remaining or 0)
-        items.append({
-            "batch_id": b.id, "part_id": p.id, "part_name": p.name, "sku": p.sku,
-            "warehouse_id": b.warehouse_id, "warehouse_name": wh_names.get(b.warehouse_id, "—"),
-            "qty": qty_rem, "expiry_date": exp.isoformat(), "days_left": days,
-            "expired": days < 0, "unit_cost": q2(cost),
-            "value_at_risk": q2(qty_rem * cost),
-        })
-    return {"items": items,
-            "total_value": q2(sum(i["value_at_risk"] for i in items))}
 
 
 async def _atomic_add(db, obj, attr, delta, *, round_to=None):

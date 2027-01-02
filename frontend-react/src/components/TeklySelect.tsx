@@ -9,8 +9,11 @@ import { Check, Search } from "lucide-react";
 // - The open list is a Tekly panel (light and dark) instead of the operating system's menu;
 //   long lists (more than 12 choices) get a search box.
 // - On touch screens (phones, tablets) it stays a native <select>: their wheel picker is better.
+// - `onSearch`: the options are only the first of many, and the server finds the rest. The panel then
+//   shows what the caller found, also on touch screens (a wheel can't search).
 
-type Opt = { value: string; label: string; disabled?: boolean; group?: string };
+type Opt = { value: string; label: string; disabled?: boolean; hidden?: boolean; group?: string };
+type Searched = { /** called with the text, "" when the panel closes */ onSearch?: (text: string) => void; /** the answer is on its way */ searching?: boolean; /** the last search got no answer: say so and offer it again */ searchFailed?: boolean; searchHint?: string };
 
 function textOf(node: ReactNode): string {
   if (node == null || typeof node === "boolean") return "";
@@ -24,7 +27,7 @@ function collect(children: ReactNode, group?: string, out: Opt[] = []): Opt[] {
   Children.forEach(children, (c) => {
     if (!isValidElement(c)) return;
     const p = c.props as any;
-    if (c.type === "option") out.push({ value: String(p.value ?? textOf(p.children)), label: textOf(p.children), disabled: !!p.disabled, group });
+    if (c.type === "option") out.push({ value: String(p.value ?? textOf(p.children)), label: textOf(p.children), disabled: !!p.disabled, hidden: !!p.hidden, group });
     else if (c.type === "optgroup") collect(p.children, p.label, out);
     else if (p && p.children) collect(p.children, group, out);   // fragments and wrappers
   });
@@ -35,35 +38,41 @@ const isTouch = () => typeof window !== "undefined" && !!window.matchMedia?.("(p
 // Unit tests drive the native control (fireEvent / selectOptions); TeklySelect.test.tsx covers the panel.
 const NATIVE_IN_TESTS = import.meta.env.MODE === "test";
 
-export default function TeklySelect(props: SelectHTMLAttributes<HTMLSelectElement> & { forcePanel?: boolean }) {
-  const { forcePanel, ...native } = props;
+export default function TeklySelect(props: SelectHTMLAttributes<HTMLSelectElement> & { forcePanel?: boolean } & Searched) {
+  const { forcePanel, onSearch, searching, searchFailed, searchHint, ...native } = props;
   const { children, value, onChange, disabled, className = "", id, title, style, onBlur, autoFocus, ...rest } = native;
   const [touch] = useState(isTouch);
-  if (!forcePanel && (touch || NATIVE_IN_TESTS)) return <select {...native} />;
+  if (!forcePanel && ((touch && !onSearch) || NATIVE_IN_TESTS)) return <select {...native} />;
   const aria = Object.fromEntries(Object.entries(rest).filter(([k]) => k.startsWith("aria-") || k.startsWith("data-")));
   return <Menu opts={collect(children)} value={value == null ? "" : String(value)} disabled={!!disabled} className={className}
-    id={id} title={title} style={style} autoFocus={autoFocus} aria={aria}
+    id={id} title={title} style={style} autoFocus={autoFocus} aria={aria} onSearch={onSearch} searching={searching} searchFailed={searchFailed} searchHint={searchHint}
     onBlur={onBlur as any}
     onPick={(v) => onChange?.({ target: { value: v }, currentTarget: { value: v } } as any)} />;
 }
 
-function Menu({ opts, value, disabled, className, id, title, style, autoFocus, aria, onBlur, onPick }: {
+function Menu({ opts, value, disabled, className, id, title, style, autoFocus, aria, onBlur, onPick, onSearch, searching, searchFailed, searchHint }: {
   opts: Opt[]; value: string; disabled: boolean; className: string; id?: string; title?: string; style?: React.CSSProperties;
   autoFocus?: boolean; aria: Record<string, any>; onBlur?: () => void; onPick: (v: string) => void;
-}) {
+} & Searched) {
   const btn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const listId = useId();
   const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
+  const [q, setText] = useState("");
+  const searched = useRef(false);      // the search box stays while the panel is open, whatever the answer was
+  const wanted = useRef(false);        // Enter came before the answer (a scanner types faster than the server): pick when it's here
+  const setQ = (v: string) => { wanted.current = false; searched.current = !!v || open; setText(v); onSearch?.(v); };
   const [active, setActive] = useState(-1);
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; width: number; maxH: number } | null>(null);
   const cur = opts.find((o) => o.value === value);
-  const searchable = opts.length > 12;
+  if (searchFailed) searched.current = true;
+  const searchable = opts.length > 12 || (!!onSearch && (!!q || !!searchFailed || searched.current));
   const shown = useMemo(() => {
     const n = q.trim().toLowerCase();
-    return n ? opts.filter((o) => o.label.toLowerCase().includes(n) || o.value.toLowerCase().includes(n)) : opts;
-  }, [opts, q]);
+    if (!n) return opts;
+    if (onSearch && !searching) return opts.filter((o) => o.value && !o.hidden);   // the server's matches, as they are
+    return opts.filter((o) => !o.hidden && (o.label.toLowerCase().includes(n) || o.value.toLowerCase().includes(n)));
+  }, [opts, q, searching]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const place = () => {
     const r = btn.current?.getBoundingClientRect(); if (!r) return;
@@ -82,10 +91,15 @@ function Menu({ opts, value, disabled, className, id, title, style, autoFocus, a
     window.addEventListener("resize", place); window.addEventListener("scroll", reflow, true);
     return () => { document.removeEventListener("mousedown", close); window.removeEventListener("resize", place); window.removeEventListener("scroll", reflow, true); };
   }, [open]); // eslint-disable-line
-  useEffect(() => { if (open) { setActive(Math.max(0, shown.findIndex((o) => o.value === value))); } else { setQ(""); } }, [open]); // eslint-disable-line
+  useEffect(() => { if (open) { setActive(Math.max(0, shown.findIndex((o) => o.value === value))); } else { searched.current = false; if (q) setQ(""); } }, [open]); // eslint-disable-line
   useEffect(() => { (panel.current?.querySelector(`[data-i="${active}"]`) as HTMLElement | null)?.scrollIntoView?.({ block: "nearest" }); }, [active]);
 
   const pick = (o?: Opt) => { if (!o || o.disabled) return; setOpen(false); btn.current?.focus(); if (o.value !== value) onPick(o.value); };
+  useEffect(() => {
+    if (searching || !wanted.current) return;
+    wanted.current = false;
+    if (open && !searchFailed) pick(shown[0]);
+  }, [searching]); // eslint-disable-line react-hooks/exhaustive-deps
   const move = (d: number) => {
     if (!shown.length) return;
     let i = active;
@@ -95,7 +109,7 @@ function Menu({ opts, value, disabled, className, id, title, style, autoFocus, a
   const keys = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") { e.preventDefault(); open ? move(1) : setOpen(true); }
     else if (e.key === "ArrowUp") { e.preventDefault(); open ? move(-1) : setOpen(true); }
-    else if (e.key === "Enter" || (e.key === " " && !searchable)) { if (open) { e.preventDefault(); pick(shown[active]); } }
+    else if (e.key === "Enter" || (e.key === " " && !searchable)) { if (open) { e.preventDefault(); if (searching) wanted.current = true; else if (!searchFailed) pick(shown[active]); } }
     else if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); btn.current?.focus(); }
     else if (e.key === "Tab") setOpen(false);
     else if (!searchable && open && e.key.length === 1) {   // type-ahead on short lists
@@ -123,7 +137,7 @@ function Menu({ opts, value, disabled, className, id, title, style, autoFocus, a
           {searchable && (
             <div className="relative p-1 flex-shrink-0">
               <Search aria-hidden size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none" />
-              <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setActive(0); }} placeholder="Search…" aria-label="Search the list"
+              <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setActive(0); }} placeholder={searchHint || "Search…"} aria-label="Search the list"
                 className="glass-input h-9 w-full pl-8 pr-3 rounded-xl text-sm" />
             </div>
           )}
@@ -143,7 +157,8 @@ function Menu({ opts, value, disabled, className, id, title, style, autoFocus, a
                 </div>
               );
             })}
-            {shown.length === 0 && <p className="px-3 py-3 text-xs text-ink-tertiary">Nothing matches “{q}”.</p>}
+            {searchFailed && !searching && <p role="alert" className="px-3 py-3 text-xs text-rose-700">Couldn't search. <button type="button" onClick={() => onSearch?.(q)} className="hit44 font-medium underline">Try again</button></p>}
+            {shown.length === 0 && !(searchFailed && !searching) && <p className="px-3 py-3 text-xs text-ink-tertiary">{searching ? "Searching…" : `Nothing matches “${q}”.`}</p>}
           </div>
         </div>, document.body)}
     </>

@@ -163,6 +163,18 @@ async def post_transaction(db, org_id, account_id, txn_type, amount, *,
     return txn
 
 
+async def lock_accounts(db, org_id, account_ids) -> None:
+    """Row-lock the cashboxes a request will post to, in id order, before it locks anything that a payment
+    takes after its cashbox. The one order: the document itself (sale, job), cashboxes, the customer, stock,
+    then coupon and gift card. post_transaction takes the same lock, one cashbox at a time, so whoever posts
+    to several, or moves stock or a customer's balance first, calls this before. Checks nothing: an unknown
+    cashbox is refused where it is used. SQLite ignores the lock."""
+    ids = sorted({a for a in account_ids if a})
+    if ids:     # NO KEY UPDATE, as the balance update takes: a row that only names the cashbox needn't wait
+        await db.execute(select(Account.id).where(Account.org_id == org_id, Account.id.in_(ids))
+                         .order_by(Account.id).with_for_update(key_share=True))
+
+
 async def open_drawer_shift(db, org_id, acc) -> Optional[str]:
     """The open cash shift a cash till belongs to, when unambiguous: for a location-scoped till,
     that location's open shift; for a company-wide till, the single org-wide open shift."""

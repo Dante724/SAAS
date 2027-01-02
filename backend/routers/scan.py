@@ -139,11 +139,12 @@ async def _resolve(db: AsyncSession, current: Employee, code: str, serial: str |
     #    next scans mean; elsewhere it opens the bin. A typed bin name is tried after products.
     from backend.routers.bins import find_by_code
     from backend.services import bin_picks
-    role = await scoping.role_for(db, current)
+    from backend.services import warehouses
+    reach = await warehouses.reach(db, current)
     bins_on = await bin_picks.enabled(db, org)      # setting off: a bin label means nothing here
 
     def _bin_hit(b):
-        if not scoping.may_use_warehouse(role, b.location_id):
+        if not warehouses.reachable(reach, b.location_id, b.warehouse_id):
             return {"matched": False, "code": code, "message": "Your role doesn't include that bin's warehouse."}, "bin"
         return {"matched": True, "type": "bin", "id": b.id, "route": "/inventory?tab=bins", "label": b.name,
                 "location_id": b.location_id, "warehouse_id": b.warehouse_id, "barcode": b.barcode}, "bin"

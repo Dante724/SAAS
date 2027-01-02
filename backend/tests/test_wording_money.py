@@ -113,7 +113,7 @@ async def test_po_message_to_supplier_leaves_out_the_total(client, db):
     assert r.status_code == 200 and r.json()["logged"], r.text
     bodies = (await db.execute(select(InboxMessage.body).where(InboxMessage.org_id == org.id))).scalars().all()
     # The saved copy is readable by staff without the purchase-price right, so it carries no money.
-    assert any("item(s)" in b for b in bodies), bodies
+    assert any("4 x Screen" in b for b in bodies), bodies
     assert not any("1,200" in b or "1200" in b or "total" in b.lower() for b in bodies), bodies
 
 

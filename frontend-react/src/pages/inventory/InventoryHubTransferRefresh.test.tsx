@@ -39,12 +39,10 @@ afterEach(() => vi.unstubAllGlobals());
 describe("Transfers › create while on the tab", () => {
   it("shows the new transfer without leaving the tab", async () => {
     render(<MemoryRouter initialEntries={["/inventory?tab=transfers"]}><InventoryHub /></MemoryRouter>);
-    await userEvent.click(await screen.findByRole("button", { name: "More" }));
-    await userEvent.click(await screen.findByText("Transfers"));
     await userEvent.click(await screen.findByRole("button", { name: /New transfer/ }));
     const pick = (await screen.findByText("Select product…")).closest("select")!;
     await userEvent.selectOptions(pick, "p1");
-    await userEvent.click(screen.getByRole("button", { name: "Create stock transfer" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create transfer" }));
     expect(await screen.findByText("Draft")).toBeInTheDocument();
   });
 });

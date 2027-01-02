@@ -110,7 +110,8 @@ async def test_po_send_with_email_is_recorded(client, db):
     r = await client.post(f"/api/inventory/po/{po_id}/send", json={"channel": "email"}, headers=H)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body.get("delivered") is True and body.get("logged") is True
+    # no email provider is connected here: kept in the inbox, and the answer says it didn't go out
+    assert body.get("logged") is True and body.get("delivered") is False and "isn't set up" in body["message"]
 
 
 # ── H-22: commission on counter (POS) sales ───────────────────────────────────

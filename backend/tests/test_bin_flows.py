@@ -676,10 +676,12 @@ async def test_with_bins_off_no_answer_names_a_bin(client):
 
 
 async def test_rows_are_locked_in_a_fixed_order():
-    from backend.services import stock_rows
+    from backend.services import stock_locks, stock_rows
     seen = []
 
     class Db:
+        info = {stock_locks._HELD: {"p": None}}      # the product itself comes first (test_stock_lock_order)
+
         async def execute(self, q):
             seen.append(str(q))
             raise RuntimeError

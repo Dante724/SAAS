@@ -93,14 +93,14 @@ def problem(kind: str, value: Optional[str]) -> Optional[str]:
         if len(value) not in (15, 16):
             return f"An IMEI has 15 digits — this has {len(value)}."
         if len(value) == 15 and not _luhn_ok(value):
-            return "This IMEI's check digit doesn't match — probably a typo."
+            return "This IMEI's check digit doesn't match. It is probably a typo."
     elif kind == "vin":
         if len(value) != 17:
             return f"A VIN has 17 characters — this has {len(value)}."
         if re.search(r"[IOQ]", value):
             return "VINs never contain I, O or Q — check for 1 / 0 mix-ups."
         if not _vin_check_ok(value):
-            return "This VIN's check digit doesn't match — probably a typo (non-North-American VINs may differ)."
+            return "This VIN's check digit doesn't match. It is probably a typo (non-North-American VINs may differ)."
     elif kind == "hin":
         if len(value) not in (12, 14):
             return f"A HIN has 12 characters — this has {len(value)}."

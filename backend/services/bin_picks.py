@@ -121,7 +121,7 @@ async def settle(db, org_id: str, part, picks, location_id: str, qty: float, *, 
          .outerjoin(StorageBin, StorageBin.id == L.bin_id)
          .where(L.part_id == part.id, L.location_id == location_id, L.qty_available > 0,
                 or_(L.bin_id.is_(None), StorageBin.active == True)))  # noqa: E712
-    reach = await _wh.reach(db)
+    reach = await _wh.reach_to_move(db)
     if reach is not None:
         q = q.where(_wh.reach_clause(reach))
     loose = None if rows is None else {r.id for r in rows}
@@ -189,7 +189,7 @@ async def bins_of(db, part_ids, location_id: Optional[str] = None) -> dict:
     q = select(StockLevel).where(StockLevel.part_id.in_(list(part_ids)), StockLevel.qty_available > 0)
     if location_id:
         q = q.where(StockLevel.location_id == location_id)
-    reach = await _wh.reach(db)
+    reach = await _wh.reach_to_move(db)
     if reach is not None:
         q = q.where(_wh.reach_clause(reach))
     found = (await db.execute(q)).scalars().all()
@@ -217,6 +217,28 @@ async def enabled(db, org_id: str) -> bool:
 async def put_in(db, org_id: str, bin_id: Optional[str]) -> Optional[str]:
     """The bin named for stock coming in; ignored while the shop's bins are off."""
     return bin_id if bin_id and await enabled(db, org_id) else None
+
+
+async def guard(db, current, action: str, location_id: str, bin_ids, *, auto=()):
+    """May this person do `action` in the warehouses of these bins (none named: the location's default
+    one)? Returns the warehouse the stock lands in or leaves first. `auto` are bins a screen filled in:
+    one that is gone or elsewhere is passed over, as it is when the stock moves."""
+    from backend.models import StorageBin
+    from backend.services import warehouses as _wh
+    first = None
+    auto = {x for x in auto if x}
+    if auto:
+        bin_ids = [*bin_ids, *sorted((await db.execute(select(StorageBin.id).where(
+            StorageBin.id.in_(auto), StorageBin.org_id == current.org_id, StorageBin.location_id == location_id,
+            StorageBin.active == True))).scalars().all())]  # noqa: E712
+    for b in dict.fromkeys(x for x in bin_ids if x) or [None]:
+        at = None
+        if b:
+            await stock_rows.check_bin(db, current.org_id, location_id, b)
+            at = await stock_rows.warehouse_for(db, location_id, b)
+        w = await _wh.guard_action(db, current, action, warehouse_id=at, location_id=location_id)
+        first = first or w
+    return first
 
 
 async def taken_for_order(db, order_id: str) -> dict:

@@ -81,13 +81,13 @@ class TillCheck:
                 "requested_pct": self.requested_pct, "max_pct": self.max_pct, "fingerprint": self.fingerprint}
 
 
-def fingerprint(data) -> str:
-    """What a manager approves: the customer, the flat discount and each line's item, quantity,
+def fingerprint(data, location_id) -> str:
+    """What a manager approves: the branch that sells, the customer, the flat discount and each line's item, quantity,
     price and discount. The tender (cashbox, cash handed over, gift card, points) and serials are
     left out, so switching cash/card or scanning a serial after approval keeps it valid."""
     lines = [[li.kind, li.ref_id or "", (li.description or "") if not li.ref_id else "", float(li.qty),
               round(float(li.unit_price), 4), round(float(li.discount or 0), 4)] for li in data.lines]
-    body = {"client_id": data.client_id or "", "discount": round(float(data.discount or 0), 4), "lines": lines}
+    body = {"location_id": location_id or "", "client_id": data.client_id or "", "discount": round(float(data.discount or 0), 4), "lines": lines}
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
@@ -144,7 +144,7 @@ async def check_sale(db, current, data, location_id) -> TillCheck:
     """Judge a cart against its list prices and this person's rights. Raises 403 discount_denied /
     price_denied for a role at "No"; otherwise returns what (if anything) needs approval."""
     from backend.services.rights import discount_decision, perm_level
-    chk = TillCheck(fingerprint=fingerprint(data))
+    chk = TillCheck(fingerprint=fingerprint(data, location_id))
     prices = await list_prices(db, current.org_id, data.lines, location_id)
     line_pcts, list_gross, net_total = [], 0.0, 0.0
     for _i, (li, lp) in enumerate(zip(data.lines, prices)):

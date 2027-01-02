@@ -2,14 +2,17 @@
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
+from backend.core import paging as _paging
 from backend.db.database import get_db
 from backend.models import AssetProductConversion, Device, Employee, Part
 from backend.services import conversion as conv_svc
+from backend.services import stock_places
 from backend.services.dates import parse_date
 from backend.services.auth import get_current_employee, require_perm
 
@@ -24,12 +27,22 @@ async def list_conversions(
     employee_id: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    search: Optional[str] = Query(None, max_length=200),
+    skip: int = _paging.skip_query(), limit: int = _paging.limit_query(200),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
     """The Conversions page: every conversion document, newest first, filterable by
     direction, product, asset, employee and date."""
-    q = select(AssetProductConversion).where(AssetProductConversion.org_id == current.org_id)
+    A = AssetProductConversion
+    q = select(A).where(A.org_id == current.org_id)
+    places = await stock_places.places_for(db, current)
+    if not places.all:       # where the device or the unit is
+        from backend.models import SerializedItem
+        dev, unit = aliased(Device), aliased(SerializedItem)
+        at = func.coalesce(dev.location_id, unit.location_id)
+        q = q.outerjoin(dev, dev.id == A.device_id).outerjoin(unit, unit.id == A.serialized_item_id).where(
+            or_(at.is_(None), and_(true(), *places.conds(at))))
     if direction:
         q = q.where(AssetProductConversion.direction == direction)
     if part_id:
@@ -44,8 +57,16 @@ async def list_conversions(
     if date_to:
         q = q.where(AssetProductConversion.created_at <= datetime.combine(
             parse_date(date_to, "date_to"), datetime.max.time()))
-    rows = (await db.execute(
-        q.order_by(AssetProductConversion.created_at.desc()).limit(300))).scalars().all()
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        q = q.where(or_(A.serial_identifier.ilike(like),
+                        A.part_id.in_(select(Part.id).where(Part.org_id == current.org_id, Part.name.ilike(like))),
+                        A.device_id.in_(select(Device.id).where(or_(
+                            Device.brand.ilike(like), Device.model.ilike(like),
+                            (func.coalesce(Device.brand, "") + " " + func.coalesce(Device.model, "")).ilike(like))))))
+    total = (await db.execute(select(func.count()).select_from(q.with_only_columns(A.id).subquery()))).scalar() or 0
+    rows = (await db.execute(q.order_by(A.created_at.desc(), A.id.desc())
+                             .offset(skip).limit(_paging.clamp(limit)))).scalars().all()
 
     # decorate with display names so the list is clickable without N+1 on the client
     part_ids = {r.part_id for r in rows if r.part_id}
@@ -65,7 +86,15 @@ async def list_conversions(
         d["asset_name"] = " ".join(x for x in [dev.brand, dev.model] if x) if dev else None
         d["employee_name"] = emps.get(r.created_by_id)
         items.append(d)
-    return {"items": items}
+    return {"items": items, "total": total}
+
+
+async def _unit_here(db, current, unit_id: str) -> None:
+    from backend.models import SerializedItem
+    u = (await db.execute(select(SerializedItem).where(
+        SerializedItem.id == unit_id, SerializedItem.org_id == current.org_id))).scalar_one_or_none()
+    if u is not None:
+        await stock_places.require(db, current, u.location_id, u.warehouse_id)
 
 
 @router.get("/prefill/product/{unit_id}")
@@ -74,6 +103,7 @@ async def prefill_product(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
+    await _unit_here(db, current, unit_id)
     return await conv_svc.prefill_product_to_asset(db, current.org_id, unit_id)
 
 
@@ -107,6 +137,7 @@ async def convert_product_to_asset(
 ):
     if data.owner_type not in ("company", "client", "supplier"):
         raise HTTPException(400, "owner_type must be company|client|supplier")
+    await _unit_here(db, current, data.serialized_item_id)
     device, conv = await conv_svc.product_to_asset(
         db, current.org_id, current.id,
         unit_id=data.serialized_item_id, owner_type=data.owner_type,
@@ -150,4 +181,4 @@ async def delete_conversion(conversion_id: str):
     """Conversion documents are immutable. Reverse by converting the other way."""
     raise HTTPException(
         405, "Conversion documents can't be deleted. To reverse one, convert the item "
-             "back the other way — that writes a second document and links the pair.")
+             "back the other way. That writes a second document and links the pair.")

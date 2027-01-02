@@ -235,6 +235,9 @@ async def _media_store_unavailable(_request, exc: MediaStoreUnavailable):
     return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
+from backend.core.deadlock_retry import DeadlockRetryMiddleware  # noqa: E402
+
+app.add_middleware(DeadlockRetryMiddleware)      # first added = innermost: it sees the routes' own errors
 app.add_middleware(CostRedactionMiddleware)
 # Which app (Tekly Go or the web) made the request; write sites read it via column defaults.
 from backend.core.client_source import ClientSourceMiddleware  # noqa: E402

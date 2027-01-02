@@ -43,7 +43,7 @@ export function pickDefault(fitting: Tpl[], last: string | null, all: Tpl[], ite
   return wo ? wo.id : STICKER;
 }
 
-export default function PrintMenu({ orderId, status, canInvoices = true, onSticker, onItemised, itemisedType = "work_order", autoPrint, onPrinted, onError }: {
+export default function PrintMenu({ orderId, status, canInvoices = true, onSticker, onItemised, itemisedType = "work_order", autoPrint, onPrinted, onError, short = false }: {
   orderId: string;
   status?: string | null;
   /** "View invoices": without it the menu offers no invoice templates. */
@@ -58,6 +58,8 @@ export default function PrintMenu({ orderId, status, canInvoices = true, onStick
   /** After one of the job's own documents printed. */
   onPrinted?: () => void | Promise<void>;
   onError: (msg: string) => void;
+  /** On a phone: the button says "Print"; its name still says what. */
+  short?: boolean;
 }) {
   const [fitting, setFitting] = useState<Tpl[]>([]);
   const [all, setAll] = useState<Tpl[]>([]);
@@ -170,9 +172,9 @@ export default function PrintMenu({ orderId, status, canInvoices = true, onStick
   );
   return (
     <div className="flex items-stretch rounded-md bg-white shadow-control">
-      <button type="button" onClick={() => print(choice)} disabled={busy}
+      <button type="button" onClick={() => print(choice)} disabled={busy} aria-label={short && !busy ? `Print ${midSentence(nameOf(choice))}` : undefined}
         className="hit44 inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-l-md px-3 text-sm font-medium text-ink-primary hover:bg-slate-50 disabled:opacity-60 max-sm:h-11">
-        <M n="print" c="text-base text-ink-tertiary" />{busy ? "Preparing…" : `Print ${midSentence(nameOf(choice))}`}</button>
+        <M n="print" c="text-base text-ink-tertiary" />{busy ? "Preparing…" : short ? "Print" : `Print ${midSentence(nameOf(choice))}`}</button>
       <button type="button" data-print-menu={orderId} aria-label="Choose what to print" aria-expanded={open}
         onClick={() => setOpen((v) => !v)} disabled={busy}
         className="hit44 grid h-[34px] place-items-center rounded-r-md border-l border-hairline px-2 text-ink-tertiary hover:bg-slate-50 hover:text-ink-primary max-sm:h-11">

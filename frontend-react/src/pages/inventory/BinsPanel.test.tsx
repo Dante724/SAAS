@@ -76,7 +76,7 @@ describe("Bins", () => {
   it("searches by code, and says so when a scanned code isn't a bin", async () => {
     render(<BinsPanel />);
     await screen.findByText("A1");
-    const box = screen.getByRole("textbox", { name: "Search bins" });
+    const box = screen.getByRole("searchbox", { name: "Search bins" });
     await userEvent.type(box, "0001");
     expect(screen.queryByText("B1")).toBeNull();
     await userEvent.clear(box);
