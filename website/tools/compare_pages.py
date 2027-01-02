@@ -19,7 +19,7 @@ COMPETITORS = [
         "slug": "repairdesk", "alt_for": "phone, computer and electronics repair shops", "name": "RepairDesk",
         "title": "Teckli vs RepairDesk: Repair Shop Software Compared",
         "desc": "A RepairDesk alternative for phone and electronics repair shops: published prices, estimate approvals, trades covered, AI and payroll, side by side.",
-        "lead": "Both are cloud repair shop software with POS, inventory and customer notifications. RepairDesk is built around phone, computer and specialty retail repair; Teckli covers electronics, vehicles, small engine and marine in one account, with line-by-line approvals on the customer's phone.",
+        "lead": "Both are cloud repair shop software with POS, inventory and customer notifications. RepairDesk is built around phone, computer and specialty retail repair; Teckli covers electronics, vehicles, small engine and marine, with line-by-line approvals on the customer's phone.",
         "about": "RepairDesk describes itself as cloud-based point-of-sale software for small and medium-sized repair shops, and lists cell phone, computer, small engine, power tool, jewelry, watch, bicycle, drone, camera, heavy-duty and mail-in repair.",
         "rows": [
             ("Published starting price", "$29/mo (Solo, up to 2 people), billed monthly", "From $79/mo billed annually or $99/mo billed quarterly (Essential, 5 users, per store)", "https://www.repairdesk.co/pricing/"),
@@ -28,7 +28,7 @@ COMPETITORS = [
             ("Customer estimate approval", "Line by line on the customer's phone, with a signature; extra work waits for their tick", "Customers can approve, decline or request changes to an estimate from email", "https://help.repairdesk.co/portal/en/kb/articles/how-can-i-create-and-manage-an-estimate"),
             ("Payroll", "Payroll and commissions from closed jobs (Pro)", "Employee management that can process payroll", "https://www.repairdesk.co/"),
             ("AI", "Estimate drafting (Pro), job summaries, reply suggestions", "ARIA, an AI assistant that backs up missed calls", "https://www.repairdesk.co/"),
-            ("Trades", "Electronics, vehicles, small engine & tools, marine — several in one account", "Phones, computers and specialty retail repair, plus small engine and power tools", "https://www.repairdesk.co/"),
+            ("Trades", "Electronics, vehicles, small engine & tools, marine. One template for each account", "Phones, computers and specialty retail repair, plus small engine and power tools", "https://www.repairdesk.co/"),
         ],
         "them_fits": [
             "You want check-in fields made for jewelry, watches, drones or cameras. RepairDesk lists those trades by name; Teckli handles them with its general template.",
@@ -37,7 +37,7 @@ COMPETITORS = [
         "tekly_fits": [
             "You want month-to-month billing: Teckli is $29 a month billed monthly for up to 2 people, against RepairDesk Essential from $79/mo billed annually or $99/mo quarterly for 5 users.",
             "Customers should approve or decline each line of an estimate on their phone and sign, including extra work found mid-repair.",
-            "You fix vehicles or boats as well as devices, and want VIN and HIN intake fields in the same account.",
+            "You fix vehicles or boats as well as devices, and want to keep the VIN, plate or hull ID on file.",
             "Teckli AI drafts the estimate from the customer's words on Pro. If that matters to you, ask RepairDesk how its AI handles estimates.",
         ],
     },
@@ -56,13 +56,13 @@ COMPETITORS = [
             ("Time clock", "On Shop and Pro", "On all plans", "https://www.repairshopr.com/pricing"),
         ],
         "them_fits": [
-            "You run an IT or managed-service business as well as a repair bench — RepairShopr lists IT/MSP work.",
+            "You run an IT or managed-service business as well as a repair bench. RepairShopr lists IT/MSP work.",
             "You'd like a longer trial: RepairShopr offers 30 days.",
         ],
         "tekly_fits": [
             "You're a small shop: Teckli's Solo plan is $29 a month for 2 people, and Shop is $69 for 4.",
             "Customers should approve or decline each line of an estimate on their phone and sign.",
-            "You fix boats as well as devices or vehicles, with intake fields for each trade (VIN, engine hours, HIN) in one account.",
+            "You fix boats or vehicles and want check-in fields made for them, such as VIN, engine hours and hull ID.",
             "Payroll and technician commissions come straight from closed jobs on Pro. If that matters, ask RepairShopr how they handle it.",
         ],
     },
@@ -82,7 +82,7 @@ COMPETITORS = [
             ("Data migration", "Free on every plan", "One-time $500 data migration fee", "https://www.shopmonkey.io/pricing"),
         ],
         "them_fits": [
-            "You want parts lookup and ordering built in — Shopmonkey lists it on every plan.",
+            "You want parts lookup and ordering built in. Shopmonkey lists it on every plan.",
             "You run a tire, quick-lube or wrap-and-detail shop, which Shopmonkey targets directly.",
             "You want buy-now-pay-later and Apple Pay / Google Pay listed on every plan.",
         ],
@@ -136,9 +136,9 @@ COMPETITORS = [
             ("AI", "Estimate drafting (Pro), job summaries, reply suggestions", "Call and voicemail transcription, sentiment, suggested chat replies, products from photos", "https://orderry.com/pricing/"),
         ],
         "them_fits": [
-            "You run field service, HVAC or contracting work — Orderry lists these and Teckli doesn't.",
+            "You run field service, HVAC or contracting work. Orderry lists these and Teckli doesn't.",
             "You need a very large team on one plan (Orderry's Enterprise plan goes up to 1,500 employees).",
-            "You want payroll and commissions on every plan — Orderry lists them on all plans; Teckli has payroll on Pro.",
+            "You want payroll and commissions on every plan. Orderry lists them on all plans; Teckli has payroll on Pro.",
         ],
         "tekly_fits": [
             "You want more people included: Shop includes 4 people for $69 a month, against 3 on Orderry's Startup.",
@@ -154,7 +154,7 @@ GUIDE = {
     "title": "How to Choose Repair Shop Software: A 2026 Checklist | Teckli",
     "desc": "A practical checklist for choosing repair shop software: intake fields, estimate approvals, parts, POS, payroll, pricing traps, data export and switching.",
     "h1": "How to choose repair shop software",
-    "lead": "Repair shop software runs the whole job: check-in, the estimate, the customer's approval, parts, payment and the technician's pay. Here's what to check before you pick one — whichever vendor you choose.",
+    "lead": "Repair shop software runs the whole job: check-in, the estimate, the customer's approval, parts, payment and the technician's pay. Here's what to check before you pick one, whichever vendor you choose.",
     "sections": [
         ("Start with your intake", "The software should ask for what your trade needs the moment a job comes in: the IMEI or serial for phones and computers, the VIN or plate and mileage for vehicles, engine hours for small engines, the hull ID and engine serial for boats. Ask to see a real check-in screen for your trade, not a generic ticket.", None),
         ("Check how customers approve work", "Approval is where repairs stall and where disputes start. Look for approval on the customer's phone, a signature, and the ability to approve some lines and decline others. Ask what happens when you find more work mid-repair: does the customer get a clear choice, and is declined work kept for next time?", None),

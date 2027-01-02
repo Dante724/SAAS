@@ -1,6 +1,7 @@
 /* ─────────────────────────────────────────────────────────────────────────────
    Teckli website — everything you'll want to change without touching layout.
-   Edit prices, plan features, links and the demo-form endpoint here.
+   Links and the demo-form endpoint are read from here. Prices here are what billing is tested
+   against; the pages repeat them, and the build stops if the two differ.
    ───────────────────────────────────────────────────────────────────────────── */
 window.TEKLY_SITE = {
   // Where the Teckli app lives. Sign in / Start free buttons point here.
@@ -9,7 +10,7 @@ window.TEKLY_SITE = {
   signInPath: "/login",
   signUpPath: "/signup",
 
-  // Demo requests (form and assistant) go to the first of these that's set up:
+  // Demo requests go to the first of these that's set up:
   //   1. `demoEndpoint` — the form POSTs JSON to it;
   //   2. `assistant.booking.slug` — lands as a web lead in Teckli → Inquiries (needs the
   //      "Teckli Demos" shop with online appointments on, and this site in CORS_ORIGINS);
@@ -21,16 +22,9 @@ window.TEKLY_SITE = {
   // third-party loads; CTA clicks and demo requests still go to window.dataLayer.
   analytics: { gtmId: "" },
 
-  // On-page assistant (no AI service; runs in the browser). To book real demo times, create a
-  // "Teckli Demos" shop in Teckli, turn on online appointments, and put its booking slug here.
-  // Add this website's domain to the backend's CORS_ORIGINS. Empty slug = it collects a
-  // preferred day/time and sends a demo request instead.
-  assistant: {
-    enabled: true,
-    name: "Teckli Assistant",
-    nudgeAfterSec: 25,
-    booking: { slug: "", apiBase: "", timezoneLabel: "" },
-  },
+  // To receive demo requests in Teckli, create a "Teckli Demos" shop, turn on online
+  // appointments and put its booking slug here. Add this website's domain to CORS_ORIGINS.
+  assistant: { booking: { slug: "", apiBase: "" } },
 
   currency: "$",
   yearlyMonths: 10,      // yearly price = 10 x monthly ("2 months free"), as in billing.py

@@ -1,6 +1,6 @@
 # Teckli
 
-> Teckli is repair shop management software for electronics, vehicle, small engine and marine repair shops. One system for job intake, estimates, customer approval on the customer's phone, parts and inventory, point of sale, invoices, payroll and commissions. Runs in the browser on a computer, tablet or phone. Plans start at $29 a month.
+> Teckli is repair shop management software for phone and computer, auto, appliance, small engine, marine, watch and general repair shops, and tailors. One system for job intake, estimates, customer approval on the customer's phone, parts and inventory, point of sale, invoices, payroll and commissions. Runs in the browser on a computer, tablet or phone. Plans start at $29 a month.
 
 ## What Teckli does
 - Job intake with trade-specific fields: IMEI or serial for phones and computers, VIN or plate for vehicles, serial and engine hours or voltage for small engines and power tools, HIN and engine serial for boats. Condition photos; device passcodes stored encrypted.
@@ -20,7 +20,7 @@
 - Auto repair shops, truck and fleet service, RV service, motorcycle and e-bike workshops (Vehicles template)
 - Small engine and power tool repair: mowers, chainsaws, generators, cordless tools (Tools & small engine template)
 - Boatyards and outboard/inboard engine shops (Marine template)
-- Watches, jewelry, tailoring, bowling equipment and other repairs (General Repair template: brand, model, serial, condition)
+- Appliances, watches, jewelry, tailoring and other repairs (General Repair template: brand, model, serial, condition)
 A shop picks its trade at sign-up and can change it in Settings. One account can run several locations.
 
 ## Pricing (USD, month to month, published)
@@ -36,25 +36,38 @@ A shop picks its trade at sign-up and can change it in Settings. One account can
 ## Switching
 Shops send an export from their current system or spreadsheets and Teckli brings customers, devices and stock across for free. You can take your first job the day you sign up.
 
-## Key pages
-- Home: https://tekly.app/
-- Product tour (every feature): https://tekly.app/product/
+## Pages
+- Repair Shop Software, All in One Place: https://tekly.app/
+- Repair Shop Software Features: Approvals, Parts & POS: https://tekly.app/product/
+- Repair Shop Software Pricing: Plans from $29 a Month: https://tekly.app/pricing/
 - About Teckli: https://tekly.app/about/
-- Phone and computer repair software: https://tekly.app/phone-repair-software/
-- Auto repair shop software: https://tekly.app/auto-repair-shop-software/
-- Small engine and power tool repair software: https://tekly.app/small-engine-repair-software/
-- Marine service and boat repair software: https://tekly.app/marine-repair-software/
-- Multi-location repair shop software (pricing by number of locations): https://tekly.app/multi-location-repair-shop-software/
-- What's new: https://tekly.app/changelog/
-- How to choose repair shop software (checklist): https://tekly.app/guides/choose-repair-shop-software/
-- Comparisons (published facts from each vendor's site, with sources, checked 23 October 2026): https://tekly.app/compare/
-  - Teckli vs RepairDesk: https://tekly.app/compare/teckli-vs-repairdesk/
-  - Teckli vs RepairShopr: https://tekly.app/compare/teckli-vs-repairshopr/
-  - Teckli vs Shopmonkey: https://tekly.app/compare/teckli-vs-shopmonkey/
-  - Teckli vs Tekmetric: https://tekly.app/compare/teckli-vs-tekmetric/
-  - Teckli vs Orderry: https://tekly.app/compare/teckli-vs-orderry/
-- Pricing: https://tekly.app/pricing/
-- FAQ: https://tekly.app/pricing/#faq
+- Repair Software by Trade: Phones to Boats: https://tekly.app/industries/
+- Switch Repair Shop Software, Free Data Move: https://tekly.app/switching/
+- Phone & Computer Repair Software: https://tekly.app/phone-repair-software/
+- Auto Repair Shop Software for Cars, Trucks & RVs: https://tekly.app/auto-repair-shop-software/
+- Appliance Repair Software for Repair Shops: https://tekly.app/appliance-repair-software/
+- Small Engine & Power Tool Repair Software: https://tekly.app/small-engine-repair-software/
+- Marine Service & Boat Repair Software: https://tekly.app/marine-repair-software/
+- General Repair & Service Shop Software: https://tekly.app/general-repair-software/
+- Tailor & Alteration Shop Software: https://tekly.app/tailor-alteration-software/
+- Watch & Jewelry Repair Software: https://tekly.app/watch-jewelry-repair-software/
+- Repair Shop & Garage Software for the UAE: https://tekly.app/uae/
+- Repair Shop & Garage Software for the UK: https://tekly.app/uk/
+- Repair Shop & Workshop Software Australia: https://tekly.app/australia/
+- Free Repair Ticket Template to Fill In and Print: https://tekly.app/free-tools/repair-ticket-template/
+- Repair Price Calculator: Parts, Labor & Profit: https://tekly.app/free-tools/repair-price-calculator/
+- Repair Shop POS Software for Repairs and Retail: https://tekly.app/repair-shop-pos-software/
+- Repair Shop Software Alternatives, Compared: https://tekly.app/compare/
+- How to Choose Repair Shop Software: A 2026 Checklist: https://tekly.app/guides/choose-repair-shop-software/
+- Multi-Location Repair Shop Software: https://tekly.app/multi-location-repair-shop-software/
+- What's New in Teckli: https://tekly.app/changelog/
+- Privacy Policy: https://tekly.app/privacy/
+- Terms of Service: https://tekly.app/terms/
+- Teckli vs RepairDesk: Repair Shop Software Compared: https://tekly.app/compare/teckli-vs-repairdesk/
+- Teckli vs RepairShopr: Repair Shop Software Compared: https://tekly.app/compare/teckli-vs-repairshopr/
+- Teckli vs Shopmonkey: Auto Repair Shop Software Compared: https://tekly.app/compare/teckli-vs-shopmonkey/
+- Teckli vs Tekmetric: Auto Repair Shop Software Compared: https://tekly.app/compare/teckli-vs-tekmetric/
+- Teckli vs Orderry: Repair Shop Software Compared: https://tekly.app/compare/teckli-vs-orderry/
 
 ## Contact
 Email: hello@tekly.app
