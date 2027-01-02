@@ -1760,6 +1760,14 @@ async def _sell_units(db, current, sale, part, loc_id, li) -> list:
         if u is None or u in units:
             raise HTTPException(409, f"Serial {sn} of '{part.name}' isn't in stock here")
         units.append(u)
+    from backend.models import StorageBin
+    from backend.services import warehouses
+    reach = await warehouses.reach(db)
+    for u in units if reach is not None else ():      # a unit in a warehouse this person can't use isn't theirs to sell
+        at = (await db.execute(select(StorageBin.warehouse_id).where(StorageBin.id == u.bin_id))).scalar() if u.bin_id else None
+        at = at or u.warehouse_id
+        if at and not warehouses.reachable(reach, loc_id, at):
+            raise HTTPException(409, f"Serial {u.serial_number} of '{part.name}' isn't in stock here")
     if len(units) > n:
         raise HTTPException(422, f"{len(units)} serials named for {n:g} of '{part.name}'")
     if part.serialized and (len(units) < n or abs(li.qty - n) > 1e-9):

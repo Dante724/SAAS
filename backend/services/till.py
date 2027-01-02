@@ -5,7 +5,7 @@ One rule each, used by the screen and by the sale itself, so what the till offer
 from __future__ import annotations
 
 from datetime import date as date_cls
-from typing import Optional
+from typing import Callable, Optional
 
 from fastapi import HTTPException
 from sqlalchemy import and_, case, func, or_, select
@@ -30,8 +30,9 @@ from backend.models import (
     StockLevel,
     TerminalCharge,
     Transaction,
+    Warehouse,
 )
-from backend.services import scoping
+from backend.services import scoping, warehouses
 from backend.services.auth import has_perm
 from backend.services.money import ZERO_DECIMAL, q2
 from backend.services.search_match import words_match
@@ -41,19 +42,29 @@ SALE_STATUSES = ("paid", "unpaid", "refunded", "deleted")
 
 
 # ── where ────────────────────────────────────────────────────────────────────────────────────────
-def _may_sell_in(role, current, location_id: str) -> bool:
-    """The person's own branch, or one whose stock their role may also use."""
-    return scoping.may_use_location(role, location_id) and (
-        location_id == current.location_id or scoping.may_use_warehouse(role, location_id))
+async def _sells_in(db, current) -> Callable[[str], bool]:
+    """May this person sell in a branch? Their own one, or one where they reach the stock: the branch is
+    listed on their role, or an open warehouse in it is (a role's list holds ids of either)."""
+    role, reach = await scoping.role_for(db, current), await warehouses.reach(db, current)
+    stocked: set = set()
+    if reach is not None and not reach.all_access:
+        stocked = set(reach.locations) | set((await db.execute(select(Warehouse.location_id).where(
+            Warehouse.org_id == current.org_id, Warehouse.id.in_(reach.warehouses), Warehouse.kind == "product",
+            Warehouse.active == True, Warehouse.deleted_at.is_(None)))).scalars().all())  # noqa: E712
+
+    def ok(location_id: str) -> bool:
+        return scoping.may_use_location(role, location_id) and (
+            reach is None or reach.all_access or location_id == current.location_id or location_id in stocked)
+    return ok
 
 
 async def branches(db, current) -> list[Location]:
     """The open branches this person may sell in, the first one created first."""
-    role = await scoping.role_for(db, current)
+    may = await _sells_in(db, current)
     rows = (await db.execute(select(Location).where(
         Location.org_id == current.org_id, Location.active == True)  # noqa: E712
         .order_by(Location.created_at, Location.id))).scalars().all()
-    return [x for x in rows if _may_sell_in(role, current, x.id)]
+    return [x for x in rows if may(x.id)]
 
 
 async def selling_branch(db, current, wanted: Optional[str] = None) -> str:
@@ -64,7 +75,7 @@ async def selling_branch(db, current, wanted: Optional[str] = None) -> str:
             Location.id == wanted, Location.org_id == current.org_id))).one_or_none()
         if known is None:
             raise HTTPException(404, "Branch not found")
-        if not _may_sell_in(await scoping.role_for(db, current), current, wanted):
+        if not (await _sells_in(db, current))(wanted):
             raise HTTPException(403, "Your role is not allowed to sell in this branch")
         if known.active is False:
             raise HTTPException(409, f"{known.name} is closed, so nothing can be sold there.")
@@ -172,14 +183,17 @@ async def line_prices(db, org_id: str, location_id: Optional[str], lines) -> lis
 
 
 async def product_rows(db, org_id: str, parts: list, location_id: str) -> list[dict]:
-    """Products as the till shows them: its price, and the stock of the branch that sells."""
+    """Products as the till shows them: its price, and the stock of the branch that sells, as far as
+    the person can reach it (what the sale itself may take, stock_rows.totals)."""
     from backend.routers.catalog_products import _thumbnails
     from backend.services import bin_picks, stock_rows
     ids = [p.id for p in parts]
     if not ids:
         return []
+    mine = warehouses.reach_clause(await warehouses.reach(db))
+    have = StockLevel.qty_available if mine is None else case((mine, StockLevel.qty_available), else_=0)
     stock = {pid: (float(a or 0), float(r or 0)) for pid, a, r in (await db.execute(select(
-        StockLevel.part_id, func.sum(StockLevel.qty_available), func.sum(StockLevel.qty_reserved)).where(
+        StockLevel.part_id, func.sum(have), func.sum(StockLevel.qty_reserved)).where(
         StockLevel.part_id.in_(ids), StockLevel.location_id == location_id).group_by(StockLevel.part_id))).all()}
     thumbs = await _thumbnails(db, ids)
     held = await bin_picks.bins_of(db, ids, location_id) if await bin_picks.enabled(db, org_id) else {}

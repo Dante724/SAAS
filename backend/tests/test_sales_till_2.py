@@ -72,7 +72,7 @@ async def test_the_question_and_the_sale_at_once_agree(client, db):
 async def test_a_request_still_running_after_two_minutes_is_settled(client, db, monkeypatch):
     """The till asks while the first request hangs: young, it is "running"; old, it is given up, and
     when the server gets on with it after all, it can't save the sale."""
-    from datetime import datetime, timedelta
+    from datetime import timedelta
 
     from backend.models import IdempotencyRecord
     from backend.routers import sales
@@ -89,8 +89,10 @@ async def test_a_request_still_running_after_two_minutes_is_settled(client, db, 
     first = asyncio.create_task(client.post("/api/sales", json={"lines": [line(pid)], "account_id": acc}, headers={**H, **k}))
     await inside.wait()
     assert (await sent(client, H, k))["state"] == "running"
+    asked = (await db.execute(select(IdempotencyRecord.created_at).where(
+        IdempotencyRecord.key == k["Idempotency-Key"]))).scalar_one()      # on the database's own clock
     await db.execute(update(IdempotencyRecord).where(IdempotencyRecord.key == k["Idempotency-Key"])
-                     .values(created_at=datetime.utcnow() - timedelta(minutes=5)))
+                     .values(created_at=asked - timedelta(minutes=5)))
     await db.commit()
     assert (await sent(client, H, k))["state"] == "none"
     go.set()
@@ -458,3 +460,107 @@ async def test_the_list_never_reads_a_table_once_per_sale(client, db):
         plan = [r[3] for r in (await (await db.connection()).exec_driver_sql("EXPLAIN QUERY PLAN " + st, pa)).all()]
         assert not [p for p in plan if "CORRELATED" in p], (st, plan)
     assert (await db.execute(text("select 1"))).scalar() == 1
+
+
+# ── a role limited to some warehouses ───────────────────────────────────────────────────────────
+async def two_rooms(client, db):
+    """The branch's own warehouse holds 2 cables, a back room at the same branch holds 3; there is
+    another branch too. (owner, org, branch, {floor, back}, product, cashbox, other branch)"""
+    from backend.models import StockLevel, Warehouse
+    from backend.services import warehouses
+    H, org, loc = await C.shop(client)
+    other = await branch(db, org, "Airport")
+    await warehouses.default_for_location(db, org, other)
+    await db.commit()
+    pid, acc = await C.product(client, H, loc, qty=2), await C.account(client, H, "Till")
+    floor = (await db.execute(select(StockLevel.warehouse_id).where(StockLevel.part_id == pid))).scalar_one()
+    back = Warehouse(org_id=org, name="Back room", kind="product", scope="location", location_id=loc, is_default=False)
+    db.add(back)
+    await db.flush()
+    db.add(StockLevel(org_id=org, part_id=pid, location_id=loc, warehouse_id=back.id, qty_available=3, qty_reserved=0))
+    await db.commit()
+    return H, org, loc, {"floor": floor, "back": back.id}, pid, acc, other
+
+
+async def held_in(db, pid, warehouse):
+    from backend.models import StockLevel
+    db.expire_all()
+    return float((await db.execute(select(func.coalesce(func.sum(StockLevel.qty_available), 0)).where(
+        StockLevel.part_id == pid, StockLevel.warehouse_id == warehouse))).scalar_one())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("home", [True, False])
+@pytest.mark.parametrize("listed,has", [(["floor"], 2), (["back"], 3), (["floor", "back"], 5), (["branch"], 5), (["branch", "floor"], 5)])
+async def test_a_role_limited_to_warehouses_sells_what_it_can_reach(client, db, listed, has, home):
+    H, org, loc, rooms, pid, acc, other = await two_rooms(client, db)
+    rid = await limited(db, org, {"warehouse_scope": "selected", "warehouse_ids": [{**rooms, "branch": loc}[x] for x in listed]},
+                        can_create_returns=True, can_refund_cash=True, can_delete_sales=True)
+    S, _ = await C.staff(client, H, rid, location_id=loc if home else None)
+    till = ok(await client.get("/api/sales/till", headers=S))
+    assert till["location"]["id"] == loc and [b["id"] for b in till["branches"]] == [loc]
+    sku = ok(await client.get(f"/api/inventory/parts/{pid}", headers=H))["sku"]
+    for path in ("items", f"lookup?code={sku}"):
+        row = next(x for x in ok(await client.get(f"/api/sales/{path}", headers=S))["items"] if x["id"] == pid)
+        assert row["qty_available"] == has, path
+    assert (await client.get(f"/api/sales/items?location_id={other}", headers=S)).status_code == 403
+    x = await client.post("/api/sales", json={"lines": [line(pid, has + 1)], "account_id": acc}, headers={**S, **key()})
+    assert x.status_code == 409 and f"Only {has}" in x.json()["detail"], x.text
+    before = {k: await held_in(db, pid, w) for k, w in rooms.items()}
+    sid = (await sell(client, S, acc, [line(pid, has)]))["id"]
+    assert sum([await held_in(db, pid, w) for w in rooms.values()]) == 5 - has
+    if len(listed) == 1 and listed != ["branch"]:            # the other room was left alone
+        mine = listed[0]
+        assert await held_in(db, pid, rooms[mine]) == 0
+        ok(await bring_back(client, S, sid, acc))
+        assert await held_in(db, pid, rooms[mine]) == 1       # and what comes back goes where they can put it
+        assert all([await held_in(db, pid, w) == before[k] for k, w in rooms.items() if k != mine])
+    assert [s["id"] for s in ok(await client.get("/api/sales", headers=S))["items"]] == [sid]
+
+
+@pytest.mark.asyncio
+async def test_a_branch_whose_only_listed_warehouse_is_closed_is_not_offered(client, db):
+    from backend.models import Warehouse
+    H, org, loc, rooms, pid, acc, other = await two_rooms(client, db)
+    rid = await limited(db, org, {"warehouse_scope": "selected", "warehouse_ids": [rooms["back"]]})
+    away, _ = await C.staff(client, H, rid)
+    await db.execute(update(Warehouse).where(Warehouse.id == rooms["back"]).values(active=False))
+    await db.commit()
+    assert (await client.get("/api/sales/till", headers=away)).status_code == 400
+    assert (await client.get(f"/api/sales/items?location_id={loc}", headers=away)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_warehouse_right_does_not_open_a_branch_the_role_may_not_use(client, db):
+    H, org, loc, rooms, pid, acc, other = await two_rooms(client, db)
+    rid = await limited(db, org, {"warehouse_scope": "selected", "warehouse_ids": [rooms["floor"]],
+                                  "location_scope": "selected", "location_ids": json.dumps([other])})
+    S, _ = await C.staff(client, H, rid)
+    assert (await client.get(f"/api/sales/items?location_id={loc}", headers=S)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_bin_label_is_read_by_who_may_use_its_warehouse(client, db):
+    from backend.models import Organisation, StorageBin
+    H, org, loc, rooms, *_ = await two_rooms(client, db)
+    await db.execute(update(Organisation).where(Organisation.id == org).values(inv_enable_bins=True))
+    db.add(StorageBin(org_id=org, name="B-7", barcode="BINB7", location_id=loc, warehouse_id=rooms["back"]))
+    await db.commit()
+    for listed, yes in ((rooms["back"], True), (loc, True), (rooms["floor"], False)):
+        S, _ = await C.staff(client, H, await limited(db, org, {"warehouse_scope": "selected", "warehouse_ids": [listed]}))
+        assert ok(await client.post("/api/scan/resolve", json={"code": "BINB7"}, headers=S))["matched"] is yes
+
+
+@pytest.mark.asyncio
+async def test_a_phone_in_a_warehouse_out_of_reach_is_not_sold(client, db):
+    from backend.models import Part, SerializedItem
+    H, org, loc, rooms, pid, acc, other = await two_rooms(client, db)
+    await db.execute(update(Part).where(Part.id == pid).values(serialized=True))
+    for sn, room in (("SN-FLOOR", "floor"), ("SN-BACK", "back")):
+        db.add(SerializedItem(org_id=org, part_id=pid, serial_number=sn, location_id=loc, warehouse_id=rooms[room], status="in_stock"))
+    await db.commit()
+    S, _ = await C.staff(client, H, await limited(db, org, {"warehouse_scope": "selected", "warehouse_ids": [rooms["floor"]]}))
+    body = {"lines": [{**line(pid), "serials": ["SN-BACK"]}], "account_id": acc}
+    assert (await client.post("/api/sales", json=body, headers={**S, **key()})).status_code == 409
+    body["lines"][0]["serials"] = ["SN-FLOOR"]
+    ok(await client.post("/api/sales", json=body, headers={**S, **key()}))
