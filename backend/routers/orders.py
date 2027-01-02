@@ -2190,6 +2190,8 @@ async def _create_order(data: NewOrderIn, db: AsyncSession, current: Employee):
     # adding a line later: reservation-aware, row-locked, cost layers + serials drawn, and
     # (ii144c) taken from the bin the line names first.
     from backend.services import stock_locks
+    if data.prepayment is not None:      # posted last, below, but its rows are locked before the stock
+        await stock_locks.hold_money(db, account_ids=[data.prepayment.account_id], client_id=order.client_id)
     await stock_locks.hold(db, [(w[0], order.location_id) for w in stock_writeoffs])
     # Lines whose bins somebody chose go first, so a prefilled line can't use those bins up.
     for part_id, qty, line_obj, line_picks in sorted(stock_writeoffs, key=lambda w: not bin_picks.is_chosen(w[3])):

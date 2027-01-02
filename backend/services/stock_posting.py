@@ -153,6 +153,7 @@ async def undo_posting(db, doc, *, actor_id: str | None = None) -> list[str]:
     from backend.services import serial_log, stock_rows
     lines = (await db.execute(select(PostingLine).where(PostingLine.posting_id == doc.id)
                               .order_by(PostingLine.part_id, PostingLine.id))).scalars().all()
+    await stock_locks.hold_money(db, supplier_id=doc.supplier_id)
     await lock_parts(db, [ln.part_id for ln in lines])
     priced = []
     for ln in lines:

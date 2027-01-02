@@ -258,7 +258,7 @@ async def asset_to_product(db: AsyncSession, current, *,
     """Put an item into stock as a product. The shop's own item keeps what it cost; a customer's is
     bought from them, so its price must be said (0 when it was given)."""
     from backend.models import AssetMovement, Location, OrderItem
-    from backend.services import serial_intake, stock_posting
+    from backend.services import serial_intake, stock_locks, stock_posting
     from backend.services import warehouses as _wh
     org_id, employee_id = current.org_id, current.id
     await _load_device(db, org_id, device_id)
@@ -343,6 +343,8 @@ async def asset_to_product(db: AsyncSession, current, *,
         raise HTTPException(422, "Choose the location it goes into.")
     await _wh.guard_action(db, current, "post", location_id=loc)
     serials = await serial_intake.validate_intake(db, org_id, part, 1, [ident], set()) if part.serialized else None
+    if bought and price:
+        await stock_locks.hold_money(db, account_ids=[account_id], client_id=device.client_id if to_credit else None)
     out: dict = {}
     await stock_posting.apply_receipt_line(
         db, org_id=org_id, part=part, location_id=loc, qty=1, unit_cost=float(price),

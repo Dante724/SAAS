@@ -535,6 +535,7 @@ async def _do_posting(db, org_id, created_by_id, location_id, supplier_id, lines
     lines = list(lines)
     # Every product first, in id order (receive_po does the same): line by line, two postings
     # holding the same products in opposite order deadlocked on each other's first line.
+    await stock_locks.hold_money(db, supplier_id=supplier_id)
     await stock_locks.hold(db, [(_g(ln, "part_id"), location_id) for ln in lines])
     from backend.models import Posting, _uuid
     from backend.models import PostingLine as DocLine
@@ -1948,8 +1949,8 @@ def _moment(value: Optional[str], label: str) -> Optional[datetime]:
 
 
 async def _lock_po(db, po: PurchaseOrder, *, parts: bool = False) -> list:
-    """Lock the PO's lines, with `parts` their products, and last the PO itself: the one order every writer
-    uses (several POs: one after the other, by id). Returns the lines read after the PO's lock, since every
+    """Lock the PO's lines, with `parts` the supplier's balance and the products, and last the PO itself:
+    the one order every writer uses (several POs: one after the other, by id). Returns the lines read after the PO's lock, since every
     change to them is made under it: a line added while this waited is there too."""
     lines_of = select(POLine).where(POLine.po_id == po.id).order_by(POLine.id).execution_options(populate_existing=True)
     # letting go of row locks takes a savepoint; SQLite has neither (one writer at a time)
@@ -1958,7 +1959,8 @@ async def _lock_po(db, po: PurchaseOrder, *, parts: bool = False) -> list:
         held = await db.begin_nested() if retry else None
         before = (await db.execute(lines_of.with_for_update())).scalars().all()
         locked = {pl.part_id for pl in before}
-        if parts:
+        if parts:      # goods or their cost change, and with them what is owed for them
+            await stock_locks.hold_money(db, supplier_id=po.supplier_id if po.on_credit else None)
             await stock_posting.lock_parts(db, sorted(locked))
         await db.refresh(po, with_for_update=True)
         lines = (await db.execute(lines_of)).scalars().all()

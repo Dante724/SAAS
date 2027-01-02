@@ -6,7 +6,8 @@ warehouse, so two requests naming the same products in a different line order qu
 waiting for each other (Postgres breaks such a knot by failing one of them).
 
 Order of everything else: the document being changed (job, sale, purchase order lines, transfer) and its
-number come before its products; cost layers, holds, serial units and money come after.
+number come first, then the money it moves (the supplier, the tills in id order, the customer or the
+supplier's contact: `hold_money`), then its products; cost layers, holds and serial units come after.
 
 `stock_rows` asks `ensure` for the product it is about to touch, so a route that forgot is still covered
 for its first product. One that then needs a product sorting before one it holds is out of order: `STRICT`
@@ -76,6 +77,22 @@ async def hold(db, pairs, *, alone: bool = False) -> None:
         if ids:
             await db.execute(select(StockLevel.id).where(StockLevel.id.in_(ids)).order_by(
                 StockLevel.part_id, StockLevel.location_id, StockLevel.warehouse_id, StockLevel.id).with_for_update())
+
+
+async def hold_money(db, *, account_ids=(), supplier_id=None, client_id=None) -> None:
+    """Lock the running balances this work will change, before its stock: counter sales take the till and the
+    customer first, too, and a payment to a supplier takes the supplier, the till and then the supplier's
+    contact, which carries the same debt."""
+    from backend.models import Account, Client, Supplier
+    contact = (await db.execute(select(Supplier.client_id).where(Supplier.id == supplier_id)
+                                .with_for_update(key_share=True))).scalar_one_or_none() if supplier_id else None
+    ids = sorted({a for a in account_ids if a})
+    if ids:
+        await db.execute(select(Account.id).where(Account.id.in_(ids)).order_by(Account.id).with_for_update(key_share=True))
+    people = sorted({c for c in (contact, client_id) if c})
+    if people:
+        await db.execute(select(Client.id).where(Client.id.in_(people)).order_by(Client.id)
+                         .with_for_update(key_share=True))
 
 
 async def ensure(db, part_id) -> None:

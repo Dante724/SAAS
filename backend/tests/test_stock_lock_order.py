@@ -8,9 +8,13 @@ import os
 import uuid
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, update
+from sqlalchemy.engine import Engine
 
-from backend.models import OrderLine, Posting, PurchaseOrder, StockItemBatch, StockLevel, StockMovement
+from backend.core import deadlock_retry
+from backend.models import OrderLine, Posting, PurchaseOrder, StockItemBatch, StockLevel, StockMovement, Supplier
+from backend.routers import cash
+from backend.services import stock_locks
 from backend.tests.inventory_helpers import branch, supplier
 from backend.tests.secfix_c_helpers import account, product, shop
 
@@ -34,8 +38,9 @@ class Shop:
         assert r.status_code < 300, (path, body, r.text)
         return r.json()
 
-    def go(self, method, path, body=None):
-        return self.client.request(method, path, headers=self.H, **({} if body is None else {"json": body}))
+    def go(self, method, path, body=None, *, once=False):
+        H = {**self.H, "Idempotency-Key": uuid.uuid4().hex} if once else self.H
+        return self.client.request(method, path, headers=H, **({} if body is None else {"json": body}))
 
     @staticmethod
     def _id(s):
@@ -71,8 +76,55 @@ class Shop:
         return self.go("POST", "/api/stock-docs/returns", {
             "supplier_id": self.sup, "location_id": self.loc, "lines": [{"part_id": x, "qty": 1} for x in ids]})
 
-    async def receive(self, *ids):
-        po = await self.ok("POST", "/api/inventory/po", {"supplier_id": self.sup, "location_id": self.loc, "lines": [
+    async def supplier_return_cash(self, *ids):
+        return self.go("POST", "/api/stock-docs/returns", {"settlement": "cash", "account_id": self.box,
+            "supplier_id": self.sup, "location_id": self.loc, "lines": [{"part_id": x, "qty": 1, "unit_cost": 5} for x in ids]})
+
+    async def supplier_return_undone(self, *ids):
+        d = await self.ok("POST", "/api/stock-docs/returns", {"supplier_id": self.sup, "location_id": self.loc,
+                                                              "lines": [{"part_id": x, "qty": 1, "unit_cost": 5} for x in ids]})
+        return self.go("DELETE", f"/api/stock-docs/returns/{d['id']}")
+
+    async def receive_on_credit(self, *ids):
+        """From a supplier who is also a customer."""
+        return await self.receive(*ids, on_credit=True)
+
+    async def posting_on_credit(self, *ids):
+        return self.go("POST", "/api/inventory/postings", {"supplier_id": self.sup, "location_id": self.loc, "lines": [
+            {"part_id": x, "qty": 1, "purchase_price": 9} for x in ids]})
+
+    async def job_prepaid(self, *ids):
+        return self.go("POST", "/api/orders", {
+            "location_id": self.loc, "client_id": self.cid, "complaint": "x",
+            "prepayment": {"amount": 20, "account_id": self.box}, "lines": [
+                {"kind": "product", "line_type": "part", "ref_id": x, "description": "Part", "qty": 1, "unit_price": 50}
+                for x in ids]})
+
+    async def _bought(self, ids, **paid):
+        """A customer's item goes into stock as one more of the first product."""
+        d = await self.ok("POST", "/api/assets", {"owner_type": "client", "client_id": self.cid, "brand": "Apple",
+                                                  "model": "iPhone 13", "location_id": self.loc})
+        return self.go("POST", "/api/conversions/asset-to-product", {
+            "device_id": d["id"], "part_id": ids[0], "cost_price": 9, "sell_price": 50, "location_id": self.loc, **paid})
+
+    async def bought_for_cash(self, *ids):
+        return await self._bought(ids, account_id=self.box)
+
+    async def bought_for_credit(self, *ids):
+        return await self._bought(ids, to_credit=True)
+
+    async def pay_supplier(self, *_ids):
+        """Money only: the supplier, the till, the contact."""
+        return self.go("POST", f"/api/suppliers/{self.sup}/pay", {"amount": 1, "account_id": self.box}, once=True)
+
+    async def prepay_job(self, *_ids):
+        """Money only: the till, the customer."""
+        o = await self._job()
+        return self.go("POST", f"/api/cash/orders/{o}/prepay", {"amount": 5, "account_id": self.box, "method": "cash"}, once=True)
+
+    async def receive(self, *ids, on_credit=False):
+        po = await self.ok("POST", "/api/inventory/po", {"supplier_id": self.sup, "location_id": self.loc,
+                                                         "on_credit": on_credit, "lines": [
             {"part_id": x, "qty_ordered": 1, "unit_cost": 9} for x in ids]})
         return self.go("POST", f"/api/inventory/po/{po['id']}/receive", {"lines": []})
 
@@ -165,21 +217,32 @@ class Shop:
 
     async def undo_posting(self, *ids):
         await self.ok("POST", "/api/inventory/postings", {
-            "location_id": self.loc, "lines": [{"part_id": x, "qty": 1, "purchase_price": 9} for x in ids]})
+            "supplier_id": self.sup, "location_id": self.loc, "lines": [{"part_id": x, "qty": 1, "purchase_price": 9} for x in ids]})
         doc = (await self.db.execute(select(Posting.id).where(Posting.org_id == self.org).order_by(
             Posting.created_at.desc()))).scalars().first()
         return self.go("DELETE", f"/api/inventory/postings/{doc}")
 
 
 KINDS = [k for k in vars(Shop) if not k.startswith("_") and k not in ("ok", "go")]
+# Work that changes a till or a balance, too: raced with each other and with what shares one with it.
+MONEY = ["supplier_return_cash", "supplier_return_undone", "receive_on_credit", "posting_on_credit", "job_prepaid",
+         "bought_for_cash", "bought_for_credit", "pay_supplier", "prepay_job"]
+BESIDE = ["supplier_return", "undo_posting", "job_archive"]
+if hasattr(cash, "lock_accounts"):      # counter sales take the till before the stock
+    BESIDE += ["sale", "sale_void", "sale_return"]
+STOCK = [k for k in KINDS if k not in MONEY]
 
 
 @pytest.fixture
-async def s(client, db):
+async def s(client, db, monkeypatch):
+    monkeypatch.setattr(deadlock_retry, "TRIES", 1)      # the order alone has to hold, without the second net
     H, org, loc = await shop(client)
     cid = (await client.post("/api/clients", json={"name": "Ann"}, headers=H)).json()["id"]
-    return Shop(client, db, H, org, loc, await branch(client, H, "B"), await account(client, H, "Box"),
-                await supplier(client, H), cid)
+    sup = await supplier(client, H)
+    # the supplier is the customer, too: buying on credit and a job then move one balance
+    await db.execute(update(Supplier).where(Supplier.id == sup).values(client_id=cid))
+    await db.commit()
+    return Shop(client, db, H, org, loc, await branch(client, H, "B"), await account(client, H, "Box"), sup, cid)
 
 
 async def _adds_up(s, pid):
@@ -210,10 +273,46 @@ async def test_every_kind_of_work_locks_its_products_in_one_order(s, kind):
 
 
 @on_postgres
-@pytest.mark.parametrize("one,two", list(itertools.combinations_with_replacement(KINDS, 2)))
+@pytest.mark.parametrize("one,two", [
+    *itertools.combinations_with_replacement(STOCK, 2), *itertools.combinations_with_replacement(MONEY, 2),
+    *itertools.product(MONEY, BESIDE)])
 async def test_two_requests_on_the_same_products_both_go_through(s, one, two):
     p, q = [await product(s.client, s.H, s.loc, qty=900, name=n) for n in "PQ"]
     await _race(s, one, two, p, q)
     for pid in (p, q):
         shelf, layers, moved = await _adds_up(s, pid)
         assert shelf == layers == moved, pid
+
+
+@pytest.mark.parametrize("kind", MONEY + BESIDE)
+async def test_a_till_and_a_balance_are_locked_before_the_stock(s, kind, monkeypatch):
+    """A payment holds the till and then the customer; work that took its products first could wait for it
+    while it waits for that work. Any database: the locks asked for are noted, not the rows."""
+    p, q = [await product(s.client, s.H, s.loc, qty=9, name=n) for n in "PQ"]
+    request = await getattr(s, kind)(p, q)
+    held, late = [], []
+
+    def noting(module, name, what):
+        real = getattr(module, name)
+
+        async def noted(*a, **k):
+            held.append(what)
+            return await real(*a, **k)
+        monkeypatch.setattr(module, name, noted)
+
+    noting(stock_locks, "hold_parts", "stock")
+    noting(stock_locks, "hold_money", "money")
+    if hasattr(cash, "lock_accounts"):
+        noting(cash, "lock_accounts", "money")
+
+    def moved(conn, cursor, sql, params, context, many):
+        if sql.startswith(("UPDATE accounts", "UPDATE clients", "UPDATE suppliers")):
+            if "stock" in held and "money" not in held[:held.index("stock")]:
+                late.append(sql)
+    event.listen(Engine, "before_cursor_execute", moved)
+    try:
+        r = await request
+    finally:
+        event.remove(Engine, "before_cursor_execute", moved)
+    assert r.status_code < 300, r.text
+    assert not late
