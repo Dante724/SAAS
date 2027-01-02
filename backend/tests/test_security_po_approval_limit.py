@@ -156,12 +156,20 @@ async def test_approval_right_is_separate_from_settings(client, db):
 
     # role B: settings but approval explicitly OFF → may set the limit, may NOT place over it
     b = await C.role(db, org, "Admin", can_manage_inventory=True, can_create_purchase_orders=True,
-                     can_manage_settings=True, can_approve_purchase_orders=False)
+                     can_manage_settings=True, can_view_purchase_price=True, can_approve_purchase_orders=False)
     B, _ = await C.staff(client, H, b, location_id=loc, name="Ben")
     assert (await client.put("/api/staff/inventory-settings",
                              json={"po_approval_threshold": 2000}, headers=B)).status_code == 200
     po2 = await _po(client, H, loc, 100000)
     assert (await _order(client, B, po2)).status_code == 403
+
+    # role C: settings without purchase prices → the limit is a cost figure: neither read nor set
+    c = await C.role(db, org, "Office", can_manage_settings=True, can_view_purchase_price=False)
+    O, _ = await C.staff(client, H, c, location_id=loc, name="Cat")
+    assert (await client.put("/api/staff/inventory-settings",
+                             json={"po_approval_threshold": 9000}, headers=O)).status_code == 403
+    assert "po_approval_threshold" not in (await client.get("/api/staff/inventory-settings", headers=O)).json()
+    assert (await client.get("/api/staff/inventory-settings", headers=H)).json()["po_approval_threshold"] == 2000
 
 
 # ── 7. Reject keeps the PO in draft and logs it ─────────────────────────────────

@@ -293,6 +293,16 @@ describe("receiving a purchase order", () => {
     await waitFor(() => expect(sent("POST", "/receive")).toHaveLength(2));
     expect(sent("POST", "/receive")[1].b.shipment_freight).toBe(0);
   });
+  it("says a placed order waits for approval before it can be sent", async () => {
+    let po: any = PO;
+    const over = { ...PO, total: 450, supplier_email: "a@b.test", approval: { ...PO.approval, over: true, pending: true, delivery: false, on_receipt: null } };
+    answer = (_m, u) => u.endsWith("/send") ? (po = over, R(403, { detail: "It's been sent for approval." })) : u === "/inventory/po/o" ? R(200, po) : undefined;
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: /Send to supplier/ }));
+    fireEvent.click((await screen.findAllByText("Email"))[0]);
+    expect(await screen.findByText(/This order is \$450, over the \$100 approval limit/)).toHaveTextContent("It can be sent to the supplier once it is approved.");
+    expect(screen.queryByText(/What arrived/)).toBeNull();
+  });
   it("lets an approver approve or decline it there", async () => {
     answer = (m, u) => m === "GET" && u === "/inventory/po/o" ? R(200, { ...PO, approval: { ...PO.approval, pending: true, on_receipt: 9090, can_approve: true } }) : undefined;
     await open();

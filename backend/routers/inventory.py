@@ -2063,11 +2063,13 @@ async def get_po(
     from backend.services.redact import can_see_costs
     costs = await can_see_costs(db, current)
     asked = await _asked_freight(db, current.org_id, po.id, lines) if thr and placed and costs else None
+    on_receipt = bool(placed and await _asked_by_delivery(db, pending))
     out["approval"] = {
         **({"limit": thr} if costs else {}),
         "over": over,
         "needs": over and (po.status or "").lower() == "draft",
-        "on_receipt": float(pending.amount or 0) if pending and placed and costs else None,
+        "delivery": on_receipt,
+        "on_receipt": float(pending.amount or 0) if on_receipt and costs else None,
         **({"freight": asked["amount"]} if asked else {}),
         "pending": bool(pending),
         "requested_by": pending.requested_by_id if pending else None,
@@ -2543,11 +2545,20 @@ async def _ask_approval(db, current, po: PurchaseOrder, lines) -> bool:
 
 
 async def _guard_po_placement(db, current, po: PurchaseOrder, lines) -> None:
-    """Called before a PO is placed (send / mark ordered). If it is over the limit and the caller
-    lacks the approval right, park it as a pending approval request and refuse — with a plain
+    """Called before a PO is placed (send / mark ordered), and before a placed one is sent: it may have been
+    placed over the limit when nobody asked. If it is over the limit, the caller lacks the approval right
+    and no approval is on record, park it as a pending approval request and refuse — with a plain
     message, not a dead-end. The owner and anyone with can_approve_purchase_orders pass straight
     through (a roleless invitee is not a manager — launch B10)."""
+    placed = (po.status or "draft").lower() != "draft"
+    if placed:      # agreed to already, as long as somebody did
+        agreed = await _approved_worth(db, current, po)
+        if agreed and float(po.total or 0) <= agreed + 0.005:      # the prices typed on it; an open one may have moved since
+            return
     if not await _over_my_limit(db, current, po, lines):
+        if placed and await _po_worth(db, po, lines) > await _po_limit(db, current.org_id) > 0:
+            await _close_request(db, current, po, "approved")      # sending it is agreeing to it
+            await _note_agreed(db, current, po, lines)
         return
     thr = await _po_limit(db, current.org_id)
     worth = await _po_worth(db, po, lines)
@@ -2602,6 +2613,14 @@ async def _asked_freight(db, org_id: str, po_id: str, lines) -> Optional[dict]:
         AuditLog.action == "po.delivery_asked").order_by(AuditLog.created_at.desc()).limit(1))).scalar() or {}
     here = sum(float(ln.qty_received or 0) for ln in lines)
     return kept if kept.get("amount") and abs(float(kept.get("received") or 0) - here) < 1e-6 else None
+
+
+async def _asked_by_delivery(db, req) -> bool:
+    """Was this request made, or last raised, while receiving? Else it was made to send the order."""
+    from backend.models import AuditLog
+    return req is not None and (await db.execute(select(AuditLog.id).where(
+        AuditLog.org_id == req.org_id, AuditLog.entity_type == "purchase_order", AuditLog.entity_id == req.ref_id,
+        AuditLog.action == "po.delivery_asked", AuditLog.created_at >= req.created_at).limit(1))).first() is not None
 
 
 async def _guard_delivery(db, current, po: PurchaseOrder, lines, data) -> None:
@@ -2660,8 +2679,8 @@ async def approve_po_receipt(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_approve_purchase_orders")),
 ):
-    """Agree to what a delivery makes a placed purchase order cost (`_guard_delivery`): whoever asked can
-    receive it then. A draft is approved by placing it."""
+    """Agree to what a placed purchase order costs: with a delivery (`_guard_delivery`), or before it is sent.
+    Whoever asked can go on then. A draft is approved by placing it."""
     po = await _load_po_scoped(db, current, po_id)
     if not po:
         raise HTTPException(404, "Purchase order not found")
@@ -2702,9 +2721,8 @@ async def _send_po(po_id: str, data: SendPOIn, db: AsyncSession, current: Employ
     lines = await _lock_po(db, po)
     if (po.status or "").lower() in PO_TERMINAL:
         raise HTTPException(409, f"This purchase order is {po.status} and can't be sent")
-    # H-37 — sending a draft places it, so it runs the spend-approval gate.
-    if (po.status or "draft").lower() == "draft":
-        await _guard_po_placement(db, current, po, lines)
+    # H-37 — what goes to the supplier is a commitment, so it runs the spend-approval gate.
+    await _guard_po_placement(db, current, po, lines)
     sup = (await db.execute(select(Supplier).where(Supplier.id == po.supplier_id))).scalar_one_or_none()
     # H-16 — don't claim a PO was sent when there is nowhere to send it: refused, nothing logged.
     contact = (sup.email if data.channel == "email" else sup.phone) if sup else None
