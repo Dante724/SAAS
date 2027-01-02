@@ -38,7 +38,9 @@ READING_KEYS = ("mileage", "hours", "odometer_hours")
 # Standard template fields a customer may fill in. Everything else (passcodes, CPU, notes…) is
 # for staff.
 CUSTOMER_FIELDS = {"make", "brand", "model", "year", "trim", "color", "plate", "plate_registration",
-                   "registration", "length", "engine_model", "frame_size", "unit_number"}
+                   "registration", "length", "engine_model", "frame_size", "unit_number",
+                   "power_source", "purchase_date", "warranty_status", "fabric", "garment_size", "reference_number",
+                   "metal", "stones", "ring_size"}
 IDENTIFIER_KINDS = ("vin", "hin", "imei", "serial", "engine_serial")
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DEFAULT_TERMS = ("I agree to the shop's repair terms and authorise them to inspect the item "
@@ -158,8 +160,10 @@ async def resolve_form(db: AsyncSession, point: CheckinPoint) -> dict:
     tkey = industry.normalize_template_key(getattr(org, "industry_template", None))
     tpl = industry.describe(tkey)
     schema = industry.field_schema(tkey)
-    fields = [{"key": f["key"], "label": f["label"], "type": f["type"]}
-              for f in schema if f["key"] in CUSTOMER_FIELDS]
+    only = industry.template(tkey).get("item_form", {}).get("only", {})      # a ring has a size, a necklace doesn't
+    fields = [{"key": f["key"], "label": f["label"], "type": f["type"],
+               **({"options": f["options"]} if f.get("options") else {}),
+               **({"groups": only[f["key"]]} if f["key"] in only else {})} for f in schema if f["key"] in CUSTOMER_FIELDS]
     reading = next(({"key": f["key"], "label": f["label"]} for f in schema if f["key"] in READING_KEYS), None)
 
     types = await _job_types(db, point.org_id, point)
@@ -191,6 +195,8 @@ async def resolve_form(db: AsyncSession, point: CheckinPoint) -> dict:
         groups, fields, reading, device_fields = [], [], None, []
     return {
         "asset_label": tpl["asset_label"] if asset_tracking.on(org) else None,
+        # garments and jewelry have no number to ask for; a trade's page talks about a photo, not a dashboard
+        "no_number": industry.own_numbers(tkey), "trade": industry.has_item_form(tkey),
         "groups": groups,
         "fields": fields,
         "reading": reading,
@@ -346,19 +352,22 @@ async def convert(db: AsyncSession, c: Checkin, *, actor=None) -> dict:
         make = answers.get("make") or answers.get("brand") or decoded.get("make") or decoded.get("manufacturer")
         model = answers.get("model") or decoded.get("model")
         if dev is None:
-            if not (value or make or model):
+            if not (value or make or model or (c.asset_group and industry.own_numbers(tkey))):
                 return None
-            group_id = None
+            group_id, trade = None, industry.has_item_form(tkey)
+            kind_of_item = next((g["label"] for g in industry.groups(tkey) if trade and g["key"] == c.asset_group), None)
             if c.asset_group:
                 group_id = (await db.execute(select(AssetGroup.id).where(
-                    AssetGroup.org_id == c.org_id, AssetGroup.key == c.asset_group))).scalars().first()
+                    AssetGroup.org_id == c.org_id, AssetGroup.key == c.asset_group,
+                    *([AssetGroup.template_key == tkey] if trade else [])))).scalars().first()
             dev = Device(org_id=c.org_id, client_id=client.id, owner_type="client",
-                         asset_type=industry.asset_label(tkey), template_key=tkey, asset_group_id=group_id,
+                         asset_type=kind_of_item or industry.asset_label(tkey), template_key=tkey, asset_group_id=group_id,
                          brand=make, model=model)
             if col is not None and value:
                 setattr(dev, kind, value)
             elif value:
                 dev.custom_data = {kind or "serial": value}
+            industry.name_item(dev)
             from backend.db.asset_numbers import set_aside_taken
             await set_aside_taken(db, dev)
             db.add(dev)

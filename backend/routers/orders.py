@@ -521,7 +521,7 @@ def _serialize_order(o: Order, now_wall: Optional[datetime] = None) -> dict:
     row = _serialize_order_scalars(o, now_wall)
     row.update({
         "signature": o.signature,   # J1: the drawer shows the in-shop signature (detail view only)
-        "device": {"id": o.device.id, "brand": o.device.brand, "model": o.device.model, "serial": o.device.serial, "imei": o.device.imei, "vin": o.device.vin, "hin": o.device.hin, "is_generated_serial": bool(o.device.is_generated_serial), "asset_type": o.device.asset_type, "asset_label": _ind.asset_label(getattr(o.device, "template_key", None)), "image_data": getattr(o.device, "image_data", None), "watch_out": getattr(o.device, "watch_out", None), "custom_data": _asset_custom(o.device.custom_data), "has_passcode": _asset_has_passcode(o.device)} if o.device else None,
+        "device": {"id": o.device.id, "brand": o.device.brand, "model": o.device.model, "serial": o.device.serial, "imei": o.device.imei, "vin": o.device.vin, "hin": o.device.hin, "is_generated_serial": bool(o.device.is_generated_serial), "asset_type": o.device.asset_type, "template_key": getattr(o.device, "template_key", None), "asset_label": _ind.asset_label(getattr(o.device, "template_key", None)), "image_data": getattr(o.device, "image_data", None), "watch_out": getattr(o.device, "watch_out", None), "custom_data": _asset_custom(o.device.custom_data), "has_passcode": _asset_has_passcode(o.device), **_ind.number_note(o.device.template_key)} if o.device else None,
         "lines": [{"id": l.id, "line_type": l.line_type, "kind": l.kind, "description": l.description,
                    "qty": l.qty, "unit_price": l.unit_price, "cost_price": l.cost_price,
                    "discount": l.discount, "discount_type": l.discount_type, "discount_paid_by": l.discount_paid_by,
@@ -1810,7 +1810,7 @@ async def new_item(db: AsyncSession, current: Employee, data: OrderIn, template_
     item = Device(
         org_id=current.org_id,
         client_id=data.client_id, owner_type="client",
-        asset_type=data.asset_type or type_asset_type or "Device",
+        asset_type=_ind.item_type(template_key, data.asset_type or type_asset_type),
         brand=data.asset_brand, model=data.asset_model,
         serial=data.asset_serial, imei=data.asset_imei,
         vin=data.asset_vin, hin=data.asset_hin,
@@ -1823,6 +1823,7 @@ async def new_item(db: AsyncSession, current: Employee, data: OrderIn, template_
         item.given_number = data.asset_serial
     absorb_custom_passcode(item)
     _ids.tidy_device(item)
+    _ind.name_item(item)
     item.brand, item.model = await _cat.canonical(db, current.org_id, template_key, item.brand, item.model)
     db.add(item)
     await db.flush()
@@ -1857,7 +1858,7 @@ async def _more_items(data: NewOrderIn, db: AsyncSession, current: Employee) -> 
     from backend.db import asset_numbers
     from backend.services import identifiers as ids
     from backend.services import multi_asset as ma
-    await ma.require_enabled(db, current.org_id)
+    org = await ma.require_enabled(db, current.org_id)
     if len(data.more_items) + 1 > ma.MAX_ITEMS:
         raise HTTPException(422, f"A job can hold up to {ma.MAX_ITEMS} items")
     more = [OrderIn(client_id=data.client_id, **m.model_dump(exclude={"complaint"})) for m in data.more_items]
@@ -1867,6 +1868,8 @@ async def _more_items(data: NewOrderIn, db: AsyncSession, current: Employee) -> 
         with _about_item(n):
             typed = {ids.number_key(ids.normalize(k, v)) for k in asset_numbers.KINDS if (v := getattr(x, f"asset_{k}"))}
             keys = {k for k in typed if k} if not x.device_id else set()
+            if not (x.device_id or keys) and _ind.own_numbers(org.industry_template):
+                x.asset_generate = True      # a garment or a ring has no number: the shop's own is given
             if not (x.device_id or keys or x.asset_generate):
                 raise HTTPException(422, "Enter this item's number, or tap Generate if it has none.")
             for k in keys:

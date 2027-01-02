@@ -851,13 +851,32 @@ SUGGESTIONS: dict[str, dict[str, list[dict]]] = {
                  _SUG("Keys received", "bool"), _SUG("Customer waiting", "bool"), _SUG("Approve repairs up to", "number")],
         "small_engine": [_SUG("Engine hours", "number"), _SUG("Fuel type", "select", ["Gas", "Diesel", "Mixed 50:1", "Battery"]),
                          _SUG("Pick-up / delivery", "bool"), _SUG("Approve repairs up to", "number")],
+        "appliance": [_SUG("Error code"), _SUG("Warranty claim number"), _SUG("Home visit", "bool"),
+                      _SUG("Access notes", "textarea"), _SUG("Haul away old unit", "bool"), _SUG("Approve repairs up to", "number")],
+        "tailoring": [_SUG("Alterations", "multiselect", ["Hem", "Take in", "Let out", "Shorten sleeves", "Replace zipper",
+                                                          "Mend a tear", "Replace buttons"]),
+                      _SUG("Fitting date", "datetime"), _SUG("Needed for", "text"), _SUG("Shoes or belt left with us", "bool")],
+        "watches": [_SUG("Work wanted", "multiselect", ["Battery", "Full service", "Crystal", "Strap or bracelet",
+                                                        "Crown or stem", "Pressure test", "Polish"]),
+                    _SUG("Came with", "multiselect", ["Box", "Papers", "Extra links", "Warranty card"]),
+                    _SUG("Pressure test passed", "bool"), _SUG("Seconds per day after service", "number"),
+                    _SUG("Approve repairs up to", "number")],
+        "jeweler": [_SUG("Work wanted", "multiselect", ["Resize", "Solder", "Set a stone", "Tighten prongs", "Polish",
+                                                        "Rhodium plate", "Clean", "Engrave"]),
+                    _SUG("Resize to"), _SUG("Engraving text"), _SUG("Gold or stones supplied by customer", "textarea"),
+                    _SUG("Approve repairs up to", "number")],
         "_default": [_SUG("Accessories received", "multiselect", ["Charger", "Case", "Cable", "Box"]),
                      _SUG("Condition notes", "textarea"), _SUG("Approve repairs up to", "number"),
                      _SUG("Preferred contact", "select", ["Call", "Text", "Email"])],
     },
     "client": {"_default": [_SUG("Preferred contact", "select", ["Call", "Text", "Email"]), _SUG("Company"),
                             _SUG("Birthday", "date"), _SUG("Tax exempt", "bool"), _SUG("Second phone")]},
-    "device": {"_default": [_SUG("Storage", "select", ["64 GB", "128 GB", "256 GB", "512 GB", "1 TB"]), _SUG("Carrier"),
+    "device": {"appliance": [_SUG("Installed at"), _SUG("Bought from"), _SUG("Installation date", "date"), _SUG("Built in", "bool")],
+               "tailoring": [_SUG("Lined", "bool"), _SUG("Fit notes", "textarea"), _SUG("Care instructions")],
+               "watches": [_SUG("Caliber"), _SUG("Year made"), _SUG("Dial color"), _SUG("Last serviced", "date"),
+                           _SUG("Under manufacturer warranty", "bool")],
+               "jeweler": [_SUG("Certificate number"), _SUG("Engraving"), _SUG("Appraisal date", "date"), _SUG("Insured", "bool")],
+               "_default": [_SUG("Storage", "select", ["64 GB", "128 GB", "256 GB", "512 GB", "1 TB"]), _SUG("Carrier"),
                             _SUG("Purchase date", "date"), _SUG("Under manufacturer warranty", "bool")]},
     "product": {"_default": [_SUG("Supplier part number"), _SUG("Compatible with", "textarea"), _SUG("Bin location")]},
 }
@@ -914,6 +933,11 @@ async def build_layout(db, org_id: str, form: str, type_id: Optional[str], *, wh
     no_items = not whole and form in asset_tracking.ITEM_FIELDS and not await asset_tracking.tracks_items(db, org_id)
     if no_items:
         system = [s for s in system if s[0] not in asset_tracking.ITEM_FIELDS[form]]
+    # A trade with its own item form names the item's fields its own way and leaves out what its items
+    # don't have; what the shop saved about those fields stays (`whole`).
+    trade = None if whole or form not in ("order", "device") else await _trade(db, org_id)
+    if trade:
+        system = _in_trade_words(trade, form, system)
     row = await _layout_row(db, org_id, form, type_id)
     saved = []
     for i in (row.data or []) if row else []:
@@ -950,7 +974,7 @@ async def build_layout(db, org_id: str, form: str, type_id: Optional[str], *, wh
                 "intake" if fld.required else _level(cfg.get("required"), form))
             # A field for the item's unlock code is about the item too: nobody is asked for it, and
             # only a job that already has one shows it.
-            of_item = no_items and form == "order" and locked_codes.is_item_code_field(fld.field_label, fld.field_type)
+            of_item = (no_items or bool(trade)) and form == "order" and locked_codes.is_item_code_field(fld.field_label, fld.field_type)
             lvl = "" if of_item else lvl
             out.append({"ref": ref, "kind": "header" if fld.field_type == "header" else "custom", "key": fld.field_key,
                         "label": fld.field_label, "visible": visible, "requirable": fld.field_type != "header",
@@ -1050,6 +1074,10 @@ async def check_entity_required(db, org_id: str, form: str, data) -> None:
     """422 when a client / device / product create leaves a built-in field empty that its form
     (Settings → Forms → Customize) requires. Custom fields are checked by resolve_custom_data."""
     attrs = _ENTITY_SYS_ATTRS.get(form, {})
+    if form == "device":
+        from backend.services import industry as _ind
+        if _ind.own_numbers(await _template_key(db, org_id)):     # no number on it: the shop gives one
+            attrs = {k: v for k, v in attrs.items() if k != "identifiers"}
     missing = []
     for it in await build_layout(db, org_id, form, None):
         if it["kind"] != "system" or not it["visible"] or it["require"] != "intake" or it["key"] not in attrs:
@@ -1113,6 +1141,23 @@ async def _template_key(db, org_id: str) -> str:
     from backend.services import industry as _ind
     org = (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one_or_none()
     return _ind.normalize_template_key(getattr(org, "industry_template", None))
+
+
+async def _trade(db, org_id: str) -> Optional[str]:
+    """The shop's trade, when it is one with its own item form (services/industry.item_form)."""
+    from backend.services import industry as _ind
+    tk = await _template_key(db, org_id)
+    return tk if _ind.has_item_form(tk) else None
+
+
+def _in_trade_words(tk: str, form: str, system: list) -> list:
+    from backend.services import industry as _ind
+    noun, names = _ind.asset_label(tk), _ind.item_form(tk)["labels"]
+    if form == "order":
+        return [(k, noun if k == "asset" else label) for k, label in system]
+    number = f"{noun} number" if _ind.own_numbers(tk) else "Serial number"
+    return [(k, number if k == "identifiers" else names.get(k, label)) for k, label in system
+            if k not in _ind.BUILT_IN or k in names]
 
 
 def _public(items: list[dict]) -> list[dict]:
@@ -1179,16 +1224,26 @@ async def save_layout(
         and not await _saved_customer_choice(db, current.org_id, data.type_id)
     # Item fields aren't on the screen while the shop keeps no items, nor on one opened back then: left
     # out of the list, they stay as they were, behind the field they followed.
-    whole, no_items = [], False
+    whole, no_items, trade = [], False, None
+    if data.form in ("order", "device"):
+        trade = await _trade(db, current.org_id)
+        if trade:
+            whole = await build_layout(db, current.org_id, data.form, data.type_id, whole=True)
     if data.form in asset_tracking.ITEM_FIELDS:
         whole = await build_layout(db, current.org_id, data.form, data.type_id, whole=True)
         no_items = not await asset_tracking.tracks_items(db, current.org_id)
     of_item = {i["ref"] for i in whole if (
         i["key"] in asset_tracking.ITEM_FIELDS[data.form] if i["kind"] == "system" else data.form == "order"
-        and i["kind"] == "custom" and locked_codes.is_item_code_field(i["label"], i["_row"].field_type))}
+        and i["kind"] == "custom" and locked_codes.is_item_code_field(i["label"], i["_row"].field_type))} \
+        if data.form in asset_tracking.ITEM_FIELDS else set()
+    off_form = set()
+    if trade:
+        there = {i["ref"] for i in await build_layout(db, current.org_id, data.form, data.type_id) if not i.get("of_item")}
+        off_form = {i["ref"] for i in whole} - there
+        of_item = of_item | off_form
     clean, order = [], 0
     for it in data.items:
-        if no_items and it.ref in of_item:
+        if it.ref in off_form or (no_items and it.ref in of_item):
             continue
         # A hidden field can't be required — it would block saving a form that doesn't show it.
         lvl = _level(it.required, data.form) if it.visible else ""

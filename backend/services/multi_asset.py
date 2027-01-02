@@ -1,7 +1,7 @@
 """Several items per job (multi-asset).
 
 Only for industries where one customer drops off many items at once: tools, small engine /
-equipment, phones and computers. Everything here is tenant-scoped: callers pass org_id and
+equipment, phones, computers, appliances, garments, watches and jewelry. Everything here is tenant-scoped: callers pass org_id and
 every query matches it (and order_id for items), so nothing can be read or attached across
 shops or across jobs.
 
@@ -24,7 +24,10 @@ from backend.services.dates import now_utc
 from backend.services.industry import normalize_template_key
 from backend.services.money import q2
 
-ELIGIBLE = frozenset({"tools", "small_engine", "mobile_phone", "computer"})
+ELIGIBLE = frozenset({"tools", "small_engine", "mobile_phone", "computer",
+                      "appliance", "tailoring", "watches", "jeweler"})
+NOT_HERE = ("Several items per job is only for tools, equipment, phone, computer, appliance, tailoring, "
+            "watch and jewelry shops")
 OUTCOMES = ("open", "fixed", "cant_fix", "declined")
 MAX_ITEMS = 50
 
@@ -46,7 +49,7 @@ async def org_of(db: AsyncSession, org_id: str):
 async def require_enabled(db: AsyncSession, org_id: str):
     org = await org_of(db, org_id)
     if not org or not available(org):
-        raise HTTPException(409, "Several items per job is only for tools, equipment, phone and computer shops")
+        raise HTTPException(409, NOT_HERE)
     if not enabled(org):
         raise HTTPException(409, "Turn on 'Several items per job' in Settings first")
     return org

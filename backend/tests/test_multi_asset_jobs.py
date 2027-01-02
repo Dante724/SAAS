@@ -39,7 +39,7 @@ async def test_only_eligible_industries_can_turn_it_on(client):
     assert r.status_code == 422
     co = (await client.get("/api/staff/company", headers=auto)).json()
     assert co["multi_asset_available"] is False and co["multi_asset_jobs"] is False
-    for ind in ("tools", "small_engine", "mobile_phone", "computer"):
+    for ind in ("tools", "small_engine", "mobile_phone", "computer", "appliance", "tailoring", "watches", "jeweler"):
         h = await _shop(client, ind)
         await _on(client, h)
         co = (await client.get("/api/staff/company", headers=h)).json()

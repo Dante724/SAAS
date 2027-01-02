@@ -46,3 +46,17 @@ round-trip + 422, device persists HIN, order auto-creates asset with VIN.
 Caveats: NHTSA enrichment needs outbound network (structural decode is the
 offline floor and is what tests pin); HIN manufacturer names beyond the sample
 map report the MIC; IMEI model resolution requires a commercial TAC provider.
+
+## Trades with their own item form
+
+Appliances, tailoring, watches and clocks, and jewelry (`services/industry.py`, `item_form`) add fields of
+their own to an item, on top of the standard form. Their values are kept in `Device.custom_data` under the
+field's key, so switching a shop to another template and back loses nothing. `only` limits a field to the
+groups it suits, `passcode` lists the groups that can have an unlock code, and every other template has no
+`item_form` and keeps the standard form.
+
+Garments and jewelry carry no number (`identifier.own`). The shop's own number is given on saving, with the
+same generator as Generate, and no screen, form rule or import asks for one.
+
+Older shops can be saved under words such as `watch` or `jewelry`, which have always meant General. They stay
+General until the owner picks a trade; the same words typed at sign-up now mean the trade (`INPUT_ALIASES`).

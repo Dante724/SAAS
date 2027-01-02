@@ -30,6 +30,7 @@ from backend.routers.orders import ItemFields, OrderIn, item_on_file, lock_item_
 from backend.services import multi_asset as ma
 from backend.services.auth import get_current_employee, require_perm
 from backend.services.dates import now_utc
+from backend.services.industry import number_note
 from backend.services.money import msum, q2
 
 router = APIRouter(prefix="/api/orders", tags=["order-items"])
@@ -58,7 +59,8 @@ def _asset_dict(d: Optional[Device]):
     if not d:
         return None
     return {"id": d.id, "brand": d.brand, "model": d.model, "serial": d.serial, "imei": d.imei,
-            "asset_type": getattr(d, "asset_type", None), "client_id": d.client_id}
+            "asset_type": getattr(d, "asset_type", None), "client_id": d.client_id,
+            "template_key": d.template_key, **number_note(d.template_key)}
 
 
 async def _list(db: AsyncSession, order: Order):
@@ -191,15 +193,18 @@ async def _on_job(db: AsyncSession, order: Order, asset_id: str) -> bool:
 
 async def _new_or_known(db: AsyncSession, current: Employee, order: Order, data: ItemFields) -> Optional[str]:
     """The item this describes, by the rules of a new job: a number on file is that item, else it is new."""
-    from backend.services.industry import normalize_template_key
+    from backend.services.industry import normalize_template_key, own_numbers
     x = OrderIn(client_id=order.client_id, **data.model_dump(include=set(ItemFields.model_fields)))
     await item_on_file(x, db, current)
     if not x.device_id:
+        org = await ma.org_of(db, current.org_id)
+        described = (x.asset_type, x.asset_brand, x.asset_model, x.asset_color, x.asset_condition, x.asset_custom_data)
+        if not _typed(x) and own_numbers(org.industry_template) and any(described):
+            x.asset_generate = True      # a garment or a ring has no number: the shop's own is given
         if not (x.asset_generate or _typed(x)):
             if x.asset_serial or x.asset_imei or x.asset_vin or x.asset_hin:
                 raise HTTPException(422, "Enter this item's number, or tap Generate if it has none.")
             return None
-        org = await ma.org_of(db, current.org_id)
         x.device_id = await new_item(db, current, x, order.template_key or normalize_template_key(org.industry_template))
     await lock_item_code(db, current, x)
     return x.device_id

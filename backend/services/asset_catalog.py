@@ -16,17 +16,25 @@ def _key(v: str) -> str:
     return " ".join((v or "").split()).lower()
 
 
-def _builtin_brands() -> dict[str, str]:
+def _pool(template_key: Optional[str]) -> list[str]:
+    """Templates whose built-in names this shop is offered. A trade with its own item form gets only
+    its own (a fridge is no Galaxy), and its names stay out of every other shop's lists."""
+    if I.has_item_form(template_key):
+        return [I.normalize_template_key(template_key)]
+    return [k for k in I.TEMPLATES if not I.has_item_form(k)]
+
+
+def _builtin_brands(template_key: Optional[str] = None) -> dict[str, str]:
     out: dict[str, str] = {}
-    for names in I.STARTER_BRANDS.values():
-        for n in names:
+    for k in _pool(template_key):
+        for n in I.STARTER_BRANDS.get(k, []):
             out.setdefault(_key(n), n)
     return out
 
 
-def _builtin_models(brand: str, prefer: tuple[str, ...] = ()) -> dict[str, str]:
+def _builtin_models(brand: str, prefer: tuple[str, ...] = (), template_key: Optional[str] = None) -> dict[str, str]:
     out: dict[str, str] = {}
-    tks = list(prefer) + [k for k in I.STARTER_MODELS if k not in prefer]
+    tks = list(prefer) + [k for k in _pool(template_key) if k not in prefer]
     for per in (I.STARTER_MODELS.get(k, {}) for k in tks):
         for b, models in per.items():
             if _key(b) == _key(brand):
@@ -51,7 +59,7 @@ async def canonical(db, org_id: str, template_key: Optional[str], brand: Optiona
     if row:
         brand = row.name
     else:
-        brand = _builtin_brands().get(_key(brand), brand)
+        brand = _builtin_brands(tk).get(_key(brand), brand)
     if learn:
         here = (await db.execute(select(AssetBrand).where(
             AssetBrand.org_id == org_id, AssetBrand.template_key == tk,
@@ -67,7 +75,7 @@ async def canonical(db, org_id: str, template_key: Optional[str], brand: Optiona
                 AssetBrand.asset_group_id.is_(None), AssetBrand.name == brand))).scalars().first()
         row = here
 
-    if model:
+    if model and not I.own_numbers(tk):      # there it is a description of one piece, not a name to learn
         m = None
         if row is not None:
             m = (await db.execute(select(AssetModel).where(
@@ -76,7 +84,7 @@ async def canonical(db, org_id: str, template_key: Optional[str], brand: Optiona
         if m:
             model = m.name
         else:
-            model = _builtin_models(brand).get(_key(model), model)
+            model = _builtin_models(brand, template_key=tk).get(_key(model), model)
             if learn and row is not None:
                 from backend.db.database import insert_ignore  # the same race as the brand's
                 await insert_ignore(db, AssetModel, org_id=org_id, template_key=row.template_key,
@@ -104,11 +112,13 @@ def fit_templates(group: Optional[str], template_key: Optional[str] = None) -> t
     industry first (Truck is auto and fleet). Unknown groups go by name hints, then fall back
     to the shop's industry. Empty when nothing is known — callers keep the unranked list."""
     tk = I.normalize_template_key(template_key) if template_key else None
+    if tk and I.has_item_form(tk):
+        return (tk,)
     g = _key((group or "").replace("_", " "))
     out: list[str] = []
     if g:
         for k, t in I.TEMPLATES.items():
-            if k == "general":
+            if k == "general" or I.has_item_form(k):
                 continue   # Device / Equipment / Other say nothing about the brand
             if any(g in (_key(x["key"].replace("_", " ")), _key(x["label"])) for x in t["groups"]):
                 out.append(k)
@@ -136,6 +146,7 @@ async def suggest(db, org_id: str, field: str, q: str = "", brand: Optional[str]
     from backend.models import AssetBrand, AssetModel, Device
     seen: dict[str, str] = {}
     fit = fit_templates(group, template_key)
+    trade = I.has_item_form(template_key)       # its lists hold nothing from another trade's catalog
     g = _key(group or "")
 
     def add(names):
@@ -150,7 +161,7 @@ async def suggest(db, org_id: str, field: str, q: str = "", brand: Optional[str]
         catalog = (await db.execute(select(AssetBrand.name, AssetBrand.template_key).where(
             AssetBrand.org_id == org_id, AssetBrand.active == True)  # noqa: E712
             .order_by(AssetBrand.sort_order))).all()
-        builtin = sorted(_builtin_brands().values(), key=str.lower)
+        builtin = sorted(_builtin_brands(template_key).values(), key=str.lower)
         if fit:
             fit_builtin = [n for k in fit for n in I.STARTER_BRANDS.get(k, [])]
             fit_keys = {_key(n) for n in fit_builtin} | {_key(n) for n, tk in catalog if tk in fit}
@@ -162,7 +173,7 @@ async def suggest(db, org_id: str, field: str, q: str = "", brand: Optional[str]
             add([n for n, tk in catalog if tk in fit])
             add(fit_builtin)
         add(used)
-        add([n for n, _ in catalog])
+        add([n for n, tk in catalog if not trade or tk in fit])
         add(builtin)
     else:
         if not brand:
@@ -173,12 +184,14 @@ async def suggest(db, org_id: str, field: str, q: str = "", brand: Optional[str]
                 func.lower(Device.asset_type) == g).group_by(Device.model)
                 .order_by(func.count().desc()))).all()])
         used = (await db.execute(select(Device.model, func.count()).where(
-            Device.org_id == org_id, func.lower(Device.brand) == _key(brand), Device.model.is_not(None))
+            Device.org_id == org_id, func.lower(Device.brand) == _key(brand), Device.model.is_not(None),
+            *([Device.template_key.in_(fit)] if trade else []))
             .group_by(Device.model).order_by(func.count().desc()))).all()
         add([m for m, _ in used])
         add([m for (m,) in (await db.execute(select(AssetModel.name).join(
             AssetBrand, AssetBrand.id == AssetModel.brand_id).where(
             AssetModel.org_id == org_id, func.lower(AssetBrand.name) == _key(brand),
-            AssetModel.active == True))).all()])  # noqa: E712
-        add(list(_builtin_models(brand, fit).values()))
+            AssetModel.active == True,  # noqa: E712
+            *([AssetBrand.template_key.in_(fit)] if trade else [])))).all()])
+        add(list(_builtin_models(brand, fit, template_key).values()))
     return list(seen.values())[:limit]
