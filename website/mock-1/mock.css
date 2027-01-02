@@ -632,7 +632,7 @@ main{overflow-x:clip}
 .hdr .wordmark{padding-block:.5rem}.mega .link{min-height:2.25rem}
 @media(max-width:639px){.tchip{height:2.5rem}.tchips{gap:.5rem}}
 @media(max-width:359px){.hdr-in{gap:.5rem;padding-inline:1rem}.hdr-right{gap:.25rem}.wordmark svg{height:1.0625rem}}
-@media(max-width:639px){.lux .display .w{display:inline}.opening .lux .display .w{display:inline-block}.lux .display{font-size:min(9vw,3.5rem)}}
+@media(max-width:639px){.lux .display .w{display:inline}.opening .lux .display .w{display:inline-block;white-space:pre}.lux .display{font-size:min(9vw,3.5rem)}}
 
 /* Reports */
 .rep-s{border-radius:1rem;overflow:hidden;box-shadow:0 0 0 1px rgba(11,19,36,.08),0 50px 90px -40px rgba(8,34,104,.4)}.rep-s img{width:100%}.rep .cap{margin-top:1.5rem}.rep .bill{margin-top:1.25rem}#repPick button{position:relative;overflow:hidden}#repPick .pb{left:.875rem;right:.875rem}
