@@ -335,6 +335,14 @@ async def asset_to_product(db: AsyncSession, current, *,
         await db.flush()
         created = True
 
+    # What the shop pays comes before the stock it gets: see cash.lock_accounts.
+    if bought and price and account_id:
+        from backend.routers.cash import lock_accounts
+        await lock_accounts(db, org_id, [account_id])
+    elif bought and price and to_credit and device.client_id:
+        from backend.models import Client
+        await db.execute(select(Client.id).where(Client.id == device.client_id).with_for_update(key_share=True))
+
     # Into stock like any delivery: a movement naming the asset, a cost layer at what it cost and, when
     # it has a number, its serial unit (audit INV-07).
     loc = location_id or device.location_id or (await db.execute(select(Location.id).where(

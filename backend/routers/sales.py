@@ -153,7 +153,7 @@ async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[S
     sale=None is the quote: a dry run that writes nothing and reports a bad code in `problems`
     (priced without it). With a sale it is the charge: a bad code is refused, and the coupon use,
     gift-card spend and loyalty points are taken (guarded, ref_type='sale')."""
-    from backend.models import Client, Coupon, GiftCard, GiftCardLedger, LoyaltyLedger, Organisation, Service
+    from backend.models import Coupon, GiftCard, GiftCardLedger, LoyaltyLedger, Organisation, Service
     from backend.services.tax import resolve_taxes
     rnd = await till.rounder(db, org_id)      # whole units in a currency without cents
     problems: dict = {}
@@ -199,10 +199,7 @@ async def _price_sale(db, org_id, data: SaleIn, *, location_id, sale: Optional[S
         elif org.loyalty_point_value <= 0:
             refuse("loyalty", (400, "Loyalty redemption is not configured"))
         else:
-            if sale is not None:
-                # Lock the client so two redemptions can't both spend the same points (Postgres).
-                await db.execute(select(Client.id).where(
-                    Client.id == data.client_id, Client.org_id == org_id).with_for_update())
+            # (the charge holds the customer's row by now, so two sales can't both spend the same points)
             bal = float((await db.execute(select(func.coalesce(func.sum(LoyaltyLedger.points), 0.0)).where(
                 LoyaltyLedger.org_id == org_id, LoyaltyLedger.client_id == data.client_id))).scalar_one())
             if data.redeem_points > bal:
@@ -617,6 +614,16 @@ async def _refunded_by_sale(db, sale_ids: list) -> dict:
     return await till.money_back(db, sale_ids) if sale_ids else {}
 
 
+async def _lock_sale_accounts(db, sale, *chosen) -> None:
+    """Lock the cashboxes this sale was paid into, and the ones chosen now, before anything else of it
+    moves (the order: cash.lock_accounts)."""
+    from backend.models import Transaction
+    from backend.routers.cash import lock_accounts
+    paid = (await db.execute(select(Transaction.account_id).where(
+        Transaction.org_id == sale.org_id, Transaction.ref_type == "sale", Transaction.ref_id == sale.id))).scalars().all()
+    await lock_accounts(db, sale.org_id, [*paid, *chosen])
+
+
 async def _sale_takings(db, current, sale) -> list:
     """Deleting a paid sale hands its money back, so it takes what a refund takes: the right for each
     cashbox it was paid into, and an open drawer for cash. Returns [(open drawer, amount)] for cash
@@ -679,6 +686,7 @@ async def delete_sale(
                            .values(voided_at=now_utc()).execution_options(synchronize_session=False))
     if won.rowcount != 1:
         raise HTTPException(409, "This sale was already deleted")
+    await _lock_sale_accounts(db, sale)                   # before the stock goes back
     takings = await _sale_takings(db, current, sale)      # read after the claim: a payment taken just before counts
 
     lines = (await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id))).scalars().all()
@@ -816,6 +824,14 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     if data.account_id and data.cash_tendered is not None and data.cash_tendered + 0.005 < pre["due"]:
         raise HTTPException(400, f"Cash received ({group_amount(data.cash_tendered)}) is less than the "
                                  f"{group_amount(pre['due'])} due.")
+    # Cashboxes, then the customer, then stock: see cash.lock_accounts. A job payment takes the cashbox
+    # and then the customer's balance; the other way round here, the two waited for each other.
+    from backend.routers.cash import lock_accounts
+    await lock_accounts(db, current.org_id, [data.account_id, *(acc.id for acc, _ in parts or [])])
+    if data.redeem_points and data.client_id:
+        from backend.models import Client
+        await db.execute(select(Client.id).where(Client.id == data.client_id, Client.org_id == current.org_id)
+                         .with_for_update(key_share=True))
     sale = Sale(org_id=current.org_id, location_id=loc_id,
                 sale_number=await next_number(db, current.org_id, "sale"), client_id=data.client_id,
                 seller_id=current.id, account_id=data.account_id, discount=data.discount)
@@ -1233,6 +1249,8 @@ async def _pay_sale(sale_id: str, data: SalePayIn, db: AsyncSession, current: Em
             raise HTTPException(422, "Send one account or a list of payments, not both.")
         due = await sale_amount_due(db, sale)
         parts, change = await _check_payments(db, current, data.payments, due, sale.location_id)
+        from backend.routers.cash import lock_accounts
+        await lock_accounts(db, current.org_id, [acc.id for acc, _ in parts])      # in one order, whatever was sent
         await _post_payments(db, current, sale, parts)
         sale.paid = True
         from backend.routers.feed import log_system_event
@@ -1345,6 +1363,7 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
         raise HTTPException(409, "This sale was deleted")
     if not sale.paid:
         raise HTTPException(409, "This sale isn't paid. Take payment or delete it instead.")
+    await _lock_sale_accounts(db, sale, data.account_id, *(p.account_id for p in data.refunds or []))
     lines = {ln.id: ln for ln in (await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id)
                                                    .execution_options(populate_existing=True))).scalars()}
     await stock_rows.tracked_ids(db, [ln.ref_id for ln in lines.values() if ln.kind == "product"])

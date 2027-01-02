@@ -388,6 +388,9 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
         if not sup:
             raise HTTPException(404, "Supplier not found")
 
+    if data.settlement == "cash":      # the cashbox before the stock: see cash.lock_accounts
+        from backend.routers.cash import lock_accounts
+        await lock_accounts(db, current.org_id, [data.account_id])
     from backend.services.numbering import next_number
     try:
         number = await next_number(db, current.org_id, "purchase_return")
