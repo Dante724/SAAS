@@ -420,15 +420,14 @@ def free_links(slug=""):
 def place(k):
     t = C.PLACES[k]
     kv = "".join(f"<div><dt>{e(a)}</dt><dd>{e(v)}</dd></div>" for a, v in t["setup"])
-    bill = "".join(f'<li{" class=sum" if i == 2 else ""}>{e(a)}<b>{e(v)}</b></li>' for i, (a, v) in enumerate(t["bill"]))
     feats = "".join(f"<li><h3>{e(a)}</h3><p>{e(v)}</p></li>" for a, v in t["feats"])
-    right = f'''<div class="phead-pic">{img(t["pic"], t["alt"], lazy=False)}<div class="th-job"><div><b>{e(t["job"][0])}</b><em>{e(t["job"][1])}, approved</em></div><i class="st" data-s="ready">Ready</i></div><span class="tag">Sample job</span></div>'''
+    right = f'''<div class="phead-pic">{img(t["pic"], t["alt"], lazy=False)}<div class="th-job"><div><b>{e(t["job"][0])}</b><em>{e(t["job"][1])}</em></div><i class="st" data-s="ready">Ready</i></div><span class="tag">Sample job</span></div>'''
     page(k, phead(e(t["h1"]), t["lede"], right, cls="t") + f'''<section class="sec grey" aria-labelledby="plTitle"><div class="wrap two-col">
   <div class="copy"><h2 class="title" id="plTitle">Set for your country from the first job.</h2><p class="lede">{e(t.get("sign", "Pick the country when you sign up. The currency and the tax are filled in, and you can change either one."))}</p></div>
-  <div class="win"><div class="win-top"><b>New shop</b><span class="tag">Sample data</span></div><dl class="kv intake">{kv}</dl><ul class="pl-b">{bill}</ul></div>
+  <div class="win"><div class="win-top"><b>New shop</b><span class="tag">Sample data</span></div><dl class="kv intake kv-p">{kv}</dl></div>
 </div></section>
 <section class="sec" aria-labelledby="plfTitle"><div class="wrap two-col top"><div><h2 class="title stick" id="plfTitle">What your shop gets.</h2></div><ul class="feats">{feats}</ul></div></section>
-''' + trades(lead=False) + free_links(k) + faq(t["faq"] + [C.MOVE], "Before you ask.") + end())
+''' + calc() + trades(lead=False) + free_links(k) + faq(t["faq"] + [C.MOVE], "Before you ask.") + end())
 
 
 # ── free tools ─────────────────────────────────────────────────────────
@@ -465,7 +464,7 @@ def ticket():
 def pricer():
     f = lambda k, lab, v, mx, unit="": f'<label>{lab}<span class="pr-i"><input id="pr{k}" type="number" inputmode="decimal" min="0" max="{mx}" step="any" value="{v}">{f"<i>{unit}</i>" if unit else ""}</span></label>'
     out = lambda k, lab, v, c="": f'<div class="pr-o{c}"><dt>{lab}</dt><dd id="pr{k}">{v}</dd></div>'
-    page("repair-price", phead("Repair price calculator", "Work out what to charge for a repair, and what you keep. Put in your own numbers. Nothing you type leaves your browser.", ctas=False, cls="wide") + f'''<section class="sec tight" id="pricer" aria-label="Repair price calculator"><div class="wrap"><div class="calc pr">
+    page("repair-price", phead("Repair price calculator", "Work out what to charge your customer for a repair, and what you keep. Put in your own numbers. Nothing you type leaves your browser.", ctas=False, cls="wide") + f'''<section class="sec tight" id="pricer" aria-label="Repair price calculator"><div class="wrap"><div class="calc pr">
   <form class="tk-f" autocomplete="off"><label>Currency{CUR.format("prCur")}</label>
     <div class="tk-2">{f("Part", "Part cost", 80, 1000000)}{f("Mark", "Part markup", 40, 1000, "%")}</div>
     <div class="tk-2">{f("Min", "Time on the job", 45, 10000, "min")}{f("Rate", "Your labor rate, per hour", 90, 100000)}</div>
@@ -494,16 +493,19 @@ def table():
 
 def calc():
     step = lambda k, lab, n, one: f'<div class="cstep"><p>{lab}</p><div><button type="button" data-step="{k}-1" aria-label="Fewer">{svg("minus")}</button><output><b id="c{k.upper()}">{n}</b> <span id="c{k.upper()}n">{one}</span></output><button type="button" data-step="{k}+1" aria-label="More">{svg("plus")}</button></div></div>'
-    row = lambda n, v, note, c="": f'<div class="cr{c}"><h3>{n}</h3><p>{note}</p><b>{v}</b></div>'
     return f'''<section class="sec tight" aria-labelledby="calcTitle"><div class="wrap"><div class="calc" id="calc">
-  <div><h2 class="title" id="calcTitle">Work out your price.</h2><p class="lede">Count the people who will sign in, and your locations.</p>{step("p", "Team", 4, "people")}{step("l", "Shops", 1, "location")}</div>
-  <div class="crs" aria-live="polite">{row("Solo", "Too small", "Up to 2 people, 1 location", " off")}{row("Shop", "$69", "4 people included")}{row("Pro", "$129", "8 people included")}<p class="cap">Per month, billed monthly. Yearly billing gets 2 months free.</p></div>
+  <div><h2 class="title" id="calcTitle">What will Teckli cost you?</h2><p class="lede">Set your team and your locations. That's all we need.</p>{step("p", "People", 4, "people")}{step("l", "Locations", 1, "location")}
+    <div class="bill cbill" role="group" aria-label="Pay monthly or yearly"><button type="button" aria-pressed="true" data-cy="0">Monthly</button><button type="button" aria-pressed="false" data-cy="1">Yearly, 2 months free</button></div></div>
+  <div class="cans"><div aria-live="polite"><p class="cfit">Your plan: <b id="cFit">Shop</b></p><p class="cbig"><b id="cSum">$69</b> <span id="cPer">a month</span></p>
+    <ul class="clines" id="cLines"><li><span>Shop, with 4 people and 1 location</span><b>$69</b></li></ul></div>
+    <button class="btn btn-solid" type="button" data-live="sign-up">Start free trial</button>
+    <p class="cap" id="cUp">Need payroll, purchase orders or stock transfers? Pro is $129 a month.</p><p class="cap">Prices in US dollars. No setup fee.</p></div>
 </div></div></section>
 '''
 
 
 def main():
-    home = sec("hero").replace("{{TCHIPS}}", tchips()) + strip() + both() + pieces() + reports("phone") + trades() + switching_home() + faq(C.FAQ) + end() + pitches() + samples()
+    home = sec("hero").replace("{{TCHIPS}}", tchips()) + strip() + both() + pieces() + reports("phone") + trades() + switching_home() + calc() + faq(C.FAQ) + end() + pitches() + samples()
     page("index", home)
 
     ai = "".join(f'<li><h3>{e(n)} <span class="tag">{p}</span></h3><p>{e(d)}</p></li>' for n, p, d in C.AI)

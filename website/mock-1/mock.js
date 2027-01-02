@@ -523,14 +523,24 @@
 
   /* ── Pricing calculator ── */
   part("#calc", box => {
-    const N = { p: 4, l: 1 }, cap = { p: 60, l: 20 };
+    const N = { p: 4, l: 1 }, cap = { p: 60, l: 20 }, sum = $("#cSum"); let x = 1;
+    const many = (n, one, all) => n + " " + (n === 1 ? one : all), usd = v => "$" + Math.round(v).toLocaleString("en-US");
+    const plan = (name, base, seats, place) => {
+      const np = Math.max(0, N.p - seats), nl = N.l - 1, rows = [[`${name}, with ${seats} people and 1 location`, base]];
+      if (np) rows.push([many(np, "extra person", "extra people") + ", $" + 6 * x + " each", 6 * np]);
+      if (nl) rows.push([many(nl, "extra location", "extra locations") + ", $" + place * x + " each", place * nl]);
+      return { name, rows, all: rows.reduce((t, r) => t + r[1], 0) * x };
+    };
     const paint = () => {
-      const { p, l } = N, cost = [p <= 2 && l === 1 ? 29 : 0, 69 + 49 * (l - 1) + 6 * Math.max(0, p - 4), 129 + 79 * (l - 1) + 6 * Math.max(0, p - 8)];
+      const { p, l } = N, per = x === 1 ? "a month" : "a year", shop = plan("Shop", 69, 4, 49), solo = p <= 2 && l === 1, fit = solo ? plan("Solo", 29, 2, 0) : shop, up = solo ? shop : plan("Pro", 129, 8, 79);
       $("#cP").textContent = p; $("#cL").textContent = l; $("#cPn").textContent = p === 1 ? "person" : "people"; $("#cLn").textContent = l === 1 ? "location" : "locations";
       $$("[data-step]", box).forEach(b => { const [k, d] = [b.dataset.step[0], +b.dataset.step.slice(1)]; b.disabled = N[k] + d < 1 || N[k] + d > cap[k]; });
-      $$(".cr", box).forEach((r, i) => { const b = $("b", r); r.classList.toggle("off", !cost[i]); const was = +b.dataset.v || 0; b.dataset.v = cost[i]; b.tw = 0; if (!cost[i]) b.textContent = "Too small"; else if (moving && typeof tween === "function") tween(b, was, cost[i], 450, v => "$" + Math.round(v)); else b.textContent = "$" + cost[i]; });
+      $("#cFit").textContent = fit.name; $("#cPer").textContent = per; $("#cLines").innerHTML = fit.rows.map(([a, v]) => `<li><span>${a}</span><b>${usd(v * x)}</b></li>`).join("");
+      $("#cUp").textContent = `Need ${solo ? "stock, reports or unlimited jobs" : "payroll, purchase orders or stock transfers"}? ${up.name} is ${usd(up.all)} ${per}.`;
+      const was = +sum.dataset.v || 0; sum.dataset.v = fit.all; sum.tw = 0; if (moving && was && typeof tween === "function") tween(sum, was, fit.all, 450, usd); else sum.textContent = usd(fit.all);
     };
-    $$("[data-step]", box).forEach(b => b.addEventListener("click", () => { N[b.dataset.step[0]] += +b.dataset.step.slice(1); paint(); })); paint();
+    $$("[data-step]", box).forEach(b => b.addEventListener("click", () => { N[b.dataset.step[0]] += +b.dataset.step.slice(1); paint(); }));
+    const ys = $$("[data-cy]", box); ys.forEach(b => b.addEventListener("click", () => { x = b.dataset.cy === "1" ? 10 : 1; ys.forEach(o => pressed(o, o === b)); paint(); })); paint();
   });
 
   /* ── Free tools. Nothing typed here is sent or stored ── */
