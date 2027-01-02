@@ -93,6 +93,9 @@ const toolBtn = controlClass("plain", false, "max-sm:h-11");
 // One width for every tab's main button, so the one beside it never shifts when the tab changes.
 const MAIN = "min-w-[10.5rem] max-sm:h-11 max-sm:min-w-0";
 /** On a phone only the icon shows, so the buttons keep to one row. */
+// Between a phone and a wide desktop, what narrows the list has a row of its own on Stock and on Purchase
+// orders, whatever buttons the role has: the numbers under it stay where they are when the tab changes.
+const SECOND_ROW = "sm:max-xl:flex sm:max-xl:w-full sm:max-xl:justify-end";
 const ICON_ON_PHONE = `${toolBtn} max-sm:w-11 max-sm:!px-0`;
 const PO_TONE: Record<string, BadgeTone> = { received: "success", partial: "warning", ordered: "info" };
 const PO_WORD: Record<string, string> = { draft: "Draft", ordered: "Ordered", partial: "Part received", received: "Received", cancelled: "Canceled", canceled: "Canceled", grouped: "Merged" };
@@ -535,7 +538,7 @@ export default function InventoryHub() {
             {canManageInventory && <button type="button" onClick={() => setScanStock(true)} title="Scan to stock" className={ICON_ON_PHONE}><M n="qr_code_scanner" c="text-base text-ink-tertiary" /><span className="max-sm:sr-only">Scan to stock</span></button>}
             {canManageInventory && <button type="button" data-inv-menu="stock" aria-expanded={menu === "stock"} onClick={() => setMenu((m) => (m === "stock" ? "" : "stock"))} className={toolBtn}>Actions<M n="expand_more" c="text-base text-ink-tertiary" /></button>}
             {/* On a phone the box dissolves: saved views join the buttons, the list's own filters and the search share the next row. */}
-            <div className="ml-auto flex items-center gap-2.5 max-sm:contents">
+            <div className={`ml-auto flex items-center gap-2.5 max-sm:contents ${SECOND_ROW}`}>
               <div className="w-36 max-sm:order-1 max-sm:w-[124px]"><TeklySelect aria-label="Availability" value={avail} onChange={(e) => setAvail(e.target.value as any)} className="glass-input w-full">
                 {(["in", "low", "out", "all"] as const).map((k) => <option key={k} value={k}>{AVAIL_LABEL[k]}</option>)}
               </TeklySelect></div>
@@ -711,7 +714,7 @@ export default function InventoryHub() {
             {canCreatePOs && <Plus name="New purchase order" word="Purchase order" run={() => setNewPo(true)} />}
             {canManageInventory && <button type="button" onClick={() => setReorderOpen(true)} title="Products to buy, as draft orders" className={ICON_ON_PHONE}><M n="sync_alt" c="text-base text-ink-tertiary" /><span className="max-sm:sr-only">Reorder suggestions</span></button>}
             {canManageInventory && <button type="button" onClick={() => setCockpitOpen(true)} title="What needs attention: late, arriving, waiting for an invoice, low stock" className={ICON_ON_PHONE}><M n="target" c="text-base text-ink-tertiary" /><span className="max-sm:sr-only">Cockpit</span></button>}
-            <div className="ml-auto max-sm:w-full"><SearchBox value={poQ} onChange={setPoQ} label="Search number, supplier or product" placeholder="Number, supplier or product" /></div>
+            <div className={`ml-auto max-sm:w-full ${SECOND_ROW}`}><SearchBox value={poQ} onChange={setPoQ} label="Search number, supplier or product" placeholder="Number, supplier or product" /></div>
           </Toolbar>
           <OrderStrip sum={sum} failed={sumFailed} view={poView} onPick={(v) => { setPoQ(""); setPoView((x) => (x === v ? "" : v)); }} />
           <TableSheet tight={false} footer={!poList.err && poList.total > 0 && <Pager sheet total={poList.total} page={poList.page} pageSize={PAGE_SIZE} onPage={poList.setPage} noun="purchase orders" />}>

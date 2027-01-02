@@ -133,7 +133,7 @@ describe("a purchase order being received", () => {
     await open();
     receive = () => R(422, LOST);
     await act(() => new Promise<void>((r) => setTimeout(r, 400)));        // the serial has been checked
-    fireEvent.click(screen.getByRole("button", { name: /^Receive \d/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Receive \d/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/may already be received/);
     expect(document.body.textContent).not.toMatch(/Idempotency/);
     await stays();
@@ -275,6 +275,23 @@ describe("receiving a purchase order", () => {
     expect(freight).toHaveValue(9000);
     expect(screen.getByRole("button", { name: "Receive 1" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+  it("fills in the shipping typed with the request, and sends it or what it was changed to", async () => {
+    answer = (m, u) => m === "GET" && u === "/inventory/po/o" ? R(200, { ...PO, approval: { ...PO.approval, pending: true, on_receipt: 9090, freight: 9000, can_approve: true } })
+      : u.startsWith("/scan/resolve") ? R(200, { type: "product", id: "q" })
+      : u.endsWith("/receive") ? R(403, { detail: "Not yet." }) : undefined;
+    scan(await open(), "111");
+    const freight = await screen.findByLabelText(/Shipping on this delivery/);
+    await waitFor(() => expect(freight).toHaveValue(9000));
+    expect(screen.getByText("From the request")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /^Receive \d/ }));
+    await waitFor(() => expect(sent("POST", "/receive")).toHaveLength(1));
+    expect(sent("POST", "/receive")[0].b.shipment_freight).toBe(9000);
+    await screen.findByText("Not yet.");
+    fireEvent.change(freight, { target: { value: "" } });
+    fireEvent.click(await screen.findByRole("button", { name: /^Receive \d/ }));
+    await waitFor(() => expect(sent("POST", "/receive")).toHaveLength(2));
+    expect(sent("POST", "/receive")[1].b.shipment_freight).toBe(0);
   });
   it("lets an approver approve or decline it there", async () => {
     answer = (m, u) => m === "GET" && u === "/inventory/po/o" ? R(200, { ...PO, approval: { ...PO.approval, pending: true, on_receipt: 9090, can_approve: true } }) : undefined;
