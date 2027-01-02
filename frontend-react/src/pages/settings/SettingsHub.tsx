@@ -169,14 +169,16 @@ const INDUSTRIES: [string, string][] = [["general", "Generic — Assets"], ["aut
   ["powersports", "Powersports — Vehicles (VIN)"], ["marine", "Marine — Vessels (HIN)"],
   ["mobile_phone", "Phone repair — Devices (IMEI/Serial)"], ["computer", "Computer repair — Devices (Serial)"],
   ["small_engine", "Small engine — Equipment (Serial)"], ["tools", "Tool repair — Tools (Serial)"],
-  ["bike", "Bike / cycle — Bikes (Serial)"]];
+  ["bike", "Bike / cycle — Bikes (Serial)"], ["appliance", "Appliance repair — Appliances (Serial)"],
+  ["tailoring", "Tailoring and alterations — Garments"], ["watches", "Watch and clock repair — Timepieces (Serial)"],
+  ["jeweler", "Jewelry repair — Jewelry"]];
 
 // Sections the shop's plan includes (Settings › Single sign-on is Pro).
 const sectionsFor = (me: Me | null) => ALL_NAV.filter((n) => !SEC_FEATURE[n.id] || hasFeature(me, SEC_FEATURE[n.id]!));
 
 export default function SettingsHub() {
   const navigate = useNavigate();
-  const { me, can } = useMe();
+  const { me, can, refresh } = useMe();
   // Only the sections this role can open are listed (owner 2026-12-17: leave them out rather than
   // show them locked). Opened anyway by a link, a locked one shows the reason instead of a page.
   const assets = useAssets();
@@ -375,6 +377,7 @@ export default function SettingsHub() {
       await api.put("/settings/industry-template", { template_key: ind });
       resetTerminology();
       setTradeRev((n) => n + 1);
+      void refresh();     // a new tailor shop starts with several items per job on
     }
   }
   const company = { co, setCo, saved: coSaved, onSave: saveCompany };   // for every page that edits the company record
@@ -2320,12 +2323,13 @@ function AssetCatalog() {
 
   useEffect(() => {
     api.get<any>(`/settings/industry-template`).then((r) => {
-      const t = r?.current || "general"; setTk(t);
+      const t = r?.current || "general"; setTk(t); setOwn(!!r?.describe?.identifier?.own);
       setTkLabel((r?.templates || []).find((x: any) => x.key === t)?.label || humanize(t));
       loadGroups(t); loadBrands(t); loadModels(t); loadRules(t);
     }).catch(loadFailed("the industry template"));
   }, []);
 
+  const [own, setOwn] = useState(false);     // garments and jewelry carry no number: the shop gives its own
   const gName = (id?: string | null) => groups.find((g) => g.id === id)?.label || "—";
   const ruleFor = (gid?: string | null) => rules.find((r) => r.asset_group_id === gid) || rules.find((r) => !r.asset_group_id);
   const shownBrands = gsel ? brands.filter((b) => b.asset_group_id === gsel || !b.asset_group_id) : brands;
@@ -2369,7 +2373,7 @@ function AssetCatalog() {
                 <div key={g.id} className={`px-4 py-2 flex items-center gap-2 ${gsel === g.id ? "bg-blue-50/60" : "hover:bg-slate-50"}`}>
                   <button type="button" onClick={() => { setGsel(g.id); setBsel(""); }} className="flex-1 text-left min-w-0">
                     <div className="text-xs font-semibold text-ink-primary truncate">{g.label}</div>
-                    {rule && <div className="text-xs text-ink-tertiary">ID: {(rule.allowed_kinds || []).map((k: string) => ID_LABEL[k] || k).join(" / ") || "—"}</div>}
+                    {rule && <div className="text-xs text-ink-tertiary">ID: {own ? "Your own number" : (rule.allowed_kinds || []).map((k: string) => ID_LABEL[k] || k).join(" / ") || "—"}</div>}
                   </button>
                   {!g.is_system && <button aria-label="Close" type="button" onClick={() => delRow("groups", g.id)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}
                 </div>
@@ -2442,8 +2446,8 @@ export function AssetTrackingSwitch() {
   );
 }
 
-// Several items per job — only offered to tools, small engine / equipment, phone and computer
-// shops (the server enforces the same list: services/multi_asset.ELIGIBLE). Other industries never see it.
+// Several items per job — only offered to tools, small engine / equipment, phone, computer,
+// appliance, tailoring, watch and jewelry shops (the server enforces the same list: services/multi_asset.ELIGIBLE). Other industries never see it.
 function MultiAssetSwitch() {
   const [st, setSt] = useState<{ available: boolean; on: boolean } | null>(null);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);

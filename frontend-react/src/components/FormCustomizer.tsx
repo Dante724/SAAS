@@ -6,6 +6,8 @@ import { confirmDialog, promptDialog } from "../lib/dialog";
 import { loadFailed, saveFailed } from "../lib/notice";
 import { clickable } from "../lib/clickable";
 import { useAssets } from "../hooks/useAssets";
+import { fieldName } from "../lib/itemForm";
+import { useTerminology } from "../lib/useTerminology";
 
 // "Customize this form": the form's fields as the staff will see them, in order. Drag a card (or use
 // the arrows) to move it, click it to edit, "+ Add a field" to add one exactly where it belongs —
@@ -34,6 +36,9 @@ const SYS_HINT: Record<string, string> = { client: "Search by name or phone", as
 
 export default function FormCustomizer({ form, typeId, title }: { form: FormKey; typeId?: string | null; title?: string }) {
   const assets = useAssets();
+  const term = useTerminology();
+  const hint = (k: string) => (!term.form ? SYS_HINT[k] : k === "asset" ? `Brand · ${fieldName(term.form, "model", "Model").toLowerCase()} · number` : k === "asset_type" ? term.groups[0]?.label
+    : k === "identifiers" ? (term.identifier.own ? "Given when you save" : "Serial number") : form === "device" && term.form.examples[k] || SYS_HINT[k]) || "";
   const [items, setItems] = useState<Item[] | null>(null);
   // The start of the "a job needs a customer" rule for this shop, while it still has a say (Customer not decided yet).
   const undecided = useRef(false);
@@ -192,7 +197,7 @@ export default function FormCustomizer({ form, typeId, title }: { form: FormKey;
                         {it.field?.directory_key && <span className="px-1.5 py-px rounded bg-slate-100 text-xs font-semibold text-ink-secondary">List: {dirs.find((d) => d.key === it.field?.directory_key)?.name || it.field.directory_key}</span>}
                       </div>
                       <div className="h-8 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center px-3 text-xs text-ink-tertiary truncate">
-                        {it.kind === "system" ? SYS_HINT[it.key] || "" : it.field?.locked_code ? "Uses the item's locked passcode" : (it.field?.placeholder || HINT[it.field?.field_type || "text"])}</div>
+                        {it.kind === "system" ? hint(it.key) : it.field?.locked_code ? "Uses the item's locked passcode" : (it.field?.placeholder || HINT[it.field?.field_type || "text"])}</div>
                     </div>
                     <Arrows idx={idx} n={items.length} move={move} />
                   </div>

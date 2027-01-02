@@ -1,14 +1,17 @@
 """Several items per job (multi-asset).
 
 Only for industries where one customer drops off many items at once: tools, small engine /
-equipment, phones and computers. Everything here is tenant-scoped: callers pass org_id and
+equipment, phones, computers, appliances, garments, watches and jewelry. Everything here is tenant-scoped: callers pass org_id and
 every query matches it (and order_id for items), so nothing can be read or attached across
 shops or across jobs.
 
 Rules
   * Available only for ELIGIBLE industry templates; the shop switches it on in Settings.
   * Switching industry to one outside ELIGIBLE makes the feature read as off (data kept,
-    shown read-only); writes are refused until it's available and on again.
+    shown read-only); writes are refused until it's available again. The shop's own choice is
+    kept, so it is on again when the shop comes back.
+  * It starts on for a tailor (STARTS_ON), at sign-up or when a shop without any job picks that
+    trade and never touched the switch. A shop that already works is never changed.
   * The job's own device (orders.device_id) is item #1, created on demand, so everything that
     knows one item per job keeps working. Item #1 can't be removed.
 """
@@ -24,7 +27,11 @@ from backend.services.dates import now_utc
 from backend.services.industry import normalize_template_key
 from backend.services.money import q2
 
-ELIGIBLE = frozenset({"tools", "small_engine", "mobile_phone", "computer"})
+ELIGIBLE = frozenset({"tools", "small_engine", "mobile_phone", "computer",
+                      "appliance", "tailoring", "watches", "jeweler"})
+NOT_HERE = ("Several items per job is only for tools, equipment, phone, computer, appliance, tailoring, "
+            "watch and jewelry shops")
+STARTS_ON = frozenset({"tailoring"})     # customers bring several garments at once
 OUTCOMES = ("open", "fixed", "cant_fix", "declined")
 MAX_ITEMS = 50
 
@@ -38,6 +45,21 @@ def enabled(org) -> bool:
     return bool(getattr(org, "multi_asset_jobs", False)) and available(org) and asset_tracking.on(org)
 
 
+async def trade_picked(db: AsyncSession, org, before: Optional[str]) -> None:
+    """The shop changed its trade (``before`` = the old one): switch several items on where the new
+    trade starts that way, unless the shop has a job or someone ever set the switch (activity log)."""
+    from backend.models import AuditLog, Order
+    now = normalize_template_key(org.industry_template)
+    if org.multi_asset_jobs or now not in STARTS_ON or now == normalize_template_key(before):
+        return
+    if (await db.execute(select(Order.id).where(Order.org_id == org.id).limit(1))).first():
+        return
+    edits = (await db.execute(select(AuditLog.before).where(
+        AuditLog.org_id == org.id, AuditLog.entity_type == "organisations", AuditLog.entity_id == org.id))).scalars()
+    if not any("multi_asset_jobs" in (e or {}) for e in edits):
+        org.multi_asset_jobs = True
+
+
 async def org_of(db: AsyncSession, org_id: str):
     from backend.models import Organisation
     return (await db.execute(select(Organisation).where(Organisation.id == org_id))).scalar_one_or_none()
@@ -46,7 +68,7 @@ async def org_of(db: AsyncSession, org_id: str):
 async def require_enabled(db: AsyncSession, org_id: str):
     org = await org_of(db, org_id)
     if not org or not available(org):
-        raise HTTPException(409, "Several items per job is only for tools, equipment, phone and computer shops")
+        raise HTTPException(409, NOT_HERE)
     if not enabled(org):
         raise HTTPException(409, "Turn on 'Several items per job' in Settings first")
     return org

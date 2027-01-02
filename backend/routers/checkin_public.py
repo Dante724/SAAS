@@ -387,6 +387,8 @@ async def submit_checkin(token: str, data: CheckinIn, request: Request, db: Asyn
     items = bool(form["asset_label"])       # off: the shop keeps no items, so what an open page still sends is left out
     if not items:
         data.asset_group = data.identifier = None
+    if form.get("no_number"):
+        data.identifier = None
     group = next((g for g in form["groups"] if g["key"] == data.asset_group), None)
     if data.asset_group and not group:
         raise HTTPException(422, "Choose what we're looking at")

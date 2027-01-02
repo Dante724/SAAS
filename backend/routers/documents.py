@@ -645,6 +645,13 @@ async def list_templates(
     cf_names = sorted({_cf_varname(f) for f in await _custom_field_defs(db, current.org_id)
                        if not locked_codes.is_code_field(f.field_label, f.field_type)
                        and (items_on or f.entity_type != "device")})
+    from backend.models import Organisation
+    trade = (await db.execute(select(Organisation.industry_template).where(
+        Organisation.id == current.org_id))).scalar_one_or_none() if items_on else None
+    own = list(dict.fromkeys(v for f in _trade_fields(trade) if (v := "{Asset %s}" % f["label"]) not in flat))
+    if own:
+        next(g for g in groups if g["group"] == "Device")["items"] += own
+        flat += own
     if cf_names:
         groups.append({"group": "Custom fields", "items": cf_names})
         flat += [v for v in cf_names if v not in flat]
@@ -952,6 +959,13 @@ def _country_label(code: str) -> str:
 _BILLING_KEYS = ("{Client Billing Address Line 1}", "{Client Billing Address Line 2}", "{Client Billing Address City}",
                  "{Client Billing Address State}", "{Client Billing Address Postal Code}",
                  "{Client Billing Address Country}", "{Client Billing Address Comment}")
+
+
+def _trade_fields(template_key) -> list[dict]:
+    """The item fields a trade brings of its own (fabric, ring size…), each printable as {Asset <label>}."""
+    from backend.services import industry
+    form = industry.item_form(template_key)
+    return form["fields"] if form else []
 
 
 def _asset_extra(dev, key_names) -> str:
@@ -1569,6 +1583,8 @@ async def _resolve(db, org_id, order: Order, current=None, *, itemised: bool = F
         src = {"order": order, "client": client, "device": dev}.get(f.entity_type)
         val = _cf_value(f, src)
         doc.setdefault(_cf_varname(f), _fmt_cf(val))
+    for f in _trade_fields(getattr(dev, "template_key", None)) + _trade_fields(getattr(org, "industry_template", None)):
+        doc.setdefault("{Asset %s}" % f["label"], _asset_extra(dev, [f["key"]]))
     doc["{Custom Fields}"] = await _custom_fields_block(db, org_id, order=order, device=dev, client=client)
     # QA 21 Dec 2026 (L2): the job's newest invoice (not cancelled), so a job layout can print its
     # number and dates; blank while the job has none.

@@ -13,7 +13,7 @@ export function splitNamePhone(text: string): { name: string; phone: string } {
   return { name: t, phone: "" };
 }
 
-export type NewDevice = { brand: string; model: string; serial: string; imei: string };
+export type NewDevice = { brand: string; model: string; serial: string; imei: string; group?: string };
 
 export type QuoteLine = { kind: "service" | "product" | "bundle" | "custom"; ref_id?: string | null; description: string; qty: number; unit_price: number };
 
@@ -30,6 +30,7 @@ export type Draft = {
   typeId?: string | null;
   customData?: Record<string, unknown>;
   codeKeys?: string[];              // the answers that are unlock codes: locked on the device when the job has one
+  ownNumbers?: boolean;             // the trade's items carry no number: the shop gives one
   condition?: string;               // the device's condition at drop-off (new device only)
   lines?: QuoteLine[];
 };
@@ -46,7 +47,7 @@ export function orderBody(d: Draft): Record<string, unknown> {
   if (d.priority) body.priority = d.priority;
   if (d.dueAt) body.due_at = d.dueAt.length === 16 ? `${d.dueAt}:00` : d.dueAt;
   if (d.typeId) body.type_id = d.typeId;
-  const onDevice = !!d.clientId && (!!d.deviceId || Object.values(d.newDevice || {}).some((v) => v.trim()));
+  const onDevice = !!d.clientId && (!!d.deviceId || Object.values(d.newDevice || {}).some((v) => v?.trim()));
   const codes = onDevice ? (d.codeKeys || []).filter((k) => !isBlank(d.customData?.[k])) : [];
   if (codes.length === 1) body.device_passcode = String(d.customData![codes[0]]).trim();     // several go by name, and the server locks them all
   const cd = Object.fromEntries(Object.entries(d.customData || {}).filter(([k, v]) => !isBlank(v) && !(codes.length === 1 && k === codes[0])));
@@ -66,6 +67,8 @@ export function orderBody(d: Draft): Record<string, unknown> {
     if (nd.model.trim()) body.asset_model = nd.model.trim();
     if (nd.serial.trim()) body.asset_serial = nd.serial.trim();
     if (imei) body.asset_imei = imei;
+    if (nd.group?.trim()) body.asset_type = nd.group.trim();
+    if (d.ownNumbers && !nd.serial.trim()) body.asset_generate = true;
     if (d.condition?.trim()) body.asset_condition = d.condition.trim();
   }
   return body;

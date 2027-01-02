@@ -74,7 +74,8 @@ export function symbolOf({ name, category, kind }: Pictured, shop?: Trade): Symb
 /** Trades by what shops call them in a category. */
 const CALLED: [string, Trade][] = [["appliance", "appliance"], ["appliances", "appliance"], ["jewelry", "jewelry"], ["jewellery", "jewelry"], ["joyeria", "jewelry"], ["bijoux", "jewelry"], ["schmuck", "jewelry"], ["joias", "jewelry"],
   ["tailoring", "tailor"], ["tailor", "tailor"], ["sewing", "tailor"], ["alterations", "tailor"], ["haberdashery", "tailor"], ["watches", "watch"], ["horology", "watch"], ["marine", "marine"], ["boating", "marine"], ["cycling", "bike"]];
-const SHOPS: Record<string, Trade> = { mobile_phone: "phone", computer: "phone", tools: "tools", small_engine: "small_engine", powersports: "powersports", auto: "auto", bike: "bike", marine: "marine", fleet_truck: "fleet" };
+const SHOPS: Record<string, Trade> = { mobile_phone: "phone", computer: "phone", tools: "tools", small_engine: "small_engine", powersports: "powersports", auto: "auto", bike: "bike", marine: "marine", fleet_truck: "fleet",
+  appliance: "appliance", tailoring: "tailor", watches: "watch", jeweler: "jewelry" };
 /** The shop's trade: its template's, else (a general shop) the one most of its categories speak of. */
 export function shopTrade(template?: string, categories: string[] = []): Trade | undefined {
   if (template && SHOPS[template]) return SHOPS[template];

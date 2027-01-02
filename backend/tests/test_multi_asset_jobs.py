@@ -39,7 +39,7 @@ async def test_only_eligible_industries_can_turn_it_on(client):
     assert r.status_code == 422
     co = (await client.get("/api/staff/company", headers=auto)).json()
     assert co["multi_asset_available"] is False and co["multi_asset_jobs"] is False
-    for ind in ("tools", "small_engine", "mobile_phone", "computer"):
+    for ind in ("tools", "small_engine", "mobile_phone", "computer", "appliance", "tailoring", "watches", "jeweler"):
         h = await _shop(client, ind)
         await _on(client, h)
         co = (await client.get("/api/staff/company", headers=h)).json()
@@ -124,11 +124,10 @@ async def test_switching_industry_hides_items_and_keeps_the_data(client):
     assert "Grinder service" in html and "Whole job" not in html and "Grinder subtotal" not in html
     assert (await client.post(f"/api/orders/{oid}/items", json={"label": "Drill"}, headers=h)).status_code == 409
     assert (await client.put("/api/staff/company", json={"multi_asset_jobs": True}, headers=h)).status_code == 422
-    # Back to an eligible industry: still off until the shop turns it on again; items kept.
+    # Back to an eligible industry: the shop's own choice and the items are still there.
     await client.put("/api/staff/company", json={"industry_template": "tools"}, headers=h)
     r = (await client.get(f"/api/orders/{oid}/items", headers=h)).json()
-    assert r["available"] is True and r["enabled"] is False
-    await _on(client, h)
+    assert r["available"] is True and r["enabled"] is True
     assert len((await client.get(f"/api/orders/{oid}/items", headers=h)).json()["items"]) == 2
 
 
@@ -179,7 +178,7 @@ async def test_another_customers_asset_keeps_its_owner(client):
 
 
 @pytest.mark.asyncio
-async def test_industry_settings_route_also_switches_it_off(client):
+async def test_industry_settings_route_reads_off_elsewhere_and_keeps_the_choice(client):
     h = await _shop(client)
     await _on(client, h)
     r = await client.put("/api/settings/industry-template", json={"template_key": "marine"}, headers=h)
@@ -187,4 +186,4 @@ async def test_industry_settings_route_also_switches_it_off(client):
     co = (await client.get("/api/staff/company", headers=h)).json()
     assert co["multi_asset_available"] is False and co["multi_asset_jobs"] is False
     await client.put("/api/settings/industry-template", json={"template_key": "tools"}, headers=h)
-    assert (await client.get("/api/staff/company", headers=h)).json()["multi_asset_jobs"] is False
+    assert (await client.get("/api/staff/company", headers=h)).json()["multi_asset_jobs"] is True

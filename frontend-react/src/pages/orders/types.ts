@@ -12,7 +12,7 @@ export type Order = {
   client_msg_unread?: number;
   checklists_pending?: boolean;
   client?: { id?: string; name?: string; phone?: string } | null;
-  device?: { id?: string; brand?: string; model?: string; serial?: string; asset_label?: string; asset_type?: string; color?: string } | null;
+  device?: { id?: string; brand?: string; model?: string; serial?: string; asset_label?: string; asset_type?: string; color?: string; template_key?: string | null; own_number?: boolean; custom_data?: Record<string, any> | null } | null;
   assigned_to?: { id?: string; name?: string } | null;
   created_at?: string;
   scheduled_for?: string | null;

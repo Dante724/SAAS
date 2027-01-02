@@ -1645,16 +1645,21 @@ def _booking_asset(org) -> dict:
     if not asset_tracking.on(org):
         return {"asset_label": None, "identifier": None}      # the shop keeps no items: nothing to ask
     d = _ind.describe(getattr(org, "industry_template", None))
+    form = d["item_form"]
+    example = {"example": form["examples"]["reported"]} if form else {}
+    if _ind.own_numbers(d["key"]):        # a garment or a ring has no number to ask for
+        return {"asset_label": d["asset_label"], "identifier": None, **example}
     kind = _booking_id_kind(org)
     label, hint = _BOOKING_ID[kind]
-    return {"asset_label": d.get("asset_label") or "Item", "identifier": {"kind": kind, "label": label, "hint": hint}}
+    return {"asset_label": d.get("asset_label") or "Item", "identifier": {"kind": kind, "label": label, "hint": hint}, **example}
 
 
 def _booking_id_note(org, raw: Optional[str]) -> Optional[str]:
     """'VIN: 1HGCM82633A004352' for the appointment note, tidied the same way assets are."""
     from backend.services import asset_tracking
     from backend.services.identifiers import normalize
-    if not asset_tracking.on(org):
+    from backend.services.industry import own_numbers
+    if not asset_tracking.on(org) or own_numbers(getattr(org, "industry_template", None)):
         return None
     kind = _booking_id_kind(org)
     v = normalize(kind, (raw or "")[:40])

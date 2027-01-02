@@ -32,7 +32,7 @@ async def test_legacy_templates_endpoint_retired(client, tenant):
     # come from the single source of truth at /api/settings/industry-template
     assert (await client.get("/api/integrations/lookup/templates", headers=tenant)).status_code == 404
     new = (await client.get("/api/settings/industry-template", headers=tenant)).json()
-    assert new["current"] == "general" and len(new["templates"]) == 10
+    assert new["current"] == "general" and len(new["templates"]) == 14
     # switching still works via the company endpoint (unified registry)
     ok = await client.put("/api/staff/company", json={"industry_template": "marine"}, headers=tenant)
     assert ok.status_code == 200

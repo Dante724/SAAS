@@ -292,7 +292,9 @@ async def register(data: RegisterRequest, request: Request, db: AsyncSession = D
     if data.employee_count:
         org.employee_count = data.employee_count
     if data.industry_template:
+        from backend.services import multi_asset as _ma
         org.industry_template = _industry_key
+        org.multi_asset_jobs = _industry_key in _ma.STARTS_ON
     if data.country and data.country.upper() == "AU" and not data.region:
         org.region = "au"
     org.sub_start = platform_today()   # subscription dates are platform (UTC) days
