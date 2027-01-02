@@ -61,3 +61,14 @@ describe("settings that didn't load", () => {
     expect(put).not.toHaveBeenCalled();
   });
 });
+
+it("a role that isn't shown the approval limit never sends it back as 0", async () => {
+  get.mockImplementation(async (u: string) => u === "/staff/inventory-settings" ? { enable_bins: false, enable_reservations: false } : { items: [] });
+  const u = userEvent.setup();
+  render(<MemoryRouter><InventoryPage warehouses={[]} currency="$" onAdd={noop} onEdit={noop} onDelete={noop} /></MemoryRouter>);
+  await u.click(await screen.findByRole("switch", { name: "Hold parts for a job" }));
+  expect(screen.queryByText("Require approval for large purchase orders")).toBeNull();
+  await u.click(screen.getByRole("button", { name: /^Save/ }));
+  await waitFor(() => expect(put).toHaveBeenCalled());
+  expect((put.mock.calls as any)[0][1]).not.toHaveProperty("po_approval_threshold");
+});
