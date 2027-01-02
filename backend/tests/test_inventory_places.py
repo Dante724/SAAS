@@ -153,6 +153,7 @@ ELSEWHERE = {
     "test_conversions": {"GET /api/inventory/conversions", "GET /api/conversions", "GET /api/conversions/prefill/product/{unit_id}",
                          "POST /api/conversions/product-to-asset"},
     "test_merging_needs_every_place": {"POST /api/inventory/parts/merge"},
+    "a shop setting: no stock in it": {"PUT /api/inventory/bar"},
     "its own message goes to the whole shop": {"POST /api/inventory/reorder-digest"},
     "a device is not stock": {"GET /api/conversions/prefill/asset/{device_id}", "DELETE /api/conversions/{conversion_id}"},
     "the place it goes into is checked as an adjustment's": {"POST /api/conversions/asset-to-product"},

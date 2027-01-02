@@ -308,6 +308,7 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
                         bin_id: Optional[str] = None,      # only products with stock in this bin ("none" = in no bin)
                         low_stock: bool = False,           # only what Home counts as low or out of stock, variants too
                         in_stock: bool = False,            # only what the strip's "Stock worth" adds up, variants too
+                        side: Optional[Literal["idle", "held"]] = None,     # the strip's other figures, variants too
                         q_: Optional[str] = Query(None, alias="q"),     # QA E6: `q` is the usual name
                         # PERF-12: an optional page (no limit = the whole catalogue, as before)
                         limit: Optional[int] = Query(None, ge=1, le=1000), skip: int = Query(0, ge=0),
@@ -321,7 +322,7 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
     search = search or q_
     from backend.services import stock_places
     places = await stock_places.places_for(db, current)
-    if not (low_stock or in_stock):        # the plain list keeps showing what every branch holds
+    if not (low_stock or in_stock or side):        # the plain list keeps showing what every branch holds
         places = stock_places.Places(None, places.reach)
     q = select(Part).where(Part.org_id == current.org_id, Part.active == True)  # noqa: E712
     if low_stock:
@@ -329,6 +330,8 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
         q = q.where(Part.id.in_((await low_stock_for(db, current)).with_only_columns(Part.id)))
     elif in_stock:
         q = q.where(Part.id.in_(inventory_summary.in_stock_query(current.org_id, places)))
+    elif side:
+        q = q.where(Part.id.in_(inventory_summary.side_query(side, current.org_id, places)))
     elif not include_variants and ids is None:
         q = q.where(Part.parent_id.is_(None))  # base products only
     if ids is not None:
