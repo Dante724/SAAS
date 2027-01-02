@@ -64,7 +64,9 @@ async def test_an_item_sticker_opens_its_item(client, tenant, kind, value):
 @pytest.mark.asyncio
 async def test_a_job_ticket_opens_its_work_order(client, tenant):
     o = (await client.post("/api/orders", json={"complaint": "x"}, headers=tenant)).json()
-    for var, mm in (("{Barcode}", 40), ("{QR Code}", 20)):
+    # A ticket prints the barcode about 75 mm wide. 50 mm is the narrowest checked here: at 40 mm a 203 dpi
+    # printer rounds some of the (random) job codes to bars this reader can't tell apart, about 1 in 140.
+    for var, mm in (("{Barcode}", 50), ("{QR Code}", 20)):
         t = await _template(client, tenant, f"<div>{var}</div>")
         html = (await client.get(f"/api/documents/render/{o['id']}/{t}", headers=tenant)).json()["html"]
         text = _read(_svg(html), mm, "job-" + var.strip("{}").replace(" ", ""))
