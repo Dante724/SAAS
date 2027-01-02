@@ -16,7 +16,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update as sa_update
 from sqlalchemy.orm import defer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,12 +25,12 @@ from backend.models import (
     Part, StockLevel, SerializedItem,
     Category, Employee,
 )
-from backend.services.auth import assert_perm, get_current_employee, require_perm
+from backend.services.auth import assert_perm, get_current_employee, require_perm, require_perm_any
 from backend.routers.forms import resolve_custom_data
 from backend.services import product_codes, stock_tracking
 from backend.services.money import MAX_MONEY, q2
 from backend.services.owned import get_owned_or_404, require_unique_name
-from backend.services.redact import can_see_costs, drop_cost_fields
+from backend.services.redact import assert_sees_prices, can_see_costs, can_see_prices, drop_cost_fields, hide_prices
 from backend.services import valuation
 from backend.services.stock_rows import is_tracked
 from backend.core.spreadsheet import (
@@ -60,6 +60,30 @@ async def _category_counts(db, org_id, entity_type="product"):
         Part.org_id == org_id, Part.category_id.isnot(None), Part.active == True)  # noqa: E712
         .group_by(Part.category_id))).all()
     return {cid: n for cid, n in rows}
+
+
+async def category_and_below(db, org_id, cid) -> set:
+    """This category's id and every id below it: what a category filter covers."""
+    kids: dict = {}
+    for i, parent in (await db.execute(select(Category.id, Category.parent_id).where(
+            Category.org_id == org_id))).all():
+        kids.setdefault(parent, []).append(i)
+    out, stack = set(), [cid]
+    while stack:
+        nid = stack.pop()
+        if nid not in out:
+            out.add(nid)
+            stack.extend(kids.get(nid, []))
+    return out
+
+
+# Service categories open to whoever edits services; products and kits stay with the stock right.
+_category_editor = require_perm_any("can_manage_inventory", "can_edit_labors")
+
+
+async def _assert_category_kind(db, current, entity_type) -> None:
+    if entity_type != "service":
+        await assert_perm(db, current, "can_manage_inventory")
 
 
 async def _category_tree(db, org_id, entity_type, template_key=None):
@@ -117,14 +141,16 @@ class CategoryIn(BaseModel):
 
 @router.post("/categories", status_code=201)
 async def create_category(data: CategoryIn, db: AsyncSession = Depends(get_db),
-                          current: Employee = Depends(require_perm("can_manage_inventory"))):
+                          current: Employee = Depends(_category_editor)):
     if data.entity_type not in ("product", "service", "bundle"):
         raise HTTPException(400, "entity_type must be product|service|bundle")
+    await _assert_category_kind(db, current, data.entity_type)
     name = (data.name or "").strip()
     if not name:
         raise HTTPException(400, "Category name is required")
     if data.parent_id:
-        await get_owned_or_404(db, Category, data.parent_id, current.org_id, "parent category")
+        await get_owned_or_404(db, Category, data.parent_id, current.org_id, "parent category",
+                               extra=(Category.entity_type == data.entity_type,))
     await require_unique_name(db, Category, current.org_id, name, "category", extra=(
         Category.entity_type == data.entity_type, Category.parent_id.is_(None) if not data.parent_id
         else Category.parent_id == data.parent_id))
@@ -144,11 +170,12 @@ class CategoryPatch(BaseModel):
 
 @router.patch("/categories/{cid}")
 async def update_category(cid: str, data: CategoryPatch, db: AsyncSession = Depends(get_db),
-                          current: Employee = Depends(require_perm("can_manage_inventory"))):
+                          current: Employee = Depends(_category_editor)):
     c = (await db.execute(select(Category).where(
         Category.id == cid, Category.org_id == current.org_id))).scalar_one_or_none()
     if not c:
         raise HTTPException(404, "Category not found")
+    await _assert_category_kind(db, current, c.entity_type)
     sent = data.model_fields_set
     new_name = data.name.strip() if data.name is not None and data.name.strip() else c.name
     parent = (data.parent_id or None) if "parent_id" in sent else c.parent_id
@@ -165,24 +192,17 @@ async def update_category(cid: str, data: CategoryPatch, db: AsyncSession = Depe
             Part.org_id == current.org_id, Part.category_id == cid, Part.category == old))).scalars().all()
         for p in parts:
             p.category = c.name
+        from backend.models import Service
+        await db.execute(sa_update(Service).where(Service.org_id == current.org_id, Service.category_id == cid)
+                         .values(category=c.name[:100]).execution_options(synchronize_session=False))
     if "parent_id" in sent:
         if data.parent_id == cid:
             raise HTTPException(400, "A category can't be its own parent")
         # 144bc security: block moving a node under one of its own descendants (would orphan a subtree)
         if data.parent_id:
-            await get_owned_or_404(db, Category, data.parent_id, current.org_id, "parent category")
-            all_cats = (await db.execute(select(Category).where(Category.org_id == current.org_id))).scalars().all()
-            kids: dict = {}
-            for x in all_cats:
-                kids.setdefault(x.parent_id, []).append(x.id)
-            stack, descendants = list(kids.get(cid, [])), set()
-            while stack:
-                nid = stack.pop()
-                if nid in descendants:
-                    continue
-                descendants.add(nid)
-                stack.extend(kids.get(nid, []))
-            if data.parent_id in descendants:
+            await get_owned_or_404(db, Category, data.parent_id, current.org_id, "parent category",
+                                   extra=(Category.entity_type == c.entity_type,))
+            if data.parent_id in await category_and_below(db, current.org_id, cid):
                 raise HTTPException(400, "Can't move a category under one of its own sub-categories")
         c.parent_id = data.parent_id or None
     if "template_key" in sent:
@@ -193,19 +213,26 @@ async def update_category(cid: str, data: CategoryPatch, db: AsyncSession = Depe
 
 @router.delete("/categories/{cid}")
 async def delete_category(cid: str, db: AsyncSession = Depends(get_db),
-                          current: Employee = Depends(require_perm("can_manage_inventory"))):
+                          current: Employee = Depends(_category_editor)):
     c = (await db.execute(select(Category).where(Category.id == cid, Category.org_id == current.org_id))).scalar_one_or_none()
     if not c:
         raise HTTPException(404, "Category not found")
+    await _assert_category_kind(db, current, c.entity_type)
     # block delete if in use — the tree is shared across products, services AND bundles,
     # so all three must be checked or a service/bundle category delete would orphan rows.
+    # Archived items don't count (no screen shows them); they just lose the category.
     from backend.models import Service, Bundle
     kids = (await db.execute(select(func.count()).select_from(Category).where(Category.parent_id == cid))).scalar() or 0
-    used = (await db.execute(select(func.count()).select_from(Part).where(Part.category_id == cid))).scalar() or 0
-    used += (await db.execute(select(func.count()).select_from(Service).where(Service.category_id == cid))).scalar() or 0
-    used += (await db.execute(select(func.count()).select_from(Bundle).where(Bundle.category_id == cid))).scalar() or 0
+    used = 0
+    for m in (Part, Service, Bundle):
+        used += (await db.execute(select(func.count()).select_from(m).where(
+            m.category_id == cid, m.active == True))).scalar() or 0  # noqa: E712
     if kids or used:
         raise HTTPException(409, "Category is in use (has sub-categories, products, services or bundles) — move them first")
+    for m in (Part, Service, Bundle):
+        gone = {"category_id": None} if m is Bundle else {"category_id": None, "category": None}
+        await db.execute(sa_update(m).where(m.org_id == current.org_id, m.category_id == cid)
+                         .values(**gone).execution_options(synchronize_session=False))
     await db.delete(c); await db.commit()
     return {"ok": True}
 
@@ -277,18 +304,22 @@ async def _stock_for(db, part_id, warehouse_id=None, wh_location_id=None, reach=
 async def list_products(search: Optional[str] = None, category_id: Optional[str] = None,
                         warehouse_id: Optional[str] = None, include_variants: bool = False,
                         bin_id: Optional[str] = None,      # only products with stock in this bin ("none" = in no bin)
+                        low_stock: bool = False,           # only what Home counts as low or out of stock, variants too
                         q_: Optional[str] = Query(None, alias="q"),     # QA E6: `q` is the usual name
                         # PERF-12: an optional page (no limit = the whole catalogue, as before)
                         limit: Optional[int] = Query(None, ge=1, le=1000), skip: int = Query(0, ge=0),
                         db: AsyncSession = Depends(get_db), current: Employee = Depends(get_current_employee)):
     search = search or q_
     q = select(Part).where(Part.org_id == current.org_id, Part.active == True)  # noqa: E712
-    if not include_variants:
+    if low_stock:
+        from backend.services.home import low_stock_for
+        q = q.where(Part.id.in_((await low_stock_for(db, current)).with_only_columns(Part.id)))
+    elif not include_variants:
         q = q.where(Part.parent_id.is_(None))  # base products only
     if search and search.strip():
         q = q.where(product_codes.list_search(current.org_id, search))   # + extra barcodes (ii144a)
-    if category_id:
-        q = q.where(Part.category_id == category_id)
+    if category_id:       # with everything filed below it
+        q = q.where(Part.category_id.in_(await category_and_below(db, current.org_id, category_id)))
     wh_location_id = None
     if warehouse_id:
         from backend.models import Warehouse
@@ -351,6 +382,8 @@ async def list_products(search: Optional[str] = None, category_id: Optional[str]
         total = len(out)
         if paged:
             out = out[skip:skip + limit] if limit is not None else out[skip:]
+    if not await can_see_prices(db, current, till=True):
+        out = [hide_prices(r) for r in out]
     return {"items": out, "total": total}
 
 
@@ -574,6 +607,8 @@ async def bulk_products(data: BulkProductsIn, db: AsyncSession = Depends(get_db)
         await assert_perm(db, current, "can_delete_products")
     elif data.action in ("price", "category"):
         await assert_perm(db, current, "can_edit_products")
+    if data.action == "price":
+        await assert_sees_prices(db, current)
     if data.action == "category" and data.category_id:
         await get_owned_or_404(db, Category, data.category_id, current.org_id, "category")
     parts = (await db.execute(select(Part).where(
@@ -675,11 +710,12 @@ async def _export_products(db: AsyncSession, current: Employee, ids: Optional[li
         while cid and cid in cats:
             names.append(cats[cid].name); cid = cats[cid].parent_id
         return " > ".join(reversed(names))
-    show_cost = await can_see_costs(db, current)     # the cost column stays empty otherwise
+    show_cost = await can_see_costs(db, current)     # the cost and price columns stay empty otherwise
+    show_price = await can_see_prices(db, current, till=True)
     wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Products"; ws.append(_COLS)
     for p in rows:
         ws.append(safe_row([p.code, p.sku, p.barcode, p.name, path(p.category_id), p.uom, p.cost_price if show_cost else None,
-                            p.sell_price, p.min_stock, p.warranty_days, "yes" if p.serialized else "no", p.mpn,
+                            p.sell_price if show_price else None, p.min_stock, p.warranty_days, "yes" if p.serialized else "no", p.mpn,
                             "yes" if is_tracked(p) else "no"]))
     buf = io.BytesIO(); await asyncio.to_thread(wb.save, buf); buf.seek(0)
     await logged_export(db, current, action="product.export", entity_type="product",
@@ -917,7 +953,10 @@ async def get_product(pid: str, db: AsyncSession = Depends(get_db), current: Emp
             SerializedItem.part_id == pid, SerializedItem.status == "in_stock"))).scalars().all()
         serials = [{"id": s.id, "serial_number": s.serial_number, "location_id": s.location_id,
                     "bin_id": s.bin_id, "status": s.status} for s in srows]
-    return {"product": _ser_product(p, qty, res, len(variants)), "variants": var_out, "serials_in_stock": serials}
+    product = _ser_product(p, qty, res, len(variants))
+    if not await can_see_prices(db, current, till=True):
+        product, var_out = hide_prices(product), [hide_prices(v) for v in var_out]
+    return {"product": product, "variants": var_out, "serials_in_stock": serials}
 
 
 @router.put("/products/{pid}")
@@ -951,6 +990,10 @@ async def update_product(pid: str, data: ProductIn, db: AsyncSession = Depends(g
         **{k: payload.get(k) for k in ("name", "sku", "barcode", "code")})
     if not await can_see_costs(db, current):
         drop_cost_fields(payload)
+    sees_prices = await can_see_prices(db, current, till=True)
+    if not sees_prices:                    # a form that showed no price can't wipe it
+        payload.pop("sell_price", None)
+        payload.pop("repair_price", None)
     # serialization is irreversible once enabled — cannot be turned off here
     if p.serialized and "serialized" in payload and not payload["serialized"]:
         raise HTTPException(409, "Serialization cannot be disabled once enabled (Orderry rule)")
@@ -970,7 +1013,8 @@ async def update_product(pid: str, data: ProductIn, db: AsyncSession = Depends(g
     if "category_id" in payload:
         await _sync_part_category_name(db, current.org_id, p)
     await commit_mpn_safe(db); await db.refresh(p)
-    return _with_barcode_warning(_ser_product(p), p.barcode if "barcode" in payload else None)
+    out = _ser_product(p)
+    return _with_barcode_warning(out if sees_prices else hide_prices(out), p.barcode if "barcode" in payload else None)
 
 
 # ── Variants ─────────────────────────────────────────────────────────────────
@@ -992,7 +1036,7 @@ async def create_variant(pid: str, data: VariantIn, db: AsyncSession = Depends(g
     if base.parent_id:
         raise HTTPException(409, "Cannot create a variant of a variant")
     label = ", ".join(f"{k}: {v}" for k, v in data.variant_attrs.items())
-    name = data.name or f"{base.name} ({label})"
+    name = (data.name or "").strip() or f"{base.name} ({label})"
     await product_codes.ensure_identity_free(db, current.org_id, name=name, sku=data.sku, barcode=data.barcode)
     v = Part(org_id=current.org_id, parent_id=base.id, name=name,
              sku=data.sku, barcode=data.barcode, category_id=base.category_id,
@@ -1004,7 +1048,8 @@ async def create_variant(pid: str, data: VariantIn, db: AsyncSession = Depends(g
              variant_attrs=data.variant_attrs)
     await product_codes.fill_new_product(db, v)
     db.add(v); await commit_mpn_safe(db); await db.refresh(v)
-    return _ser_product(v)
+    out = _ser_product(v)
+    return out if await can_see_prices(db, current, till=True) else hide_prices(out)
 
 
 # ── Serialize toggle (irreversible) ──────────────────────────────────────────

@@ -3,6 +3,8 @@
 // the live app, so the browser sends the logged-in session automatically.
 // Endpoints are the existing FastAPI ones (see inventory/endpoints.txt).
 
+import { forgetHome } from "../pages/home/landing";
+
 const BASE = "/api";
 
 // Global branch scope (legacy App.locationId). When set, every GET gets
@@ -14,6 +16,7 @@ export function setLocationScope(id: string) { try { localStorage.setItem("ros_l
 function scoped(method: string, path: string): string {
   const loc = getLocationScope();
   if (!loc || method !== "GET" || path.startsWith("/staff/locations") || path.startsWith("/auth/")) return path;
+  if (/[?&]location_id=/.test(path)) return path;   // the screen asked for one branch itself: its choice wins
   return path + (path.includes("?") ? "&" : "?") + "location_id=" + encodeURIComponent(loc);
 }
 
@@ -93,6 +96,7 @@ async function request<T>(method: string, path: string, body?: unknown, extra?: 
       } catch {
         /* ignore */
       }
+      forgetHome();   // whoever signs in next lands on their own page
       if (typeof window !== "undefined" && window.location.pathname !== "/login") {
         // Tekly Go comes back to itself after signing in; the web app lands on its home page.
         const p = window.location.pathname;

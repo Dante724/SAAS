@@ -79,6 +79,11 @@ describe("TotalProfit", () => {
     expect(screen.queryByRole("columnheader", { name: "Profit" })).toBeNull();
   });
 
+  it("names the jobs count as the server does", async () => {
+    mount({ ...report(), labels: { jobs: "Jobs with sales" } } as any);
+    expect((await screen.findByTestId("profit-card-jobs")).textContent).toMatch(/Jobs with sales/);
+  });
+
   it("hides the card when nothing reconciles", async () => {
     const rep = report();
     rep.buckets.other = b(0, 0, 0) as any;

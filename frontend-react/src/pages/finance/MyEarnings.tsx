@@ -5,6 +5,8 @@ import { api } from "../../api/client";
 import { money } from "../orders/types";
 import { isoDate } from "../../lib/localDate";
 import EarningsBreakdown, { type BreakdownRule } from "./EarningsBreakdown";
+import ViewSwitch from "../../components/ViewSwitch";
+import ControlButton from "../../components/ControlButton";
 import { Badge, type BadgeTone } from "../../components/Card";
 
 /* My earnings — what the signed-in person earned in a period, and where every amount came
@@ -81,16 +83,16 @@ export function EarningsView({ data }: { data: Earnings }) {
   return (
     <div className="space-y-4">
       {data.visible_from && (
-        <div role="note" className="rounded-xl border border-slate-200 bg-white text-ink-secondary text-xs px-3.5 py-2.5 flex items-start gap-2">
+        <div role="note" className="rounded-lg bg-white px-4 py-3 text-sm text-ink-secondary shadow-control flex items-start gap-2">
           <M n="history" c="text-sm mt-px text-ink-tertiary" />Your role shows pay from {longDate(data.visible_from)} onwards, so earlier days aren't included.
         </div>
       )}
 
-      <section aria-label="Summary" className="bg-white rounded-2xl border border-slate-200/90">
+      <section aria-label="Summary" className="overflow-hidden rounded-lg bg-white shadow-control">
         <div className="px-5 pt-5 pb-4 flex flex-wrap items-start gap-x-6 gap-y-3">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-ink-tertiary">Earned {rangeText(data.period_start, data.period_end)}</p>
-            <p className="mt-1 text-[32px] leading-none font-semibold tracking-tight tabular-nums text-ink-primary" data-testid="earnings-total">{signed(data.total)}</p>
+            <p className="text-label text-ink-tertiary">Earned {rangeText(data.period_start, data.period_end)}</p>
+            <p className="mt-1 text-[22px] font-semibold leading-7 tabular-nums text-ink-primary" data-testid="earnings-total">{signed(data.total)}</p>
           </div>
           <div className="sm:ml-auto sm:text-right max-w-xs">
             <Badge tone={st.tone} size="sm">{st.label}</Badge>
@@ -98,32 +100,32 @@ export function EarningsView({ data }: { data: Earnings }) {
           </div>
         </div>
         {stats.length > 0 && (
-          <dl data-testid="earnings-stats" className="border-t border-slate-100 flex flex-wrap sm:flex-nowrap sm:divide-x divide-slate-100">
+          <dl data-testid="earnings-stats" className="border-t border-hairline flex flex-wrap sm:flex-nowrap sm:divide-x divide-[rgb(var(--c-hairline))]">
             {stats.map((x) => {
-              const body = <><dt className="text-xs font-medium text-ink-tertiary">{x.label}</dt>
+              const body = <><dt className="text-label text-ink-tertiary">{x.label}</dt>
                 <dd className="mt-0.5 text-lg font-semibold tabular-nums text-ink-primary whitespace-nowrap">{x.value}</dd>
                 {x.hint && <dd className="text-xs text-ink-tertiary truncate">{x.hint}</dd>}</>;
               return x.go
-                ? <button key={x.label} type="button" onClick={x.go} className="flex-1 min-w-[150px] text-left px-5 py-3.5 hover:bg-slate-50/80 transition-colors last:rounded-br-2xl first:rounded-bl-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30">{body}</button>
+                ? <button key={x.label} type="button" onClick={x.go} className="flex-1 min-w-[150px] text-left px-5 py-3.5 hover:bg-slate-50/80 transition-colors  focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30">{body}</button>
                 : <div key={x.label} className="flex-1 min-w-[150px] px-5 py-3.5">{body}</div>;
             })}
           </dl>
         )}
       </section>
 
-      <section aria-label="Breakdown" className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
-        <div ref={commRef} className="scroll-mt-4 px-4 py-3.5 border-b border-slate-100 flex items-baseline gap-2">
-          <h3 className="text-sm font-semibold text-ink-primary">Commissions</h3>
+      <section aria-label="Breakdown" className="overflow-hidden rounded-lg bg-white shadow-control">
+        <div ref={commRef} className="scroll-mt-4 px-4 py-3.5 border-b border-hairline flex items-baseline gap-2">
+          <h3 className="text-base font-semibold text-ink-primary">Commissions</h3>
           <span className="hidden sm:inline text-xs text-ink-tertiary">By rule, then job, then line item</span>
           {(data.commissions.length > 0 || !!data.commissions_total) && <span className="ml-auto text-sm font-semibold tabular-nums text-ink-primary">{signed(data.commissions_total)}</span>}
         </div>
         <EarningsBreakdown rules={data.commissions} empty="No commissions in this period yet." />
-        <div ref={adjRef} className="scroll-mt-4 px-4 py-3.5 border-y border-slate-100 flex items-baseline gap-2">
-          <h3 className="text-sm font-semibold text-ink-primary">Bonuses and penalties</h3>
+        <div ref={adjRef} className="scroll-mt-4 px-4 py-3.5 border-y border-hairline flex items-baseline gap-2">
+          <h3 className="text-base font-semibold text-ink-primary">Bonuses and penalties</h3>
           {adjustments.length > 0 && <span className="ml-auto text-sm font-semibold tabular-nums text-ink-primary">{net > 0 ? "+" : ""}{signed(net)}</span>}
         </div>
-        {adjustments.length === 0 ? <div className="px-4 py-6 text-xs text-ink-tertiary text-center">None in this period.</div> : (
-          <ul className="divide-y divide-slate-100">
+        {adjustments.length === 0 ? <div className="px-4 py-4 text-sm text-ink-tertiary">None in this period.</div> : (
+          <ul className="divide-y divide-[rgb(var(--c-hairline))]">
             {adjustments.map((a) => (
               <li key={a.id} className="px-4 py-3 flex items-center gap-3 text-sm">
                 <span className="min-w-0 flex-1"><span className="block text-ink-primary truncate">{a.note || (a.kind === "bonus" ? "Bonus" : "Penalty")}</span>
@@ -135,10 +137,10 @@ export function EarningsView({ data }: { data: Earnings }) {
         )}
       </section>
 
-      <section aria-label="Pay runs" className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden">
-        <div className="px-4 py-3.5 border-b border-slate-100"><h3 className="text-sm font-semibold text-ink-primary">Pay runs</h3></div>
-        {data.accruals.length === 0 ? <div className="px-4 py-6 text-xs text-ink-tertiary text-center">Nothing confirmed for this period yet.</div> : (
-          <ul className="divide-y divide-slate-100">
+      <section aria-label="Pay runs" className="overflow-hidden rounded-lg bg-white shadow-control">
+        <div className="px-4 py-3.5 border-b border-hairline"><h3 className="text-base font-semibold text-ink-primary">Pay runs</h3></div>
+        {data.accruals.length === 0 ? <div className="px-4 py-4 text-sm text-ink-tertiary">Nothing confirmed for this period yet.</div> : (
+          <ul className="divide-y divide-[rgb(var(--c-hairline))]">
             {data.accruals.map((r) => {
               const at = runStage(r.status);
               const caption = at === 2 ? (r.paid_at ? `Paid ${longDate(r.paid_at.slice(0, 10))}` : "Paid") : at === 1 ? "Confirmed, waiting to be paid" : "Estimated, not confirmed yet";
@@ -172,11 +174,13 @@ export default function MyEarnings() {
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const asked = useRef("");   // only the last period asked for may answer
   const load = useCallback(async (f: string, t: string) => {
+    const me = asked.current = `${f}|${t}`;
     setLoading(true); setErr(null);
-    try { setData(await api.get<Earnings>(`/payroll/me?from=${f}&to=${t}`)); }
-    catch (e: any) { setErr(e?.status === 403 ? "Your role doesn't show your earnings. Ask your manager to turn on “See their own earnings”." : (e?.message || "Couldn't load your earnings.")); setData(null); }
-    finally { setLoading(false); }
+    try { const d = await api.get<Earnings>(`/payroll/me?from=${f}&to=${t}`); if (asked.current === me) setData(d); }
+    catch (e: any) { if (asked.current !== me) return; setErr(e?.status === 403 ? "Your role doesn't show your earnings. Ask your manager to turn on “See their own earnings”." : (e?.message || "Couldn't load your earnings.")); setData(null); }
+    finally { if (asked.current === me) setLoading(false); }
   }, []);
   useEffect(() => { if (from && to && from <= to) load(from, to); }, [from, to, load]);
 
@@ -189,14 +193,9 @@ export default function MyEarnings() {
 
   return (
     <Shell title="My earnings">
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4 max-w-4xl w-full mx-auto">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl bg-slate-100 p-1" role="group" aria-label="Period">
-            {([["this", "This month"], ["last", "Last month"], ["custom", "Custom"]] as [Preset, string][]).map(([v, l]) => (
-              <button key={v} type="button" onClick={() => pick(v)} aria-pressed={preset === v}
-                className={`hit44 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${preset === v ? "bg-white text-ink-primary shadow-sm" : "text-ink-secondary hover:text-ink-primary"}`}>{l}</button>
-            ))}
-          </div>
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4 w-full max-w-4xl">
+        <div className="form-sheet flex flex-wrap items-center gap-2.5">
+          <ViewSwitch label="Period" value={preset} onChange={pick} views={[{ id: "this", label: "This month" }, { id: "last", label: "Last month" }, { id: "custom", label: "Custom" }]} />
           {preset === "custom" && (
             <div className="flex items-center gap-1.5">
               <DateField mode="date" value={from} onChange={(v) => setRange([v, to])} placeholder="From" className="w-36" />
@@ -209,15 +208,15 @@ export default function MyEarnings() {
 
         {loading && !data && (
           <div className="space-y-4" aria-busy="true" aria-label="Loading your earnings">
-            <div className="h-40 rounded-2xl bg-slate-100 animate-pulse" />
-            <div className="h-56 rounded-2xl bg-slate-100 animate-pulse" />
-            <div className="h-24 rounded-2xl bg-slate-100 animate-pulse" />
+            <div className="h-40 rounded-lg bg-slate-100 animate-pulse" />
+            <div className="h-56 rounded-lg bg-slate-100 animate-pulse" />
+            <div className="h-24 rounded-lg bg-slate-100 animate-pulse" />
           </div>
         )}
         {err && !loading && (
-          <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center">
-            <p className="text-sm text-rose-700">{err}</p>
-            <button onClick={() => load(from, to)} className="hit44 mt-3 px-3.5 min-h-8 py-1 rounded-xl bg-white border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-100">Try again</button>
+          <div role="alert" className="flex flex-col items-start gap-3 rounded-lg bg-white p-5 shadow-control">
+            <p className="text-sm text-ink-primary">{err}</p>
+            <ControlButton onClick={() => load(from, to)}>Try again</ControlButton>
           </div>
         )}
         {data && <div className={loading ? "opacity-60 transition-opacity" : ""}><EarningsView data={data} /></div>}

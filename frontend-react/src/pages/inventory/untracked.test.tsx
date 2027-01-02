@@ -51,7 +51,7 @@ describe("product card", () => {
     served = { ...CASE, qty_available: 2, expiry_tracking: true }; refuse = true;
     const u = userEvent.setup();
     render(<InventoryDrawer kind="product" id="c1" initial={served} onClose={() => {}} />);
-    expect(screen.getByLabelText("Min stock")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Min stock")).toBeInTheDocument();
     await u.click(await screen.findByRole("switch", { name: "Track inventory" }));
     expect(screen.queryByLabelText("Min stock")).toBeNull();
     expect(screen.getByRole("tab", { name: "Stock" })).toBeInTheDocument();      // not saved yet: its stock is still there to clear

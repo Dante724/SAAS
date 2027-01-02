@@ -7,7 +7,7 @@ Probe (security review 2026-11-14, auth.md H1), rebuilt to assert the exploit is
   shop-wide secret (with cost prices).
 """
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -15,6 +15,7 @@ from sqlalchemy import select
 from backend.models import ApiKey, AuditLog, Employee, Organisation, Role
 from backend.services import crypto, mfa, ratelimit
 from backend.services.apikeys import generate_key
+from backend.services.dates import platform_today
 
 PW = "pw-test-12345"
 
@@ -317,12 +318,12 @@ async def test_creator_outside_access_dates_refused(client, db):
     key = (await client.post("/api/api-keys", headers=mh, json={"name": "ro", "scopes": ["read"]})).json()["key"]
     kh = {"Authorization": f"Bearer {key}"}
     e = await db.get(Employee, mid)
-    e.access_end = date.today() - timedelta(days=1)
+    e.access_end = platform_today() - timedelta(days=1)
     await db.commit()
     assert (await client.get("/api/v1/contacts", headers=kh)).status_code == 401
     items = (await client.get("/api/api-keys", headers=oh)).json()["items"]
     assert items[0]["creator_status"] == "outside_dates"
-    e.access_end, e.access_start = None, date.today() + timedelta(days=1)
+    e.access_end, e.access_start = None, platform_today() + timedelta(days=1)
     await db.commit()
     assert (await client.get("/api/v1/contacts", headers=kh)).status_code == 401
     e.access_start = None
@@ -432,7 +433,7 @@ async def test_apikey_role_report_counts_affected_keys(client, db):
     gone = await _role(client, oh, KEYMGR)
     gid, _ = await _staff(client, oh, gone)
     e = await db.get(Employee, gid)
-    e.access_end = date.today() - timedelta(days=2)
+    e.access_end = platform_today() - timedelta(days=2)
     await db.commit()
     await _db_key(db, org_id, gid, scopes="read")                                  # d: outside dates
     rep = await build(db)

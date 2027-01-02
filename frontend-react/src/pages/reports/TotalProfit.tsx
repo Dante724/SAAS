@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import TeklySelect from "../../components/TeklySelect";
 import { buttonClass } from "../../components/Button";
 import { useNavigate } from "react-router-dom";
@@ -23,6 +23,7 @@ type Report = {
   buckets: { jobs: Bucket; dropped: Bucket; sales: Bucket; other?: Bucket };
   previous: Bucket & { buckets: { jobs: Bucket; dropped: Bucket; sales: Bucket; other?: Bucket }; range?: { from: string; to: string } };
   by_location: Group[]; by_technician: Group[]; rows: ProfitRow[];
+  labels?: { jobs?: string };
 };
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -39,15 +40,16 @@ function TrendChip({ cur, prev }: { cur: number | null; prev: number | null }) {
   );
 }
 
-export default function TotalProfit({ locs }: { locs: { id: string; name: string }[] }) {
+export default function TotalProfit({ locs, start }: { locs: { id: string; name: string }[]; /** Dates and branch a link opened this with. */ start?: { from?: string; to?: string; location?: string } }) {
   const nav = useNavigate();
   const { can } = useMe();
-  const [from, setFrom] = useState(iso(new Date(Date.now() - 29 * 864e5)));
-  const [to, setTo] = useState(iso(new Date()));
-  const [locId, setLocId] = useState("");
+  const [from, setFrom] = useState(start?.from || iso(new Date(Date.now() - 29 * 864e5)));
+  const [to, setTo] = useState(start?.to || iso(new Date()));
+  const [locId, setLocId] = useState(start?.location || "");
   const [techId, setTechId] = useState("");
   const [techs, setTechs] = useState<{ id: string; name: string }[]>([]);
   const [rep, setRep] = useState<Report | null>(null);
+  const jumped = useRef(false);   // a link to "#sales-by-type" scrolls to the cards once
   const [err, setErr] = useState("");
   const [drill, setDrill] = useState<{ title: string; d: Drill } | null>(null);
 
@@ -73,7 +75,8 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
   const other = rep?.buckets.other;
   const showOther = !!other && (other.revenue !== 0 || (other.profit ?? 0) !== 0 || other.tax !== 0);
   const cards: { key: CardKey; title: string; hint: string; icon: string }[] = [
-    { key: "jobs", title: "Jobs", hint: "Jobs closed, or invoiced and sent", icon: "build" },
+    // The server names this count: jobs closed OR billed in the period, so it isn't "finished jobs".
+    { key: "jobs", title: rep?.labels?.jobs || "Jobs", hint: "Jobs closed, or invoiced and sent", icon: "build" },
     { key: "dropped", title: "Dropped work orders", hint: "Money paid and kept on work orders that weren't finished", icon: "block" },
     { key: "sales", title: "Counter sales", hint: "Sales without a job", icon: "point_of_sale" },
     ...(showOther ? [{ key: "other" as const, title: "Refunds and other", hint: "Refunds and returns made this period for jobs from other periods, plus invoices not tied to a job", icon: "undo" }] : []),
@@ -133,7 +136,7 @@ export default function TotalProfit({ locs }: { locs: { id: string; name: string
             </div>
           </div>
 
-          <div className={`grid grid-cols-1 gap-3 ${cards.length > 3 ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"}`}>
+          <div id="sales-by-type" ref={(el) => { if (el && window.location.hash === "#sales-by-type" && !jumped.current) { jumped.current = true; el.scrollIntoView?.({ block: "start" }); } }} className={`grid scroll-mt-4 grid-cols-1 gap-3 ${cards.length > 3 ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"}`}>
             {cards.map((c) => {
               const b = rep.buckets[c.key]!;
               const pb = rep.previous.buckets[c.key];

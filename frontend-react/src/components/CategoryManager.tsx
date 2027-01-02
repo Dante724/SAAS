@@ -1,83 +1,91 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import TeklySelect from "./TeklySelect";
 import { M } from "./Shell";
 import Drawer from "./Drawer";
+import EmptyState from "./EmptyState";
+import ControlButton from "./ControlButton";
+import { LoadFailed } from "./Sheet";
 import { api } from "../api/client";
 import { confirmDialog, promptDialog } from "../lib/dialog";
+import { useTree, type CategoryKind, type CategoryNode } from "../hooks/useCategories";
 
-// Category tree manager (add / rename / move / delete) on existing /catalog/categories.
-// entity_type scopes the tree (product|service|bundle). auto_deduct applies to bundles,
-// template_key to industry-scoped trees. ponytail: auto_deduct is create-only (backend
-// PATCH has no auto_deduct field); rename/move/template edit via PATCH.
-type Node = { id: string; name: string; auto_deduct?: boolean; template_key?: string | null; own_count?: number; count?: number; children?: Node[]; __parentId?: string };
+// Add, rename, move and delete one kind's categories.
+const TITLE: Record<CategoryKind, string> = { product: "Product categories", service: "Service categories", bundle: "Job kit categories" };
+const ICON = "hit44 grid h-8 w-8 shrink-0 place-items-center rounded-md text-ink-tertiary hover:bg-slate-100 hover:text-ink-primary disabled:opacity-50";
 
-export default function CategoryManager({ entity, onClose, onChanged }: {
-  entity: "product" | "service" | "bundle"; onClose: () => void; onChanged?: () => void;
-}) {
-  const [tree, setTree] = useState<Node[] | null>(null);
+export default function CategoryManager({ entity, onClose, onChanged }: { entity: CategoryKind; onClose: () => void; onChanged?: () => void }) {
+  const { tree, failed, reload } = useTree(entity);
   const [err, setErr] = useState<string | null>(null);
-  const [nf, setNf] = useState({ name: "", parent_id: "", auto_deduct: false });
+  const [name, setName] = useState("");
+  const [under, setUnder] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  const load = () => api.get<{ tree: Node[] }>(`/catalog/categories?entity_type=${entity}`).then((r) => setTree(r.tree || [])).catch(() => setTree([]));
-  useEffect(() => { load(); }, [entity]);
+  const flat: { n: CategoryNode; depth: number; parent: string; below: Set<string> }[] = [];
+  const walk = (ns: CategoryNode[], depth: number, parent: string): string[] => ns.flatMap((n) => {
+    const row = { n, depth, parent, below: new Set<string>() };
+    flat.push(row);
+    const ids = [n.id, ...walk(n.children || [], depth + 1, n.id)];
+    row.below = new Set(ids);
+    return ids;
+  });
+  walk(tree || [], 0, "");
 
-  // flatten to [{node, depth}] for indented rows + a move-target list
-  const flat: { n: Node; depth: number }[] = [];
-  const walk = (ns: Node[], d: number, parent?: string) => ns.forEach((n) => { n.__parentId = parent; flat.push({ n, depth: d }); if (n.children?.length) walk(n.children, d + 1, n.id); });
-  if (tree) walk(tree, 0);
-
+  /** One change at a time; the list is read again after it, and a refusal is shown at the top. */
+  async function change(call: () => Promise<unknown>, otherwise: string) {
+    if (busy) return false;
+    setBusy(true); setErr(null);
+    try { await call(); await reload(); onChanged?.(); return true; }
+    catch (e: any) { setErr(e?.message || otherwise); return false; }
+    finally { setBusy(false); }
+  }
   async function add() {
-    if (!nf.name.trim()) return;
-    setErr(null);
-    try {
-      await api.post("/catalog/categories", { entity_type: entity, name: nf.name.trim(), parent_id: nf.parent_id || null, auto_deduct: entity === "bundle" ? nf.auto_deduct : false });
-      setNf({ name: "", parent_id: "", auto_deduct: false }); load(); onChanged?.();
-    } catch (e: any) { setErr(e.message || "Could not add"); }
+    if (!name.trim()) return;
+    if (await change(() => api.post("/catalog/categories", { entity_type: entity, name: name.trim(), parent_id: under || null }), "Couldn't add the category.")) setName("");
   }
-  async function rename(n: Node) {
-    const name = await promptDialog("Rename category", { defaultValue: n.name }); if (!name || name === n.name) return;
-    try { await api.patch(`/catalog/categories/${n.id}`, { name: name.trim() }); load(); onChanged?.(); } catch (e: any) { setErr(e.message || "Rename failed"); }
+  async function rename(n: CategoryNode) {
+    const to = (await promptDialog("Name", { title: "Rename category", defaultValue: n.name, confirmLabel: "Save" }))?.trim();
+    if (to && to !== n.name) change(() => api.patch(`/catalog/categories/${n.id}`, { name: to }), "Couldn't rename the category.");
   }
-  async function move(id: string, parent_id: string) {
-    try { await api.patch(`/catalog/categories/${id}`, { parent_id: parent_id || null }); load(); onChanged?.(); } catch (e: any) { setErr(e.message || "Move failed"); }
-  }
-  async function del(n: Node) {
-    if (!(await confirmDialog(`Delete "${n.name}"?`, { danger: true, confirmLabel: "Delete" }))) return;
-    try { await api.del(`/catalog/categories/${n.id}`); load(); onChanged?.(); } catch (e: any) { setErr(e.message || "In use — move its items/sub-categories first"); }
+  async function del(n: CategoryNode) {
+    if (await confirmDialog(`Delete "${n.name}"?`, { title: "Delete category", danger: true, confirmLabel: "Delete" }))
+      change(() => api.del(`/catalog/categories/${n.id}`), "Couldn't delete the category. Move what's in it first.");
   }
 
   return (
-    <Drawer z={60} size="sm" flush label={`${entity} categories`} title={<span className="capitalize">{entity} categories</span>} onClose={onClose}
+    <Drawer z={60} size="md" flush label={TITLE[entity]} title={TITLE[entity]} onClose={onClose}
       footer={
-        <div className="w-full space-y-2">
-          <div className="text-xs font-semibold text-ink-tertiary ">Add category</div>
-          <div className="flex items-center gap-2">
-            <input value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} placeholder="Name" className="glass-input h-9 flex-1 px-3 rounded-xl text-xs" />
-            <TeklySelect value={nf.parent_id} onChange={(e) => setNf({ ...nf, parent_id: e.target.value })} className="text-xs border border-slate-200 rounded-xl px-2 h-9 bg-white max-w-[130px]">
+        <form className="form-sheet w-full" onSubmit={(e) => { e.preventDefault(); add(); }}>
+          <label htmlFor="cat-name" className="mb-1.5 block text-label font-medium text-ink-secondary">Add a category</label>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input id="cat-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" maxLength={100} className="glass-input min-w-0 flex-1" />
+            <TeklySelect aria-label="Under" value={under} onChange={(e) => setUnder(e.target.value)} className="glass-input w-40">
               <option value="">Top level</option>
-              {flat.map((x) => <option key={x.n.id} value={x.n.id}>{"— ".repeat(x.depth)}{x.n.name}</option>)}
+              {flat.map((x) => <option key={x.n.id} value={x.n.id}>{"  ".repeat(x.depth)}{x.n.name}</option>)}
             </TeklySelect>
-            <button onClick={add} className="hit44 px-3 min-h-9 py-1 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container">Add</button>
+            <ControlButton type="submit" variant="main" disabled={!name.trim() || busy}>Add</ControlButton>
           </div>
-          {entity === "bundle" && <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary"><input type="checkbox" checked={nf.auto_deduct} onChange={(e) => setNf({ ...nf, auto_deduct: e.target.checked })} className="accent-primary" />Auto-deduct component stock (set on create)</label>}
-        </div>
+        </form>
       }>
-      <div className="p-5 space-y-1">
-          {err && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2 mb-2">{err}</div>}
-          {tree == null && <div className="text-xs text-ink-tertiary">Loading…</div>}
-          {tree && flat.length === 0 && <div className="text-xs text-ink-tertiary">No categories yet — add one below.</div>}
-          {flat.map(({ n, depth }) => (
-            <div key={n.id} className="flex items-center gap-2 py-1.5 border-b border-slate-50" style={{ paddingLeft: depth * 16 }}>
-              <M n="chevron_right" c="text-xs text-ink-tertiary" />
-              <span className="flex-1 text-sm font-semibold text-ink-primary truncate">{n.name}{typeof n.count === "number" && <span className="ml-1.5 text-xs text-ink-tertiary font-normal">({n.count})</span>}{entity === "bundle" && n.auto_deduct && <span className="ml-1.5 text-xs px-1 rounded bg-amber-100 text-amber-700 font-semibold ">auto-deduct</span>}</span>
-              <TeklySelect value={n.__parentId || ""} onChange={(e) => move(n.id, e.target.value)} title="Move under…" className="text-xs border border-slate-200 rounded-md px-1 py-0.5 bg-white max-w-[110px]">
+      <div className="form-sheet px-5 py-3">
+        {err && <p role="alert" className="mb-2 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{err}</p>}
+        {failed && <LoadFailed what="the categories" onRetry={reload} className="py-3" />}
+        {!tree && !failed && <p className="py-3 text-sm text-ink-tertiary">Loading…</p>}
+        {tree && !flat.length && <EmptyState size="section" title="No categories yet" body="Add one below to sort and filter the list." />}
+        <ul className="divide-y divide-[rgb(var(--c-hairline))]">
+          {flat.map(({ n, depth, parent, below }) => (
+            <li key={n.id} className="flex items-center gap-2 py-2">
+              <span style={{ paddingLeft: depth * 18 }} className="min-w-0 flex-1 truncate text-sm font-medium text-ink-primary">{n.name}
+                {!!n.count && <span className="ml-2 font-normal tabular-nums text-ink-tertiary">{n.count}</span>}</span>
+              <TeklySelect aria-label={`Move ${n.name} under`} value={parent} disabled={busy} className="glass-input w-36 max-sm:w-28"
+                onChange={(e) => change(() => api.patch(`/catalog/categories/${n.id}`, { parent_id: e.target.value || null }), "Couldn't move the category.")}>
                 <option value="">Top level</option>
-                {flat.filter((x) => x.n.id !== n.id).map((x) => <option key={x.n.id} value={x.n.id}>{"— ".repeat(x.depth)}{x.n.name}</option>)}
+                {flat.filter((x) => !below.has(x.n.id)).map((x) => <option key={x.n.id} value={x.n.id}>{"  ".repeat(x.depth)}{x.n.name}</option>)}
               </TeklySelect>
-              <button aria-label="Rename" onClick={() => rename(n)} className="text-ink-tertiary hover:text-primary" title="Rename"><M n="description" c="text-xs" /></button>
-              <button aria-label="Delete" onClick={() => del(n)} className="text-ink-tertiary hover:text-rose-600" title="Delete"><M n="delete" c="text-xs" /></button>
-            </div>
+              <button type="button" aria-label={`Rename ${n.name}`} title="Rename" disabled={busy} onClick={() => rename(n)} className={ICON}><M n="edit" c="text-base" /></button>
+              <button type="button" aria-label={`Delete ${n.name}`} title="Delete" disabled={busy} onClick={() => del(n)} className={`${ICON} hover:!text-rose-600`}><M n="delete" c="text-base" /></button>
+            </li>
           ))}
+        </ul>
       </div>
     </Drawer>
   );

@@ -323,6 +323,12 @@ async def update_status(
     await require_unique_name(db, OrderStatus, current.org_id, data.name, "status", exclude_id=s.id,
                               current_name=s.name,
                               extra=(OrderStatus.record_type == s.record_type, OrderStatus.active == True))  # noqa: E712
+    if data.status_group != s.status_group:
+        from backend.models import Order
+        held, deleted = (await db.execute(select(func.count(), func.count().filter(
+            Order.archived == True)).where(*_held_by(s)))).one()  # noqa: E712
+        if no := _stage_refusal(s, data.status_group, held, deleted=deleted):
+            raise HTTPException(409, no)
     if data.is_default and not s.is_default:
         for o in (await db.execute(select(OrderStatus).where(OrderStatus.org_id == current.org_id, OrderStatus.is_default == True, OrderStatus.record_type == s.record_type))).scalars().all():  # noqa: E712
             o.is_default = False
@@ -383,6 +389,40 @@ async def reorder_statuses(
     return {"ok": True}
 
 
+STAGE = {"closed": "finished", "dropped": "dropped"}        # any other stage holds open jobs
+
+
+def _stage_refusal(s: OrderStatus, group: str, n: int, target: Optional[str] = None, deleted: int = 0) -> Optional[str]:
+    """Why `n` jobs can't be finished, dropped or reopened by changing or removing their status, or None
+    when they stay what they are. Closing a job bills it, pays commissions, sets the warranty, writes off
+    a balance and checks what the shop asks for first; reopening puts all of that back and asks for the
+    right to edit a closed job. Each job does that by itself (orders._apply_status_change), never here,
+    and a job left behind would be in no list: an open one has no closing day. `target`: the status they
+    would move to (removing); without it the status itself changes stage. `deleted`: how many of the `n`
+    are deleted jobs, which no list shows: they could be put back, so they count, and are named."""
+    was, now = STAGE.get(s.status_group, "open"), STAGE.get(group, "open")
+    if not n or was == now or s.record_type not in ("work_order", "estimate"):
+        return None
+    what = "estimate" if s.record_type == "estimate" else "job"
+    gone = "" if not deleted else "deleted " if deleted == n else None
+    jobs, them = (f"1 {gone or ''}{was} {what} is", "it") if n == 1 else (f"{n} {gone or ''}{was} {what}s are", "them")
+    if gone is None:
+        jobs = jobs.replace(" are", f" ({deleted} of them deleted) are")
+    does = {"finished": f"finish {them}", "dropped": f"drop {them}", "open": f"reopen {them}"}[now]
+    if target is not None:
+        return (f"{jobs} in '{s.name}'. Moving {them} to '{target}' would {does}. "
+                f"Pick another {was} status for {them} instead.")
+    back = "" if not deleted else f"Put {'it' if n == 1 else 'the deleted ones'} back first. "
+    return (f"{jobs} in '{s.name}'. Changing the stage of this status would {does}. {back}"
+            f"Move {them} to another {was} status first, or add a separate status for that stage.")
+
+
+def _held_by(s: OrderStatus) -> tuple:
+    """Conditions: every job (or estimate) in this status, deleted ones too, as they can be put back."""
+    from backend.models import Order
+    return (Order.org_id == s.org_id, Order.status == s.key, Order.is_estimate == (s.record_type == "estimate"))
+
+
 @router.delete("/{status_id}")
 async def delete_status(
     status_id: str,
@@ -391,7 +431,9 @@ async def delete_status(
     current: Employee = Depends(require_perm("can_manage_settings")),
 ):
     """Retire a status. With ``move_to`` (another status key of the same type), jobs currently
-    in it move there first — a plain status change: it's logged, but no automations run."""
+    in it move there first — a plain status change: it's logged, but no automations run.
+    Finished and dropped jobs only move to a status of the same stage, and open ones to an open
+    status (_stage_refusal)."""
     s = (await db.execute(select(OrderStatus).where(OrderStatus.id == status_id, OrderStatus.org_id == current.org_id))).scalar_one_or_none()
     if not s:
         raise HTTPException(404, "Status not found")
@@ -408,14 +450,15 @@ async def delete_status(
 
         from backend.models import Order, OrderStatusLog
         now = now_utc()
-        orders = (await db.execute(select(Order).where(
-            Order.org_id == current.org_id, Order.status == s.key,
-            Order.is_estimate == (s.record_type == "estimate")))).scalars().all()
+        orders = (await db.execute(select(Order).where(*_held_by(s)))).scalars().all()
+        if _stage_refusal(s, target.status_group, len(orders), target.name):
+            # deleted ones stay behind: the removed status keeps its stage, so put back they are as they were
+            orders = [o for o in orders if not o.archived]
+            if no := _stage_refusal(s, target.status_group, len(orders), target.name):
+                raise HTTPException(409, no)
         for o in orders:
             o.status = target.key
             o.status_entered_at = now
-            if target.is_terminal and not o.closed_at:
-                o.closed_at = now
             db.add(OrderStatusLog(order_id=o.id, from_status=s.key, to_status=target.key,
                                   changed_by_id=current.id, note=f"Status \"{s.name}\" was removed"))
     s.active = False

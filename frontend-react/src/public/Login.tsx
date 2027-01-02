@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { forgetHome } from "../pages/home/landing";
 import { ago } from "../components/DeviceList";
 import { safeNext } from "../lib/safeNext";
 import { clearCurrencySymbol } from "../pages/orders/types";
@@ -44,7 +45,7 @@ export default function Login() {
   }, []);
 
   function finish(token: string) {
-    localStorage.setItem("ros_tok", token);
+    localStorage.setItem("ros_tok", token); forgetHome();
     clearCurrencySymbol();   // F12: the next shop's symbol comes from its own /me
     window.location.replace(safeNext(window.location.search));   // same-site ?next= only (Teckli Go)
   }

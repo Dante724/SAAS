@@ -40,12 +40,12 @@ def _payment_at(org_id: str, location_id: str):
 # Each field: type drives which operators/aggregates are allowed and how the
 # value renders. `date_field` is what the report's date range filters on.
 def _f(label, type_, sens=None):
-    # sens: which permission a viewer needs to see the field ("cost" or "contact").
+    # sens: which permission a viewer needs to see the field ("cost", "price" or "contact").
     return {"label": label, "type": type_, "sens": sens}
 
 
 # Sensitive field class -> the permission that unlocks it.
-SENSITIVE = {"cost": "can_view_purchase_price", "contact": "can_view_client_info"}
+SENSITIVE = {"cost": "can_view_purchase_price", "price": "can_view_item_prices", "contact": "can_view_client_info"}
 
 
 SOURCES: dict[str, dict] = {
@@ -89,7 +89,8 @@ SOURCES: dict[str, dict] = {
         "fields": {
             "sku": _f("SKU", "text"), "name": _f("Name", "text"), "brand": _f("Brand", "text"),
             "category": _f("Category", "text"), "cost_price": _f("Cost", "money", "cost"),
-            "sell_price": _f("Sell price", "money"), "repair_price": _f("Repair price", "money"),
+            "sell_price": _f("Sell price", "money", "price"),
+            "repair_price": _f("Repair price", "money", "price"),
             "min_stock": _f("Min stock", "number"),
         },
     },

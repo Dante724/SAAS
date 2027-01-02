@@ -41,13 +41,19 @@ async def _names(db, org_id):
 async def list_appointments(
     date_str: Optional[str] = None,
     unassigned: bool = False,          # 144dr: only appointments with no assignee
+    location_id: Optional[str] = None,  # the branch picker: that branch's, and those with no branch
     # PERF-12: an optional page (no limit = every match, as before); `total` counts every match
     limit: Optional[int] = Query(None, ge=1, le=1000),
     skip: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    q = select(Appointment).where(Appointment.org_id == current.org_id)
+    from backend.services.home import at_places
+    from backend.services.scoping import assert_location, location_conds, scope_for
+    await assert_location(db, current, location_id)
+    q = select(Appointment).where(Appointment.org_id == current.org_id,
+                                  *location_conds(Appointment.location_id, await scope_for(db, current)),
+                                  *at_places(Appointment.location_id, location_id or None, or_none=True))
     if unassigned:
         q = q.where(Appointment.employee_id.is_(None))
     if date_str:

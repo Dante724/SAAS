@@ -6,12 +6,18 @@ must come out the same everywhere (services/revenue defines them); where a scree
 different measure on purpose (cash collected, jobs only), that figure is checked too.
 """
 import uuid
+from datetime import datetime, timedelta
 
 from sqlalchemy import event, select
 
 from backend.models import Order, OrderLine, Part, Sale
 from backend.services.order_money import balance_due
 from backend.tests.shop_day import shop_today_for
+
+
+def _a_year_ago() -> str:
+    """Reports take two years at most, so a fixed first day would run out."""
+    return (datetime.utcnow() - timedelta(days=365)).date().isoformat()
 
 
 async def _setup(client):
@@ -190,7 +196,7 @@ async def test_every_report_reads_the_known_day_the_same(client, db):
     assert "expense" not in names, flow["rows"]
 
     # line reports: ex tax, net of the returned part, counter sales included
-    q = "?date_from=2026-01-01&date_to=2100-01-01"
+    q = f"?date_from={_a_year_ago()}&date_to=2100-01-01"
     sold = (await client.get(f"/api/reports/run/sold_products{q}", headers=H)).json()["rows"]
     services = (await client.get(f"/api/reports/run/provided_services{q}", headers=H)).json()["rows"]
     assert round(sum(r[2] for r in sold) + sum(r[2] for r in services), 2) == REVENUE, (sold, services)
@@ -335,7 +341,7 @@ async def test_revenue_and_receivables_are_summed_in_the_database(client, db):
 async def _total_profit(client, H):
     from backend.services.dates import now_utc
     day = (await shop_today_for(client, H)).isoformat()
-    r = await client.get(f"/api/reports/total-profit?date_from=2026-01-01&date_to={day}", headers=H)
+    r = await client.get(f"/api/reports/total-profit?date_from={_a_year_ago()}&date_to={day}", headers=H)
     assert r.status_code == 200, r.text
     return r.json()
 

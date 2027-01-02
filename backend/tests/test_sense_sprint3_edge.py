@@ -329,26 +329,29 @@ async def test_a_job_is_never_its_own_comeback(client, db):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("after_days,expected", [(29, 1), (5, 1)])
-async def test_comeback_window_is_30_days(client, db, after_days, expected):
+@pytest.mark.parametrize("hour,minute", [(0, 1), (12, 0), (23, 59)])
+@pytest.mark.parametrize("closed_ago,back_after,jobs,expected", [
+    (timedelta(0), timedelta(days=5), 1, 1),                      # the first moment of the 30 days
+    (timedelta(0), timedelta(days=29), 1, 1),
+    (timedelta(seconds=1), timedelta(days=5), 0, 0),              # a second before them: another period's job
+    (timedelta(days=-29), timedelta(0), 1, 0),                    # finished today, not back
+])
+async def test_comeback_window_is_30_days(client, db, hour, minute, closed_ago, back_after, jobs, expected):
+    """30 whole shop days, today included, at any hour: the days of Home's "30 days" and its lists."""
     from backend.models import Device
     H, org_id = await _register(client)
     ana, ben, _ = await _team(client, H)
     dev = Device(org_id=org_id, brand="A", model="B")
     db.add(dev)
     await db.flush()
-    now = datetime.utcnow()
-    closed = now - timedelta(days=29, hours=12) if after_days < 30 else now - timedelta(days=25)
+    now = datetime(2026, 6, 30, hour, minute)
+    closed = datetime(2026, 6, 1) - closed_ago                    # this shop is on UTC
     await _closed(db, org_id, assigned=ana, device_id=dev.id, created=closed - timedelta(days=1), closed=closed)
-    if after_days < 30:
-        await _closed(db, org_id, assigned=ben, device_id=dev.id, created=closed + timedelta(days=after_days), closed=None)
-    else:                                          # job closed 25 days ago, comeback 31 days later is in the future: use an older job
-        old = now - timedelta(days=29, hours=20)
-        await _closed(db, org_id, assigned=ben, device_id=dev.id, created=old - timedelta(days=1), closed=old)
-        # ben's job is the comeback candidate for nothing; ana's closed 25d ago, nothing after it
+    if back_after:
+        await _closed(db, org_id, assigned=ben, device_id=dev.id, created=closed + back_after, closed=None)
     await db.commit()
-    rows = {r["employee_id"]: r for r in (await _wd(db, org_id))["scorecard"]}
-    assert rows[ana]["comebacks"] == expected
+    rows = {r["employee_id"]: r for r in (await _wd(db, org_id, now))["scorecard"]}
+    assert (rows[ana]["jobs_closed"], rows[ana]["comebacks"]) == (jobs, expected)
 
 
 @pytest.mark.asyncio

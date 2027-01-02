@@ -72,3 +72,21 @@ async def test_owner_may_set_any_price(shop_tech, client):
         "line_type": "part", "kind": "product", "ref_id": pid, "description": "Battery",
         "qty": 1, "unit_price": 1})
     assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize("may_set_price", [False, True])
+async def test_without_view_prices_a_catalog_part_is_billed_at_its_price(client, db, may_set_price):
+    """The catalog sends this role no price, so the screen has none to send back: never billed at 0."""
+    H, org_id, loc = await shop(client, f"Unseen {may_set_price}")
+    rid = await role(db, org_id, name="Helper", can_create_tickets=True, can_add_products=True, can_add_without_stock=True,
+                     can_view_item_prices=False, can_edit_sale_price_no_approval=may_set_price)
+    S, _eid = await staff(client, H, rid, name="Helper")
+    pid = await product(client, H, loc, price=1800.0, cost=900.0, qty=10, name="Battery")
+    line = {"line_type": "part", "kind": "product", "ref_id": pid, "description": "Battery", "qty": 1, "unit_price": 0}
+    r = await client.post("/api/orders", headers=S, json={
+        "client_id": await _client_id(client, H), "location_id": loc, "complaint": "x", "lines": [line]})
+    assert r.status_code in (200, 201), r.text
+    oid = r.json()["id"]
+    assert (await client.post(f"/api/orders/{oid}/lines", headers=S, json=line)).status_code == 201
+    got = (await client.get(f"/api/orders/{oid}", headers=H)).json()["lines"]
+    assert got and {ln["unit_price"] for ln in got} == {1800.0}

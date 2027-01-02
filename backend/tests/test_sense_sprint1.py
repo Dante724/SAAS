@@ -25,8 +25,10 @@ async def _register(client):
 
 
 async def _staff(client, H, perms):
-    rid = (await client.post("/api/settings/rbac/roles", json={
-        "name": f"R-{uuid.uuid4().hex[:4]}", "permissions": perms}, headers=H)).json()["id"]
+    r = await client.post("/api/settings/rbac/roles", json={
+        "name": f"R-{uuid.uuid4().hex}", "permissions": perms}, headers=H)     # a repeated name is refused
+    assert r.status_code == 201, r.text
+    rid = r.json()["id"]
     email = f"tm-{uuid.uuid4().hex[:8]}@t.dev"
     r = await client.post("/api/staff/employees", json={
         "name": "Tm", "email": email, "password": "pw-test-12345", "role_id": rid}, headers=H)

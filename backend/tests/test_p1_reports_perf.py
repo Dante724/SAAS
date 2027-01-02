@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 import pytest
 from sqlalchemy import event, select
 
-from backend.models import Order, Organisation
+from backend.models import Account, Order, Organisation, Refund
 
 
 class _Sql:
@@ -76,16 +76,27 @@ async def test_home_dashboard_statement_count_is_bounded_and_cached(client, tena
     for p in (100, 200, 300):
         await _job(client, tenant, loc, p)
     await _job(client, tenant, loc, 50, close=False)
+    # a refund in the month: the money rules read more for a job that has one
+    back = await _job(client, tenant, loc, 400)
+    o = (await db.execute(select(Order).where(Order.id == back))).scalar_one()
+    till = (await db.execute(select(Account.id).where(Account.org_id == o.org_id))).scalars().first()
+    if till is None:
+        db.add(acc := Account(org_id=o.org_id, name="Till"))
+        await db.flush()
+        till = acc.id
+    db.add(Refund(org_id=o.org_id, order_id=o.id, account_id=till, amount=40, reason="Goodwill", created_at=o.closed_at))
+    await db.commit()
     reports._dash_cache.clear()
     monkeypatch.setattr(settings, "HOME_DASHBOARD_CACHE_S", 0)
     with _Sql(db.bind.sync_engine) as cold:
         first = (await client.get("/api/reports/company-dashboard", headers=tenant)).json()
-    assert cold.n <= 45, cold.n
+    assert cold.n <= 35, cold.n      # 33 measured; it was 55 once a job had a refund
 
     monkeypatch.setattr(settings, "HOME_DASHBOARD_CACHE_S", 30)
     await client.get("/api/reports/company-dashboard", headers=tenant)       # fills the cache
     with _Sql(db.bind.sync_engine) as warm:
         again = (await client.get("/api/reports/company-dashboard", headers=tenant)).json()
+    first.pop("checked_at"), again.pop("checked_at")
     assert again == first
     assert warm.n <= 12, warm.n
     reports._dash_cache.clear()

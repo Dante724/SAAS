@@ -531,12 +531,104 @@ _CONTACT_LEGS = {
 }
 
 
-def _guard_document_leg(t) -> None:
-    if t.ref_type in _DOCUMENT_LEGS:
-        raise HTTPException(409, f"This transaction is the cash side of a {_DOCUMENT_LEGS[t.ref_type]}. "
-                                 "Refund or void it from that document so everything stays in sync.")
-    if t.ref_type in _CONTACT_LEGS:
-        raise HTTPException(409, _CONTACT_LEGS[t.ref_type])
+DRAWER_MOVE = "drawer_movement"                     # a drawer pay-in/out's side in the books (H-17)
+_RETURN_LEGS = ("refund", "client_return", "purchase_return")
+
+
+def txn_refusal(t, action: str, *, drawer_closed: bool = False, accepted: bool = False) -> Optional[tuple]:
+    """Why `t` can't be corrected, deleted or restored ("correct" | "delete" | "restore"), as
+    (status code, reason), or None when it can. The one rule behind the three endpoints and the
+    ledger's can_correct / can_delete / can_restore, so a button is never offered and then refused.
+    `drawer_closed`: a pay-in/out whose drawer is closed; `accepted`: a split contact leg settled by hand."""
+    what = (t.ref_type or "").replace("_", " ")
+    document = _DOCUMENT_LEGS.get(t.ref_type)
+    if action == "restore":
+        if t.status != "deleted":
+            return 400, "Transaction is not deleted"
+        if t.ref_type == "payroll_run":   # voided with its run; reviving it alone would pay twice
+            return 409, ("This paid a payroll run that was voided. Confirm pay and mark the period paid "
+                         "again instead.")
+        # Same guards as delete: a sale, payment or refund leg was voided with its document, and
+        # bringing back only the cash row would put money in the till while the document stays void.
+        if t.ref_type in _RETURN_LEGS:
+            return 409, f"This transaction settled a {what} that was deleted. Create the return/refund again instead."
+        if document:
+            return 409, (f"This transaction is the cash side of a {document} that was voided. Take the "
+                         "payment again from that document instead.")
+        # Re-review N7: a contact leg accepted as settled by hand stays voided; restoring it would
+        # count the money a second time.
+        if t.ref_type in _CONTACT_LEGS and accepted:
+            return 409, ("This transaction was accepted as settled on the contact's side, so restoring "
+                         "it would count the money twice.")
+    else:
+        if t.status == "deleted":
+            return 400, "Cannot correct a deleted transaction" if action == "correct" else "Already deleted"
+        # A3: don't let a refund/return settlement leg be voided on its own — that would
+        # desync the parent document. Delete via the refund/return instead.
+        if action == "delete" and t.ref_type in _RETURN_LEGS:
+            return 409, f"This transaction settles a {what}. Delete the return/refund document instead."
+        if document:
+            return 409, (f"This transaction is the cash side of a {document}. Refund or void it from that "
+                         "document so everything stays in sync.")
+        if t.ref_type in _CONTACT_LEGS:
+            return 409, _CONTACT_LEGS[t.ref_type]
+        # Audit FIN-13: shifting one half of a transfer left the pair no longer netting to zero.
+        if action == "correct" and t.transfer_pair_id:
+            return 409, ("This is one side of a transfer. Delete the transfer and make it again "
+                         "with the right amount, or transfer the difference.")
+    # Deleting (or restoring) a pay-in/out changes what its drawer should hold, and a closed drawer
+    # has been counted against that already.
+    if action != "correct" and t.ref_type == DRAWER_MOVE and not t.reverses_txn_id and drawer_closed:
+        return 409, ("This pay-in or pay-out belongs to a cash drawer that is already closed and counted, "
+                     f"so it can't be {'restored' if action == 'restore' else 'deleted'}.")
+    return None
+
+
+async def _closed_drawer_moves(db, org_id: str, txns) -> set[str]:
+    """Ids of the pay-in/out transactions among `txns` whose drawer is closed."""
+    from backend.models import CashDrawerMovement, CashShift
+    refs = {t.ref_id for t in txns if t.ref_type == DRAWER_MOVE and t.ref_id}
+    if not refs:
+        return set()
+    closed = set((await db.execute(select(CashDrawerMovement.id).join(
+        CashShift, CashShift.id == CashDrawerMovement.shift_id).where(
+        CashDrawerMovement.org_id == org_id, CashDrawerMovement.id.in_(sorted(refs)),
+        CashShift.closed_at.is_not(None)))).scalars())
+    return {t.id for t in txns if t.ref_type == DRAWER_MOVE and t.ref_id in closed}
+
+
+async def _assert_txn_action(db, t, action: str) -> None:
+    accepted = action == "restore" and t.ref_type in _CONTACT_LEGS and await _split_leg_accepted(db, t.org_id, t.id)
+    refused = txn_refusal(t, action, accepted=accepted,
+                          drawer_closed=t.id in await _closed_drawer_moves(db, t.org_id, [t]))
+    if refused:
+        raise HTTPException(*refused)
+
+
+async def _lock_drawer(db, t) -> None:
+    """Before a pay-in/out is deleted or restored: hold its drawer's row (a write on SQLite), so a
+    close running now either counts the change or has already closed the drawer and refuses it."""
+    if t.ref_type != DRAWER_MOVE or t.reverses_txn_id:
+        return
+    from sqlalchemy import update
+
+    from backend.models import CashDrawerMovement, CashShift
+    await db.execute(update(CashShift).where(CashShift.id.in_(select(CashDrawerMovement.shift_id).where(
+        CashDrawerMovement.id == t.ref_id, CashDrawerMovement.org_id == t.org_id)))
+        .values(closed_at=CashShift.closed_at).execution_options(synchronize_session=False))
+
+
+async def _void_drawer_move(db, t, at: Optional[datetime]) -> None:
+    """A pay-in/out is one thing in two places: the drawer's count leaves it out while its
+    transaction is deleted, and takes it back when that is restored (at=None)."""
+    if t.ref_type != DRAWER_MOVE or t.reverses_txn_id:
+        return
+    from sqlalchemy import update
+
+    from backend.models import CashDrawerMovement
+    await db.execute(update(CashDrawerMovement).where(
+        CashDrawerMovement.id == t.ref_id, CashDrawerMovement.org_id == t.org_id)
+        .values(voided_at=at).execution_options(synchronize_session=False))
 
 
 @router.post("/transactions/{txn_id}/correct", status_code=201)
@@ -560,14 +652,8 @@ async def correct_transaction(
 async def _correct_transaction(txn_id: str, data: CorrectionIn, db: AsyncSession, current: Employee, *,
                                keyed: bool):
     orig = await _get_txn(db, current.org_id, txn_id)
-    if orig.status == "deleted":
-        raise HTTPException(400, "Cannot correct a deleted transaction")
-    _guard_document_leg(orig)
+    await _assert_txn_action(db, orig, "correct")
     scoping.assert_account_allowed(db, orig.account_id)
-    # Audit FIN-13: shifting one half of a transfer left the pair no longer netting to zero.
-    if orig.transfer_pair_id:
-        raise HTTPException(409, "This is one side of a transfer. Delete the transfer and make it again "
-                                 "with the right amount, or transfer the difference.")
     if not (data.reason or "").strip():
         raise HTTPException(400, "A reason is required")
     delta = q2(data.delta) if data.delta is not None and math.isfinite(data.delta) else 0
@@ -614,14 +700,8 @@ async def delete_transaction(
     on OTHER rows are never recomputed — the ledger is a record, not a rerun.
     Both legs of a transfer are voided together."""
     t = await _get_txn(db, current.org_id, txn_id)
-    if t.status == "deleted":
-        raise HTTPException(400, "Already deleted")
-    # A3: don't let a refund/return settlement leg be voided on its own — that would
-    # desync the parent document. Delete via the refund/return instead.
-    if t.ref_type in ("refund", "client_return", "purchase_return"):
-        raise HTTPException(409, f"This transaction settles a {t.ref_type.replace('_', ' ')}. "
-                                 "Delete the return/refund document instead.")
-    _guard_document_leg(t)
+    await _lock_drawer(db, t)
+    await _assert_txn_action(db, t, "delete")
     legs = [t]
     if t.transfer_pair_id:
         # by id, so two requests on the two legs lock them in the same order (no deadlock)
@@ -643,6 +723,7 @@ async def delete_transaction(
         if acc:
             # reverse; do NOT touch other rows' balance_after
             await add_to_column(db, acc, "balance", -float(leg.amount or 0))
+        await _void_drawer_move(db, leg, now_utc())
     await db.commit()
     from backend.routers.reports import bust_dash
     await bust_dash(current.org_id)          # QA low #5: Home/Reports show it at once
@@ -719,23 +800,8 @@ async def restore_transaction(
 ):
     """Undo a soft delete: re-apply the amount to the account balance."""
     t = await _get_txn(db, current.org_id, txn_id)
-    if t.status != "deleted":
-        raise HTTPException(400, "Transaction is not deleted")
-    if t.ref_type == "payroll_run":   # voided with its run; reviving it alone would pay twice
-        raise HTTPException(409, "This paid a payroll run that was voided. Confirm pay and mark the period paid again instead.")
-    # Same guards as delete: a sale, payment or refund leg was voided with its document, and
-    # bringing back only the cash row would put money in the till while the document stays void.
-    if t.ref_type in ("refund", "client_return", "purchase_return"):
-        raise HTTPException(409, f"This transaction settled a {t.ref_type.replace('_', ' ')} that was "
-                                 "deleted. Create the return/refund again instead.")
-    if t.ref_type in _DOCUMENT_LEGS:
-        raise HTTPException(409, f"This transaction is the cash side of a {_DOCUMENT_LEGS[t.ref_type]} "
-                                 "that was voided. Take the payment again from that document instead.")
-    # Re-review N7: a contact leg accepted as settled by hand stays voided; restoring it would count
-    # the money a second time.
-    if t.ref_type in _CONTACT_LEGS and await _split_leg_accepted(db, current.org_id, t.id):
-        raise HTTPException(409, "This transaction was accepted as settled on the contact's side, so restoring "
-                                 "it would count the money twice.")
+    await _lock_drawer(db, t)
+    await _assert_txn_action(db, t, "restore")
     legs = [t]
     if t.transfer_pair_id:
         legs = (await db.execute(select(Transaction).where(
@@ -752,6 +818,7 @@ async def restore_transaction(
         acc = (await db.execute(select(Account).where(Account.id == leg.account_id))).scalar_one_or_none()
         if acc:
             await add_to_column(db, acc, "balance", float(leg.amount or 0))
+        await _void_drawer_move(db, leg, None)
     await db.commit()
     from backend.routers.reports import bust_dash
     await bust_dash(current.org_id)          # QA low #5: Home/Reports show it at once
@@ -1652,17 +1719,25 @@ async def list_transactions(
     rows = (await db.execute(q)).scalars().all()
 
     # name lookups
-    accts = {a.id: a.name for a in (await db.execute(select(Account).where(Account.org_id == current.org_id))).scalars().all()}
+    boxes = {a.id: a for a in (await db.execute(select(Account).where(Account.org_id == current.org_id))).scalars().all()}
+    accts = {i: a.name for i, a in boxes.items()}
     emps = {e.id: e.name for e in (await db.execute(select(Employee).where(Employee.org_id == current.org_id))).scalars().all()}
     items = {c.id: c.name for c in (await db.execute(select(CashFlowItem).where(CashFlowItem.org_id == current.org_id))).scalars().all()}
+    everything = await _sees_everything(db, current)
+    # the Access tab: a cashbox whose balance is hidden from this person doesn't show it row by row
+    no_balance = set() if everything else {i for i, a in boxes.items() if "balance" not in account_actions(a)}
     # Re-review N7: which rows on this page are a split contact leg nobody has accepted yet, so the UI
     # offers "Accept" only there (POST /transactions/{id}/accept-split).
     split_ids = {t.id for t in rows if _is_split_leg(t)}
+    accepted: set = set()
     if split_ids:
         from backend.models import AuditLog
-        split_ids -= set((await db.execute(select(AuditLog.entity_id).where(
+        accepted = set((await db.execute(select(AuditLog.entity_id).where(
             AuditLog.org_id == current.org_id, AuditLog.action == SPLIT_LEG_ACCEPTED,
             AuditLog.entity_type == "transaction", AuditLog.entity_id.in_(sorted(split_ids))))).scalars().all())
+        split_ids -= accepted
+    can = await _page_actions(db, current, rows, accepted)
+    fixed = await _corrections(db, current.org_id, [t.id for t in rows])
     # P2-07 / P2-09: tags, the reason a row can't be edited (sent to accounting) and how many files
     from backend.services import record_attachments, txn_edit
     locks = await txn_edit.accounting_locks(db, current.org_id, rows)
@@ -1677,7 +1752,9 @@ async def list_transactions(
         "employee": emps.get(t.employee_id), "is_retroactive": t.is_retroactive,
         "actual_date": t.actual_date.isoformat() if t.actual_date else None,
         # A1: append-only ledger fields
-        "status": t.status, "balance_after": t.balance_after,
+        "status": t.status, "balance_after": None if t.account_id in no_balance else t.balance_after,
+        "balance_hidden": t.account_id in no_balance,
+        "net_amount": q2((t.amount or 0) + fixed.get(t.id, 0)), **can[t.id],
         "reverses_txn_id": t.reverses_txn_id, "void_reason": t.void_reason,
         "split_pending": t.id in split_ids,
         "supplier_payment_reversible": supplier_payment_reversible(t),
@@ -1687,9 +1764,38 @@ async def list_transactions(
     } for t in rows], "total": total, "skip": skip, "limit": limit, **extra}
 
 
+async def _corrections(db, org_id: str, ids: list[str]) -> dict:
+    """{transaction id: the sum of its live corrections}, in one query."""
+    if not ids:
+        return {}
+    return dict((await db.execute(select(Transaction.reverses_txn_id, func.sum(Transaction.amount)).where(
+        Transaction.org_id == org_id, Transaction.reverses_txn_id.in_(ids),
+        func.coalesce(Transaction.status, "") != "deleted").group_by(Transaction.reverses_txn_id))).all())
+
+
+async def _page_actions(db, current: Employee, rows, accepted: set) -> dict:
+    """{transaction id: {can_correct, can_delete, can_restore}}: this person's rights, the cashboxes
+    they may use (both sides of a transfer) and the endpoints' own rule (txn_refusal)."""
+    may_correct = await has_perm(db, current, "can_correct_transactions")
+    may_delete = await has_perm(db, current, "can_delete_transactions")
+    closed = await _closed_drawer_moves(db, current.org_id, rows) if may_delete else set()
+    far: set = set()       # transfers whose other side is in a cashbox this role can't use
+    pairs = {t.transfer_pair_id for t in rows if t.transfer_pair_id}
+    if may_delete and pairs and scoping.session_allowed_accounts(db) is not None:
+        far = {p for p, a in (await db.execute(select(Transaction.transfer_pair_id, Transaction.account_id).where(
+            Transaction.org_id == current.org_id, Transaction.transfer_pair_id.in_(sorted(pairs))))).all()
+            if not scoping.account_allowed(db, a)}
+
+    def ok(t, action):
+        return txn_refusal(t, action, drawer_closed=t.id in closed, accepted=t.id in accepted) is None
+    return {t.id: {"can_correct": may_correct and ok(t, "correct"),
+                   "can_delete": may_delete and t.transfer_pair_id not in far and ok(t, "delete"),
+                   "can_restore": may_delete and t.transfer_pair_id not in far and ok(t, "restore")} for t in rows}
+
+
 async def _txn_summary(db, q, day: Optional[str], tz: Optional[str] = None) -> dict:
     """Totals the cash panel shows under a paged ledger, computed in SQL over all matching
-    rows: live (not deleted) count, money in, money out, and in/out on `day` (a day on the shop's
+    rows: live (not deleted) count, the sums of its Income and Expense columns, and in/out on `day` (a day on the shop's
     clock `tz`; actual_date is naive UTC)."""
     from datetime import date as _date
 
@@ -1697,13 +1803,14 @@ async def _txn_summary(db, q, day: Optional[str], tz: Optional[str] = None) -> d
     sub = q.where(func.coalesce(Transaction.status, "") != "deleted").subquery()
     # Money in or out is the sign, whatever the type: sales post as invoice_payment and refunds as
     # refund/expense, and counting only "income" showed a day of sales as "In today 0" (B3).
-    # Transfers between the shop's own accounts are neither.
+    # The column totals include transfers, as the columns do, so they agree with the cashbox's balance;
+    # "In today" and "Out today" don't: a transfer between the shop's own accounts is neither.
     absamt = func.abs(sub.c.amount)
     moves = func.coalesce(sub.c.txn_type, "") != "transfer"
     is_in, is_out = moves & (sub.c.amount > 0), moves & (sub.c.amount < 0)
     cols = [func.count(),
-            func.coalesce(func.sum(case((is_in, sub.c.amount), else_=0)), 0),
-            func.coalesce(func.sum(case((is_out, absamt), else_=0)), 0)]
+            func.coalesce(func.sum(case((sub.c.amount > 0, absamt), else_=0)), 0),
+            func.coalesce(func.sum(case((sub.c.amount < 0, absamt), else_=0)), 0)]
     if day:
         try:
             d = _date.fromisoformat(day)

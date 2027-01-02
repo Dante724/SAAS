@@ -350,7 +350,7 @@ describe("adjust", () => {
     await waitFor(() => expect(!!screen.queryByText("Stock by location and bin")).toBe(yes));
     await userEvent.click(screen.queryByRole("tab", { name: /Movements/ }) || screen.getByRole("button", { name: /^Movements/ }));
     expect(await screen.findByText("Transfer")).toBeInTheDocument();
-    expect(!!screen.queryByText(/bin/i, { selector: ".font-mono" })).toBe(yes);
+    expect(!!screen.queryByText(/^Bin transfer/i)).toBe(yes);
   });
   it("setting off: stock by location, no bins anywhere", async () => {
     on = false; await open();

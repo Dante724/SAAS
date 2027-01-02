@@ -73,6 +73,30 @@ async def can_see_costs(db, employee) -> bool:
     return await has_perm(db, employee, COST_PERM)
 
 
+PRICE_PERM = "can_view_item_prices"
+# A catalog item's selling prices, and the margin that gives them away next to a cost.
+PRICE_KEYS = ("price", "sell_price", "repair_price", "sum_price", "effective_price", "std_price", "margin_pct")
+
+
+async def can_see_prices(db, employee, *, till: bool = False) -> bool:
+    """May this person see selling prices? `till`: also true for someone who rings up sales, for the
+    lists the till sells from (it can't charge a price it wasn't given)."""
+    from backend.services.auth import has_perm
+    return await has_perm(db, employee, PRICE_PERM) or (till and await has_perm(db, employee, "can_create_sales"))
+
+
+async def assert_sees_prices(db, employee) -> None:
+    """Changing many prices at once needs sight of them: refused otherwise, naming the right."""
+    if not await can_see_prices(db, employee, till=True):
+        from backend.services.auth import permission_refused
+        raise permission_refused(PRICE_PERM)
+
+
+def hide_prices(row: dict) -> dict:
+    """The row with its selling prices sent as null (a null is "hidden", never 0)."""
+    return {k: None if k in PRICE_KEYS else v for k, v in row.items()}
+
+
 async def can_see_supplier_money(db, employee) -> bool:
     """A supplier balance (what the shop owes) is visible with EITHER the purchase-price right OR the
     finance right — a buyer sees it as spend, a bookkeeper as a payable. A role with neither (e.g. a

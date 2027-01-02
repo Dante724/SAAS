@@ -9,7 +9,7 @@ const EMAIL = process.env.E2E_ADMIN_EMAIL || 'admin@repairos.dev';
 const PASS = process.env.E2E_ADMIN_PASS || demoAdminPassword();
 
 const SCREENS = [
-  '/orders', '/clients', '/catalog', '/invoices', '/finance', '/reports', '/marketing', '/timesheets',
+  '/', '/orders', '/clients', '/catalog', '/invoices', '/finance', '/reports', '/marketing', '/timesheets',
   '/inquiries', '/appointments', '/my-earnings', '/tasks', '/chats', '/inventory',
   '/settings?section=team', '/settings?section=notifications', '/settings?section=forms',
 ];

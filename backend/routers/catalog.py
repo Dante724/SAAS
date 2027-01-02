@@ -4,9 +4,9 @@ work-order line editor uses to pick either a service or a product (part).
 """
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, field_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -15,7 +15,7 @@ from backend.models import Employee, Part, Service
 from backend.services.auth import get_current_employee, has_perm, require_perm
 from backend.core import paging as _paging
 from backend.core.likes import contains as _contains
-from backend.services.redact import can_see_costs
+from backend.services.redact import can_see_costs, can_see_prices, hide_prices
 from backend.services.money import check_money, org_price_decimals, round_price
 from backend.services.stock_rows import is_tracked
 from backend.services.commission_input import (
@@ -99,11 +99,12 @@ class ServiceIn(BaseModel):
 def _ser(s: Service, cat_names: Optional[dict] = None) -> dict:
     from backend.services.margin import unit_margin_pct
     margin = unit_margin_pct(s.price, None, s.cost_price)   # a service has no average cost
+    cat_name = (cat_names or {}).get(s.category_id) if s.category_id else None
     return {
         "id": s.id, "name": s.name, "description": getattr(s, "description", "") or "",
-        "category": s.category,
+        "category": cat_name or s.category,     # the picked category wins over old free text
         "category_id": s.category_id,
-        "category_name": (cat_names or {}).get(s.category_id) if s.category_id else None,
+        "category_name": cat_name,
         "is_labor": getattr(s, "is_labor", False), "unit": getattr(s, "unit", "pc") or "pc",
         "price": s.price, "cost_price": s.cost_price,
         "duration_min": getattr(s, "duration_min", 60),
@@ -143,6 +144,20 @@ async def _service_cat_names(db, org_id) -> dict:
     return {c.id: c.name for c in rows}
 
 
+async def _set_service_category(db, org_id, s: Service, category_id: Optional[str]) -> None:
+    """Put a service in one of this shop's service categories; its text category follows."""
+    from backend.models import Category
+    from backend.services.owned import get_owned_or_404
+    if (category_id or None) == s.category_id:
+        return
+    if category_id:
+        cat = await get_owned_or_404(db, Category, category_id, org_id, "category",
+                                     extra=(Category.entity_type == "service",))
+        s.category_id, s.category = cat.id, cat.name[:100]
+    else:
+        s.category_id = s.category = None
+
+
 # ── Services directory CRUD ──────────────────────────
 
 @router.get("/services")
@@ -160,27 +175,42 @@ async def list_services(
     if search:
         q = q.where(_contains(Service.name, search))
     if category:
-        q = q.where(Service.category == category)
-    if category_id:
-        q = q.where(Service.category_id == category_id)
+        from backend.models import Category
+        q = q.where(or_(and_(Service.category_id.is_(None), Service.category == category),
+                        Service.category_id.in_(select(Category.id).where(
+                            Category.org_id == current.org_id, Category.name == category))))
+    if category_id:       # with everything filed below it
+        from backend.routers.catalog_products import category_and_below
+        q = q.where(Service.category_id.in_(await category_and_below(db, current.org_id, category_id)))
     total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar() or 0
     rows = (await db.execute(q.order_by(Service.name, Service.id).offset(skip).limit(limit))).scalars().all()
     names = await _service_cat_names(db, current.org_id)
-    return {"total": total, "items": [_ser(s, names) for s in rows], "skip": skip, "limit": limit}
+    items = [_ser(s, names) for s in rows]
+    if not await can_see_prices(db, current, till=True):
+        items = [hide_prices(i) for i in items]
+    return {"total": total, "items": items, "skip": skip, "limit": limit}
 
 
 @router.post("/services", status_code=201)
 async def create_service(
     data: ServiceIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_edit_labors")),
 ):
+    """One Idempotency-Key per opened form: a double click or a retry gets the first service back."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "services.create", data.model_dump(),
+                          lambda: _create_service(data, db, current))
+
+
+async def _create_service(data: ServiceIn, db: AsyncSession, current: Employee) -> dict:
     if not data.name.strip():
         raise HTTPException(400, "Name is required")
     dp = await org_price_decimals(db, current.org_id)     # QA 2026-10-31 B: round at write time
     s = Service(
-        org_id=current.org_id, name=data.name, description=(data.description or "")[:2000],
-        category=data.category, category_id=data.category_id,
+        org_id=current.org_id, name=data.name.strip(), description=(data.description or "")[:2000],
+        category=data.category,
         is_labor=data.is_labor, unit=(data.unit or "pc")[:24],
         price=round_price(data.price, dp), cost_price=round_price(data.cost_price, dp) if await can_see_costs(db, current) else 0,
         duration_min=max(0, data.duration_min or 0), flat_rate=data.flat_rate,
@@ -189,6 +219,7 @@ async def create_service(
         allowed_employee_ids=await _own_employee_ids(db, current.org_id, data.allowed_employee_ids),
         required_resource_types=_clean_resource_types(data.required_resource_types),
     )
+    await _set_service_category(db, current.org_id, s, data.category_id)
     db.add(s)
     await db.commit()
     await db.refresh(s)
@@ -209,19 +240,20 @@ async def update_service(
     sent = data.model_fields_set
     if not data.name.strip():
         raise HTTPException(400, "Name is required")
-    s.name = data.name
+    s.name = data.name.strip()
     if "description" in sent:
         s.description = (data.description or "")[:2000]
-    if "category" in sent:
-        s.category = data.category
     if "category_id" in sent:
-        s.category_id = data.category_id
+        await _set_service_category(db, current.org_id, s, data.category_id)
+    if "category" in sent and "category_id" not in sent and not s.category_id:
+        s.category = data.category          # free text, only while no category is picked
     if "is_labor" in sent:
         s.is_labor = data.is_labor
     if "unit" in sent:
         s.unit = (data.unit or "pc")[:24]
     dp = await org_price_decimals(db, current.org_id)     # QA 2026-10-31 B: round at write time
-    if "price" in sent:
+    sees_prices = await can_see_prices(db, current, till=True)
+    if "price" in sent and sees_prices:     # a form that showed no price can't wipe it
         s.price = round_price(data.price, dp)
     if "cost_price" in sent and await can_see_costs(db, current):
         s.cost_price = round_price(data.cost_price, dp)
@@ -240,7 +272,8 @@ async def update_service(
     if "required_resource_types" in sent:
         s.required_resource_types = _clean_resource_types(data.required_resource_types)
     await db.commit()
-    return _ser(s, await _service_cat_names(db, current.org_id))
+    out = _ser(s, await _service_cat_names(db, current.org_id))
+    return out if sees_prices else hide_prices(out)
 
 
 @router.delete("/services/{service_id}")
@@ -252,12 +285,11 @@ async def delete_service(
     s = (await db.execute(select(Service).where(Service.id == service_id, Service.org_id == current.org_id))).scalar_one_or_none()
     if not s:
         raise HTTPException(404, "Service not found")
-    # 144co: don't let a delete silently orphan a job kit that uses this service.
-    from backend.services.catalog_links import catalog_usage
+    # 144co: don't let a delete silently orphan a job kit, plan, appointment or suggestion that uses it.
+    from backend.services.catalog_links import catalog_usage, usage_sentence
     used = await catalog_usage(db, current.org_id, "service", service_id)
     if used:
-        names = ", ".join(u["name"] for u in used[:5])
-        raise HTTPException(409, f"This service is used in {len(used)} job kit(s): {names}. Remove it there first.")
+        raise HTTPException(409, f"This service is used in {usage_sentence(used)}. Remove it there first.")
     s.active = False
     await db.commit()
     return {"ok": True}
@@ -387,10 +419,11 @@ async def catalog_search(
         if q:
             sq = sq.where(or_(_contains(Service.name, q), Service.barcode == q))
         services = (await db.execute(sq.order_by(Service.name).limit(max(1, min(limit, 200))))).scalars().all()
+        cat_names = await _service_cat_names(db, current.org_id)
         for s in services:
             out.append({
                 "kind": "service", "ref_id": s.id, "name": s.name,
-                "category": s.category, "price": s.price, "cost_price": s.cost_price,
+                "category": cat_names.get(s.category_id) or s.category, "price": s.price, "cost_price": s.cost_price,
                 "available": None,
             })
 

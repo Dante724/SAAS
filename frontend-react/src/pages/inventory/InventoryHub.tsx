@@ -6,6 +6,7 @@ import Drawer from "../../components/Drawer";
 import { Field, fieldClass } from "../../components/Field";
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
+import LinkFilter from "../../components/LinkFilter";
 import Shell, { M } from "../../components/Shell";
 import EmptyState, { TableEmpty } from "../../components/EmptyState";
 import ScanStockPanel from "../../components/ScanStockPanel";
@@ -48,7 +49,7 @@ import { MoreMenu, inputCls } from "../invoices/billing";
 import { humanize } from "../../lib/humanize";
 import { unitMarginPct } from "../../lib/margin";
 import { fmtDay, fmtServerTime } from "../../lib/serverTime";
-import { RowMenu } from "../company/CompanyHub";
+import { RowMenu } from "../../components/RowMenu";
 import { loadFailed } from "../../lib/notice";
 import { clickableRow } from "../../lib/clickable";
 import { TableCount, theadRowClass, useClientSort } from "../../components/Table";
@@ -144,6 +145,7 @@ export default function InventoryHub() {
   const [tab, setTab] = useState<Tab>("stock");
   const [products, setProducts] = useState<Product[] | null>(null);
   const [productsFailed, setProductsFailed] = useState(false);
+  const [lowList, setLowList] = useState<Product[] | null>(null), [lowFailed, setLowFailed] = useState(false);
   // Devices tab pages on the server (the API serves at most 200 rows per request).
   const [aq, setAq] = useState("");
   const daq = useDebounced(aq.trim());
@@ -212,7 +214,15 @@ export default function InventoryHub() {
   const [stockMenu, setStockMenu] = useState(false);
   const [navMore, setNavMore] = useState(false);   // Phase 2: overflow menu for secondary tabs
   const [pq, setPq] = useState("");
-  const [avail, setAvail] = useState<"all" | "in" | "low" | "out">("in");
+  const [ownAvail, setOwnAvail] = useState<"all" | "in" | "low" | "out">("in");
+  // ?avail=low comes with a link from Home ("Reorder"). It wins while it is in the address and
+  // leaves the person's own Availability choice as it was, so clearing it brings that back.
+  const [linkSp, setLinkSp] = useSearchParams();
+  const linkLow = linkSp.get("avail") === "low";
+  const clearLink = () => setLinkSp((p) => { p.delete("avail"); return p; }, { replace: true });
+  useEffect(() => { if (linkLow) setTab("stock"); }, [linkLow]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const avail = linkLow ? "low" : ownAvail;
+  const setAvail = (v: "all" | "in" | "low" | "out") => { setOwnAvail(v); if (linkLow) clearLink(); };   // choosing for yourself ends the link's filter
   const [cat, setCat] = useState("");   // selected category_id ("" = all)
   const [wh, setWh] = useState("");     // selected warehouse_id ("" = all)
   const [bin, setBin] = useState("");   // selected bin_id ("" = all, "none" = stock in no bin)
@@ -259,18 +269,37 @@ export default function InventoryHub() {
     (t.id !== "purchase-orders" || hasFeature(me, "purchase_orders")) &&
     (t.id !== "transfers" || hasFeature(me, "multi_location")));
 
+  // `products` is always the shop's stock as filtered by category and location: transfers,
+  // stocktakes, write-offs, supplier returns and new purchase orders pick from it. The low-stock
+  // link keeps its own list beside it (the server's list of what Home counts as low, right beyond
+  // the first page), so it never narrows what those pick from. An answer that comes back after the
+  // filters changed, or after the link was cleared, is thrown away.
+  const productsSeq = useRef(0), lowSeq = useRef(0);
   function loadProducts() {
     const qs = new URLSearchParams();
     if (cat) qs.set("category_id", cat);
     if (wh) qs.set("warehouse_id", wh);
     if (bin && cfg.enable_bins) qs.set("bin_id", bin);
-    const q = qs.toString();
+    const q = qs.toString(), mine = ++productsSeq.current;
     api.get<{ items: Product[] }>(`/catalog/products${q ? "?" + q : ""}`)
-      .then((r) => { setProductsFailed(false); setProducts(r.items || []); })
-      .catch(() => { setProductsFailed(true); setProducts([]); });
+      .then((r) => { if (mine !== productsSeq.current) return; setProductsFailed(false); setProducts(r.items || []); })
+      .catch(() => { if (mine !== productsSeq.current) return; setProductsFailed(true); setProducts([]); });
+    loadLow();
+  }
+  function loadLow() {
+    const mine = ++lowSeq.current;
+    if (!linkLow) { setLowList(null); setLowFailed(false); return; }
+    const qs = new URLSearchParams({ low_stock: "true" });
+    if (cat) qs.set("category_id", cat);
+    if (wh) qs.set("warehouse_id", wh);
+    if (bin && cfg.enable_bins) qs.set("bin_id", bin);
+    setLowList(null);
+    api.get<{ items: Product[] }>(`/catalog/products?${qs.toString()}`)
+      .then((r) => { if (mine !== lowSeq.current) return; setLowFailed(false); setLowList(r.items || []); })
+      .catch(() => { if (mine !== lowSeq.current) return; setLowFailed(true); setLowList([]); });
   }
   function loadServices() { api.get<{ items: Service[] }>("/catalog/services").then((r) => setServices(r.items || [])).catch(() => setServices([])); }
-  useEffect(() => { loadProducts(); }, [cat, wh, bin]); // eslint-disable-line
+  useEffect(() => { loadProducts(); }, [cat, wh, bin, linkLow]); // eslint-disable-line
   const [allBins, setAllBins] = useState<Bin[]>([]);
   useEffect(() => {
     if (cfg.enable_bins) api.get<{ items: Bin[] }>("/bins").then((r) => setAllBins(r.items || [])).catch(loadFailed("bins"));
@@ -448,10 +477,11 @@ export default function InventoryHub() {
   // Stock postings, write-offs, the reorder lists and every bulk action but Print labels need
   // "Manage inventory" on the server (/catalog/products/bulk, /inventory/parts/bulk-adjust,
   // barcodes/generate-missing); Export, Archive and Merge need their own permission too.
-  // So do New product (/catalog/products), Scan to stock (/inventory/scan-adjust), New purchase
+  // So do Scan to stock (/inventory/scan-adjust), New purchase
   // order (/inventory/po), transfers, returns to supplier and stock takes; New conversion needs
-  // "Convert an asset into a product" (/conversions/asset-to-product).
+  // "Convert an asset into a product" (/conversions/asset-to-product); New product needs "Create products".
   const canManageInventory = can("can_manage_inventory");
+  const canPrice = can("can_view_item_prices") || can("can_create_sales");   // the server sends others no selling price
   const stockItem = (icon: string, label: string, open: () => void) => canManageInventory && (
     <button onClick={() => { setStockMenu(false); open(); }}
       className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-slate-50 text-ink-secondary">
@@ -475,7 +505,9 @@ export default function InventoryHub() {
     const q = pq.toLowerCase();
     return `${p.name} ${p.sku || ""} ${p.code || ""} ${p.barcode || ""} ${(p.extra_barcodes || []).join(" ")} ${p.mpn || ""}`.toLowerCase().includes(q);
   };
-  const searchMatches = (products || []).filter(matchesSearch);
+  // What the table lists: the low-stock list while that link is on, otherwise the stock.
+  const listed = linkLow ? lowList : products, listedFailed = linkLow ? lowFailed || productsFailed : productsFailed;
+  const searchMatches = (listed || []).filter(matchesSearch);
   // Stock documents take only products with a quantity (Track inventory on).
   const loose = new Set((products || []).filter((p) => p.track_inventory === false).map((p) => p.id));
   const stocked = (products || []).filter((p) => !loose.has(p.id));
@@ -483,6 +515,7 @@ export default function InventoryHub() {
   const shownProducts = searchMatches.filter((p) => {
     const qa = p.qty_available ?? 0;
     if (loose.has(p.id)) return avail === "all" || avail === "in";      // no quantity: always there to use, never low or out
+    if (linkLow) return true;                                           // the server already sent only what is low
     if (avail === "in") return qa > 0;
     if (avail === "low") return !!p.low_stock;
     if (avail === "out") return qa <= 0;
@@ -529,8 +562,8 @@ export default function InventoryHub() {
     { key: "category", label: "Category", sortField: "category", width: 140, render: (p) => p.category_id ? <span className="text-ink-secondary font-medium">{catName[p.category_id] || ""}</span> : <span className="text-ink-tertiary">Uncategorized</span> },
     { key: "unit", label: "Unit", width: 80, render: (p) => <span className="text-ink-tertiary">{p.uom || "pcs"}</span> },
     { key: "cost", label: "Cost", sortField: "cost_price", num: true, width: 110, render: (p) => <span className="text-ink-secondary">{money(p.avg_cost || p.cost_price)}</span> },
-    { key: "sell", label: "Sell price", sortField: "sell_price", num: true, width: 120, render: (p) => <span className="font-semibold text-ink-primary">{money(p.sell_price)}</span> },
-    { key: "margin", label: "Margin", sortField: "margin", num: true, width: 90, render: (p) => { const m = marginOf(p); return <span data-testid="margin" className={m == null ? "text-ink-tertiary" : m < 0 ? "text-rose-600 font-semibold" : "text-ink-secondary"}>{m != null ? `${m < 0 ? "−" : ""}${Math.abs(m)}%` : ""}</span>; } },
+    ...(canPrice ? [{ key: "sell", label: "Sell price", sortField: "sell_price", num: true, width: 120, render: (p) => <span className="font-semibold text-ink-primary">{money(p.sell_price)}</span> } as ColumnDef<Product>] : []),
+    ...(canPrice ? [{ key: "margin", label: "Margin", sortField: "margin", num: true, width: 90, render: (p) => { const m = marginOf(p); return <span data-testid="margin" className={m == null ? "text-ink-tertiary" : m < 0 ? "text-rose-600 font-semibold" : "text-ink-secondary"}>{m != null ? `${m < 0 ? "−" : ""}${Math.abs(m)}%` : ""}</span>; } } as ColumnDef<Product>] : []),
     { key: "stock", label: "In stock", sortField: "qty_available", num: true, width: 120, render: (p) => {
       if (p.track_inventory === false) return <span className="text-ink-tertiary">Not tracked</span>;
       const pill = stockPill(p);
@@ -618,7 +651,7 @@ export default function InventoryHub() {
         {/* STOCK */}
         {tab === "stock" && (<>
           <div className="flex items-center gap-3 mb-5 flex-wrap">
-            {canManageInventory && newBtn("Product", "product")}
+            {can("can_create_products") && newBtn("Product", "product")}
             {canManageInventory && <button onClick={() => setScanStock(true)} className={ghostBtn}><M n="qr_code_scanner" c="text-sm text-ink-tertiary" />Scan to stock</button>}
             <div className="relative">
               <button onClick={() => setStockMenu((o) => !o)} aria-expanded={stockMenu} className={ghostBtn}><span>Actions</span><M n="expand_more" c="text-sm" /></button>
@@ -648,6 +681,7 @@ export default function InventoryHub() {
                   {binOptions.map((b) => <option key={b.id} value={b.id}>{!wh && places.length > 1 && placeOf(b.location_id) ? `${b.name}, ${placeOf(b.location_id)}` : b.name}</option>)}
                 </TeklySelect>
               )}
+              {linkLow && <LinkFilter label="Low stock" onClear={clearLink} />}
               <TeklySelect aria-label="Availability" value={avail} onChange={(e) => setAvail(e.target.value as any)} className={filterSel(avail !== "in")}>
                 {(["all", "in", "low", "out"] as const).map((k) => <option key={k} value={k}>Availability: {AVAIL_LABEL[k]}</option>)}
               </TeklySelect>
@@ -685,7 +719,8 @@ export default function InventoryHub() {
           )}
           <SelectionMenu menu={pMenu} count={psel.size} onClear={pClear} items={[
             { label: "Print labels", icon: "print", onClick: () => openLabelDlg("product") },
-            ...(canManageInventory ? [{ label: "Adjust qty", icon: "tune", onClick: () => setBulkAdj(true) }, { label: "Adjust price", icon: "percent", onClick: pMarkup }] : []),
+            ...(canManageInventory ? [{ label: "Adjust qty", icon: "tune", onClick: () => setBulkAdj(true) }] : []),
+            ...(canManageInventory && canPrice ? [{ label: "Adjust price", icon: "percent", onClick: pMarkup }] : []),
             ...(canMergeProducts && psel.size > 1 && psel.size <= 10 ? [{ label: "Merge", icon: "merge", onClick: () => setMergeOpen(true) }] : []),
             ...(canExportProducts ? [{ label: "Export", icon: "download", onClick: pExport }] : []),
             ...(canManageInventory ? [{ label: "Add barcodes", icon: "barcode", onClick: () => pAddBarcodes(true) }, { label: "Write off", icon: "delete_sweep", onClick: () => setAction({ kind: "write-off" }) }] : []),
@@ -704,13 +739,13 @@ export default function InventoryHub() {
               rowKey={(p) => p.id}
               sort={pSort.sort}
               onSort={pSort.onSort}
-              loading={!products}
-              error={productsFailed ? <div className="py-14 px-5"><StockLoadError onRetry={loadProducts} /></div> : undefined}
+              loading={!listed}
+              error={listedFailed ? <div className="py-14 px-5"><StockLoadError onRetry={loadProducts} /></div> : undefined}
               onRowClick={(p) => setDrawer({ kind: "product", id: p.id })}
               selection={{ count: psel.size, onClear: pClear, label: "Selected products", actions: <>
                 <button onClick={() => openLabelDlg("product")} disabled={pBusy} className={bulkBtn}><M n="print" c="text-sm" />Print labels</button>
                 {canManageInventory && <button onClick={() => setBulkAdj(true)} disabled={pBusy} className={bulkBtn}><M n="tune" c="text-sm" />Adjust qty</button>}
-                {canManageInventory && <button onClick={pMarkup} disabled={pBusy} className={bulkBtn}><M n="percent" c="text-sm" />Adjust price</button>}
+                {canManageInventory && canPrice && <button onClick={pMarkup} disabled={pBusy} className={bulkBtn}><M n="percent" c="text-sm" />Adjust price</button>}
                 {canMergeProducts && <button onClick={() => setMergeOpen(true)} disabled={pBusy || psel.size < 2 || psel.size > 10}
                   title={psel.size < 2 ? "Select two or more products to merge them" : psel.size > 10 ? "Merge up to 10 products at once" : "Merge duplicates into one product"}
                   className={bulkBtn}><M n="merge" c="text-sm" />Merge</button>}
@@ -723,12 +758,19 @@ export default function InventoryHub() {
               onRowContextMenu={(p, e) => { if (psel.has(p.id) && !pBusy) pMenu.openAt(e); }}
               rowClassName={(p) => psel.has(p.id) ? "bg-primary/5" : ""}
               tableAttrs={{ "data-density": density }}
-              emptyState={products?.length === 0 ? (
+              emptyState={linkLow && products?.length !== 0 ? (
+                  <div className="py-14 px-5"><div className="flex flex-col items-center text-center gap-3 max-w-sm mx-auto">
+                    <M n="check_circle" c="text-2xl text-ink-tertiary" />
+                    <div><div className="font-semibold text-ink-primary text-sm">{lowList?.length ? "No low-stock products match these filters" : "Nothing is low on stock"}</div>
+                      <div className="text-ink-tertiary mt-0.5">{lowList?.length ? "Change the search, category or location, or show all your stock." : "Every product with a reorder level has enough on hand."}</div></div>
+                    <button onClick={clearLink} className={`${ghostBtn} mt-1`}><M n="filter_alt_off" c="text-sm" />Show all stock</button>
+                  </div></div>
+                ) : products?.length === 0 ? (
                   canManageInventory ? (
                     <EmptyState size="section" icon={<M n="inventory_2" c="text-lg" />} title="No stock yet"
                       body="Add your first product, or paste a stock sheet to bring your inventory in."
                       action={<div className="flex gap-2">
-                        <button aria-label="New product" onClick={() => setDrawer({ kind: "product" })} className={primaryBtn}><M n="add" c="text-sm" />Product</button>
+                        {can("can_create_products") && <button aria-label="New product" onClick={() => setDrawer({ kind: "product" })} className={primaryBtn}><M n="add" c="text-sm" />Product</button>}
                         <button onClick={() => setPostingOpen(true)} className={ghostBtn}><M n="add" c="text-sm" />Stock posting</button>
                       </div>} />
                   ) : (
@@ -752,7 +794,7 @@ export default function InventoryHub() {
                   </div></div>
                 )}
             />
-            {products && !productsFailed && <TableCount total={shownProducts.length - shownLoose} noun="products in stock" note={shownLoose > 0 && `${shownLoose} not tracked`} />}
+            {listed && !listedFailed && <TableCount total={shownProducts.length - shownLoose} noun="products in stock" note={shownLoose > 0 && `${shownLoose} not tracked`} />}
             <Pager total={shownProducts.length} page={Math.min(pPage, pPages)} pageSize={PAGE_SIZE} onPage={setPPage} noun={shownLoose ? "products" : "products in stock"} />
           </div>
         </>)}

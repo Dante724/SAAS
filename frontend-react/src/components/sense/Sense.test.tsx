@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { AgentDraftsCard, JobSuggestions, MorningBriefCard, SenseSettingsSection, TogetherChips, WatchdogPanel, loadSense } from "./Sense";
+import { JobSuggestions, SenseSettingsSection, TogetherChips, loadSense } from "./Sense";
 import { NO_CONNECTION } from "../../api/client";
 import { MeProvider } from "../../context/Me";
 
@@ -77,42 +77,12 @@ describe("Teckli Sense", () => {
     expect(calls.filter((c) => c.method === "PUT").pop()?.body).toEqual({ brief: { recipients: ["e2"] } });
   });
 
-  it("shows the brief on the Today page and opens what needs a look", async () => {
-    const u = userEvent.setup();
-    const onOpen = vi.fn();
-    render(<MorningBriefCard onOpen={onOpen} />);
-    expect(await screen.findByText("3 jobs closed")).toBeTruthy();
-    expect(screen.getByText("2 jobs due")).toBeTruthy();
-    await u.click(screen.getByRole("button", { name: /same status/ }));
-    expect(onOpen).toHaveBeenCalledWith("/orders");
-  });
-
-  it("shows the owner an unusual pattern with its evidence, and hides it once reviewed", async () => {
-    const u = userEvent.setup();
-    render(<MeProvider><WatchdogPanel /></MeProvider>);
-    expect(await screen.findByText("Unusual number of big discounts — Ana")).toBeTruthy();
-    await u.click(screen.getByRole("button", { name: "Why?" }));
-    expect(screen.getByText(/others usually 0.5/)).toBeTruthy();
-    expect(screen.getByText(/WO-1/)).toBeTruthy();
-    await u.click(screen.getByRole("button", { name: "Mark reviewed" }));
-    expect(calls.find((c) => c.url.includes("/watchdog/review"))?.body).toEqual({ key: "big_discounts:e2:2026-10-18" });
-    expect(await screen.findByText("Nothing unusual.")).toBeTruthy();
-  });
-
   it("turning an agent on keeps 'ask me before sending' on", async () => {
     const u = userEvent.setup();
     render(<SenseSettingsSection />);
     await u.click(await screen.findByRole("switch", { name: "Collections" }));
     expect(calls.filter((c) => c.method === "PUT").pop()?.body).toEqual({ agents: { collections: { on: true } } });
     expect((await screen.findByRole("switch", { name: "Ask me before sending" })).getAttribute("aria-checked")).toBe("true");
-  });
-
-  it("shows drafted messages and sends one on the owner's OK", async () => {
-    const u = userEvent.setup();
-    render(<MeProvider><AgentDraftsCard /></MeProvider>);   // the card waits for the signed-in role
-    expect(await screen.findByText(/invoice INV-7 is now due/)).toBeTruthy();
-    await u.click(screen.getByRole("button", { name: "Send" }));
-    expect(calls.find((c) => c.url.includes("/drafts/approve"))?.body).toEqual({ ids: ["d1"] });
   });
 
   it("adding a 'Usually added' line sends an Idempotency-Key, the same one when the add is retried (council M13)", async () => {

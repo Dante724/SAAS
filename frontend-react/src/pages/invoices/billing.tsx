@@ -68,7 +68,9 @@ export const labelCls = "block text-xs font-medium text-ink-secondary mb-1";
 
 /* Days an invoice is late: only once it has a due date in the past and still owes money.
    This is the one thing on an invoice that turns red. */
-export function daysLate(inv: { due_at?: string | null; balance_due?: number | null; status?: string }): number {
+export function daysLate(inv: { due_at?: string | null; balance_due?: number | null; status?: string; days_late?: number | null }): number {
+  // The server counts the days on the branch's calendar (0 for a draft, a paid or cancelled one, or a dropped job): its word goes.
+  if (typeof inv.days_late === "number") return Math.max(0, Math.round(inv.days_late));
   if (!inv.due_at || isVoid(inv.status) || round2(inv.balance_due || 0) <= 0) return 0;
   const due = new Date(inv.due_at); due.setHours(0, 0, 0, 0);
   const today = new Date(); today.setHours(0, 0, 0, 0);
