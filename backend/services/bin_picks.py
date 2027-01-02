@@ -121,7 +121,7 @@ async def settle(db, org_id: str, part, picks, location_id: str, qty: float, *, 
          .outerjoin(StorageBin, StorageBin.id == L.bin_id)
          .where(L.part_id == part.id, L.location_id == location_id, L.qty_available > 0,
                 or_(L.bin_id.is_(None), StorageBin.active == True)))  # noqa: E712
-    reach = await _wh.reach(db)
+    reach = await _wh.reach_to_move(db)
     if reach is not None:
         q = q.where(_wh.reach_clause(reach))
     loose = None if rows is None else {r.id for r in rows}
@@ -189,7 +189,7 @@ async def bins_of(db, part_ids, location_id: Optional[str] = None) -> dict:
     q = select(StockLevel).where(StockLevel.part_id.in_(list(part_ids)), StockLevel.qty_available > 0)
     if location_id:
         q = q.where(StockLevel.location_id == location_id)
-    reach = await _wh.reach(db)
+    reach = await _wh.reach_to_move(db)
     if reach is not None:
         q = q.where(_wh.reach_clause(reach))
     found = (await db.execute(q)).scalars().all()

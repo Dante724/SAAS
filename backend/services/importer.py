@@ -46,7 +46,7 @@ from backend.models import (
     Supplier,
 )
 from backend.services import import_cells as C
-from backend.services import stock_rows, stock_tracking
+from backend.services import stock_locks, stock_rows, stock_tracking
 from backend.services.auth import has_perm
 from backend.services.money import q2
 from backend.services.currency import symbol_for
@@ -1299,8 +1299,7 @@ async def undo(db, current, batch: ImportBatch) -> dict:
                                        also=[*created.get("parts", []), *(s["part_id"] for s in stock)])
     # Audit INV-03: lock the stock rows the import filled before checking whether its stock was used,
     # so a sale or job can't take the units between that check and the reversal below.
-    for s in stock:
-        await stock_rows.rows(db, s["part_id"], s["location_id"], lock=True)
+    await stock_locks.hold(db, [(s["part_id"], s["location_id"]) for s in stock])
     used = 0
     for t, ids in created.items():
         if t != "categories":      # a category made by the import is removed only if nothing else uses it

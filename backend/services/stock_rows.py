@@ -25,6 +25,7 @@ from typing import Optional
 from sqlalchemy import func, select, update
 
 from backend.models import Part, StockLevel
+from backend.services import stock_locks
 
 _EPS = 1e-9
 
@@ -37,33 +38,39 @@ def is_tracked(part) -> bool:
     return getattr(part, "track_inventory", True) is not False
 
 
-async def tracked(db, part_id: Optional[str]) -> bool:
+async def tracked(db, part_id: Optional[str], *, moves: bool = True) -> bool:
     """`is_tracked`, read fresh and held until the request commits: switching tracking off locks the
-    part first, so it waits for whatever is being written on the strength of this answer (the same
-    share lock a stock movement takes on its part)."""
-    v = (await db.execute(select(Part.track_inventory).where(Part.id == part_id)
-                          .with_for_update(read=True, key_share=True))).scalar_one_or_none()
+    part first, so it waits for whatever is being written on the strength of this answer. `moves=False`
+    (writing down a count) moves no stock, so it waits for that switch only, not for a sale."""
+    q = select(Part.track_inventory).where(Part.id == part_id)
+    if moves:
+        await stock_locks.ensure(db, part_id)
+    else:
+        q = q.with_for_update(read=True, key_share=True)
+    v = (await db.execute(q)).scalar_one_or_none()
     return v is not False
 
 
-async def tracked_ids(db, part_ids, *, lock: bool = True) -> set:
-    """Which of these products have a quantity: `tracked` for a whole list, held in id order. Work on
-    several products asks this first, so it can't deadlock with an import that switches some of them.
-    `lock=False` only to show it."""
+async def tracked_ids(db, part_ids, *, lock: bool = True, moves: bool = True) -> set:
+    """Which of these products have a quantity: `tracked` for a whole list, held in id order
+    (`stock_locks`). Work on several products asks this first, so two such requests queue up.
+    `moves=False`: written on a purchase order or a plan, as in `tracked`. `lock=False` only to show it."""
     ids = sorted({p for p in part_ids if p})
     out = set(ids)
+    if lock and moves:
+        await stock_locks.hold_parts(db, ids)
     for i in range(0, len(ids), 500):
         q = select(Part.id, Part.track_inventory).where(Part.id.in_(ids[i:i + 500])).order_by(Part.id)
-        rows = (await db.execute(q.with_for_update(read=True, key_share=True) if lock else q)).all()
+        rows = (await db.execute(q.with_for_update(read=True, key_share=True) if lock and not moves else q)).all()
         out -= {pid for pid, on in rows if on is False}
     return out
 
 
-async def require_tracked(db, *parts, doing: str = "") -> None:
+async def require_tracked(db, *parts, doing: str = "", moves: bool = True) -> None:
     """409 when a product has no quantity to count, move or write off."""
     from fastapi import HTTPException
     for part in parts:
-        if part is not None and not await tracked(db, part.id):
+        if part is not None and not await tracked(db, part.id, moves=moves):
             raise HTTPException(409, f"“{part.name}” isn't tracked in stock, so {doing or 'it has no quantity to change'}. "
                                      f"Turn on Track inventory on the product first.")
 
@@ -94,6 +101,7 @@ async def rows(db, part_id: str, location_id: str, *, lock: bool = False) -> lis
     q = (select(StockLevel).where(StockLevel.part_id == part_id, StockLevel.location_id == location_id)
          .execution_options(populate_existing=True))
     if lock:      # always in the same order, so two requests for the same bins queue up
+        await stock_locks.ensure(db, part_id)
         q = q.order_by(StockLevel.id).with_for_update()
     return in_order((await db.execute(q)).scalars().all())
 
@@ -115,7 +123,7 @@ async def totals(db, part_id: str, location_id: str) -> tuple[float, float]:
     stock (available - reserved) errs on the safe side. A location they reach nothing at is a 403,
     as in `draw`. No person (background jobs) = every row."""
     from backend.services import warehouses as _wh
-    reach = await _wh.reach(db)
+    reach = await _wh.reach_to_move(db)
     avail_col = StockLevel.qty_available
     if reach is not None:
         # nothing at this location is theirs: the same 403 a draw gives (not "only 0 here")
@@ -213,6 +221,7 @@ async def warehouse_for(db, location_id: str, bin_id: Optional[str] = None) -> O
 async def add(db, part_id: str, location_id: str, qty: float, *, bin_id: Optional[str] = None,
               warehouse_id: Optional[str] = None) -> StockLevel:
     """Add `qty` (may be negative for a correction the caller has checked) to the exact row."""
+    await stock_locks.ensure(db, part_id)
     if qty > 0:
         await _check_tracked(db, part_id)
     warehouse_id = await _check_reach(db, location_id, warehouse_id, bin_id=bin_id)
@@ -238,7 +247,7 @@ async def draw(db, part_id: str, location_id: str, qty: float, *, bin_id: Option
     if qty <= _EPS:
         return []
     from backend.services import warehouses as _wh
-    reach = await _wh.reach(db)
+    reach = await _wh.reach_to_move(db)
     if reach is not None and not (reach.touches(location_id) if isinstance(reach, _wh.Reach)
                                   else _wh.reachable(reach, location_id)):
         raise await _wh.deny(db, location_id)
@@ -296,6 +305,7 @@ async def reserve(db, part_id: str, location_id: str, delta: float, *,
     movement (on-hand doesn't move, so the movement ledger still sums to the shelf), naming the
     document behind it when the caller gives one."""
     from backend.models import StockMovement
+    await stock_locks.ensure(db, part_id)
     if delta > 0:     # a release is always allowed: it only frees what someone else held
         await _check_tracked(db, part_id)
         # Wave 4: a limited person's hold sits on a row they can reach (their warehouse's unbinned
@@ -379,7 +389,7 @@ async def landing_bin(db, org_id: str, location_id: str, came_from: Optional[str
         warehouse_id = (await db.execute(select(StorageBin.warehouse_id).where(
             StorageBin.id == came_from, StorageBin.location_id == location_id))).scalar_one_or_none()
     bin_id = await default_bin(db, org_id, location_id, warehouse_id)
-    reach = await _wh.reach(db)
+    reach = await _wh.reach_to_move(db)
     if bin_id and reach is not None and not _wh.reachable(
             reach, location_id, await warehouse_for(db, location_id, bin_id)):
         return None      # not their warehouse: unbinned stock goes to one they can reach (`add`)
@@ -535,7 +545,7 @@ async def _check_reach(db, location_id: Optional[str], warehouse_id: Optional[st
     another warehouse at the location) the warehouse they can reach. Returns the warehouse the
     row should be in (None = leave it to `row_for`, unchanged for unrestricted people)."""
     from backend.services import warehouses as _wh
-    reach = await _wh.reach(db)
+    reach = await _wh.reach_to_move(db)
     if reach is None:
         return warehouse_id
     if not isinstance(reach, _wh.Reach) or location_id in reach.locations:

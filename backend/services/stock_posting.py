@@ -11,17 +11,16 @@ from decimal import Decimal
 from sqlalchemy import func, select
 
 from backend.models import Part, StockLevel, StockMovement
+from backend.services import stock_locks
 from backend.services.money import q2, q4
 
 
 async def _lock_part(db, part: Part) -> None:
     """Row-lock `part` and reload it, so a moving-average update reads the average and on-hand
     another receipt just committed (two concurrent receipts otherwise each weight against the old
-    average and the later write wins). Lock order: the part, then its stock rows.
-    FOR NO KEY UPDATE, not FOR UPDATE: a draw holds the stock rows when it writes its movement, which
-    references the part (FOR KEY SHARE), so a plain FOR UPDATE here deadlocked with it."""
-    await db.execute(select(Part).where(Part.id == part.id)
-                     .with_for_update(key_share=True).execution_options(populate_existing=True))
+    average and the later write wins). Lock order: the part, then its stock rows."""
+    await stock_locks.ensure(db, part.id)
+    await db.execute(select(Part).where(Part.id == part.id).execution_options(populate_existing=True))
 
 
 async def lock_parts(db, part_ids, *, alone: bool = False) -> None:
@@ -29,10 +28,7 @@ async def lock_parts(db, part_ids, *, alone: bool = False) -> None:
     holding the same products in a different line order can't deadlock on `_lock_part`.
     `alone` (a merge) also waits for everything being written that points at them, such as a job line
     not saved yet."""
-    ids = sorted({p for p in part_ids if p})
-    if ids:
-        await db.execute(select(Part.id).where(Part.id.in_(ids)).order_by(Part.id)
-                         .with_for_update(key_share=not alone))
+    await stock_locks.hold_parts(db, part_ids, alone=alone)
 
 
 async def known_cost(db, part: Part) -> float:

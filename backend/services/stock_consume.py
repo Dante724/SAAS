@@ -219,12 +219,11 @@ async def _restore_from_journal(db, org_id, part_id, location_id, qty: Decimal, 
                 .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none() if refill else None
             back = Decimal("0")
             if b is not None:
-                room = Decimal(str(b.qty_received or 0)) - Decimal(str(b.qty_remaining or 0))
-                back = max(min(room, want), Decimal("0"))
-                if back > 0:
-                    b.qty_remaining = Decimal(str(b.qty_remaining or 0)) + back
-            # the entry is settled either way: what had no room (a layer since refilled by
-            # something else) or no layer (deleted) goes back newest-first, by the caller
+                from backend.services import stock_layers
+                back = want
+                await stock_layers.give_back(db, b, float(want))
+            # the entry is settled either way: what has no layer any more (deleted) goes back
+            # newest-first, by the caller
             d["qty"] = round(float(Decimal(str(d["qty"])) - want), 6)
             done += back
             settled += want

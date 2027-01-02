@@ -5,7 +5,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import func, select, update
 
-from backend.models import Organisation, Part, StockItemBatch, StockLevel
+from backend.models import Organisation, Part, StockItemBatch, StockLevel, StockMovement
 from backend.tests.inventory_helpers import branch, supplier
 from backend.tests.secfix_c_helpers import account, product, shop
 
@@ -134,6 +134,26 @@ async def test_a_canceled_transfer_goes_back_to_the_warehouse_it_left(w):
     assert await _in_back(w, pid) == 5
 
 
+@pytest.mark.parametrize("step", ["ready", "in_transit", "received", "completed"])
+async def test_every_movement_of_a_transfer_names_its_warehouse(w, step):
+    """Canceled at any point, or arrived: into the second warehouse's bin, which is what the history says."""
+    away = await branch(w["client"], w["H"], "Away")
+    pid = await product(w["client"], w["H"], w["loc"], qty=0)
+    await _stock_back(w, pid, loose=False)
+    t = (await _call(w, "POST", "/api/transfers", {"from_location_id": w["loc"], "to_location_id": away,
+                                                   "lines": [{"part_id": pid, "qty": 4}]})).json()["id"]
+    steps = ["ready", "in_transit", "received", "completed"]
+    for s in steps[:steps.index(step) + 1]:
+        await _call(w, "PATCH", f"/api/transfers/{t}/status", {"status": s})
+    if step != "completed":
+        await _call(w, "PATCH", f"/api/transfers/{t}/status", {"status": "canceled", "return_location_id": w["loc"]})
+        assert await _in_back(w, pid) == 5
+    moved = (await w["db"].execute(select(StockMovement.location_id, StockMovement.warehouse_id, func.sum(StockMovement.qty)).where(
+        StockMovement.part_id == pid, StockMovement.qty != 0).group_by(StockMovement.location_id, StockMovement.warehouse_id))).all()
+    shelf, _layers = await _places(w, pid)
+    assert {(pid, lo, wh): float(n) for lo, wh, n in moved if n} == shelf
+
+
 async def test_an_undone_document_refills_its_own_warehouses_layers(w):
     pid = await product(w["client"], w["H"], w["loc"], qty=5)
     await _stock_back(w, pid)
@@ -141,6 +161,19 @@ async def test_an_undone_document_refills_its_own_warehouses_layers(w):
             for at in ({"warehouse_id": w["back"]}, {"location_id": w["loc"]})]
     await _call(w, "DELETE", f"/api/stock-docs/write-offs/{docs[0]}")
     assert await _in_back(w, pid) == 5
+
+
+async def test_a_count_lists_an_archived_product_only_while_some_of_it_is_here(w):
+    a, b, left, empty = [await product(w["client"], w["H"], w["loc"], qty=n, name=name)
+                         for n, name in ((3, "Cable"), (2, "Cable two"), (1, "Old, one left"), (0, "Empty"))]
+    await _call(w, "POST", "/api/inventory/parts/merge", {"target_id": a, "source_ids": [b]})
+    await w["db"].execute(update(Part).where(Part.id == left).values(active=False))
+    await w["db"].commit()
+    await _call(w, "POST", f"/api/inventory/parts/{empty}/adjust", {"location_id": w["loc"], "qty": 1, "movement_type": "receive"})
+    await _call(w, "POST", "/api/stock-docs/write-offs", {"location_id": w["loc"], "lines": [{"part_id": empty, "qty": 1}]})
+    st = (await _call(w, "POST", "/api/stocktake", {"location_id": w["loc"]})).json()["id"]
+    lines = (await _call(w, "GET", f"/api/stocktake/{st}")).json()["lines"]
+    assert {ln["part_id"]: ln["system_qty"] for ln in lines} == {a: 5, left: 1, empty: 0}
 
 
 async def test_merged_products_keep_their_units_where_they_are(w):

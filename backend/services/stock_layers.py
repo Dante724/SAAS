@@ -72,6 +72,33 @@ async def land(db, org_id: str, part_id: str, location_id: str, warehouse_id, ch
     return out
 
 
+async def give_back(db, batch, qty: float) -> None:
+    """Put `qty` units back at the cost they left `batch` at: on it, then (something else refilled it
+    meanwhile) on that warehouse's other layers of the same cost with room, and the rest on a new one."""
+    from sqlalchemy import or_
+
+    from backend.models import StockItemBatch
+    left = Decimal(str(round(float(qty), 6)))
+    here = [] if left <= Decimal(str(batch.qty_received or 0)) - Decimal(str(batch.qty_remaining or 0)) else (
+        await db.execute(select(StockItemBatch).where(
+            StockItemBatch.part_id == batch.part_id, StockItemBatch.location_id == batch.location_id,
+            StockItemBatch.id != batch.id, StockItemBatch.unit_cost == batch.unit_cost,
+            or_(StockItemBatch.warehouse_id == batch.warehouse_id, StockItemBatch.warehouse_id.is_(None)))
+            .order_by(StockItemBatch.received_at.desc(), StockItemBatch.id)
+            .with_for_update().execution_options(populate_existing=True))).scalars().all()
+    for b in (batch, *here):
+        back = min(Decimal(str(b.qty_received or 0)) - Decimal(str(b.qty_remaining or 0)), left)
+        if back > 0:
+            b.qty_remaining = Decimal(str(b.qty_remaining or 0)) + back
+            left -= back
+    if left > 0:
+        db.add(StockItemBatch(
+            org_id=batch.org_id, part_id=batch.part_id, location_id=batch.location_id, warehouse_id=batch.warehouse_id,
+            po_id=batch.po_id, unit_cost=batch.unit_cost, qty_received=left, qty_remaining=left,
+            received_at=batch.received_at, expiry_date=batch.expiry_date, lot_number=batch.lot_number))
+        await db.flush()
+
+
 def still_out_by_cost(movements) -> list:
     """[(qty, unit_cost)] a document's movements took and haven't given back, in the order taken. Cost 0
     is goods that were free; None is units no cost was recorded for."""

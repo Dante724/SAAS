@@ -1,7 +1,6 @@
 """Sales (over-the-counter POS) + Stocktake (count → variance → adjust)."""
 import math
 from datetime import datetime
-from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -25,7 +24,7 @@ from backend.models import (
 )
 from backend.services import bin_picks
 from backend.services.auth import assert_perm, get_current_employee, require_perm
-from backend.services import product_codes, stock_places, stock_rows, valuation
+from backend.services import product_codes, stock_layers, stock_locks, stock_places, stock_rows, valuation
 from backend.services.currency import group_amount
 from backend.services.numbering import next_number
 from backend.services.money import MAX_MONEY, add_to_column, d2, dec, q2, q4
@@ -609,7 +608,7 @@ async def delete_sale(
     lines = (await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id))).scalars().all()
     if any(_returned(ln) > 0 for ln in lines):   # B5: the return already put stock and money back
         raise HTTPException(409, "Items from this sale were returned, so it can't be deleted.")
-    await stock_rows.tracked_ids(db, [ln.ref_id for ln in lines if ln.kind == "product"])
+    await stock_locks.hold(db, [(ln.ref_id, sale.location_id) for ln in lines if ln.kind == "product"])
     for ln in lines:
         if ln.kind != "product" or not ln.ref_id or not await shelf_took(db, ln):
             continue
@@ -752,7 +751,7 @@ async def _create_sale(data: SaleIn, db: AsyncSession, current: Employee):
     total_cost = 0.0
     from backend.services.tax import pos_line_tax
     sale_lines = []
-    await stock_rows.tracked_ids(db, [li.ref_id for li in data.lines if li.kind == "product"])
+    await stock_locks.hold(db, [(li.ref_id, loc_id) for li in data.lines if li.kind == "product"])
     for at, li in enumerate(data.lines):
         line_total = q2(li.unit_price * li.qty * (1 - (li.discount or 0) / 100))
         cost = 0.0
@@ -1172,7 +1171,7 @@ async def _return_sale_items(sale_id: str, data: SaleReturnIn, db: AsyncSession,
         raise HTTPException(409, "This sale isn't paid. Take payment or delete it instead.")
     lines = {ln.id: ln for ln in (await db.execute(select(SaleLine).where(SaleLine.sale_id == sale.id)
                                                    .execution_options(populate_existing=True))).scalars()}
-    await stock_rows.tracked_ids(db, [ln.ref_id for ln in lines.values() if ln.kind == "product"])
+    await stock_locks.hold(db, [(ln.ref_id, sale.location_id) for ln in lines.values() if ln.kind == "product"])
     base = q2(sum(float(ln.total or 0) for ln in lines.values()))
     now = now_utc()
     value = 0.0
@@ -1389,7 +1388,7 @@ async def _restore_layers(db, org_id: str, layers: list, qty: Optional[float] = 
     """Put sold units back into the FIFO cost layers they were drawn from (a sale's
     stock_draws["layers"]): all of them (qty=None, a void) or `qty` units, the named batches
     (returned serialized units' own layers) first, then the most recently drawn. A layer never holds
-    more than it received. Returns what is still drawn, to keep on the line."""
+    more than it received: what doesn't fit goes on another one at the same cost. Returns what is still drawn, to keep on the line."""
     left = [dict(d) for d in layers]
     want = sum(float(d["qty"]) for d in left) if qty is None else float(qty)
     order = sorted(range(len(left)), key=lambda i: (left[i]["batch_id"] not in (first or []), -i))
@@ -1401,10 +1400,9 @@ async def _restore_layers(db, org_id: str, layers: list, qty: Optional[float] = 
             continue
         batch = (await db.execute(select(StockItemBatch).where(
             StockItemBatch.id == left[i]["batch_id"], StockItemBatch.org_id == org_id)
-            .execution_options(populate_existing=True))).scalar_one_or_none()
+            .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
         if batch:
-            cap = Decimal(str(batch.qty_received or 0))
-            batch.qty_remaining = min(Decimal(str(batch.qty_remaining or 0)) + Decimal(str(take)), cap)
+            await stock_layers.give_back(db, batch, take)
         left[i]["qty"] = float(left[i]["qty"]) - take
         want -= take
     return [d for d in left if float(d["qty"]) > 1e-9]
@@ -1722,7 +1720,7 @@ async def start_stocktake(
             rows = await stock_rows.of_warehouse(db, (await db.execute(select(StockLevel).where(
                 StockLevel.location_id == w.location_id))).scalars().all(), w.location_id, w.id)
         # products with no quantity (Track inventory off) aren't counted
-        counted = await stock_rows.tracked_ids(db, {r.part_id for r in rows if r.part_id})
+        counted = await stock_rows.tracked_ids(db, {r.part_id for r in rows if r.part_id}, lock=False)
         rows = [r for r in rows if r.part_id in counted]
         if data.category_id and rows:
             in_cat = set((await db.execute(select(Part.id).where(
@@ -1732,7 +1730,15 @@ async def start_stocktake(
         # one line per product in that bin — so a scan always lands on the one line it means.
         # ii144c: a by-bin count has one line per product per bin (plus its unbinned stock).
         per_line: dict = {}
+        # an archived or merged-away product is listed only while some of it is still here
+        here: dict = {}
         for sl in rows:
+            here[sl.part_id] = here.get(sl.part_id, 0) + abs(sl.qty_available or 0)
+        gone = set((await db.execute(select(Part.id).where(
+            Part.id.in_([p for p, n in here.items() if not n]), Part.active.is_(False)))).scalars().all())
+        for sl in rows:
+            if sl.part_id in gone:
+                continue
             key = (sl.part_id, sl.bin_id if st.by_bin else data.bin_id)
             per_line[key] = per_line.get(key, 0) + (sl.qty_available or 0)
         for (pid, bin_id), qty in per_line.items():
@@ -1852,6 +1858,7 @@ async def post_stocktake(
     # QA F2 / W3-D: each line's variance was taken against the book when it was counted
     # (_mark_counted), and is applied to the book as it is now. The product's rows are locked
     # first so a sale can't land between reading and adjusting.
+    await stock_locks.hold(db, [(l.part_id, st.location_id) for l in lines])
     held = {pid: await stock_rows.of_warehouse(db, await stock_rows.rows(db, pid, st.location_id, lock=True),
                                                st.location_id, st.warehouse_id)
             for pid in sorted({l.part_id for l in lines})}
@@ -2312,7 +2319,7 @@ async def _count_line(db, st: Stocktake, part: Part, bin_id: Optional[str], *, i
         StocktakeLine.bin_id == line_bin if line_bin else StocktakeLine.bin_id.is_(None)))).scalars().first()
     if line:
         return line
-    await stock_rows.require_tracked(db, part, doing="there is nothing to count")
+    await stock_rows.require_tracked(db, part, doing="there is nothing to count", moves=False)
     if line_bin and line_bin != st.bin_id:
         await stock_rows.check_bin(db, st.org_id, st.location_id, line_bin)
     if bin_id and not st.by_bin and not st.bin_id and await _can_go_by_bin(db, st):
@@ -2367,10 +2374,18 @@ def _in_scope(st: Stocktake, part: Part) -> bool:
 
 @st_router.post("/{st_id}/scan")
 async def scan_count(
-    st_id: str, data: ScanIn,
+    st_id: str, data: ScanIn, request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    """One scan (`_scan_count`). Sent again with its Idempotency-Key, because the answer got lost, it
+    still counts once."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "stocktake.scan", data,
+                          lambda: _scan_count(st_id, data, db, current))
+
+
+async def _scan_count(st_id: str, data: ScanIn, db: AsyncSession, current: Employee):
     """Count by scanning. Each scan *increments* the counted quantity rather than
     setting it, because that's how counting with a scanner actually works — you point
     it at each item as you pick it up.
@@ -2612,7 +2627,7 @@ async def import_counts(
             continue
         if not bin_id and unit and st.by_bin and unit.location_id == st.location_id:
             bin_id = unit.bin_id
-        if not await stock_rows.tracked(db, part.id):
+        if not await stock_rows.tracked(db, part.id, moves=False):
             errors.append({"row": i + 1, "error": f"“{part.name}” isn't tracked in stock, so there is nothing to count"})
             continue
         line = await _count_line(db, st, part, bin_id, is_unknown=created)

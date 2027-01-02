@@ -91,7 +91,8 @@ async def _create_return(data: ReturnIn, db: AsyncSession, current: Employee):
     db.add(ret)
     await db.flush()
     restocked = 0
-    await stock_rows.tracked_ids(db, [li.part_id for li in data.lines])
+    from backend.services import stock_locks
+    await stock_locks.hold(db, [(li.part_id, loc_id) for li in data.lines])
     for li in data.lines:
         part = (await db.execute(select(Part).where(
             Part.id == li.part_id, Part.org_id == current.org_id))).scalar_one_or_none()

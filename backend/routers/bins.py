@@ -84,7 +84,7 @@ async def find_by_name(db, org_id: str, name: str, *, location_id: str, warehous
 async def _here(db, current, location_id: str, warehouse_id: Optional[str]) -> None:
     """403 unless this person works with the warehouse the bin is in."""
     places = await stock_places.places_for(db, current)
-    if places.locations is not None and location_id not in places.locations:
+    if places.locations is not None and location_id not in places.locations and not places.holds(location_id, warehouse_id):
         raise scoping.forbid(scoping.OUT_OF_SCOPE_LOCATION)
     if not places.holds(location_id, warehouse_id):
         raise await _wh.deny(db, location_id, warehouse_id)

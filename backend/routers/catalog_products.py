@@ -670,6 +670,9 @@ async def bulk_products(data: BulkProductsIn, db: AsyncSession = Depends(get_db)
     def _keep(p, reason, in_stock=0.0):
         blocked.append(p.name)
         blocked_items.append({"id": p.id, "name": p.name, "reason": reason, "in_stock": in_stock})
+    if data.action == "delete" and data.write_off_remaining:
+        from backend.services import stock_locks
+        await stock_locks.hold_parts(db, [p.id for p in parts])      # `write_off_remaining` empties each one
     for p in parts:
         if data.action == "category":
             p.category_id = data.category_id or None

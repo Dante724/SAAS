@@ -142,14 +142,9 @@ def permits(w: Warehouse, action: str) -> None:
 
 
 async def guard_person(db: AsyncSession, current: Employee, action: str, w: Warehouse) -> Warehouse:
-    """The person's side of `guard_action`: their role's locations, their access to this warehouse, then
-    their role's warehouses. (The till checks a sale's location itself.)"""
-    if action != "sell" and w.location_id:
-        from backend.services import scoping
-        places = (await scoping.scope_for(db, current)).locations
-        if places is not None and w.location_id not in places:
-            raise scoping.forbid(scoping.OUT_OF_SCOPE_LOCATION)
-
+    """The person's side of `guard_action`: their own access to this warehouse when they are named on it
+    (also at a location their role doesn't have), then their role's locations and warehouses. (The till
+    checks a sale's location itself.)"""
     access = (await db.execute(select(WarehouseAccess).where(
         WarehouseAccess.warehouse_id == w.id,
         WarehouseAccess.employee_id == current.id))).scalar_one_or_none()
@@ -160,8 +155,12 @@ async def guard_person(db: AsyncSession, current: Employee, action: str, w: Ware
                                      f"admin can change your access in Settings › Warehouses.")
         return w
 
-    # fall back to the role-level scope from Build 83
     from backend.services import scoping
+    if action != "sell" and w.location_id:
+        places = (await scoping.scope_for(db, current)).locations
+        if places is not None and w.location_id not in places:
+            raise scoping.forbid(scoping.OUT_OF_SCOPE_LOCATION)
+    # fall back to the role-level scope from Build 83
     role = await scoping.role_for(db, current)
     if not scoping.may_use_warehouse(role, w.location_id) and \
        not scoping.may_use_warehouse(role, w.id):
@@ -297,6 +296,41 @@ async def reach(db: AsyncSession, employee: Optional[Employee] = None) -> Option
     cache[actor_id] = Reach(locations, warehouses, default_locs, wh_locs,
                             denied=denied, denied_default_locs=denied_default_locs)
     return cache[actor_id]
+
+
+async def named(db: AsyncSession, emp: Employee) -> list:
+    """[(warehouse id, its location, is it the location's default product one)] this person is named on
+    with at least one action (Settings › Warehouses)."""
+    return [(wid, lid, bool(dflt) and kind == "product") for wid, lid, dflt, kind, acts in (await db.execute(
+        select(Warehouse.id, Warehouse.location_id, Warehouse.is_default, Warehouse.kind, WarehouseAccess.actions)
+        .join(WarehouseAccess, WarehouseAccess.warehouse_id == Warehouse.id)
+        .where(WarehouseAccess.employee_id == emp.id, Warehouse.deleted_at.is_(None)))).all()
+        if isinstance(acts, list) and acts]
+
+
+async def reach_to_move(db: AsyncSession) -> Optional[Reach]:
+    """`reach` for taking and adding stock. Someone whose role has other locations but who is named on a
+    warehouse moves stock in that warehouse only, not in the others at its address."""
+    r = await reach(db)
+    actor_id = db.info.get("actor_id")
+    if r is not None or not actor_id:
+        return r
+    cache = db.info.setdefault(_REACH_KEY, {})
+    if (actor_id, "move") in cache:
+        return cache[(actor_id, "move")]
+    from backend.models import Location
+    from backend.services import scoping
+    emp = (await db.execute(select(Employee).where(Employee.id == actor_id))).scalar_one_or_none()
+    places = (await scoping.scope_for(db, emp)).locations if emp is not None else None
+    extra = [x for x in await named(db, emp) if x[1] and x[1] not in places] if places is not None else []
+    out = None
+    if extra:
+        away = {lid for _w, lid, _d in extra}
+        out = Reach((await db.execute(select(Location.id).where(
+            Location.org_id == emp.org_id, Location.id.notin_(away)))).scalars().all(),
+            {w for w, _l, _d in extra}, {lid for _w, lid, d in extra if d}, away)
+    cache[(actor_id, "move")] = out
+    return out
 
 
 def reachable(r: Optional[frozenset], location_id: Optional[str], warehouse_id: Optional[str] = None) -> bool:

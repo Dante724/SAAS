@@ -36,7 +36,7 @@ from backend.models import (
 from backend.services import bin_picks, scoping
 from backend.services import serial_log
 from backend.services import warehouses as wh
-from backend.services import stock_layers, stock_places, stock_rows
+from backend.services import stock_layers, stock_locks, stock_places, stock_rows
 from backend.services.owned import problem
 from backend.services import stock_posting
 from backend.services.auth import get_current_employee, require_perm
@@ -138,18 +138,8 @@ async def _goes_back_to(db: AsyncSession, current, doc, into: Optional[str]):
 
 
 async def _lock_for_doc(db: AsyncSession, part_ids, location_id: str) -> None:
-    """Take the product locks (id order) and the location's stock-row locks (part_id, then id) BEFORE
-    a document touches stock. A bulk adjust locks in the same order, so a write-off, supplier return or
-    transfer running beside one on the same products can no longer take the row locks in the opposite
-    order and deadlock (which Postgres breaks with a 500)."""
-    pids = sorted({p for p in part_ids if p})
-    if not pids:
-        return
-    await stock_posting.lock_parts(db, pids)
-    await db.execute(select(StockLevel.id).where(
-        StockLevel.part_id.in_(pids),
-        StockLevel.location_id == location_id,
-    ).order_by(StockLevel.part_id, StockLevel.id).with_for_update())
+    """Every product of the document and its stock there, before any of it moves (`stock_locks`)."""
+    await stock_locks.hold(db, [(p, location_id) for p in part_ids])
 
 
 async def _stock_rows(db: AsyncSession, part_id: str, warehouse) -> list[StockLevel]:
