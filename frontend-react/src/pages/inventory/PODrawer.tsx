@@ -46,7 +46,7 @@ type PODetail = {
   subtotal?: number; charges_total?: number; total?: number; editable?: boolean;
   lines: Line[]; supplier?: { id: string; name?: string; balance?: number };
   // H-37 — spend-approval state (only meaningful when the limit is on)
-  approval?: { /** left out for a role that can't see costs */ limit?: number; over: boolean; needs: boolean; pending: boolean; /** what a delivery waiting for approval makes the order cost */ on_receipt?: number | null; /** shipping typed with the delivery that had to be approved */ freight?: number; requested_by?: string | null; can_approve: boolean };
+  approval?: { /** left out for a role that can't see costs */ limit?: number; over: boolean; needs: boolean; pending: boolean; /** asked while receiving (else: to send it) */ delivery?: boolean; /** what that delivery makes the order cost */ on_receipt?: number | null; /** shipping typed with the delivery that had to be approved */ freight?: number; requested_by?: string | null; can_approve: boolean };
 };
 
 // A bare shop date as-is; a timestamp in the viewer's clock. Always "Oct 29, 2026".
@@ -176,7 +176,10 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
       // The server says what really happened (sent | not_set_up | failed), in words to show as they are.
       if (r.status === "sent") { flash(r.message || `Sent to the supplier${r.to ? ` (${r.to})` : ""}.`); onChanged(); load(); }
       else fail(r.message || "It wasn't sent. Try again.");
-    } catch (e: any) { fail(e.message || "Couldn't send"); } finally { setBusy(false); }
+    } catch (e: any) {
+      fail(e.message || "Couldn't send");
+      if (e?.status === 403) load();      // sent for approval: show that
+    } finally { setBusy(false); }
   }
 
   const prodName = (id: string) => pool.get(id)?.name || po?.lines.find((l) => l.part_id === id)?.part || "Product";
@@ -274,7 +277,7 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
     setBusy(true); setErr(null);
     try {
       await api.post(`/inventory/po/${po.id}/approve`, {});
-      flash("Approved. The goods can be received now."); onChanged(); load();
+      flash(po.approval?.delivery === false ? "Approved. The order can be sent now." : "Approved. The goods can be received now."); onChanged(); load();
     } catch (e: any) { fail(e.message || "Couldn't approve this"); } finally { setBusy(false); }
   }
 
@@ -467,7 +470,13 @@ export default function PODrawer({ poId, onClose, onChanged }: { poId: string; o
               : `This order is ${amount}${po.approval?.pending ? ", and has been sent for approval" : ""}. Someone with the “Approve purchase orders” permission has to approve it first.`}
           </p>
         )}
-        {waits && (
+        {waits && po.approval?.delivery === false && (
+          <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            {`This order is ${amount}. `}
+            {po.approval.can_approve ? "Approve it so it can be sent to the supplier." : "It can be sent to the supplier once it is approved."}
+          </p>
+        )}
+        {waits && po.approval?.delivery !== false && (
           <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
             {canCost && po.approval?.on_receipt ? `What arrived takes this order to ${money(po.approval.on_receipt)}, over the ${money(po.approval.limit || 0)} approval limit.` : "What arrived takes this order over the approval limit."}{" "}
             {po.approval?.can_approve ? (canReceive ? "Approve it, or receive the goods yourself." : "Approve it so the goods can be received.") : "It has been sent for approval."}

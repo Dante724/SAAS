@@ -16,6 +16,7 @@ from backend.models import (
     LoyaltyLedger,
     OrderLine,
     Organisation,
+    Part,
     Posting,
     PurchaseOrder,
     StockItemBatch,
@@ -243,6 +244,30 @@ class Shop:
             Posting.created_at.desc()))).scalars().first()
         return self.go("DELETE", f"/api/inventory/postings/{doc}")
 
+    async def _import(self, ids, header, *cells):
+        names = dict((await self.db.execute(select(Part.id, Part.name).where(Part.id.in_(ids)))).all())
+        new = [[f"New {uuid.uuid4().hex[:6]}", *cells] for _ in range(2)]      # made between the ones that exist
+        rows = [new[0], *([names[x], *cells] for x in ids), new[1]]
+        headers = ["Name", *header]
+        r = await self.ok("POST", "/api/imports/products/preview", {"headers": headers, "rows": rows,
+                          "mapping": dict(zip(headers, ("name", "min_stock", "opening_qty")))})
+        assert r["counts"] == {"create": 2, "update": len(ids), "error": 0, "skip": 0}, r
+
+        async def sent():
+            out = await self.go("POST", "/api/imports/products/commit", {"headers": headers, "rows": rows,
+                                "mapping": dict(zip(headers, ("name", "min_stock", "opening_qty")))})
+            assert out.status_code >= 300 or out.json()["failed"] == 0, out.text      # a refused row answers 200
+            return out
+        return sent()
+
+    async def import_stock(self, *ids):
+        """A file with opening stock: products that exist, in its own order, among new ones."""
+        return await self._import(ids, ["Min stock", "Opening stock"], str(uuid.uuid4().int % 10**6), "1")
+
+    async def import_details(self, *ids):
+        """A file that changes the products without moving stock."""
+        return await self._import(ids, ["Min stock"], str(uuid.uuid4().int % 10**6))
+
 
 KINDS = [k for k in vars(Shop) if not k.startswith("_") and k not in ("ok", "go")]
 # Work that changes a till or a balance, too: raced with each other and with what shares one with it.
@@ -338,3 +363,51 @@ async def test_a_till_and_a_balance_are_locked_before_the_stock(s, kind, monkeyp
         event.remove(Engine, "before_cursor_execute", moved)
     assert r.status_code < 300, r.text
     assert not late
+
+
+# ── the guard itself ─────────────────────────────────────────────────────────────────────────────
+def _part(org, pid):
+    return Part(id=pid, org_id=org, name=pid)
+
+
+async def test_a_product_made_in_this_transaction_has_no_place_in_the_order(s):
+    """Nobody else can see it yet, so nobody can wait for it. Everything else is still checked."""
+    s.db.add_all([_part(s.org, "b-old"), _part(s.org, "c-old")])
+    await s.db.commit()
+    await stock_locks.hold_parts(s.db, ["b-old"])
+    s.db.add(_part(s.org, "z-new"))
+    await s.db.flush()
+    await stock_locks.hold_parts(s.db, ["z-new"])
+    s.db.add(_part(s.org, "a-new"))
+    await s.db.flush()
+    await stock_locks.hold_parts(s.db, ["a-new"])           # sorts before both
+    await stock_locks.hold_parts(s.db, ["c-old"])           # after b-old: fine, whatever z-new is
+    await s.db.rollback()
+    await stock_locks.hold_parts(s.db, ["c-old"])
+    s.db.add(_part(s.org, "a-new"))
+    await s.db.flush()
+    with pytest.raises(stock_locks.OutOfOrder):
+        await stock_locks.hold_parts(s.db, ["a-new", "b-old"])      # the new one is no excuse for the old one
+
+
+async def test_a_product_made_in_an_undone_savepoint_is_not_ours_any_more(s):
+    async with s.db.begin_nested():
+        s.db.add(_part(s.org, "k-kept"))
+    point = await s.db.begin_nested()
+    s.db.add(_part(s.org, "m-gone"))
+    await s.db.flush()
+    await point.rollback()
+    assert set(stock_locks.made(s.db)) == {"k-kept"}
+    await s.db.rollback()
+    assert not stock_locks.made(s.db)
+
+
+async def test_the_guard_is_not_taken_for_an_ordinary_error(s):
+    """Code that carries on after any error (one row of a file, one job of a list) must not swallow it."""
+    p, q = sorted([await product(s.client, s.H, s.loc, qty=9, name=n) for n in "PQ"])
+    await stock_locks.hold_parts(s.db, [q])
+    with pytest.raises(stock_locks.OutOfOrder):
+        try:
+            await stock_locks.hold_parts(s.db, [p])
+        except Exception:  # noqa: BLE001
+            pass

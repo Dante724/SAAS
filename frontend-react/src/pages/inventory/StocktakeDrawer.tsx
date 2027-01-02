@@ -9,7 +9,7 @@ import { alertDialog, confirmDialog } from "../../lib/dialog";
 import { countRows } from "./countSheet";
 import { useBinsEnabled } from "../../hooks/useBins";
 import ControlButton from "../../components/ControlButton";
-import { BODY, HEAD } from "../../components/Sheet";
+import { BODY, HEAD, LoadFailed } from "../../components/Sheet";
 import { Badge } from "../../components/Card";
 import { useMe } from "../../context/Me";
 import { INPUT, LABEL } from "../orders/jobSheet";
@@ -34,6 +34,7 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
   const [typed, setTyped] = useState<Record<string, string>>({});   // a count being typed; it is saved on leaving the box
   const [reveal, setReveal] = useState(false);
   const [locations, setLocations] = useState<Opt[]>([]);
+  const [places, setPlaces] = useState<"loading" | "failed" | "here">("loading");
   const [bins, setBins] = useState<(Opt & { location_id: string })[]>([]);
   const [cats, setCats] = useState<Opt[]>([]);
   const [form, setForm] = useState({ location_id: "", scope: "all" as "all" | "bin" | "category", bin_id: "", category_id: "",
@@ -50,8 +51,15 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
     const r = await api.get<Sheet>(`/stocktake/${theId}/lines${rev ? "?reveal=true" : ""}`);
     setSheet(r);
   }
+  const loadLocations = () => {
+    setPlaces("loading");
+    api.get<any>("/staff/locations").then((r) => {
+      const items: Opt[] = r.items || r || [];
+      setLocations(items); setForm((f) => ({ ...f, location_id: f.location_id || homePlace(items, me?.location_id) })); setPlaces("here");
+    }).catch((e) => { setPlaces("failed"); if (id) loadFailed("locations")(e); });
+  };
   useEffect(() => {
-    api.get<any>("/staff/locations").then((r) => { const it = r.items || r || []; setLocations(it); setForm((f) => ({ ...f, location_id: f.location_id || homePlace(it, me?.location_id) })); }).catch(loadFailed("locations"));
+    loadLocations();
     api.get<any>("/catalog/categories?entity_type=product").then((r) => {
       const flat: Opt[] = [];
       const walk = (nodes: any[], d: number) => (nodes || []).forEach((n) => { flat.push({ id: n.id, name: `${"\u00a0\u00a0".repeat(d)}${n.name}` }); walk(n.children, d + 1); });
@@ -222,13 +230,14 @@ export default function StocktakeDrawer({ id, onClose, onDone }:
       sub={stId ? locations.find((l) => l.id === sheet?.location_id)?.name : "Count what is on the shelf, then post the differences."}
       footer={<>
         {err && <div className="-mb-2 w-full whitespace-pre-line"><Said err={err} /></div>}
-        {!stId && <ControlButton variant="main" onClick={start} busy={busy}>{busy ? "Starting…" : "Start count"}</ControlButton>}
+        {!stId && <ControlButton variant="main" onClick={start} busy={busy} disabled={places !== "here"}>{busy ? "Starting…" : "Start count"}</ControlButton>}
         {draft && !posting && <ControlButton variant="main" onClick={review} disabled={busy || !sheet}>Post count…</ControlButton>}
         {draft && posting && <ControlButton variant="main" onClick={post} busy={busy || !ready}>{busy ? "Posting…" : !ready ? "Counting the last scans…" : lacking ? `Post without ${lacking === 1 ? "it" : "them"}` : "Post and adjust stock"}</ControlButton>}
         <ControlButton onClick={posting ? () => setPosting(false) : draft ? () => leave(onDone) : onClose}>{posting ? "Back" : draft ? "Save draft and close" : stId ? "Close" : "Cancel"}</ControlButton>
         {draft && !posting && <ControlButton onClick={discard} className="!text-rose-700">Discard draft</ControlButton>}
       </>}>
       {!stId ? (<>
+        {places === "failed" && <LoadFailed what="your locations" onRetry={loadLocations} className="mb-4" />}
         <div className="grid grid-cols-2 gap-x-5 gap-y-4 max-sm:grid-cols-1">
           <div><span className={LABEL}>Location</span>
             <TeklySelect value={form.location_id} onChange={(e) => setForm({ ...form, location_id: e.target.value, bin_id: "" })} aria-label="Location" className={INPUT}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</TeklySelect></div>

@@ -149,6 +149,57 @@ async def test_a_buyer_can_send_an_approved_order_again(client, db, mails):
     assert await _waiting(db, org) == 0
 
 
+async def test_a_buyers_order_over_the_limit_is_a_draft_that_cannot_be_sent(client, db, mails):
+    _H, S, org, loc, sup, pid = await _base(client, db)
+    po = await _order(client, S, sup, loc, pid, qty=5)      # placed directly, 450 over a limit of 100
+    assert po["status"] == "draft" and po["needs_approval"]
+    r = await client.post(f"/api/inventory/po/{po['id']}/send", headers=S, json={"channel": "email"})
+    assert r.status_code == 403 and "450" in r.json()["detail"]
+    assert await _waiting(db, org) == 1 and not mails[0]
+
+
+async def _placed_unasked(client, db, H, sup, loc, pid, **kw):
+    """An order as a buyer could place it before placing went past the limit: nobody agreed to it."""
+    po = await _order(client, H, sup, loc, pid, draft=True, **kw)
+    (await db.execute(select(PurchaseOrder).where(PurchaseOrder.id == po["id"]))).scalar_one().status = "ordered"
+    await db.commit()
+    return po["id"]
+
+
+async def test_an_order_placed_over_the_limit_without_approval_is_not_sent_before_somebody_agrees(client, db, mails):
+    H, S, org, loc, sup, pid = await _base(client, db)
+    po = await _placed_unasked(client, db, H, sup, loc, pid, qty=5)
+
+    async def send(who):
+        return await client.post(f"/api/inventory/po/{po}/send", headers=who, json={"channel": "email"})
+    for _again in range(2):
+        r = await send(S)
+        assert r.status_code == 403 and "approval" in r.json()["detail"]
+    assert await _waiting(db, org) == 1 and not mails[0]
+    shown = (await _show(client, H, po))["approval"]
+    assert shown["pending"] and shown["can_approve"] and not shown["delivery"] and shown["on_receipt"] is None
+    assert (await client.post(f"/api/inventory/po/{po}/approve", headers=H)).status_code == 200
+    r = await send(S)
+    assert r.status_code == 200 and r.json()["po_status"] == "ordered", r.text
+    assert len(mails[0]) == 1 and await _waiting(db, org) == 0
+
+
+async def test_an_order_placed_within_the_limit_is_sent_without_asking(client, db, mails):
+    H, S, org, loc, sup, pid = await _base(client, db)
+    po = await _placed_unasked(client, db, H, sup, loc, pid)      # 90 of 100
+    assert (await client.post(f"/api/inventory/po/{po}/send", headers=S, json={"channel": "email"})).status_code == 200
+    assert await _waiting(db, org) == 0
+
+
+async def test_somebody_who_may_approve_sends_a_placed_order_as_it_is(client, db, mails):
+    H, S, org, loc, sup, pid = await _base(client, db)
+    po = await _placed_unasked(client, db, H, sup, loc, pid, qty=5)
+    assert (await client.post(f"/api/inventory/po/{po}/send", headers=H, json={"channel": "email"})).status_code == 200
+    # and it is agreed to from now on
+    assert (await client.post(f"/api/inventory/po/{po}/send", headers=S, json={"channel": "email"})).status_code == 200
+    assert await _waiting(db, org) == 0
+
+
 # ── the approval limit ───────────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("sees_costs", [True, False])
 async def test_a_line_without_a_price_counts_at_its_last_cost(client, db, sees_costs):
@@ -215,5 +266,7 @@ async def test_orders_and_requests_are_read_by_the_people_who_work_with_them(cli
         assert (await client.get("/api/inventory/po", headers=who)).json()["total"] == 1
     assert (await client.get("/api/inventory/summary", headers=nobody)).json()["orders"] is None
     asked = (await client.get("/api/approvals", headers=manager)).json()["items"][0]
-    assert asked["amount"] is None and "713" not in str(asked)
+    # the ids and the time are random digits: "713" turned up in them once in a while
+    told = {k: v for k, v in asked.items() if k not in ("id", "requested_by_id", "created_at")}
+    assert told["amount"] is None and "713" not in str(told)
     assert (await client.get("/api/approvals", headers=H)).json()["items"][0]["amount"] == 713.57

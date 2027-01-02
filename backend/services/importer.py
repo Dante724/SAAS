@@ -1133,9 +1133,7 @@ async def run(db, current, kind_key: str, headers: list, rows: list, mapping: di
     ctx.batch_id = batch.id
     created = updated = 0
     if kind_key == "products":
-        await stock_tracking.lock_changing(db, [
-            (r.target, *(r.changes.get(k) for k in ("track_inventory", "serialized", "expiry_tracking")))
-            for r in planned if r.action == "update"])
+        await _hold_products(ctx, [r for r in planned if r.action == "update"])
     for r in planned:
         if r.action not in ("create", "update"):
             continue
@@ -1172,6 +1170,18 @@ async def run(db, current, kind_key: str, headers: list, rows: list, mapping: di
                    "counts": {a: sum(1 for r in planned if r.action == a) for a in ("create", "update", "error", "skip")},
                    "undo_until": (batch.created_at + UNDO_WINDOW).isoformat() if (created or updated) else None})
     return result
+
+
+async def _hold_products(ctx: Ctx, rows: list) -> None:
+    """The products of the file that exist, and their stock where the file adds to it, before the first row."""
+    db = ctx.db
+    await stock_tracking.lock_file(db, [
+        (r.target, *(r.changes.get(k) for k in ("track_inventory", "serialized", "expiry_tracking"))) for r in rows])
+    await stock_locks.hold(db, [(r.target.id, ctx.data["location"].id) for r in rows if r.extra.get("stock")])
+    # A sale may have been waited for: the new stock is blended with the average cost that one left.
+    ids = [r.target.id for r in rows]
+    for i in range(0, len(ids), 500):
+        await db.execute(select(Part).where(Part.id.in_(ids[i:i + 500])).execution_options(populate_existing=True))
 
 
 def _content_hash(kind_key: str, headers: list, rows: list, mapping: dict) -> str:
@@ -1296,7 +1306,8 @@ async def undo(db, current, batch: ImportBatch) -> dict:
     switched = [(await db.get(Part, e[1]), e[2]["track_inventory"], None, None) for e in u.get("updated", [])
                 if e[0] == "parts" and "track_inventory" in e[2]]
     await stock_tracking.lock_changing(db, [w for w in switched if w[0] is not None],
-                                       also=[*created.get("parts", []), *(s["part_id"] for s in stock)])
+                                       also=[*created.get("parts", []), *(s["part_id"] for s in stock),
+                                             *(e[1] for e in u.get("updated", []) if e[0] == "parts")])
     # Audit INV-03: lock the stock rows the import filled before checking whether its stock was used,
     # so a sale or job can't take the units between that check and the reversal below.
     await stock_locks.hold(db, [(s["part_id"], s["location_id"]) for s in stock])
