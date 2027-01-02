@@ -553,7 +553,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
             {cart.length === 0 ? <EmptyState icon={<DrawnSymbol name="cart" size={40} line={1.1} className="text-primary" />} title="No items yet" body="Tap an item, or scan its barcode." /> : (
               <ul ref={lineList} className="divide-y divide-[rgb(var(--c-hairline))]">
                 {cart.map((l) => (
-                  <li key={l.key} data-testid="cart-line" data-lit={lit === l.ref_id || undefined} className={`cart-line flex gap-3 px-5 py-2 transition-colors duration-300 max-sm:px-4 ${lit === l.ref_id ? "bg-blue-50" : ""}`}>
+                  <li key={l.key} data-testid="cart-line" data-lit={lit === l.ref_id || undefined} className={`flex gap-3 px-5 py-2 transition-colors duration-300 max-sm:px-4 ${lit === l.ref_id ? "bg-blue-50" : ""}`}>
                     <ProductPicture of={{ name: l.description, kind: l.kind, category: pics[l.ref_id]?.category, image_data: pics[l.ref_id]?.image_data }} size="line" />
                     <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-3">
@@ -570,7 +570,7 @@ export default function Counter({ onFlash: flash, readerOk, onOpenSale, onTill }
                       {mayDiscount || mayPrice
                         ? <button type="button" disabled={locked} aria-expanded={editing === l.key} aria-label={`Change price of ${l.description}`} onClick={() => setEditing(editing === l.key ? "" : l.key)} className="hit44 min-w-0 truncate text-label tabular-nums text-ink-secondary underline decoration-slate-300 underline-offset-2 hover:text-primary">{cash(l.unit_price)} each{l.discount ? `, ${qtyText(l.discount)}% off` : ""}</button>
                         : <span className="min-w-0 truncate text-label tabular-nums text-ink-tertiary">{cash(l.unit_price)} each</span>}
-                      <button type="button" aria-label="Remove item" title="Remove item" disabled={locked} onClick={() => change((c) => ({ ...c, lines: c.lines.filter((x) => x.key !== l.key) }))} className={`${STEP} line-remove -mr-2 ml-auto hover:!bg-rose-50 hover:!text-rose-600`}><M n="close" c="text-sm" /></button>
+                      <button type="button" aria-label="Remove item" title="Remove item" disabled={locked} onClick={() => change((c) => ({ ...c, lines: c.lines.filter((x) => x.key !== l.key) }))} className={`${STEP} -mr-2 ml-auto !text-ink-tertiary hover:!bg-rose-50 hover:!text-rose-600 focus-visible:!text-rose-600`}><M n="close" c="text-sm" /></button>
                     </div>
                     {editing === l.key && !locked && (
                       <div className="form-sheet mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">

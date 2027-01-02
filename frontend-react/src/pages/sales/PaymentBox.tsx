@@ -46,8 +46,8 @@ export default function PaymentBox({ pay, picked, onPick, due, disabled, onEnter
         <div role="group" aria-label="Cash received, quick amounts" className="flex gap-2">
           {quickCash(toPay, pay.account?.currency_code).map((n, i) => {
             const on = pay.cashGiven !== "" && Number(pay.cashGiven) === n;
-            return <button key={n} type="button" aria-pressed={on} title={i ? undefined : "Exact amount"} disabled={disabled} onClick={() => pay.setCashGiven(on ? "" : String(n))}
-              className={`hit44 h-[34px] min-w-0 flex-1 truncate rounded-md px-2 text-sm font-medium tabular-nums transition-colors disabled:opacity-60 max-sm:h-11 ${on ? CHOSEN : CHOICE}`}>{cash(n)}</button>;
+            return <button key={n} type="button" aria-pressed={on} title={i ? undefined : "Exact amount"} disabled={disabled || !pay.ready} onClick={() => pay.setCashGiven(on ? "" : String(n))}
+              className={`hit44 h-[34px] min-w-0 flex-1 truncate rounded-md px-2 text-sm font-medium tabular-nums transition-colors max-sm:h-11 ${disabled ? "opacity-60" : ""} ${on ? CHOSEN : CHOICE}`}>{cash(n)}</button>;
           })}
         </div>)}
       {pay.auto && (

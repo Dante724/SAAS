@@ -153,6 +153,22 @@ describe("the sale panel", () => {
     await act(async () => { fireEvent.click(quick.children[2]); }); expect(screen.queryByTestId("change-due")).toBeNull();
     await act(async () => { fireEvent.click(screen.getByRole("radio", { name: /Card/ })); }); expect(screen.queryByRole("group", { name: "Cash received, quick amounts" })).toBeNull();
   });
+  it("a quick amount never charges by itself", async () => {
+    await open(); await put("iPhone 13 Battery"); const quick = screen.getByRole("group", { name: "Cash received, quick amounts" });
+    for (const b of [...quick.children]) await act(async () => { fireEvent.click(b); fireEvent.keyDown(b, { key: "Enter" }); });
+    await rest(300); expect(asked.filter((x) => x.startsWith("POST /api/sales") && !x.startsWith("POST /api/sales/quote"))).toEqual([]);
+  });
+  it("cash given for the old total is asked for again when the sale changes, and not when it doesn't", async () => {
+    await open(); await put("iPhone 13 Battery"); const cash = () => screen.getByLabelText("Cash received", { selector: "input" });
+    const give = (v: string) => act(async () => { fireEvent.change(cash(), { target: { value: v } }); });
+    await give("10"); await rest(300); expect(cash()).toHaveValue(10);
+    await put("iPhone 13 Battery"); expect(cash()).toHaveValue(null); expect(screen.queryByTestId("split-auto")).toBeNull();
+    await give("50"); expect(screen.getByTestId("change-due").textContent).toBe("Change$30");
+    await act(async () => { fireEvent.click(screen.getByLabelText("Decrease quantity")); }); await rest(300); expect(cash()).toHaveValue(null); expect(screen.queryByTestId("change-due")).toBeNull();
+    // typed before the new total is there: it is for that one
+    await act(async () => { fireEvent.click(button("iPhone 13 Battery")); }); await give("100"); await rest(400); expect(cash()).toHaveValue(100); expect(screen.getByTestId("change-due").textContent).toBe("Change$80");
+    await give("5"); expect(screen.getByTestId("split-auto").textContent).toContain("$15 left");
+  });
   it("draws what a word means in the shop's trade", async () => {
     goods[0].name = "Chain"; goods[0].category = null; await open(); await rest(100); expect(item("Chain").querySelector("[data-symbol=sawchain]")).toBeTruthy();
   });

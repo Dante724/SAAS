@@ -117,11 +117,6 @@ table tbody tr { transition: none; }
 .dark .tint-moss { --tint-field: 41 46 29; --tint-line: 192 207 137; }
 .dark .tint-slate { --tint-field: 31 37 52; --tint-line: 170 180 201; }
 
-/* A sale line's remove button waits for the mouse; without one, or with a touch screen, it is always there. */
-@media (hover: hover) and (not (any-pointer: coarse)) {
-  .cart-line .line-remove { opacity: 0; }
-  .cart-line:hover .line-remove, .cart-line:focus-within .line-remove { opacity: 1; }
-}
 /* A product photo's field: light in both themes, and white in the photo takes its color. */
 .photo-field { background: rgb(243 246 250); isolation: isolate; }
 .photo-stack { isolation: isolate; mix-blend-mode: multiply; }

@@ -1,6 +1,6 @@
 // How a sale is paid at the till, for a new sale and for one saved to pay later: one cashbox, cash handed
 // over with its change, or several cashboxes. The cashbox picked first takes whatever the others leave.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { round2, type Account } from "./types";
 
 type Row = { key: number; accountId: string; amount: string };
@@ -21,7 +21,13 @@ const nextOf = (accounts: Account[], used: Set<string | undefined>) =>
   accounts.find((a) => !used.has(a.id) && a.payment_option === "card") || accounts.find((a) => !used.has(a.id) && a.payment_option !== "cash") || accounts.find((a) => !used.has(a.id));
 
 export function usePayment(accounts: Account[], picked: string, due: number, ready = true) {
-  const [cashGiven, setCashGiven] = useState("");
+  const [given, setGiven] = useState<{ text: string; due: number | null }>({ text: "", due: null });
+  const cashGiven = given.text, setCashGiven = (text: string) => setGiven({ text, due: ready ? due : null });
+  // Cash is for the total it was given for: when that changes (an item, a discount), it is asked for again.
+  // Typed while the total was still being worked out, it is for the total that comes.
+  useEffect(() => {
+    if (ready) setGiven((g) => (!g.text || g.due === due ? g : g.due == null ? { ...g, due } : { text: "", due: null }));
+  }, [ready, due, given]);
   const [rows, setRows] = useState<Row[]>([]);
   const [autoPick, setAutoPick] = useState("");
   const account = accounts.find((a) => a.id === picked);
@@ -42,7 +48,7 @@ export function usePayment(accounts: Account[], picked: string, due: number, rea
   const toTake = split ? rest : due;
   const short = ready && tendered != null && tendered + 0.005 < toTake;
   return {
-    accounts, account, isCash, cashGiven, setCashGiven, rows, setRows, others, auto, autoId, setAutoPick, extras, split, rest, covered, dup, short,
+    ready, accounts, account, isCash, cashGiven, setCashGiven, rows, setRows, others, auto, autoId, setAutoPick, extras, split, rest, covered, dup, short,
     bad: split && (covered || !!dup || extras.some((e) => !(e.amount > 0) || !e.accountId)),
     change: tendered != null && !short ? round2(Math.max(tendered - toTake, 0)) : null,
     canSplit: !!account && !auto && due > 0 && accounts.length > rows.length + 1,
