@@ -1,20 +1,28 @@
 {
-  "name": "Tekly",
-  "short_name": "Tekly",
+  "name": "Teckli",
+  "short_name": "Teckli",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#003dff",
+  "theme_color": "#1a55dc",
   "icons": [
     {
-      "src": "/assets/icon-192.png",
+      "src": "/assets/brand/teckli-icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
-      "src": "/assets/icon-512.png",
+      "src": "/assets/brand/teckli-icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/brand/teckli-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

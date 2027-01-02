@@ -1,0 +1,37 @@
+<section class="sec" id="problems" aria-labelledby="probTitle">
+  <div class="wrap">
+    <div class="head"><h2 class="title" id="probTitle">The small things that cost you the day.</h2><p class="lede">Four everyday problems, and how Teckli settles each one.</p></div>
+    <div class="probs">
+      <div class="pq" id="pq">
+        <div class="pq-i"><h3><button type="button" aria-expanded="true" aria-controls="a0">“I thought you were doing that.”<svg aria-hidden="true"><use href="#plus"/></svg></button></h3><div class="pq-a" id="a0"><p>Every task has a name on it, a due time and the job it belongs to. Overdue ones are marked, so nothing waits on memory.</p><p class="plan-n">On every plan</p></div></div>
+        <div class="pq-i"><h3><button type="button" aria-expanded="false" aria-controls="a1">“We're out of that again.”<svg aria-hidden="true"><use href="#plus"/></svg></button></h3><div class="pq-a" id="a1"><p>Set a minimum for each item. Stock counts down as items go onto jobs, and Teckli marks what's running low.</p><p class="plan-n">On Shop and Pro</p></div></div>
+        <div class="pq-i"><h3><button type="button" aria-expanded="false" aria-controls="a2">“Was that scratch there before?”<svg aria-hidden="true"><use href="#plus"/></svg></button></h3><div class="pq-a" id="a2"><p>Take photos at check-in, before and after. They stay on the job, not in somebody's camera roll.</p><p class="plan-n">On every plan</p></div></div>
+        <div class="pq-i"><h3><button type="button" aria-expanded="false" aria-controls="a3">“Have we worked with them before?”<svg aria-hidden="true"><use href="#plus"/></svg></button></h3><div class="pq-a" id="a3"><p>Open a customer and see every past job, what it was for and what they've spent.</p><p class="plan-n">On every plan</p></div></div>
+      </div>
+      <div class="pcar" id="pcar">
+        <div class="pcar-t" id="pcarT">
+          <div class="pcard win"><div class="win-top"><b>Tasks, everyone</b><span class="tag">Sample data</span></div><ul class="lr">
+            <li><i class="tick"></i><div><b>Call Chris about the screen color</b><em>WO-1042, due yesterday</em></div><i class="av a s">A</i><i class="st" data-s="late">Overdue</i></li>
+            <li><i class="tick"></i><div><b>Order front brake pads</b><em>WO-1047, due 2:00 pm</em></div><i class="av j s">J</i><i class="st" data-s="diag">Today</i></li>
+            <li><i class="tick"></i><div><b>Load-test the generator</b><em>WO-1051, due 4:00 pm</em></div><i class="av m s">S</i><i class="st" data-s="diag">Today</i></li>
+            <li><i class="tick on"><svg aria-hidden="true"><use href="#check"/></svg></i><div><b>Photograph the hull</b><em>WO-1056</em></div><i class="av a s">A</i><i class="st" data-s="done">Done</i></li></ul></div>
+          <div class="pcard win"><div class="win-top"><b>Inventory, main shop</b><span class="tag">Sample data</span></div><ul class="lr">
+            <li><div><b>Display assembly, iPhone&nbsp;14&nbsp;Pro</b><em>Minimum 3, 1 on order</em></div><span class="qty">0</span><i class="st" data-s="late">Out</i></li>
+            <li><div><b>Front brake pads, CR-V 2019</b><em>Minimum 4</em></div><span class="qty">2</span><i class="st" data-s="late">Low</i></li>
+            <li><div><b>Charging port flex, iPhone&nbsp;14&nbsp;Pro</b><em>Minimum 4</em></div><span class="qty">8</span><i class="st" data-s="done">In stock</i></li>
+            <li><div><b>Carburetor kit, 196 cc</b><em>Minimum 2</em></div><span class="qty">5</span><i class="st" data-s="done">In stock</i></li></ul></div>
+          <div class="pcard win"><div class="win-top"><b>WO-1042, photos</b><span class="tag">Sample data</span></div><div class="pgrid">
+            <figure><img src="{{A}}photos/repair-lab-1-960.webp" width="960" height="640" alt="The phone opened at check-in" loading="lazy"><figcaption>Check-in</figcaption></figure>
+            <figure><img src="{{A}}photos/bench-hero-960.webp" width="960" height="600" alt="Liquid damage on the circuit board" loading="lazy"><figcaption>Damage</figcaption></figure>
+            <figure><img src="{{A}}photos/iphone-mat-960.webp" width="960" height="640" alt="Parts laid out before the repair" loading="lazy"><figcaption>Before</figcaption></figure>
+            <figure><img src="{{A}}photos/screwdriver-640.webp" width="640" height="800" alt="Fitting the last screws" loading="lazy"><figcaption>After</figcaption></figure></div></div>
+          <div class="pcard win"><div class="win-top"><b>Customer</b><span class="tag">Sample data</span></div><div class="jh in"><i class="av c">C</i><div><b>Chris</b><em>3 jobs, 3 devices</em></div><div class="spent"><em>Total spent</em><b>$284.00</b></div></div><ul class="lr">
+            <li><div><b>Apple iPhone&nbsp;14&nbsp;Pro</b><em>WO-1042, liquid damage, screen flickers</em></div><i class="st" data-s="repair">In repair</i></li>
+            <li><div><b>MacBook Air 13-inch</b><em>WO-0967, battery replaced, $189.00</em></div><i class="st" data-s="done">Paid</i></li>
+            <li><div><b>iPad, 9th generation</b><em>WO-0813, charging port replaced, $95.00</em></div><i class="st" data-s="done">Paid</i></li></ul></div>
+        </div>
+        <div class="pcar-n"><button type="button" id="pPrev" aria-label="Previous problem"><svg aria-hidden="true"><use href="#arl"/></svg></button><button type="button" id="pNext" aria-label="Next problem"><svg aria-hidden="true"><use href="#arr"/></svg></button></div>
+      </div>
+    </div>
+  </div>
+</section>

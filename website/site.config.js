@@ -1,18 +1,19 @@
 /* ─────────────────────────────────────────────────────────────────────────────
-   Tekly website — everything you'll want to change without touching layout.
-   Edit prices, plan features, links and the demo-form endpoint here.
+   Teckli website — everything you'll want to change without touching layout.
+   Links and the demo-form endpoint are read from here. Prices here are what billing is tested
+   against; the pages repeat them, and the build stops if the two differ.
    ───────────────────────────────────────────────────────────────────────────── */
 window.TEKLY_SITE = {
-  // Where the Tekly app lives. Sign in / Start free buttons point here.
+  // Where the Teckli app lives. Sign in / Start free buttons point here.
   // Local preview of the app: "http://localhost:8000".
   appUrl: "https://app.tekly.app",
   signInPath: "/login",
   signUpPath: "/signup",
 
-  // Demo requests (form and assistant) go to the first of these that's set up:
+  // Demo requests go to the first of these that's set up:
   //   1. `demoEndpoint` — the form POSTs JSON to it;
-  //   2. `assistant.booking.slug` — lands as a web lead in Tekly → Inquiries (needs the
-  //      "Tekly Demos" shop with online appointments on, and this site in CORS_ORIGINS);
+  //   2. `assistant.booking.slug` — lands as a web lead in Teckli → Inquiries (needs the
+  //      "Teckli Demos" shop with online appointments on, and this site in CORS_ORIGINS);
   //   3. otherwise it opens the visitor's email app addressed to `demoEmail`.
   demoEndpoint: "",
   demoEmail: "hello@tekly.app",
@@ -21,16 +22,9 @@ window.TEKLY_SITE = {
   // third-party loads; CTA clicks and demo requests still go to window.dataLayer.
   analytics: { gtmId: "" },
 
-  // On-page assistant (no AI service; runs in the browser). To book real demo times, create a
-  // "Tekly Demos" shop in Tekly, turn on online appointments, and put its booking slug here.
-  // Add this website's domain to the backend's CORS_ORIGINS. Empty slug = it collects a
-  // preferred day/time and sends a demo request instead.
-  assistant: {
-    enabled: true,
-    name: "Tekly Assistant",
-    nudgeAfterSec: 25,
-    booking: { slug: "", apiBase: "", timezoneLabel: "" },
-  },
+  // To receive demo requests in Teckli, create a "Teckli Demos" shop, turn on online
+  // appointments and put its booking slug here. Add this website's domain to CORS_ORIGINS.
+  assistant: { booking: { slug: "", apiBase: "" } },
 
   currency: "$",
   yearlyMonths: 10,      // yearly price = 10 x monthly ("2 months free"), as in billing.py
@@ -42,7 +36,7 @@ window.TEKLY_SITE = {
     {
       id: "solo",
       name: "Solo",
-      tagline: "One technician and a helper, getting organised.",
+      tagline: "One technician and a helper, getting organized.",
       monthly: 29,
       unit: "per month",
       seats: "2 team members · 1 location · 150 new jobs a month",
@@ -50,13 +44,13 @@ window.TEKLY_SITE = {
       features: [
         "Work orders, estimates and invoices",
         "Line-by-line approval and signature on the customer's phone",
-        "Quick POS, payment links and customer portal",
+        "Quick POS, invoices and customer portal",
         "Online booking and live tracking link",
-        "Tekly Go phone app for techs",
+        "Teckli Go phone app for techs",
         "One-tap texts, WhatsApp and email",
-        "Intake templates, photos, checklists and labour timer",
-        "Tekly AI job summaries and reply suggestions",
-        "Tekly Sense suggestions and Morning Brief",
+        "Intake templates, photos, checklists and labor timer",
+        "Teckli AI job summaries and reply suggestions",
+        "Teckli Sense suggestions and Morning Brief",
       ],
     },
     {

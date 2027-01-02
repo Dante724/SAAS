@@ -1,6 +1,6 @@
 User-agent: *
 Allow: /
 Disallow: /tools/
-Disallow: /v2/
+Disallow: /src/
 
 Sitemap: https://tekly.app/sitemap.xml
