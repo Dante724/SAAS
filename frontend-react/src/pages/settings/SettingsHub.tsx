@@ -2323,12 +2323,13 @@ function AssetCatalog() {
 
   useEffect(() => {
     api.get<any>(`/settings/industry-template`).then((r) => {
-      const t = r?.current || "general"; setTk(t);
+      const t = r?.current || "general"; setTk(t); setOwn(!!r?.describe?.identifier?.own);
       setTkLabel((r?.templates || []).find((x: any) => x.key === t)?.label || humanize(t));
       loadGroups(t); loadBrands(t); loadModels(t); loadRules(t);
     }).catch(loadFailed("the industry template"));
   }, []);
 
+  const [own, setOwn] = useState(false);     // garments and jewelry carry no number: the shop gives its own
   const gName = (id?: string | null) => groups.find((g) => g.id === id)?.label || "—";
   const ruleFor = (gid?: string | null) => rules.find((r) => r.asset_group_id === gid) || rules.find((r) => !r.asset_group_id);
   const shownBrands = gsel ? brands.filter((b) => b.asset_group_id === gsel || !b.asset_group_id) : brands;
@@ -2372,7 +2373,7 @@ function AssetCatalog() {
                 <div key={g.id} className={`px-4 py-2 flex items-center gap-2 ${gsel === g.id ? "bg-blue-50/60" : "hover:bg-slate-50"}`}>
                   <button type="button" onClick={() => { setGsel(g.id); setBsel(""); }} className="flex-1 text-left min-w-0">
                     <div className="text-xs font-semibold text-ink-primary truncate">{g.label}</div>
-                    {rule && <div className="text-xs text-ink-tertiary">ID: {(rule.allowed_kinds || []).map((k: string) => ID_LABEL[k] || k).join(" / ") || "—"}</div>}
+                    {rule && <div className="text-xs text-ink-tertiary">ID: {own ? "Your own number" : (rule.allowed_kinds || []).map((k: string) => ID_LABEL[k] || k).join(" / ") || "—"}</div>}
                   </button>
                   {!g.is_system && <button aria-label="Close" type="button" onClick={() => delRow("groups", g.id)} className="text-ink-tertiary hover:text-rose-600"><M n="close" c="text-sm" /></button>}
                 </div>
