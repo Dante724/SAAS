@@ -18,8 +18,11 @@ export default function StockBarDrawer({ bar, onSaved, onClose }: { bar: Bar; /*
     setBusy(true); setErr("");
     let done = "";
     try {
-      if (show !== bar.show || !same(places, bar.places)) { await saveMine({ show, places }); done = "Your bar is saved, but what staff can see isn't."; }
-      if (bar.staff_off && !same([...off].sort(), [...bar.staff_off].sort())) await saveStaff(off);
+      // Only what changed: a place whose figure the shop switched off keeps it for when it comes back.
+      const mine = { ...(show !== bar.show && { show }), ...(!same(places, bar.places) && { places }) };
+      if (Object.keys(mine).length) { await saveMine(mine); done = "Your bar is saved, but what staff can see isn't."; }
+      const staff = Object.fromEntries(FIGURES.filter((f) => bar.staff_off && off.includes(f.id) !== bar.staff_off.includes(f.id)).map((f) => [f.id, !off.includes(f.id)]));
+      if (Object.keys(staff).length) await saveStaff(staff);
     } catch (e: any) { setErr(`${done || "Your changes didn't save."} ${e?.message || "Check your connection and try again."}`); setBusy(false); return; }
     await onSaved(); onClose();
   };

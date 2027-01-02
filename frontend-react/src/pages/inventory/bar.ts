@@ -44,4 +44,5 @@ export function keepBar(who: string | null | undefined, bar: Bar) {
 }
 
 export const saveMine = (change: Partial<Pick<Bar, "show" | "places" | "covered">>) => api.patch(`/prefs/${encodeURIComponent(PREF_KEY)}`, change);
-export const saveStaff = (off: FigureId[]) => api.put("/inventory/bar", { off });
+/** Only the switches that changed, so two people saving together keep each other's. */
+export const saveStaff = (staff: Partial<Record<FigureId, boolean>>) => api.put("/inventory/bar", { staff });

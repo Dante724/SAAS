@@ -1,11 +1,14 @@
 """The bar over Stock: what the shop leaves its staff, what each person puts in it, and that a figure
 that isn't in someone's bar, or that their role may not see, is never sent."""
+import asyncio
+import os
 from datetime import timedelta
 
+import pytest
 import pytest_asyncio
 from sqlalchemy import select, update
 
-from backend.models import AuditLog, Part, StockMovement, StockReservation
+from backend.models import AuditLog, AutomationSetting, Part, StockMovement, StockReservation
 from backend.services.dates import now_utc
 from backend.tests.inventory_helpers import branch, limited_role, supplier
 from backend.tests.secfix_c_helpers import job, product, shop, staff
@@ -57,7 +60,7 @@ async def test_the_shop_decides_what_staff_see_and_keeps_it_all(s):
     clerk = await _person(s, ALL)
     assert (await _sum(s, clerk))["worth"] is not None
     for who, code in ((clerk, 403), (s["H"], 200)):
-        r = await s["client"].put("/api/inventory/bar", headers=who, json={"off": ["worth", "late"]})
+        r = await s["client"].put("/api/inventory/bar", headers=who, json={"staff": {"worth": False, "late": False}})
         assert r.status_code == code, r.text
     got = await _sum(s, clerk)
     assert got["worth"] is None and got["bar"]["allowed"] == ["low", "open", "idle", "held"]
@@ -68,15 +71,49 @@ async def test_the_shop_decides_what_staff_see_and_keeps_it_all(s):
     assert own["worth"] is not None and own["bar"]["staff_off"] == ["late", "worth"]
     manager = await _person(s, (*ALL, "can_manage_settings"))
     assert (await _sum(s, manager))["worth"] is not None
-    r = await s["client"].put("/api/inventory/bar", headers=manager, json={"off": []})
-    assert r.status_code == 200 and (await _sum(s, clerk))["worth"] is not None
+    r = await s["client"].put("/api/inventory/bar", headers=manager, json={"staff": {"worth": True}})
+    assert r.status_code == 200 and r.json() == {"off": ["late"]}     # the other switch stays
+    got = await _sum(s, clerk)
+    assert got["worth"] is not None and got["bar"]["places"] == ["worth", "low", None]      # back where the person had it
     log = (await s["db"].execute(select(AuditLog).where(
         AuditLog.org_id == s["org"], AuditLog.action == "inventory.bar.update"))).scalars().all()
     assert len(log) == 2
 
 
+async def test_a_figure_switched_off_for_staff_is_not_sent_whatever_it_is(s):
+    """Also the amount that comes with Not sold in 90 days."""
+    await _old(s, await product(s["client"], s["H"], s["loc"]))
+    clerk = await _person(s, ALL)
+    for fig in ("low", "worth", "idle", "held"):
+        await _mine(s, clerk, places=[fig, None, None])
+        assert (await _sum(s, clerk))[fig] is not None, fig
+        for on in (False, True):
+            r = await s["client"].put("/api/inventory/bar", headers=s["H"], json={"staff": {fig: on}})
+            assert r.status_code == 200, r.text
+            assert ((await _sum(s, clerk))[fig] is not None) is on, fig
+
+
+@pytest.mark.skipif(not (os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL", "")).startswith("postgresql"),
+                    reason="needs concurrent writers (Postgres)")
+async def test_two_saves_at_once_keep_both(s):
+    managers = [await _person(s, (*ALL, "can_manage_settings")) for _ in range(2)]
+    figs = ("worth", "late", "idle", "held")
+    got = await asyncio.gather(*(s["client"].put("/api/inventory/bar", headers=managers[i % 2], json={"staff": {f: False}})
+                                 for i, f in enumerate(figs)))
+    assert {r.status_code for r in got} == {200}
+    assert (await _sum(s))["bar"]["staff_off"] == ["late", "worth", "idle", "held"]
+    rows = (await s["db"].execute(select(AutomationSetting).where(
+        AutomationSetting.org_id == s["org"], AutomationSetting.key == "stock_bar"))).scalars().all()
+    assert len(rows) == 1
+    got = await asyncio.gather(*(s["client"].patch(PREF, headers=s["H"], json=b) for b in (
+        {"covered": True}, {"show": False}, {"places": ["late", None, None]})))
+    assert {r.status_code for r in got} == {200}
+    bar = (await _sum(s))["bar"]
+    assert (bar["covered"], bar["show"], bar["places"]) == (True, False, ["late", None, None])
+
+
 async def test_one_shops_switches_are_its_own(s):
-    await s["client"].put("/api/inventory/bar", headers=s["H"], json={"off": ["low"]})
+    await s["client"].put("/api/inventory/bar", headers=s["H"], json={"staff": {"low": False}})
     other, _, _ = await shop(s["client"])
     assert (await _sum(s, other))["bar"]["staff_off"] == []
 
@@ -104,7 +141,7 @@ async def test_the_bar_of_one_person_is_not_the_bar_of_another(s):
 async def test_a_bar_is_three_known_figures_each_once(s):
     for bad in ({"places": ["low"]}, {"places": ["low", "low", None]}, {"places": ["low", "pay", None]}, {"x": 1}):
         assert (await s["client"].patch(PREF, headers=s["H"], json=bad)).status_code == 422, bad
-    assert (await s["client"].put("/api/inventory/bar", headers=s["H"], json={"off": ["pay"]})).status_code == 422
+    assert (await s["client"].put("/api/inventory/bar", headers=s["H"], json={"staff": {"pay": False}})).status_code == 422
 
 
 async def test_no_cost_and_no_orders_without_the_rights(s):

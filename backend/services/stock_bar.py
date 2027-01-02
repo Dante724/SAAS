@@ -9,7 +9,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select
 
-from backend.models import AutomationSetting, UserPref
+from backend.models import AutomationSetting, Organisation, UserPref
 
 Figure = Literal["low", "open", "late", "worth", "idle", "held"]
 FIGURES = ("low", "open", "late", "worth", "idle", "held")
@@ -34,28 +34,34 @@ class StockBar(BaseModel):
         return places
 
 
-async def _shop_row(db, org_id: str) -> Optional[AutomationSetting]:
-    return (await db.execute(select(AutomationSetting).where(
-        AutomationSetting.org_id == org_id, AutomationSetting.key == SHOP_KEY)
-        .order_by(AutomationSetting.id))).scalars().first()
+def _shop_row(org_id: str):
+    return select(AutomationSetting).where(
+        AutomationSetting.org_id == org_id, AutomationSetting.key == SHOP_KEY).order_by(AutomationSetting.id)
 
 
-async def shop_off(db, org_id: str) -> list:
-    """The figures the shop switched off for its staff."""
-    row = await _shop_row(db, org_id)
+def _off(row: Optional[AutomationSetting]) -> list:
     off = (row.config or {}).get("off") if row else None
     return [f for f in FIGURES if f in (off or ())]
 
 
-async def set_shop_off(db, org_id: str, off) -> list:
-    """Returns what it was. The caller commits."""
-    was = await shop_off(db, org_id)
-    row = await _shop_row(db, org_id)
+async def shop_off(db, org_id: str) -> list:
+    """The figures the shop switched off for its staff."""
+    return _off((await db.execute(_shop_row(org_id))).scalars().first())
+
+
+async def set_shop(db, org_id: str, staff: dict) -> tuple[list, list]:
+    """Switches figures on or off for the staff ({"worth": False}) and returns what was off before and
+    after. Only those named change, one save after another (the shop's row is held until the caller
+    commits), so two people saving together keep each other's switches."""
+    await db.execute(select(Organisation.id).where(Organisation.id == org_id).with_for_update())
+    row = (await db.execute(_shop_row(org_id).execution_options(populate_existing=True))).scalars().first()
     if row is None:
         row = AutomationSetting(org_id=org_id, key=SHOP_KEY, enabled=True, config={})
         db.add(row)
-    row.config = {**(row.config or {}), "off": [f for f in FIGURES if f in off]}
-    return was
+    was = _off(row)
+    now = [f for f in FIGURES if not staff.get(f, f not in was)]
+    row.config = {**(row.config or {}), "off": now}
+    return was, now
 
 
 async def bar_for(db, current, rights, *, decides: bool) -> dict:

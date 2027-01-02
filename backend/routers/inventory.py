@@ -1883,7 +1883,7 @@ async def inventory_summary_strip(
 
 
 class StockBarIn(BaseModel):
-    off: list[stock_bar.Figure] = Field(max_length=len(stock_bar.FIGURES))
+    staff: dict[stock_bar.Figure, bool]       # only the switches that changed
 
 
 @router.put("/bar")
@@ -1891,8 +1891,7 @@ async def put_stock_bar(data: StockBarIn, db: AsyncSession = Depends(get_db),
                         current: Employee = Depends(require_perm("can_manage_settings"))):
     """The figures the staff don't get in the bar over Stock (whoever may change shop settings keeps them)."""
     from backend.services import audit
-    was = await stock_bar.set_shop_off(db, current.org_id, data.off)
-    off = [f for f in stock_bar.FIGURES if f in data.off]
+    was, off = await stock_bar.set_shop(db, current.org_id, data.staff)
     await audit.record(db, org_id=current.org_id, actor_id=current.id, action="inventory.bar.update",
                        entity_type="organisation", entity_id=current.org_id, diff={"hidden_figures": [was, off]})
     await db.commit()

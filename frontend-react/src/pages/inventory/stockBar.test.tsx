@@ -5,10 +5,10 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { put, type Bar } from "./bar";
 
-const perms = { deny: new Set<string>() };
+const perms = { deny: new Set<string>(), who: "u1" };
 vi.mock("../../context/Me", async (orig) => ({
   ...(await orig<any>()),
-  useMe: () => ({ can: (c?: string) => !c || !perms.deny.has(c), me: { id: "u1" }, loading: false, fmt: (n: any) => `${n ?? 0}` }),
+  useMe: () => ({ can: (c?: string) => !c || !perms.deny.has(c), me: { id: perms.who }, loading: false, fmt: (n: any) => `${n ?? 0}` }),
   hasFeature: () => true,
 }));
 vi.mock("../../components/Shell", () => ({ default: ({ children }: any) => <div>{children}</div>, M: () => null }));
@@ -18,14 +18,14 @@ const OWNER: Bar = { show: true, places: ["low", "open", "worth"], covered: fals
 const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, statusText: "", headers: new Headers({ "content-type": "application/json" }), json: async () => body, text: async () => JSON.stringify(body) }) as Response;
 let bar: Bar, sent: { url: string; method: string; body: any }[] = [], urls: string[] = [], broken = "";
 beforeEach(() => {
-  bar = { ...OWNER }; sent = []; urls = []; broken = ""; perms.deny = new Set(); localStorage.clear();
+  bar = { ...OWNER }; sent = []; urls = []; broken = ""; perms.deny = new Set(); perms.who = "u1"; localStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async (u: string, init?: RequestInit) => {
     const url = String(u), method = init?.method || "GET"; urls.push(url);
     if (method !== "GET") {
       const body = JSON.parse(String(init?.body || "{}"));
       if (broken && url.includes(broken)) return reply({ detail: "No connection" }, 500);
       sent.push({ url, method, body });
-      bar = url.includes("/inventory/bar") ? { ...bar, staff_off: body.off } : { ...bar, ...body };
+      bar = url.includes("/inventory/bar") ? { ...bar, staff_off: [...bar.staff_off!.filter((f) => !(f in body.staff)), ...Object.keys(body.staff).filter((f) => !body.staff[f])] as Bar["staff_off"] } : { ...bar, ...body };
       return reply({ ok: true });
     }
     const has = (f: any) => bar.show && bar.places.includes(f);
@@ -52,7 +52,7 @@ describe("the bar over Stock", () => {
     await userEvent.selectOptions(within(d).getByRole("combobox", { name: "Right" }), "held");
     await save(d);
     await waitFor(() => expect(names()).toEqual(["Not sold in 90 days", "On its way", "Reserved for jobs"]));
-    expect(sent).toEqual([expect.objectContaining({ method: "PATCH", body: { show: true, places: ["idle", "open", "held"] } })]);
+    expect(sent).toEqual([expect.objectContaining({ method: "PATCH", body: { places: ["idle", "open", "held"] } })]);
     await userEvent.click(screen.getByRole("button", { name: /^Not sold in 90 days/ }));
     await waitFor(() => expect(urls.some((u) => u.includes("side=idle") && u.includes("sort=stock_value"))).toBe(true));
     await userEvent.click(screen.getByRole("button", { name: /^Reserved for jobs/ }));
@@ -75,15 +75,18 @@ describe("the bar over Stock", () => {
     const first = await hub(); await waitFor(() => expect(strip()).toBeNull()); first.unmount();
     const real = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn((u: string, i?: RequestInit) => (String(u).includes("/summary") ? new Promise(() => {}) : real(u, i))));
-    await hub();
+    const again = await hub();
     expect(strip()).toBeNull();
+    again.unmount(); perms.who = "u2";          // the next person on this computer starts from their own
+    await hub();
+    expect(names()).toEqual(["Running out", "On its way", "Stock worth"]);
   });
   it("lets only those who may change shop settings choose what staff can see", async () => {
     const owners = await hub();
     let d = await open();
     await userEvent.click(within(d).getByRole("switch", { name: "Staff can see Stock worth" }));
     await save(d);
-    await waitFor(() => expect(sent).toEqual([expect.objectContaining({ method: "PUT", body: { off: ["worth"] } })]));
+    await waitFor(() => expect(sent).toEqual([expect.objectContaining({ method: "PUT", body: { staff: { worth: false } } })]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     bar = { ...OWNER, staff_off: null, allowed: ["low", "idle", "held"], places: ["low", null, null] };
     perms.deny = new Set(["can_view_purchase_price", "can_manage_inventory", "can_create_purchase_orders", "can_approve_purchase_orders"]);
