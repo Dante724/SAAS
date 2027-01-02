@@ -12,11 +12,11 @@ export type ReorderRow = {
 
 const n = (x: number) => String(Math.round(x * 100) / 100);
 
-/** "Buy 3 — 2 jobs are waiting for this part" (the jobs themselves are linked beside it). */
+/** "Buy 3: 2 jobs are waiting for it" (the jobs themselves are linked beside it). */
 export function jobsReason(r: Pick<ReorderRow, "suggested_qty" | "waiting_jobs">): string {
   const k = r.waiting_jobs.length;
-  const jobs = `${k} job${k === 1 ? " is" : "s are"} waiting for this part`;
-  return r.suggested_qty > 0 ? `Buy ${n(r.suggested_qty)} — ${jobs}` : jobs[0].toUpperCase() + jobs.slice(1);
+  const jobs = `${k} job${k === 1 ? " is" : "s are"} waiting for it`;
+  return r.suggested_qty > 0 ? `Buy ${n(r.suggested_qty)}: ${jobs}` : jobs[0].toUpperCase() + jobs.slice(1);
 }
 
 /** The low-stock reason, as before: at or below the minimum. */
@@ -36,7 +36,7 @@ export const NOTHING_TO_BUY = "Nothing to buy. It's already on order.";
 export const PICK_SUPPLIER = "Pick a supplier to order it.";
 
 /** Can this row go on a new draft? Not when there's nothing to buy, or it's already on an open
- *  draft at the branch (the server would skip it: one draft per part). */
+ *  draft at the branch (the server would skip it: one draft per product). */
 export const orderable = (r: ReorderRow) => r.suggested_qty > 0 && r.open_drafts.length === 0;
 
 /** Why a row can't be ticked, or undefined. */

@@ -103,6 +103,32 @@ table tbody tr { transition: none; }
 .tk-tick { animation: tk-tick-in .28s cubic-bezier(.16,1,.3,1); }
 @keyframes tk-tick-in { from { transform: scale(.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 
+/* The soft color of a product group: the field behind its picture, and the symbol's line (4.5:1 on it). */
+.tint-blue { --tint-field: 235 242 252; --tint-line: 0 89 186; }
+.tint-sky { --tint-field: 231 244 251; --tint-line: 11 102 144; }
+.tint-teal { --tint-field: 229 245 243; --tint-line: 15 107 101; }
+.tint-green { --tint-field: 232 245 235; --tint-line: 33 110 62; }
+.tint-moss { --tint-field: 241 245 228; --tint-line: 84 103 30; }
+.tint-slate { --tint-field: 240 243 247; --tint-line: 67 85 119; }
+.dark .tint-blue { --tint-field: 27 39 62; --tint-line: 147 184 255; }
+.dark .tint-sky { --tint-field: 23 43 56; --tint-line: 133 200 232; }
+.dark .tint-teal { --tint-field: 22 45 46; --tint-line: 126 207 200; }
+.dark .tint-green { --tint-field: 25 46 36; --tint-line: 138 208 162; }
+.dark .tint-moss { --tint-field: 41 46 29; --tint-line: 192 207 137; }
+.dark .tint-slate { --tint-field: 31 37 52; --tint-line: 170 180 201; }
+
+/* A product photo's field: light in both themes, and white in the photo takes its color. */
+.photo-field { background: rgb(243 246 250); isolation: isolate; }
+.photo-stack { isolation: isolate; mix-blend-mode: multiply; }
+.photo-room { background-repeat: no-repeat; filter: blur(6px); }
+
+/* A product's symbol draws its lines once, in 400ms. Each line is 1 long (pathLength). */
+.symbol-draw path { animation: tk-symbol-line .24s cubic-bezier(.4,0,.2,1) backwards; }
+.symbol-draw path[data-fill] { animation: tk-symbol-fill .2s .2s ease-out backwards; }
+@keyframes tk-symbol-line { from { stroke-dasharray: 1 2; stroke-dashoffset: 1.02; opacity: 0; } 12% { opacity: 1; } to { stroke-dasharray: 1 2; stroke-dashoffset: 0; } }
+@keyframes tk-symbol-fill { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .symbol-draw path, .symbol-draw path[data-fill] { animation: none; } }
+
 /* Honor reduced-motion: swap movement for near-instant, keep a trace of opacity. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -220,6 +246,8 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
   .hit44 { position: relative; }
   .hit44::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
 }
+/* A drawer's bottom buttons are drawn as tall on a phone as the ones at its top. */
+@media (max-width: 639px) { .drawer-foot :is(button:not([role]), a) { min-height: 44px; min-width: 44px; justify-content: center; } }
 /* Line tables with boxes to fill in (purchase orders) don't fit a phone: there each row stacks,
    product first, then the values side by side, each named by its data-label. */
 @media (max-width: 639px) {

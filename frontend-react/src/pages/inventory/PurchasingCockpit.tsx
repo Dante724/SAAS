@@ -1,68 +1,60 @@
 import { useEffect, useState } from "react";
-import { buttonClass } from "../../components/Button";
+import ControlButton from "../../components/ControlButton";
+import EmptyState from "../../components/EmptyState";
+import { LoadFailed } from "../../components/Sheet";
 import { M } from "../../components/Shell";
-import Drawer from "../../components/Drawer";
 import { api } from "../../api/client";
-import { money } from "./types";
+import { useMe } from "../../context/Me";
 import { fmtDay } from "../../lib/serverTime";
+import { SheetDrawer } from "./ui";
+import { money } from "./types";
 
-/** 144aq — Purchasing Cockpit: an action worklist (not a Kanban). Surfaces only what needs the
- * buyer now, each row one click from a fix. Reads /inventory/purchasing/cockpit. */
+// What needs the buyer now, most urgent first, each row one click from the order it is about.
 type Row = any;
-type Cockpit = { buckets: Record<string, Row[]>; counts: Record<string, number> };
-
-const d = (s?: string | null) => fmtDay(s) || "";
 
 export default function PurchasingCockpit({ onClose, onOpenPO, onReorder }: {
   onClose: () => void; onOpenPO: (id: string) => void; onReorder?: () => void;   // left out for a role without "Manage inventory"
 }) {
-  const [c, setC] = useState<Cockpit | null>(null);
-  const load = () => api.get<Cockpit>("/inventory/purchasing/cockpit").then(setC).catch(() => setC({ buckets: {}, counts: {} }));
-  useEffect(() => { load(); }, []);
+  const { can } = useMe();
+  const canCost = can("can_view_purchase_price");
+  const [b, setB] = useState<Record<string, Row[]> | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = () => { setFailed(false); api.get<{ buckets: Record<string, Row[]> }>("/inventory/purchasing/cockpit").then((r) => setB(r.buckets || {})).catch(() => setFailed(true)); };
+  useEffect(load, []);
 
-  const b = c?.buckets || {};
-  const has = (k: string) => (b[k] || []).length > 0;
-  const empty = c && !["overdue", "arriving", "recost_needed", "awaiting_invoice", "below_min", "supplier_balances"].some(has);
-
-  const Section = ({ k, title, icon, tone, children }: { k: string; title: string; icon: string; tone: string; children: (r: Row) => any }) => {
-    const rows = b[k] || [];
-    if (!rows.length) return null;
-    return (
-      <div className="rounded-2xl border border-slate-200/80 overflow-hidden">
-        <div className={`px-4 py-2.5 flex items-center gap-2 text-xs font-semibold ${tone}`}>
-          <M n={icon} c="text-base" />{title}<span className="ml-auto px-1.5 py-0.5 rounded-full bg-white/70 text-xs">{rows.length}</span>
-        </div>
-        <div className="divide-y divide-slate-100">{rows.map((r, i) => <div key={i} className="px-4 py-2.5 flex items-center gap-3 text-xs hover:bg-slate-50/70">{children(r)}</div>)}</div>
-      </div>
-    );
-  };
-  const poCell = (r: Row) => (<><span className="font-mono font-semibold text-ink-primary">{r.po_number}</span><span className="text-ink-tertiary truncate">{r.supplier}</span></>);
-  const openBtn = (id: string, label = "Open") => <button onClick={() => onOpenPO(id)} className="hit44 ml-auto h-8 px-3 rounded-xl border border-slate-200 bg-white text-primary text-xs font-semibold hover:bg-slate-50 whitespace-nowrap">{label}</button>;
+  const po = (r: Row, note: string, bad = false) => ({ name: r.po_number, sub: r.supplier, note, bad, run: () => onOpenPO(r.po_id) });
+  type Shown = { name: string; sub?: string; note: string; bad?: boolean; run?: () => void };
+  const groups: { k: string; title: string; go: string; rows: Shown[] }[] = !b ? [] : [
+    { k: "overdue", title: "Late", go: "Open", rows: (b.overdue || []).map((r) => po(r, `${r.days_late} day${r.days_late === 1 ? "" : "s"} late`, true)) },
+    { k: "arriving", title: "Arriving this week", go: "Receive", rows: (b.arriving || []).map((r) => po(r, r.expected_at ? fmtDay(r.expected_at) || "" : "")) },
+    // the rest is about money: only for a role that sees purchase prices
+    ...(canCost ? [
+      { k: "recost_needed", title: "Shipping not in the product cost yet", go: "Open", rows: (b.recost_needed || []).map((r) => po(r, money(r.freight_gap))) },
+      { k: "awaiting_invoice", title: "Waiting for the supplier's invoice", go: "Add invoice", rows: (b.awaiting_invoice || []).map((r) => po(r, money(r.total))) },
+    ] : []),
+    { k: "below_min", title: "At or below the minimum, not on order", go: "Reorder", rows: (b.below_min || []).map((r) => ({ name: r.name, note: `${r.available} of ${r.min_stock}`, run: onReorder })) },
+    ...(canCost ? [{ k: "supplier_balances", title: "Supplier balances", go: "", rows: (b.supplier_balances || []).map((r) => ({ name: r.name, note: r.balance < 0 ? `${money(-r.balance)} in your favor` : `You owe ${money(r.balance)}` })) }] : []),
+  ].filter((g) => g.rows.length);
 
   return (
-    <Drawer title="Purchasing cockpit" sub="What needs you right now" label="Purchasing cockpit" onClose={onClose}>
-          {!c ? <div className="text-sm text-ink-tertiary">Loading…</div> : empty ? (
-            <div className="grid place-items-center h-64 text-center"><div><M n="check_circle" c="text-4xl text-ink-tertiary" /><div className="mt-2 text-sm font-semibold text-ink-secondary">All clear. Nothing needs attention.</div></div></div>
-          ) : <>
-            <Section k="overdue" title="Overdue" icon="warning" tone="bg-rose-50 text-rose-700">
-              {(r) => (<>{poCell(r)}<span className="text-rose-600 font-semibold">{r.days_late}d late</span>{openBtn(r.po_id, "Chase / receive")}</>)}
-            </Section>
-            <Section k="arriving" title="Arriving this week" icon="local_shipping" tone="bg-amber-50 text-amber-700">
-              {(r) => (<>{poCell(r)}{d(r.expected_at) && <span className="text-ink-tertiary">ETA {d(r.expected_at)}</span>}{openBtn(r.po_id, "Receive")}</>)}
-            </Section>
-            <Section k="recost_needed" title="Freight not recosted" icon="paid" tone="bg-amber-50 text-amber-700">
-              {(r) => (<>{poCell(r)}<span className="text-amber-700 font-semibold">+{money(r.freight_gap)}</span>{openBtn(r.po_id, "Recost")}</>)}
-            </Section>
-            <Section k="awaiting_invoice" title="Awaiting supplier invoice" icon="request_quote" tone="bg-blue-50 text-primary">
-              {(r) => (<>{poCell(r)}<span className="font-mono text-ink-tertiary">{money(r.total)}</span>{openBtn(r.po_id, "Add invoice")}</>)}
-            </Section>
-            <Section k="below_min" title="Below minimum, not on order" icon="inventory_2" tone="bg-orange-50 text-orange-700">
-              {(r) => (<><span className="font-semibold text-ink-primary truncate">{r.name}</span><span className="text-ink-tertiary">{r.available}/{r.min_stock}</span>{onReorder && <button onClick={onReorder} className={buttonClass("secondary", "sm", "ml-auto text-primary")}>Create PO</button>}</>)}
-            </Section>
-            <Section k="supplier_balances" title="Supplier balances owed" icon="account_balance_wallet" tone="bg-slate-100 text-ink-secondary">
-              {(r) => (<><span className="font-semibold text-ink-primary truncate">{r.name}</span><span className="ml-auto tabular-nums font-semibold text-rose-600">{money(r.balance)}</span></>)}
-            </Section>
-          </>}
-    </Drawer>
+    <SheetDrawer title="What needs attention" sub="Purchase orders and stock to act on now" label="What needs attention" onClose={onClose}
+      footer={<ControlButton onClick={onClose}>Close</ControlButton>}>
+      {failed ? <LoadFailed what="what needs attention" onRetry={load} /> : !b ? <p role="status" className="text-sm text-ink-tertiary">Loading…</p>
+        : !groups.length ? <EmptyState icon={<M n="check_circle" c="text-lg" />} title="Nothing needs attention" body="No order is late and nothing is below its minimum without an order." />
+          : groups.map((g) => (
+            <section key={g.k} aria-label={g.title}>
+              <h3 className="flex items-baseline gap-2 text-base font-semibold text-ink-primary">{g.title}<span className="text-label font-normal text-ink-tertiary tabular-nums">{g.rows.length}</span></h3>
+              <ul className="mt-1 divide-y divide-[rgb(var(--c-hairline))]">
+                {g.rows.map((r, i) => (
+                  <li key={i} className="flex min-h-[48px] items-center gap-3 py-1.5 text-sm">
+                    <span className="min-w-0 flex-1"><span className="block truncate font-medium text-ink-primary">{r.name}</span>{r.sub && <span className="block truncate text-xs text-ink-tertiary">{r.sub}</span>}</span>
+                    <span className={`tabular-nums ${r.bad ? "font-medium text-rose-600" : "text-ink-secondary"}`}>{r.note}</span>
+                    {r.run && <ControlButton onClick={r.run}>{g.go}</ControlButton>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+    </SheetDrawer>
   );
 }

@@ -23,7 +23,7 @@ it("finds SCR-IP12 when someone types scrip12", async () => {
   const u = userEvent.setup();
   render(<MemoryRouter><InventoryHub /></MemoryRouter>);
   await screen.findByText("USB cable");
-  await u.type(screen.getAllByRole("textbox", { name: /search/i })[0], "scrip12");
+  await u.type(screen.getAllByRole("searchbox", { name: /search/i })[0], "scrip12");
   await waitFor(() => expect(screen.queryByText("USB cable")).toBeNull());
   await waitFor(() => expect(screen.getByText("iPhone 12 display")).toBeTruthy());
   expect(fetch.mock.calls.some(([url]) => url.includes("search=scrip12"))).toBe(true);

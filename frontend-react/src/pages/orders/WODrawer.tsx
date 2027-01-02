@@ -864,11 +864,11 @@ export default function WODrawer({ order, onClose, onChanged }: { order: Order; 
             <button onClick={tryClose} className={btnSecondary}>Close</button>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 sm:ml-auto">
-            <PrintMenu key={order.id} orderId={order.id} status={d.status} canInvoices={!!me && can("can_view_invoices") && can("can_view_invoices_tab")} onSticker={printWO}
+            <PrintMenu key={order.id} short={phone} orderId={order.id} status={d.status} canInvoices={!!me && can("can_view_invoices") && can("can_view_invoices_tab")} onSticker={printWO}
               onItemised={hasKit && can("can_print_itemised_copy") ? printItemised : undefined} itemisedType={isEst ? "estimate" : "work_order"}
               onPrinted={estPrinted}
               autoPrint={isEst ? undefined : { canChange: can("can_manage_settings") }} onError={flash} />
-            {!viewOnly && <button onClick={() => setSigOpen(true)} className={btnSecondary}><M n="draw" c="text-base text-ink-tertiary" />{d.signature ? "Sign again" : "Customer signature"}</button>}
+            {!viewOnly && <button onClick={() => setSigOpen(true)} aria-label={d.signature ? "Sign again" : "Customer signature"} className={btnSecondary}><M n="draw" c="text-base text-ink-tertiary" />{d.signature ? "Sign again" : phone ? "Signature" : "Customer signature"}</button>}
           </div>
       </>}>
         {phone && lead}

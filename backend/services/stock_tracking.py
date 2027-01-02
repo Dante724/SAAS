@@ -15,6 +15,7 @@ from sqlalchemy import func, or_, select
 from backend.models import (
     Order, OrderLine, Part, StockLevel, StockReservation, StockTransfer, StockTransferLine, Stocktake, StocktakeLine,
 )
+from backend.services import stock_locks
 from backend.services.stock_rows import is_tracked
 
 _EPS = 1e-9
@@ -40,6 +41,13 @@ async def lock_changing(db, wanted, also=()) -> None:
     ids = sorted({w[0].id for w in wanted if _changes(*w)} | set(also))
     for i in range(0, len(ids), 500):
         await lock_parts(db, ids[i:i + 500], alone=True)
+
+
+async def lock_file(db, wanted) -> None:
+    """Every product a file changes, locked in the one order before its first row: the rows come in the order
+    of the file, and a sale of two of them takes them by id. `wanted` as in `lock_changing`; one changed
+    switch and they all wait for whatever counts on them."""
+    await stock_locks.hold_parts(db, [w[0].id for w in wanted], alone=any(_changes(*w) for w in wanted))
 
 
 async def apply(db, part: Part, track: Optional[bool], *, serialized=None, expiry=None,

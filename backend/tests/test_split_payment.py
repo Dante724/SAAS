@@ -57,6 +57,7 @@ async def test_split_cash_and_card_posts_two_legs(client, tenant, db):
     assert await _balance(client, tenant, card) == 3000
     sale = (await client.get(f"/api/sales/{body['id']}", headers=tenant)).json()
     assert [(p["account_id"], p["amount"]) for p in sale["payments"]] == [(cash, 2000), (card, 3000)]
+    assert (await client.get("/api/sales", headers=tenant)).json()["items"][0]["kinds"] == ["cash", "card"]
     rc = (await client.get(f"/api/sales/{body['id']}/receipt", headers=tenant)).json()
     assert len(rc["payments"]) == 2
     assert "Card" in rc["text"] and "Till" in rc["text"]

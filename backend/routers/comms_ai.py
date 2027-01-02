@@ -302,14 +302,22 @@ async def request_approval(
 async def list_approvals(
     status: str = "pending",
     db: AsyncSession = Depends(get_db),
-    current: Employee = Depends(get_current_employee),
+    current: Employee = Depends(require_perm("can_manage_settings")),
 ):
+    """Settings › Approval requests: for the people who may decide on them. What a purchase order costs is
+    left out for someone who can't see purchase prices."""
+    from backend.services.redact import can_see_costs
+    costs = await can_see_costs(db, current)
+
+    def hidden(r):
+        return r.kind == "po" and not costs
     q = select(ApprovalRequest).where(ApprovalRequest.org_id == current.org_id)
     if status != "all":
         q = q.where(ApprovalRequest.status == status)
     rows = (await db.execute(q.order_by(ApprovalRequest.created_at.desc()).limit(200))).scalars().all()
-    return {"items": [{"id": r.id, "kind": r.kind, "amount": float(r.amount) if r.amount is not None else None,
-                       "status": r.status, "reason": r.reason,
+    return {"items": [{"id": r.id, "kind": r.kind, "amount": None if r.amount is None or hidden(r) else float(r.amount),
+                       "status": r.status,
+                       "reason": "A purchase order is over the approval limit" if hidden(r) else r.reason,
                        "requested_by_id": r.requested_by_id,
                        "created_at": r.created_at.isoformat()} for r in rows]}
 

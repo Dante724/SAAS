@@ -25,7 +25,8 @@ async def test_to_order_lists_shortfall_from_open_job(client, tenant, db):
     o = Order(org_id=org_id, order_number="WO-NEED-1", status="new", location_id=loc)
     db.add(o)
     await db.flush()
-    db.add(OrderLine(order_id=o.id, line_type="part", ref_id=needed["id"], description="Need Screen", qty=3))
+    db.add(OrderLine(order_id=o.id, line_type="part", kind="product", ref_id=needed["id"],
+                     description="Need Screen", qty=3, pending_stock=3))
     await db.commit()
 
     r = await client.get("/api/inventory/to-order", headers=tenant)

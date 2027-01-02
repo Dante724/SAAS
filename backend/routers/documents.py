@@ -3085,11 +3085,13 @@ async def _resolve_sale(db, org_id: str, sale, current=None) -> tuple[dict, list
     return doc, rows
 
 
-async def _sale_or_404(db, org_id: str, sale_id: str):
+async def _sale_or_404(db, current, sale_id: str):
     from backend.models import Sale
-    sale = (await db.execute(select(Sale).where(Sale.id == sale_id, Sale.org_id == org_id))).scalar_one_or_none()
+    from backend.routers.sales import _assert_sale_location
+    sale = (await db.execute(select(Sale).where(Sale.id == sale_id, Sale.org_id == current.org_id))).scalar_one_or_none()
     if not sale:
         raise HTTPException(404, "Sale not found")
+    await _assert_sale_location(db, current, sale)      # the sale's own branch rule
     return sale
 
 
@@ -3107,7 +3109,7 @@ async def render_sale(
 ):
     """A sale printed through a receipt template — the POS Print button. Without template_id it
     uses the shop's default receipt (else its first one); `html` is null when the shop has none."""
-    sale = await _sale_or_404(db, current.org_id, sale_id)
+    sale = await _sale_or_404(db, current, sale_id)
     q = select(DocumentTemplate).where(DocumentTemplate.org_id == current.org_id,
                                        DocumentTemplate.active == True)  # noqa: E712
     if template_id:
@@ -3134,7 +3136,7 @@ async def auto_print_sale(
 ):
     """Documents switched on to print by themselves when a sale is made, rendered for this sale.
     The POS calls it right after the sale goes through; nothing comes back when none are on."""
-    sale = await _sale_or_404(db, current.org_id, sale_id)
+    sale = await _sale_or_404(db, current, sale_id)
     tpls = await _auto_templates(db, current.org_id, "sale")
     if not tpls:
         return {"docs": []}

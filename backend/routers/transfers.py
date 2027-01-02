@@ -13,13 +13,14 @@ A transfer made "ready" before the count-once fix held its units as reserved too
 nothing until it shipped; those still release the hold the old way (legacy_ready below).
 Every hop writes StockMovements and a feed event. Mutations require
 can_manage_inventory."""
+import re
 from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
@@ -33,10 +34,13 @@ from backend.models import (
     StockTransferLine,
     StorageBin,
 )
-from backend.services import bin_picks
+from backend.core import paging as _paging
+from backend.services import bin_picks, scoping, stock_places
+from backend.services import warehouses as _whs
 from backend.services.auth import get_current_employee, require_perm
-from backend.services import serial_log, stock_rows, stock_posting
+from backend.services import serial_log, stock_locks, stock_rows
 from backend.services.batching import names_by_id, rows_by
+from backend.services.stock_layers import by_bin_and_cost as _by_bin_and_cost, land as _land_layers
 from backend.services.numbering import next_number
 from backend.services.money import add_to_column, claim_status, q2
 from backend.services.dates import now_utc
@@ -44,16 +48,89 @@ from backend.services.wording import humanize
 from backend.services.owned import require_location, require_owned_ids
 from backend.services.money import Qty  # NUMERIC input bounds (N3)
 
+
+def _count_products(n: int) -> str:
+    return f"{n} product{'' if n == 1 else 's'}"
+
+
+def _readable(body: str) -> str:
+    """History written before the count had its own word ("1 line(s)", "2 lines") reads like today's."""
+    return re.sub(r"\((\d+) line(?:\(s\)|s)?( not as sent)?\)",
+                  lambda m: f"({_count_products(int(m[1]))}{m[2] or ''})", body or "")
+
+
 router = APIRouter(prefix="/api/transfers", tags=["transfers"])
 
 ORDERED = ["draft", "ready", "in_transit", "received", "completed"]
 
 
-def _visible(r, t) -> bool:
-    """SEC-04: a transfer is visible when either end is a warehouse the person can reach."""
-    from backend.services import warehouses as _whs
-    return _whs.reachable(r, t.from_location_id, getattr(t, "from_warehouse_id", None)) or \
-        _whs.reachable(r, t.to_location_id, getattr(t, "to_warehouse_id", None))
+# ── Who does what ───────────────────────────────────────────────────────────────────────────────
+# A transfer belongs to both its ends: either one sees it, and plans it (a branch that runs out drafts
+# what it needs). Only the sending end packs and ships it; only the receiving end takes it in.
+
+def _ends(places, t) -> tuple[bool, bool]:
+    """(works at the sending end, works at the receiving end)"""
+    return places.holds(t.from_location_id, t.from_warehouse_id), places.holds(t.to_location_id, t.to_warehouse_id)
+
+
+async def _mine(db, current, tid: str, *, lock: bool = False) -> StockTransfer:
+    """One transfer with an end this person works at, or 404 / 403."""
+    q = select(StockTransfer).where(StockTransfer.id == tid, StockTransfer.org_id == current.org_id)
+    t = (await db.execute(q.with_for_update().execution_options(populate_existing=True) if lock else q)
+         ).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(404, "Transfer not found")
+    if not any(_ends(await stock_places.places_for(db, current), t)):
+        raise scoping.forbid(scoping.OUT_OF_SCOPE_LOCATION)
+    return t
+
+
+async def _may(db, current, location_id: str, warehouse_id: Optional[str]) -> Optional[HTTPException]:
+    """None when this person may do transfers at this end, else why not."""
+    w = await _whs.of_document(db, current.org_id, warehouse_id) if warehouse_id else \
+        await _whs.resolve(db, current.org_id, location_id=location_id)
+    try:
+        await _whs.guard_person(db, current, "transfer", w)
+    except HTTPException as e:
+        return e
+    return None
+
+
+async def _name_of(db, location_id: str) -> str:
+    return (await db.execute(select(Location.name).where(Location.id == location_id))).scalar() or "the other location"
+
+
+async def _guard_source(db, current, t, *, packing: bool) -> None:
+    if packing:       # what is packed already may always go on, or back
+        _whs.permits(await _whs.resolve(db, current.org_id, warehouse_id=t.from_warehouse_id,
+                                        location_id=t.from_location_id), "transfer")
+    if await _may(db, current, t.from_location_id, t.from_warehouse_id):
+        raise scoping.forbid(f"This transfer leaves {await _name_of(db, t.from_location_id)}. Only someone who can do "
+                             f"transfers there can send it.")
+
+
+async def _guard_destination(db, current, t) -> None:
+    if await _may(db, current, t.to_location_id, t.to_warehouse_id):
+        raise scoping.forbid(f"This transfer goes to {await _name_of(db, t.to_location_id)}. Only someone who can do "
+                             f"transfers there can receive it.")
+
+
+async def _guard_plan(db, current, *ends) -> None:
+    """Planning moves nothing: one end is enough. The sending warehouse has to allow transfers at all."""
+    (from_loc, from_wh), (to_loc, to_wh) = ends
+    _whs.permits(await _whs.resolve(db, current.org_id, warehouse_id=from_wh, location_id=from_loc), "transfer")
+    no = await _may(db, current, from_loc, from_wh)
+    if no and await _may(db, current, to_loc, to_wh):
+        raise no
+
+
+async def _rights(db, current, t) -> dict:
+    """What this person can do with the transfer as it stands, for the screen to show those buttons only."""
+    from backend.services.auth import has_perm
+    manage = await has_perm(db, current, "can_manage_inventory")
+    send = manage and not await _may(db, current, t.from_location_id, t.from_warehouse_id)
+    receive = manage and not await _may(db, current, t.to_location_id, t.to_warehouse_id)
+    return {"edit": send or receive, "send": send, "receive": receive}
 
 
 async def _lines(db, tid):
@@ -103,43 +180,34 @@ def _place(u, location_id, warehouse_id):
     u.location_id, u.warehouse_id, u.status = location_id, warehouse_id, "in_stock"
 
 
-def _by_bin_and_cost(drawn: list, chunks: list) -> list:
-    """[(bin, qty, unit_cost)]: a draw's bins laid over the cost layers it consumed (both cover the
-    same units), so each movement says which bin and which cost."""
-    out, bins, layers = [], [list(x) for x in drawn], [list(x) for x in chunks]
-    while bins and layers:
-        q = min(bins[0][1], layers[0][0])
-        if q > 1e-9:
-            out.append((bins[0][0], q, layers[0][1]))
-        bins[0][1] -= q
-        layers[0][0] -= q
-        if bins[0][1] <= 1e-9:
-            bins.pop(0)
-        if layers and layers[0][0] <= 1e-9:
-            layers.pop(0)
-    return out
-
-
 async def _packed_from(db, t) -> dict:
-    """{part_id: {bin: qty}} a transfer took off the source's shelves, from its transfer_out movements
-    (one written before they named a bin counts as unbinned)."""
+    """{part_id: {(bin, warehouse): qty}} a transfer took off the source's shelves, from its transfer_out
+    movements (one written before they named a bin counts as unbinned). The warehouse is named for stock in
+    no bin that wasn't in the source's default one."""
     out: dict = {}
-    for pid, b, q in (await db.execute(select(StockMovement.part_id, StockMovement.bin_id, StockMovement.qty).where(
+    for pid, b, w, q in (await db.execute(select(
+            StockMovement.part_id, StockMovement.bin_id, StockMovement.warehouse_id, StockMovement.qty).where(
             StockMovement.ref_type == "transfer", StockMovement.ref_id == t.id,
             StockMovement.movement_type == "transfer_out").order_by(StockMovement.created_at))).all():
         held = out.setdefault(pid, {})
-        held[b] = held.get(b, 0.0) - float(q or 0)
+        at = (b, None if b else await stock_rows.elsewhere(db, t.from_location_id, w))
+        held[at] = held.get(at, 0.0) - float(q or 0)
     return out
 
 
 async def _take_back(db, t, l, units, packed: dict, location_id: str, warehouse_id, *, loose_to_default: bool) -> list:
     """A canceled line's stock goes on the shelf at `location_id`: into the bins it was packed from
     when they are there, else the default bin. Returns [(bin, qty)]; the units go with it."""
-    parts, rest = stock_rows.pick_back(packed.get(l.part_id, {}), float(l.qty or 0), first=[u.bin_id for u in units])
+    parts, rest = stock_rows.pick_back(packed.get(l.part_id, {}), float(l.qty or 0), first=[(u.bin_id, None) for u in units])
+    if location_id == t.from_location_id:
+        parts = stock_rows.at_places(parts)
+    else:       # another location: it has its own warehouses
+        parts = [(b, q) for (b, _w), q in parts]
     landed = await stock_rows.landing(db, t.org_id, location_id, [*parts, (None, rest)],
                                       loose_to_default=loose_to_default, warehouse_id=warehouse_id)
-    for b, q in landed:
-        await stock_rows.add(db, l.part_id, location_id, q, bin_id=b)
+    for i, b in enumerate(landed):       # each says which warehouse it is in now, a bin's too
+        row = await stock_rows.add(db, l.part_id, location_id, b[1], bin_id=b[0], warehouse_id=b.warehouse_id)
+        landed[i] = stock_rows.Take(b, row.warehouse_id or await stock_rows.warehouse_for(db, location_id, b[0]))
     for u in units:
         _place(u, location_id, warehouse_id)
     stock_rows.place_units(units, landed)
@@ -169,14 +237,14 @@ async def _parts(db, org_id: str, lines) -> dict:
 
 
 async def _lock_rows(db, lines, *location_ids) -> None:
-    """Lock order: every StockLevel row first, sorted by (part_id, location_id), then layers."""
-    for pid, loc in sorted({(l.part_id, loc) for l in lines for loc in location_ids if loc}):
-        await stock_rows.rows(db, pid, loc, lock=True)
+    """The products and their stock at these places, in the one order (`stock_locks`), then layers."""
+    await stock_locks.hold(db, [(l.part_id, loc) for l in lines for loc in location_ids or (None,)])
 
 
 async def _take_layers(db, part: Part, location_id: str, qty: float, units) -> list:
     """Draw `qty` off the location's layers; [(qty, unit_cost)] per layer drawn, in order. Units no
-    layer covers come last at the average cost. Each unit's cost is set to its layer's."""
+    layer covers come last at the average cost, or at None when nobody ever said what the product costs
+    (never 0: that is free goods). Each unit's cost is set to its layer's."""
     from backend.models import StockItemBatch
     from backend.services.stock_writeoff import consume_layers
     taken: list = []
@@ -200,12 +268,31 @@ async def _take_layers(db, part: Part, location_id: str, qty: float, units) -> l
             chunks.append([x["qty"], c])
     left = qty - sum(q for q, _ in chunks)
     if left > 1e-9:
-        chunks.append([left, float(part.avg_cost or part.cost_price or 0)])
+        chunks.append([left, _known(part)])
     by_batch = {x["batch_id"]: cost.get(x["batch_id"], 0.0) for x in taken}
     for u in units:
         if u.batch_id in by_batch:
             u.unit_cost = Decimal(str(by_batch[u.batch_id]))
     return [(q, c) for q, c in chunks]
+
+
+def _known(part: Part) -> Optional[float]:
+    return float(part.avg_cost or part.cost_price or 0) or None
+
+
+async def _land(db, t, l, part: Part, location_id: str, warehouse_id, chunks: list, qty: float, *, refill: bool) -> dict:
+    """Put the units on cost layers where they arrive. Units nobody knew the cost of when they left take the
+    product's cost when it has one by now; going back where they came from they fill the newest layer with
+    room. They never become a free layer, like an undone write-off's."""
+    home = refill and location_id == t.from_location_id
+    at = None if home else _known(part)
+    known = [(q, at if c is None else c) for q, c in chunks if c is not None or at is not None]
+    rest = min(qty, sum(q for q, _c in chunks)) - sum(q for q, _c in known)
+    landed = await _land_layers(db, t.org_id, l.part_id, location_id, warehouse_id, known, qty, refill=refill)
+    if home and rest > 1e-9:
+        from backend.services import stock_consume
+        await stock_consume.restore_layers(db, t.org_id, l.part_id, location_id, rest, warehouse_id=warehouse_id)
+    return landed
 
 
 async def _shipped(db, t, l, part: Part, *, current) -> list:
@@ -219,60 +306,21 @@ async def _shipped(db, t, l, part: Part, *, current) -> list:
     if rows:       # a layer drawn from several bins has a movement for each: one chunk again
         out: list = []
         for m in rows:
-            if out and out[-1][1] == float(m.unit_cost or 0):
+            c = None if m.unit_cost is None else float(m.unit_cost)
+            if out and out[-1][1] == c:
                 out[-1][0] += -float(m.qty)
             else:
-                out.append([-float(m.qty), float(m.unit_cost or 0)])
+                out.append([-float(m.qty), c])
         return [(q, c) for q, c in out]
     units = await _box_units(db, current.org_id, l.serial_ids, lock=True)
     return await _take_layers(db, part, t.from_location_id, float(l.qty or 0), units)
-
-
-async def _land_layers(db, org_id: str, part_id: str, location_id: str, warehouse_id, chunks,
-                       qty: float, *, refill: bool) -> dict:
-    """Put up to `qty` of `chunks` on layers at the location, oldest chunk first; returns
-    {unit_cost: layer} so units can point at theirs. `refill`: first top back up a layer there at
-    the same cost that has room (a cancel putting units back where they came from)."""
-    from backend.models import StockItemBatch
-    out: dict = {}
-    left = qty
-    existing = []
-    if refill:
-        existing = list((await db.execute(select(StockItemBatch).where(
-            StockItemBatch.part_id == part_id, StockItemBatch.location_id == location_id)
-            .order_by(StockItemBatch.received_at.desc(), StockItemBatch.id)
-            .with_for_update().execution_options(populate_existing=True))).scalars().all())
-    warehouse_id = warehouse_id or await stock_rows.warehouse_for(db, location_id)
-    stamp = now_utc()
-    for i, (q, c) in enumerate(chunks):
-        q = min(q, left)
-        if q <= 1e-9:
-            break
-        left -= q
-        for b in existing:
-            room = float(b.qty_received or 0) - float(b.qty_remaining or 0)
-            if q > 1e-9 and room > 1e-9 and abs(float(b.unit_cost or 0) - c) < 0.005:
-                back = min(room, q)
-                b.qty_remaining = Decimal(str(b.qty_remaining or 0)) + Decimal(str(back))
-                q -= back
-                out.setdefault(c, b)
-        if q > 1e-9:
-            b = StockItemBatch(org_id=org_id, part_id=part_id, location_id=location_id,
-                               warehouse_id=warehouse_id, unit_cost=Decimal(str(c)),
-                               qty_received=Decimal(str(q)), qty_remaining=Decimal(str(q)),
-                               received_at=stamp + timedelta(microseconds=i))
-            db.add(b)
-            out[c] = b
-    if out:
-        await db.flush()
-    return out
 
 
 def _unit_chunks(units) -> list:
     """[(qty, unit_cost)] for serialized units, one chunk per cost."""
     out: dict = {}
     for u in units:
-        c = float(u.unit_cost or 0)
+        c = None if u.unit_cost is None else float(u.unit_cost)
         out[c] = out.get(c, 0) + 1
     return [(q, c) for c, q in out.items()]
 
@@ -280,9 +328,8 @@ def _unit_chunks(units) -> list:
 def _point_units(units, landed: dict) -> None:
     for u in units:
         c = float(u.unit_cost or 0)
-        b = next((v for k, v in landed.items() if abs(k - c) < 0.005), None) or next(iter(landed.values()), None)
-        if b is not None:
-            u.batch_id = b.id
+        if landed:       # the layer at its own cost
+            u.batch_id = landed[min(landed, key=lambda k: abs(k - c))].id
 
 
 def _ser(t, loc_names, line_data, by=None):
@@ -295,14 +342,27 @@ def _ser(t, loc_names, line_data, by=None):
 
 @router.get("")
 async def list_transfers(
+    search: Optional[str] = Query(None, max_length=200),
+    skip: int = _paging.skip_query(), limit: int = _paging.limit_query(100),
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(get_current_employee),
 ):
-    rows = (await db.execute(select(StockTransfer).where(StockTransfer.org_id == current.org_id)
-        .order_by(StockTransfer.created_at.desc()).limit(100))).scalars().all()
-    from backend.services import warehouses as _whs
-    r = await _whs.reach(db, current)          # SEC-04: transfers touching a warehouse they can reach
-    rows = [t for t in rows if _visible(r, t)]
+    places = await stock_places.places_for(db, current)
+    T = StockTransfer
+    q = select(T).where(T.org_id == current.org_id)
+    if not places.all:       # either end
+        q = q.where(or_(and_(true(), *places.stock(T.from_location_id, T.from_warehouse_id)),
+                        and_(true(), *places.stock(T.to_location_id, T.to_warehouse_id))))
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        at = select(Location.id).where(Location.org_id == current.org_id, Location.name.ilike(like))
+        q = q.where(or_(T.transfer_number.ilike(like), T.note.ilike(like),
+                        T.from_location_id.in_(at), T.to_location_id.in_(at),
+                        T.id.in_(select(StockTransferLine.transfer_id).join(Part, Part.id == StockTransferLine.part_id)
+                                 .where(or_(Part.name.ilike(like), Part.sku.ilike(like))))))
+    total = (await db.execute(select(func.count()).select_from(q.with_only_columns(T.id).subquery()))).scalar() or 0
+    rows = (await db.execute(q.order_by(*stock_rows.newest(T.created_at, T.transfer_number), T.id)
+                             .offset(skip).limit(_paging.clamp(limit)))).scalars().all()
     loc_names = {l.id: l.name for l in (await db.execute(
         select(Location).where(Location.org_id == current.org_id))).scalars().all()}
     lines_by = await rows_by(db, StockTransferLine, StockTransferLine.transfer_id, [t.id for t in rows])
@@ -316,7 +376,7 @@ async def list_transfers(
         out.append(_ser(t, loc_names,
                         [{"id": l.id, "line_id": l.id, "part_id": l.part_id, "part_name": part_names.get(l.part_id),
                           "qty": l.qty, "qty_received": l.qty_received, "serials": sns.get(l.id, [])} for l in ls]))
-    return {"items": out}
+    return {"items": out, "total": total}
 
 
 @router.get("/{tid}")
@@ -327,13 +387,7 @@ async def transfer_detail(
 ):
     """One transfer with enriched lines + its lifecycle event feed."""
     from backend.models import EventFeedItem
-    t = (await db.execute(select(StockTransfer).where(
-        StockTransfer.id == tid, StockTransfer.org_id == current.org_id))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Transfer not found")
-    from backend.services import warehouses as _whs
-    if not _visible(await _whs.reach(db, current), t):      # SEC-04
-        raise HTTPException(403, "You don't have access to this transfer's warehouses")
+    t = await _mine(db, current, tid)
     loc_names = {l.id: l.name for l in (await db.execute(
         select(Location).where(Location.org_id == current.org_id))).scalars().all()}
     ls = await _lines(db, tid)
@@ -354,7 +408,7 @@ async def transfer_detail(
             return []
         if l.bins or n_lines[l.part_id] > 1:      # two lines of one product share their movements
             return l.bins or []
-        return [{"bin_id": b, "qty": q} for b, q in packed.get(l.part_id, {}).items() if q > 1e-9]
+        return [{"bin_id": b, "qty": q} for (b, _w), q in packed.get(l.part_id, {}).items() if q > 1e-9]
     bin_ids = {b["bin_id"] for l in ls for b in from_bins(l)} | {l.to_bin_id for l in ls}
     bin_names = dict((await db.execute(select(StorageBin.id, StorageBin.name).where(
         StorageBin.id.in_(bin_ids - {None}), StorageBin.org_id == current.org_id))).all()) if ls else {}
@@ -377,13 +431,14 @@ async def transfer_detail(
     events = (await db.execute(select(EventFeedItem).where(
         EventFeedItem.entity_type == "transfer", EventFeedItem.entity_id == t.id)
         .order_by(EventFeedItem.created_at))).scalars().all()
-    base["events"] = [{"body": e.body, "author": e.author_name,
+    base["events"] = [{"body": _readable(e.body), "author": e.author_name,
                        "at": e.created_at.isoformat() if e.created_at else None} for e in events]
     base["stages"] = ORDERED
     base["stage_index"] = ORDERED.index(t.status) if t.status in ORDERED else (-1 if t.status == "canceled" else 0)
     base["line_count"] = len(line_data)
     base["total_qty"] = total_qty
     base["total_value"] = q2(total_val)
+    base["may"] = await _rights(db, current, t)
     return base
 
 
@@ -406,9 +461,17 @@ class TransferIn(BaseModel):
 @router.post("", status_code=201)
 async def create_transfer(
     data: TransferIn,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
+    """A retry with the same Idempotency-Key gets the first transfer back instead of a second one."""
+    from backend.services.idempotency import run_once
+    return await run_once(db, current.org_id, request, "transfers.create", data,
+                          lambda: _create_transfer(data, db, current))
+
+
+async def _check_ends(db, current, data: TransferIn) -> None:
     if data.from_location_id == data.to_location_id:
         raise HTTPException(400, "Source and destination must differ")
     if not data.lines:
@@ -417,14 +480,53 @@ async def create_transfer(
     await require_location(db, current.org_id, data.from_location_id)
     await require_location(db, current.org_id, data.to_location_id)
     await require_owned_ids(db, Part, [li.part_id for li in data.lines], current.org_id, "product", status=404)
+    await _guard_plan(db, current, (data.from_location_id, None), (data.to_location_id, None))
+
+
+async def _create_transfer(data: TransferIn, db: AsyncSession, current: Employee):
+    await _check_ends(db, current, data)
     t = StockTransfer(org_id=current.org_id, transfer_number=await next_number(db, current.org_id, "transfer"),
                       from_location_id=data.from_location_id, to_location_id=data.to_location_id,
                       note=data.note, created_by_id=current.id)
     db.add(t)
     await db.flush()
+    await _write_lines(db, current, t, data)
+    from backend.routers.feed import log_system_event
+    await log_system_event(db, current.org_id, "transfer", t.id,
+                           f"Transfer {t.transfer_number} drafted ({_count_products(len(data.lines))})", by=current)
+    await db.commit()
+    return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
+
+
+@router.put("/{tid}")
+async def edit_draft(
+    tid: str, data: TransferIn,
+    db: AsyncSession = Depends(get_db),
+    current: Employee = Depends(require_perm("can_manage_inventory")),
+):
+    """Correct a draft: its places, note and lines. Nothing has left the shelf yet, so nothing needs
+    undoing; once it is ready, cancel it instead."""
+    t = await _mine(db, current, tid, lock=True)
+    if t.status != "draft":
+        raise HTTPException(409, "Only a draft transfer can be changed. Cancel it and make another.")
+    await _guard_plan(db, current, (t.from_location_id, t.from_warehouse_id), (t.to_location_id, t.to_warehouse_id))
+    await _check_ends(db, current, data)
+    t.from_location_id, t.to_location_id, t.note = data.from_location_id, data.to_location_id, data.note
+    for ln in await _lines(db, tid):
+        await db.delete(ln)
+    await db.flush()
+    await _write_lines(db, current, t, data)
+    from backend.routers.feed import log_system_event
+    await log_system_event(db, current.org_id, "transfer", t.id,
+                           f"Transfer {t.transfer_number} changed ({_count_products(len(data.lines))})", by=current)
+    await db.commit()
+    return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
+
+
+async def _write_lines(db, current, t: StockTransfer, data: TransferIn) -> None:
     seen: set = set()
     bins_on = await bin_picks.enabled(db, current.org_id)
-    await stock_rows.tracked_ids(db, [li.part_id for li in data.lines])
+    await stock_locks.hold(db, [(li.part_id, data.from_location_id) for li in data.lines])     # bins are picked from what is there
     for li in data.lines:
         if li.qty <= 0:
             raise HTTPException(400, "Quantities must be positive")
@@ -452,11 +554,6 @@ async def create_transfer(
                                  bins=[{"bin_id": b, "qty": q, **({"auto": True} if prefilled else {})}
                                        for b, q in picks] if picks else None,
                                  serial_ids=[u.id for u in units] or None))
-    from backend.routers.feed import log_system_event
-    await log_system_event(db, current.org_id, "transfer", t.id,
-                           f"Transfer {t.transfer_number} drafted ({len(data.lines)} line(s))", by=current)
-    await db.commit()
-    return {"id": t.id, "transfer_number": t.transfer_number, "status": t.status}
 
 
 class PackBins(BaseModel):
@@ -477,12 +574,9 @@ async def change_status(
     db: AsyncSession = Depends(get_db),
     current: Employee = Depends(require_perm("can_manage_inventory")),
 ):
-    t = (await db.execute(select(StockTransfer).where(
-        StockTransfer.id == tid, StockTransfer.org_id == current.org_id))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Transfer not found")
+    t = await _mine(db, current, tid)
     if t.status in ("completed", "canceled"):
-        raise HTTPException(409, f"Transfer is {humanize(t.status)} — no further changes")
+        raise HTTPException(409, f"Transfer is {humanize(t.status)}. It can't change any more")
     new = data.status
     prev = t.status
     lines = await _lines(db, tid)
@@ -493,6 +587,14 @@ async def change_status(
         raise HTTPException(400, "Goods already shipped: pass return_location_id to choose the warehouse taking them back")
     if new == "canceled" and data.return_location_id:
         await require_location(db, current.org_id, data.return_location_id)
+    if new in ("received", "completed"):
+        await _guard_destination(db, current, t)
+    elif new != "canceled" or prev == "ready":       # packing, shipping, or unpacking at the source
+        await _guard_source(db, current, t, packing=new == "ready")
+    elif prev == "draft":
+        await _guard_plan(db, current, (t.from_location_id, t.from_warehouse_id), (t.to_location_id, t.to_warehouse_id))
+    elif no := await _may(db, current, data.return_location_id, None):      # the goods land there
+        raise no
     if new == "ready":
         # council M7: holds past their date used to block the box-up until someone opened the
         # reservations list. Released before the claim below, so nothing of this move is committed yet.
@@ -518,7 +620,6 @@ async def change_status(
         packed = await _packed_from(db, t)
         if prev == "ready":
             # the units were set aside (taken off the shelf) at "ready": put them back
-            await stock_posting.lock_parts(db, sorted({l.part_id for l in lines if l.part_id}))
             await _lock_rows(db, lines, t.from_location_id)
             for l in lines:
                 units = await _box_units(db, current.org_id, l.serial_ids, lock=True)
@@ -528,8 +629,10 @@ async def change_status(
                     await stock_rows.reserve(db, l.part_id, t.from_location_id, -l.qty,
                                              ref_type="transfer", ref_id=t.id)
                 else:
-                    for b, q in landed_in:
-                        db.add(StockMovement(part_id=l.part_id, location_id=t.from_location_id, bin_id=b,
+                    for b in landed_in:
+                        q = b[1]
+                        db.add(StockMovement(part_id=l.part_id, location_id=t.from_location_id, bin_id=b[0],
+                                             warehouse_id=b.warehouse_id,
                                              movement_type="transfer_cancel", qty=q,
                                              ref_type="transfer", ref_id=t.id))
                 for u in units:
@@ -537,12 +640,11 @@ async def change_status(
                                       label=f"Transfer {t.transfer_number} canceled", actor_id=current.id)
                 if not legacy_ready and l.part_id in parts:     # a legacy ready never drew its layers
                     chunks = await _shipped(db, t, l, parts[l.part_id], current=current)
-                    landed = await _land_layers(db, current.org_id, l.part_id, t.from_location_id,
-                                                t.from_warehouse_id, chunks, float(l.qty or 0), refill=True)
+                    landed = await _land(db, t, l, parts[l.part_id], t.from_location_id, t.from_warehouse_id, chunks,
+                                         float(l.qty or 0), refill=True)
                     _point_units(units, landed)
         elif prev in ("in_transit", "received"):
             back = data.return_location_id
-            await stock_posting.lock_parts(db, sorted({l.part_id for l in lines if l.part_id}))
             await _lock_rows(db, lines, t.from_location_id, back)
             for l in lines:
                 units = await _box_units(db, current.org_id, l.serial_ids, lock=True)
@@ -552,12 +654,11 @@ async def change_status(
                                       label=f"Transfer {t.transfer_number} canceled", actor_id=current.id)
                 if l.part_id in parts:
                     chunks = await _shipped(db, t, l, parts[l.part_id], current=current)
-                    landed = await _land_layers(db, current.org_id, l.part_id, back, None, chunks,
-                                                float(l.qty or 0), refill=True)
+                    landed = await _land(db, t, l, parts[l.part_id], back, None, chunks, float(l.qty or 0), refill=True)
                     _point_units(units, landed)
-                for b, q in landed_in:
-                    db.add(StockMovement(part_id=l.part_id, location_id=back, bin_id=b,
-                                         movement_type="receive", qty=q,
+                for b in landed_in:
+                    db.add(StockMovement(part_id=l.part_id, location_id=back, bin_id=b[0], warehouse_id=b.warehouse_id,
+                                         movement_type="receive", qty=b[1],
                                          ref_type="transfer_cancel", ref_id=t.id))
         from backend.routers.feed import log_system_event
         await log_system_event(db, current.org_id, "transfer", t.id,
@@ -572,7 +673,6 @@ async def change_status(
         # other jobs have reserved can't be boxed.
         # Take the product locks first (id order), THEN the stock rows — the same order a bulk adjust,
         # write-off and supplier return use, so none of them can deadlock against this one.
-        await stock_posting.lock_parts(db, sorted({l.part_id for l in lines if l.part_id}))
         await _lock_rows(db, lines, t.from_location_id)
         parts = await _parts(db, current.org_id, lines)
         by_id = {l.id: l for l in lines}
@@ -625,13 +725,15 @@ async def change_status(
                 if l.bins and not units:      # what really left
                     l.bins = [{"bin_id": b, "qty": q} for b, q in stock_rows.per_bin(drawn)]
             except stock_rows.NotEnoughStock:
-                raise HTTPException(409, "Stock changed while reserving — retry")
+                raise HTTPException(409, "Stock changed while reserving. Try again")
             # council M3: one movement per layer drawn, at its cost (what "completed" lands), and per bin
             chunks = (await _take_layers(db, parts[l.part_id], t.from_location_id, float(l.qty), units)
                       if l.part_id in parts else [(float(l.qty), 0.0)])
             stamp = now_utc()
-            for i, (b, q, c) in enumerate(_by_bin_and_cost(stock_rows.per_bin(drawn), chunks)):
+            for i, left in enumerate(_by_bin_and_cost(stock_rows.per_bin(drawn), chunks)):
+                b, q, c = left
                 db.add(StockMovement(part_id=l.part_id, location_id=t.from_location_id, bin_id=b,
+                                     warehouse_id=left.warehouse_id,
                                      movement_type="transfer_out", qty=-q, unit_cost=c,
                                      ref_type="transfer", ref_id=t.id, created_by_id=current.id,
                                      created_at=stamp + timedelta(microseconds=i)))
@@ -650,15 +752,15 @@ async def change_status(
         # Build 93: credit the destination with what *actually arrived*, not what was
         # shipped. If nobody verified the lines, the shipped quantity stands — but a
         # confirmed shortage must not silently reappear as stock at the far end.
-        await stock_posting.lock_parts(db, sorted({l.part_id for l in lines if l.part_id}))
         await _lock_rows(db, lines, t.from_location_id, t.to_location_id)
         parts = await _parts(db, current.org_id, lines)
         for l in lines:
             qty_in = l.qty_received if l.qty_received is not None else l.qty
             to_bin = await stock_rows.landing_bin(db, current.org_id, t.to_location_id, l.to_bin_id,
                                                   warehouse_id=t.to_warehouse_id)
-            if qty_in:
-                await stock_rows.add(db, l.part_id, t.to_location_id, qty_in, bin_id=to_bin)
+            row = await stock_rows.add(db, l.part_id, t.to_location_id, qty_in, bin_id=to_bin) if qty_in else None
+            arrived_in = row.warehouse_id if row is not None and row.warehouse_id else \
+                await stock_rows.warehouse_for(db, t.to_location_id, to_bin)
             # council M3: what arrived lands on layers at the destination, at the costs it shipped at
             landed = {}
             if l.part_id in parts:
@@ -667,14 +769,14 @@ async def change_status(
                     came = set(l.received_serial_ids if l.received_serial_ids is not None else l.serial_ids)
                     chunks = _unit_chunks([u for u in await _box_units(db, current.org_id, l.serial_ids, lock=True)
                                            if u.id in came])
-                landed = await _land_layers(db, current.org_id, l.part_id, t.to_location_id,
-                                            t.to_warehouse_id, chunks, float(qty_in or 0), refill=False)
+                landed = await _land(db, t, l, parts[l.part_id], t.to_location_id, t.to_warehouse_id, chunks,
+                                     float(qty_in or 0), refill=False)
             # QA F2: what shipped comes in, and the shortfall is booked as a loss where it was found.
             # The source already logged the whole shipment out, so a second loss there counted it twice
             # (movements no longer summed to the stock on the shelf).
             if l.qty:
                 db.add(StockMovement(part_id=l.part_id, location_id=t.to_location_id,
-                                     warehouse_id=t.to_warehouse_id, bin_id=to_bin,
+                                     warehouse_id=arrived_in, bin_id=to_bin,
                                      movement_type="transfer_in", qty=l.qty,
                                      ref_type="transfer", ref_id=t.id))
             arrived = set(l.received_serial_ids if l.received_serial_ids is not None else (l.serial_ids or []))
@@ -692,7 +794,7 @@ async def change_status(
             missing = (l.qty or 0) - qty_in
             if missing > 0:
                 db.add(StockMovement(part_id=l.part_id, location_id=t.to_location_id,
-                                     warehouse_id=t.to_warehouse_id, bin_id=to_bin,
+                                     warehouse_id=arrived_in, bin_id=to_bin,
                                      movement_type="transfer_shortage", qty=-missing,
                                      ref_type="transfer", ref_id=t.id))
         t.completed_at = now_utc()
@@ -733,11 +835,8 @@ async def receive_lines(
     """
     # Audit INV-11: locked and read fresh — a complete (or cancel) that claimed the transfer first
     # is seen here, and one that comes after waits for this receive (its claim updates this row).
-    t = (await db.execute(select(StockTransfer).where(
-        StockTransfer.id == tid, StockTransfer.org_id == current.org_id)
-        .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Transfer not found")
+    t = await _mine(db, current, tid, lock=True)
+    await _guard_destination(db, current, t)
     if t.status not in ("in_transit", "received"):
         raise HTTPException(409, f"Can't verify a transfer that is {humanize(t.status)}")
 
@@ -752,7 +851,7 @@ async def receive_lines(
             stock_rows.check_whole(part, r.qty_received)
         if r.qty_received > (ln.qty or 0):
             raise HTTPException(
-                409, f"Received {r.qty_received:g} but only {ln.qty:g} was shipped — "
+                409, f"Received {r.qty_received:g} but only {ln.qty:g} was shipped. "
                      f"check the line before confirming.")
         if r.to_bin_id is not None and bins_on:      # "" = back to the default bin
             if r.to_bin_id:
@@ -768,7 +867,7 @@ async def receive_lines(
         t.status = "received"
         t.received_at = now_utc()
         from backend.routers.feed import log_system_event
-        short = f" ({discrepancies} line(s) not as sent)" if discrepancies else ""
+        short = f" ({_count_products(discrepancies)} not as sent)" if discrepancies else ""
         await log_system_event(db, current.org_id, "transfer", t.id,
                                f"Transfer {t.transfer_number}: received{short}", by=current)
     await db.commit()
@@ -796,7 +895,7 @@ async def _receive_line(db, org_id: str, tid: str, r: ReceiveLine) -> StockTrans
     if not found:
         raise HTTPException(404, "That product isn't on this transfer")
     if len(found) > 1:
-        raise HTTPException(409, "That product is on more than one line — send the line_id")
+        raise HTTPException(409, "That product is on more than one line. Receive it on the line itself")
     return found[0]
 
 
@@ -832,15 +931,13 @@ async def scan_transfer_line(
 ):
     """Build lines by scanning items into the box. Repeat scans add up rather than
     replacing, which is what pointing a scanner at a shelf actually means."""
-    t = (await db.execute(select(StockTransfer).where(
-        StockTransfer.id == tid, StockTransfer.org_id == current.org_id))).scalar_one_or_none()
-    if not t:
-        raise HTTPException(404, "Transfer not found")
+    t = await _mine(db, current, tid)
+    await _guard_plan(db, current, (t.from_location_id, t.from_warehouse_id), (t.to_location_id, t.to_warehouse_id))
     if t.status != "draft":
         raise HTTPException(409, "Lines can only be added while the transfer is a draft")
 
     if data.qty <= 0:
-        raise HTTPException(422, "Scan a quantity above zero — remove a line by editing the transfer")
+        raise HTTPException(422, "Scan a quantity above zero. To remove a line, edit the transfer")
     code = data.code.strip()
     from backend.services import product_codes
     part = (await db.execute(select(Part).where(

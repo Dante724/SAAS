@@ -1,5 +1,6 @@
 import { buttonClass } from "./Button";
 import { forgetHome } from "../pages/home/landing";
+import { forgetCarts } from "../pages/sales/carts";
 import { clockName, isJob, liveSec, pauseJob, startJob, useJobClock, type ClockEntry } from "../lib/jobClock";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import TeklySelect from "./TeklySelect";
@@ -463,6 +464,7 @@ async function signOut() {
     catch { /* offline: still sign out here */ }
   }
   try { localStorage.removeItem("ros_tok"); } catch { /* ignore */ } forgetHome();
+  forgetCarts();           // no names or items of a sale stay on a shared device
   clearCurrencySymbol();   // F12: the next shop must not inherit this one's symbol
   window.location.replace("/login");
 }

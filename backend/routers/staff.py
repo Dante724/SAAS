@@ -1151,6 +1151,7 @@ async def get_inventory_settings(
     org = (await db.execute(select(Organisation).where(Organisation.id == current.org_id))).scalar_one_or_none()
     if not org:
         raise HTTPException(404, "Company not found")
+    from backend.services.redact import can_see_costs
     return {
         "enable_bins": bool(org.inv_enable_bins) if org.inv_enable_bins is not None else False,
         "unique_identifier": org.inv_unique_identifier or "name",
@@ -1164,7 +1165,8 @@ async def get_inventory_settings(
         "barcode_prefix": org.inv_barcode_prefix or "20",
         "default_product_type": org.inv_default_product_type or "default",
         "default_vehicle_type": org.inv_default_vehicle_type or "Car",
-        "po_approval_threshold": org.po_approval_threshold or 0,
+        # a cost figure: left out for a role that can't see those (the screen hides the setting then)
+        **({"po_approval_threshold": org.po_approval_threshold or 0} if await can_see_costs(db, current) else {}),
         "po_to_job": org.inv_po_to_job or "auto",
     }
 
@@ -1204,8 +1206,9 @@ async def update_inventory_settings(
     limit_changed = "po_approval_threshold" in p and float(p["po_approval_threshold"] or 0) != limit_before
     if limit_changed:
         from backend.services.auth import has_perm
-        if not await has_perm(db, current, "can_manage_settings"):
-            raise HTTPException(403, "Only a manager can change the purchase-order approval limit.")
+        from backend.services.redact import can_see_costs
+        if not await has_perm(db, current, "can_manage_settings") or not await can_see_costs(db, current):
+            raise HTTPException(403, "Only a manager who can see purchase prices can change the purchase-order approval limit.")
     if "unique_identifier" in p and p["unique_identifier"] not in ("name", "sku", "barcode", "code"):
         raise HTTPException(422, "unique_identifier must be name|sku|barcode|code")
     if "po_to_job" in p and p["po_to_job"] not in ("auto", "manual"):
